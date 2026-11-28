@@ -179,9 +179,9 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(page, /dateFilter/);
   assert.equal(page.includes('adminDashboardWindowIgnoringQuery'), false);
   assert.match(page, /getAdminStoreStatsBundle\(dashboardWindow\.range\)/);
-  assert.match(executive, /resolveAdminDateSearch\(/);
-  assert.match(executive, /getAdminStoreStatsBundle\(dashboardWindow\.range\)/);
-  assert.match(executive, /rangeDays=\{dashboardWindow\.dayCount\}/);
+  assert.match(executive, /loadRoiReport\(/);
+  assert.match(executive, /parseRoiPeriod\(/);
+  assert.equal(executive.includes('getAdminStoreStatsBundle'), false);
   assert.equal(page.includes('presetRange'), false);
   assert.equal(page.includes('statsRangeQuerySchema'), false);
   assert.equal(page.includes('rangeError'), false);

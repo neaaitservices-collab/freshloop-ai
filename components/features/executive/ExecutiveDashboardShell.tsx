@@ -12,11 +12,11 @@ export function ExecutiveDashboardShell({
 }) {
   return (
     <PageMain className="py-4 pb-24 sm:py-6">
-      <AdminSectionHeader titleTag="p" dateFilter />
+      <AdminSectionHeader titleTag="p" />
       <PageIntro
         step="Executive analytics"
-        title="Business impact"
-        description="Savings, ROI, and baseline vs optimized cost — tuned for leadership."
+        title="Owner ROI"
+        description="Money saved, waste against the store goal, margin, and payback from the inventory ledger."
       />
       <div className="mt-4 space-y-4">{children}</div>
     </PageMain>

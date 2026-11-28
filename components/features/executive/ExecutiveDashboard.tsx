@@ -1,186 +1,118 @@
-'use client';
+import Link from 'next/link';
+import { HowCalculated } from '@/components/features/executive/HowCalculated';
+import { MonthlyCostEditor } from '@/components/features/executive/MonthlyCostEditor';
+import { WasteTrendChart } from '@/components/features/executive/WasteTrendChart';
+import type { RoiPeriodPreset } from '@/lib/domains/executive/roiPeriod';
+import type { RoiView } from '@/lib/domains/executive/roiView';
 
-import React, { useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
-import {
-  DollarSign,
-  LineChart,
-  PiggyBank,
-  TrendingUp,
-} from 'lucide-react';
-import { MetricCard } from '@/components/features/executive/MetricCard';
-import { ROIImpactSummary } from '@/components/features/executive/ROIImpactSummary';
-import { ActionableInsightBanner } from '@/components/features/executive/ActionableInsightBanner';
-import { ExecutiveScenarioPanel } from '@/components/features/executive/ExecutiveScenarioPanel';
-import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
-import {
-  buildCostVarianceSeries,
-  buildExecutiveInsights,
-  buildExecutiveKpis,
-  formatExecutivePercent,
-} from '@/lib/domains/executive/financeModel';
-import {
-  DEFAULT_EXECUTIVE_SCENARIO,
-  ROI_ESTIMATE_LABEL,
-  executiveScenarioIsDefault,
-  type ExecutiveScenario,
-} from '@/lib/domains/executive/types';
-import type { StoreStats } from '@/lib/domains/stats/storeStatsTypes';
-import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
-import { DEFAULT_KPI_LOOKBACK_DAYS } from '@/lib/domains/stats/wasteKpi';
-import { formatCurrency } from '@/lib/domains/receiving/yieldPricing';
-
-const CostVarianceChart = dynamic(
-  () =>
-    import('@/components/features/executive/CostVarianceChart').then((m) => m.CostVarianceChart),
-  {
-    loading: () => (
-      <div className="h-80 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/50" />
-    ),
-    ssr: false,
-  }
-);
+const PERIODS: Array<{ id: RoiPeriodPreset; label: string }> = [
+  { id: '30d', label: '30 days' },
+  { id: '90d', label: '90 days' },
+  { id: 'mtd', label: 'Month to date' },
+];
 
 export function ExecutiveDashboard({
-  initialStats,
-  initialWasteKpi,
-  rangeDays = DEFAULT_KPI_LOOKBACK_DAYS,
-  grossSalesRevenue,
+  report,
+  canEditMonthlyCost,
 }: {
-  initialStats: StoreStats | null;
-  initialWasteKpi: WasteKpiReport | null;
-  rangeDays?: number;
-  /** Sales for the selected range. The page passes the waste KPI denominator. */
-  grossSalesRevenue?: number | null;
+  report: RoiView;
+  canEditMonthlyCost: boolean;
 }) {
-  const [scenario, setScenario] = useState<ExecutiveScenario>(DEFAULT_EXECUTIVE_SCENARIO);
-  const sales =
-    grossSalesRevenue ??
-    initialWasteKpi?.grossSalesRevenue ??
-    initialStats?.grossSalesRevenue ??
-    null;
-  const estimateLabel = executiveScenarioIsDefault(scenario) ? ROI_ESTIMATE_LABEL : undefined;
-
-  const liveInputs = useMemo(
-    () => ({ stats: initialStats, wasteKpi: initialWasteKpi }),
-    [initialStats, initialWasteKpi]
-  );
-
-  const kpis = useMemo(
-    () => buildExecutiveKpis(liveInputs, scenario, rangeDays),
-    [liveInputs, scenario, rangeDays]
-  );
-
-  const varianceSeries = useMemo(
-    () => buildCostVarianceSeries(liveInputs, scenario, rangeDays),
-    [liveInputs, scenario, rangeDays]
-  );
-
-  const insights = useMemo(
-    () => buildExecutiveInsights(liveInputs, kpis),
-    [liveInputs, kpis]
-  );
-
-  const topInsight = insights[0];
-  const loading = !initialStats;
-
   return (
-    <>
-      {topInsight ? <ActionableInsightBanner insight={topInsight} /> : null}
+    <div className="space-y-4">
+      <nav aria-label="ROI period" className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
+        {PERIODS.map((period) => {
+          const selected = report.preset === period.id;
+          return (
+            <Link
+              key={period.id}
+              href={`/admin/executive?period=${period.id}`}
+              prefetch={false}
+              aria-current={selected ? 'page' : undefined}
+              className={
+                selected
+                  ? 'inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-400 px-3 text-center text-sm font-black text-slate-950'
+                  : 'inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 px-3 text-center text-sm font-bold text-slate-200'
+              }
+            >
+              {period.label}
+            </Link>
+          );
+        })}
+      </nav>
+      <p className="text-[12px] leading-snug text-slate-400">
+        {report.periodLabel} compared with {report.priorLabel}.
+      </p>
 
-      <section
-        className="grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-2.5"
-        aria-label="Executive KPI summary"
-      >
-        <MetricCard
-          label="Monthly savings"
-          value={formatCurrency(kpis.monthlySavingsUsd)}
-          detail="Scenario: waste + labor"
-          badge={estimateLabel}
-          icon={PiggyBank}
-          accent="text-emerald-400"
-          loading={loading}
-        />
-        <MetricCard
-          label="Annual ROI"
-          value={formatCurrency(kpis.projectedAnnualRoiUsd)}
-          detail="12× monthly (planning)"
-          badge={estimateLabel}
-          icon={TrendingUp}
-          accent="text-blue-300"
-          loading={loading}
-        />
-        <MetricCard
-          label="Efficiency"
-          value={formatExecutivePercent(kpis.operationalEfficiencyPct, sales)}
-          detail="Rescue + modeled gains"
-          badge={estimateLabel}
-          icon={LineChart}
-          accent="text-amber-200"
-          loading={loading}
-        />
-        <MetricCard
-          label="Waste vs goal"
-          value={formatExecutivePercent(kpis.baselineWastePct, sales)}
-          detail={`Goal ≤ ${kpis.targetWastePct}%`}
-          icon={DollarSign}
-          accent={
-            kpis.baselineWastePct != null && kpis.baselineWastePct > kpis.targetWastePct
-              ? 'text-rose-400'
-              : 'text-emerald-400'
-          }
-          loading={loading}
-        />
+      <section className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-label="Owner ROI">
+        {report.cards.map((card) => (
+          <article key={card.id} className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-4">
+            <h2 className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{card.label}</h2>
+            <p className="mt-2 font-mono text-2xl font-black tracking-tight text-slate-100">{card.value}</p>
+            <p className="mt-1 text-[11px] leading-snug text-slate-400">{card.detail}</p>
+            <HowCalculated label={card.label} text={card.tooltip} />
+            {card.id === 'payback' && canEditMonthlyCost ? (
+              <MonthlyCostEditor cost={report.monthlyCost} />
+            ) : null}
+          </article>
+        ))}
       </section>
 
-      <section className="grid gap-3 lg:grid-cols-3">
-        <div className="min-w-0 lg:col-span-2">
-          <CostVarianceChart data={varianceSeries} loading={loading} />
-        </div>
-        <div className="hidden min-w-0 lg:block">
-          <ExecutiveScenarioPanel scenario={scenario} onChange={setScenario} />
-        </div>
-      </section>
-      <div className="lg:hidden">
-        <CollapsibleSection title="Scenario sliders" description="What-if for meetings" defaultOpen={false}>
-          <ExecutiveScenarioPanel scenario={scenario} onChange={setScenario} />
-        </CollapsibleSection>
-      </div>
+      {report.trend.ok ? (
+        <WasteTrendChart points={report.trend.points} tooltip={report.trend.tooltip} />
+      ) : (
+        <section className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-4" aria-label="Waste trend">
+          <h2 className="text-sm font-black text-slate-100">Waste dollars by day</h2>
+          <p className="mt-2 text-sm text-slate-300">{report.trend.reason}</p>
+        </section>
+      )}
 
-      <ROIImpactSummary
-        kpis={kpis}
-        grossSalesRevenue={sales}
-        estimate={estimateLabel != null}
-        loading={loading}
-      />
-
-      {insights.length > 1 ? (
-        <CollapsibleSection
-          title="More insights"
-          description={`${insights.length - 1} additional recommendation(s)`}
-          defaultOpen={false}
-        >
-          <div className="space-y-2">
-            {insights.slice(1).map((insight) => (
-              <ActionableInsightBanner key={insight.id} insight={insight} />
-            ))}
+      <section className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-4" aria-label="Waste by department">
+        <h2 className="text-sm font-black text-slate-100">Waste by department</h2>
+        {report.departments.ok ? (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[16rem] text-left text-sm">
+              <thead>
+                <tr className="text-[10px] uppercase tracking-wider text-slate-500">
+                  <th className="py-2 pr-3 font-bold">Department</th>
+                  <th className="py-2 font-bold">Waste</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.departments.rows.map((row) => (
+                  <tr key={row.id} className="border-t border-slate-800">
+                    <td className="py-3 pr-3 align-top font-semibold text-slate-100">{row.label}</td>
+                    <td className="py-3 align-top">
+                      <span className="font-mono text-slate-100">{row.value}</span>
+                      <HowCalculated label={`${row.label} waste`} text={row.tooltip} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </CollapsibleSection>
-      ) : null}
-    </>
+        ) : (
+          <p className="mt-2 text-sm text-slate-300">{report.departments.reason}</p>
+        )}
+      </section>
+    </div>
   );
 }
 
 export function ExecutiveDashboardSkeleton() {
   return (
     <div className="space-y-4" aria-busy="true">
-      <div className="h-16 animate-pulse rounded-2xl bg-slate-900/80" />
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="h-24 animate-pulse rounded-2xl bg-slate-900/80" />
+      <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
+        {Array.from({ length: 3 }, (_, index) => (
+          <div key={index} className="h-11 animate-pulse rounded-xl bg-slate-900/80" />
         ))}
       </div>
-      <div className="h-72 animate-pulse rounded-2xl bg-slate-900/80" />
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {Array.from({ length: 4 }, (_, index) => (
+          <div key={index} className="h-28 animate-pulse rounded-2xl bg-slate-900/80" />
+        ))}
+      </div>
+      <div className="h-48 animate-pulse rounded-2xl bg-slate-900/80" />
     </div>
   );
 }

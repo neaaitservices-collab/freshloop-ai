@@ -15,6 +15,12 @@ import {
   getPriceChangeThresholdPct,
   isMissingPriceChangeColumn,
 } from '@/lib/domains/suppliers/priceChangeThreshold';
+import {
+  decodeStoreSettingName,
+  encodeStoreSettingName,
+  parseFreshLoopMonthlyCost,
+  resolveFreshLoopMonthlyCost,
+} from '@/lib/domains/executive/freshLoopMoney';
 
 export type { PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
 export { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettingsDefaults';
@@ -37,6 +43,12 @@ export function parsePlatformSettings(body: unknown): { settings: PlatformSettin
   const priceChangeThresholdPct =
     source.priceChangeThresholdPct == null ? null : finite(source.priceChangeThresholdPct);
   const defaultParCases = finite(source.defaultParCases);
+  let freshLoopMonthlyCostUsd = PLATFORM_DEFAULTS.freshLoopMonthlyCostUsd;
+  if (Object.prototype.hasOwnProperty.call(source, 'freshLoopMonthlyCostUsd')) {
+    const parsedCost = parseFreshLoopMonthlyCost(source.freshLoopMonthlyCostUsd);
+    if (!parsedCost.ok) return { error: parsedCost.error };
+    freshLoopMonthlyCostUsd = parsedCost.cost;
+  }
 
   if (!storeName) return { error: 'Store name is required.' };
   if (targetWastePct === null || targetWastePct < 0 || targetWastePct > 100) {
@@ -79,6 +91,7 @@ export function parsePlatformSettings(body: unknown): { settings: PlatformSettin
       costGuardrailVariancePct,
       priceChangeThresholdPct,
       defaultParCases: Math.round(defaultParCases),
+      freshLoopMonthlyCostUsd,
     },
   };
 }
@@ -95,8 +108,9 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
     getPriceChangeThresholdPct(),
   ]);
   if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct };
+  const decoded = decodeStoreSettingName(row.storeName);
   return {
-    storeName: row.storeName,
+    storeName: decoded.storeName,
     targetWastePct: row.targetWastePct,
     scrapBucketVolumeL: row.scrapBucketVolumeL,
     estimatedWeightPerLiterKg: row.estimatedWeightPerLiterKg,
@@ -106,6 +120,7 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
     costGuardrailVariancePct: row.costGuardrailVariancePct,
     priceChangeThresholdPct,
     defaultParCases: row.defaultParCases ?? PLATFORM_DEFAULTS.defaultParCases,
+    freshLoopMonthlyCostUsd: resolveFreshLoopMonthlyCost(decoded.monthlyCost),
   };
 }
 
@@ -124,7 +139,7 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     existing?.defaultParCases ?? PLATFORM_DEFAULTS.defaultParCases;
   const nextDefaultParCases = Math.round(settings.defaultParCases);
   const data = {
-    storeName: settings.storeName,
+    storeName: encodeStoreSettingName(settings.storeName, settings.freshLoopMonthlyCostUsd),
     targetWastePct: settings.targetWastePct,
     scrapBucketVolumeL: settings.scrapBucketVolumeL,
     estimatedWeightPerLiterKg: settings.estimatedWeightPerLiterKg,
@@ -166,8 +181,9 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
 
   invalidateInventoryCaches();
   invalidateStoreStats();
+  const decodedSaved = decodeStoreSettingName(saved.storeName);
   return {
-    storeName: saved.storeName,
+    storeName: decodedSaved.storeName,
     targetWastePct: saved.targetWastePct,
     scrapBucketVolumeL: saved.scrapBucketVolumeL,
     estimatedWeightPerLiterKg: saved.estimatedWeightPerLiterKg,
@@ -177,5 +193,6 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     costGuardrailVariancePct: saved.costGuardrailVariancePct,
     priceChangeThresholdPct: await getPriceChangeThresholdPct(),
     defaultParCases: saved.defaultParCases,
+    freshLoopMonthlyCostUsd: resolveFreshLoopMonthlyCost(decodedSaved.monthlyCost),
   };
 }
