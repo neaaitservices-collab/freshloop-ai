@@ -373,7 +373,6 @@ model Recipe {
   updatedAt         DateTime     @updatedAt
 
   bomLines      RecipeBOM[]
-  recipeFusions RecipeFusion[]
 
   @@index([outputProductId])
   @@index([status])
@@ -733,32 +732,6 @@ model VoiceLog {
   processedAt      DateTime     @default(now())
 
   @@map("voice_logs")
-}
-
-model RecipeFusion {
-  id                String       @id @default(uuid())
-  recipeName        String
-  category          String
-  ingredientsUsed   Json
-  estimatedYield    String
-  estimatedCost     Float
-  targetRetailPrice Float
-  grossMarginPct    Float
-  instructions      String       @db.Text
-  status            RecipeStatus @default(PROPOSED)
-  prepTimeMinutes   Int?
-  chefTips          String?      @db.Text
-  allergens         String[]     @default([])
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
-
-  recipeId String?
-  recipe   Recipe? @relation(fields: [recipeId], references: [id], onDelete: SetNull)
-
-  @@index([status])
-  @@index([category])
-  @@index([recipeId])
-  @@map("recipe_fusions")
 }
 
 /// Lines removed from the receiving board (not stocked): vendor credit or clerk delete.

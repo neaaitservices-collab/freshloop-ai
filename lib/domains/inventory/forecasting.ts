@@ -1,5 +1,4 @@
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
-import { getStockLevelsWithPosSales, type StockLevel } from '@/lib/domains/inventory/stock';
+import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { normalizeParCases, stockFromPar } from '@/lib/domains/inventory/parLevel';
 
 /** Default POS lookback for velocity (days). */
@@ -293,48 +292,4 @@ export function applyBuyForecastBatch(
   now?: Date
 ): StockLevel[] {
   return levels.map((row) => applyBuyForecastToLevel(row, config, now));
-}
-
-const BUY_LIST_CACHE_MS = 60_000;
-const buyListCache = new Map<
-  string,
-  { at: number; gen: number; value: Promise<StockLevel[]> }
->();
-
-async function loadBuyListLevelsWithForecast(
-  partialConfig?: Partial<BuyForecastConfig> & { hooks?: Partial<BuyForecastHooks> }
-): Promise<StockLevel[]> {
-  const config = resolveBuyForecastConfig(partialConfig);
-  const levels = await getStockLevelsWithPosSales(config.velocityLookbackDays);
-  const forecasted = applyBuyForecastBatch(levels, config);
-  return forecasted.sort(
-    (a, b) =>
-      Number(b.low) - Number(a.low) ||
-      Number(b.forecastDriven) - Number(a.forecastDriven) ||
-      a.supplier.localeCompare(b.supplier) ||
-      a.name.localeCompare(b.name)
-  );
-}
-
-function buyListCacheKey(
-  partialConfig?: Partial<BuyForecastConfig> & { hooks?: Partial<BuyForecastHooks> }
-): string {
-  const config = resolveBuyForecastConfig(partialConfig);
-  const seasonal = config.hooks.seasonalFactor ?? 1;
-  return `buy-${config.velocityLookbackDays}-${config.leadTimeDays}-${config.safetyStockDays}-${seasonal}`;
-}
-
-/** POS-enriched levels + in-memory forecast (cached per config fingerprint). */
-export function getBuyListLevelsWithForecast(
-  partialConfig?: Partial<BuyForecastConfig> & { hooks?: Partial<BuyForecastHooks> }
-): Promise<StockLevel[]> {
-  if (partialConfig) {
-    return loadBuyListLevelsWithForecast(partialConfig);
-  }
-  return rememberLedgerRead(
-    buyListCache,
-    buyListCacheKey(partialConfig),
-    BUY_LIST_CACHE_MS,
-    () => loadBuyListLevelsWithForecast(partialConfig)
-  );
 }

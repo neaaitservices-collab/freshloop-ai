@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Mail, Plus, Printer, Search } from 'lucide-react';
 import { PoEmailPanel } from '@/components/features/orders/PoEmailPanel';
 import { PurchaseOrderHistory } from '@/components/features/orders/PurchaseOrderHistory';
@@ -28,6 +28,10 @@ import { Toast } from '@/components/ui/Toast';
 import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
 import { cn } from '@/lib/utils/cn';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
+import {
+  applyBuyForecastToLevel,
+  resolveBuyForecastConfig,
+} from '@/lib/domains/inventory/forecasting';
 import { forecastApprovalLines, listedForecastLines, stockAlertCounts } from '@/lib/domains/inventory/lowStock';
 import { stockFromPar } from '@/lib/domains/inventory/parLevel';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
@@ -40,20 +44,82 @@ import { numericInput } from '@/lib/security/numericInput';
 
 const parCasesInput = numericInput(z.number().finite().min(0).max(999));
 
+type ForecastControls = {
+  lookbackDays: number;
+  leadTimeDays: number;
+  safetyDays: number;
+  seasonalFactor: number;
+};
+
+const DEFAULT_FORECAST_CONTROLS: ForecastControls = {
+  lookbackDays: 7,
+  leadTimeDays: 2,
+  safetyDays: 1,
+  seasonalFactor: 1,
+};
+
+function forecastConfigFor(controls: ForecastControls) {
+  return resolveBuyForecastConfig({
+    velocityLookbackDays: controls.lookbackDays,
+    leadTimeDays: controls.leadTimeDays,
+    safetyStockDays: controls.safetyDays,
+    hooks: { seasonalFactor: controls.seasonalFactor },
+  });
+}
+
+function buyListPath(controls: ForecastControls): string {
+  const params = new URLSearchParams({
+    lookbackDays: String(controls.lookbackDays),
+    leadTimeDays: String(controls.leadTimeDays),
+    safetyDays: String(controls.safetyDays),
+    seasonalFactor: String(controls.seasonalFactor),
+  });
+  return `/api/orders/buy-list?${params.toString()}`;
+}
+
+function levelFromPatch(previous: StockLevel, patched: StockLevel, controls: ForecastControls): StockLevel {
+  return applyBuyForecastToLevel(
+    {
+      ...patched,
+      posSoldInWindow: previous.posSoldInWindow,
+      posSalesDays: previous.posSalesDays,
+    },
+    forecastConfigFor(controls)
+  );
+}
+
+async function pullBuyList(controls: ForecastControls): Promise<StockLevel[]> {
+  const response = await fetch(buyListPath(controls), { cache: 'no-store' });
+  const json = (await response.json()) as {
+    success?: boolean;
+    levels?: StockLevel[];
+    error?: string;
+  };
+  if (!response.ok || !json.success || !Array.isArray(json.levels)) {
+    throw new Error(json.error ?? 'Could not sync order list.');
+  }
+  return json.levels;
+}
+
 function casesLabel(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-function withPar(row: StockLevel, parCases: number): StockLevel {
-  return {
-    ...row,
-    ...stockFromPar({
-      onHand: row.onHand,
-      casePackSize: row.casePackSize,
-      unitCost: row.unitCost,
-      parCases,
-    }),
-  };
+function withPar(row: StockLevel, parCases: number, controls: ForecastControls): StockLevel {
+  return applyBuyForecastToLevel(
+    {
+      ...row,
+      ...stockFromPar({
+        onHand: row.onHand,
+        casePackSize: row.casePackSize,
+        unitCost: row.unitCost,
+        parCases,
+      }),
+      posSoldInWindow: row.posSoldInWindow,
+      posSalesDays: row.posSalesDays,
+    },
+    forecastConfigFor(controls)
+  );
 }
 
 function needsAttention(row: StockLevel, mark: LineMark | undefined): boolean {
@@ -109,6 +175,11 @@ export function BuyList({
   const [quietOpen, setQuietOpen] = useState(false);
   const saveTimers = useRef<Record<string, number>>({});
   const [printedAt, setPrintedAt] = useState('');
+  const [forecast, setForecast] = useState<ForecastControls>(DEFAULT_FORECAST_CONTROLS);
+  const forecastRef = useRef(forecast);
+  forecastRef.current = forecast;
+  const forecastTouched = useRef(false);
+  const forecastRequest = useRef(0);
 
   const {
     orders: purchaseOrders,
@@ -178,32 +249,37 @@ export function BuyList({
     };
   }, []);
 
+  const replaceFromBuyList = useCallback((controls: ForecastControls) => {
+    const requestId = ++forecastRequest.current;
+    void pullBuyList(controls)
+      .then((next) => {
+        if (requestId !== forecastRequest.current) return;
+        setLevelSyncWarning(null);
+        setLevels(next);
+      })
+      .catch((err: unknown) => {
+        if (requestId !== forecastRequest.current) return;
+        const message = err instanceof Error ? err.message : 'Could not sync order list.';
+        setLevelSyncWarning(message);
+        console.error('[freshloop] BuyList syncFromServer', err);
+      });
+  }, []);
+
   useEffect(() => {
     const syncFromServer = () => {
-      void fetch('/api/inventory/levels', { cache: 'no-store' })
-        .then(async (response) => {
-          const json = (await response.json()) as {
-            success?: boolean;
-            levels?: StockLevel[];
-            error?: string;
-          };
-          if (!response.ok || !json.success) {
-            setLevelSyncWarning(json.error ?? 'Could not sync order list.');
-            return;
-          }
-          if (Array.isArray(json.levels)) {
-            setLevelSyncWarning(null);
-            setLevels(json.levels);
-          }
-        })
-        .catch((err: unknown) => {
-          setLevelSyncWarning('Network error — order list may be out of date.');
-          console.error('[freshloop] BuyList syncFromServer', err);
-        });
+      replaceFromBuyList(forecastRef.current);
     };
     window.addEventListener('freshloop-inventory-updated', syncFromServer);
     return () => window.removeEventListener('freshloop-inventory-updated', syncFromServer);
-  }, []);
+  }, [replaceFromBuyList]);
+
+  useEffect(() => {
+    if (!forecastTouched.current) return;
+    const timer = window.setTimeout(() => {
+      replaceFromBuyList(forecast);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [forecast, replaceFromBuyList]);
 
   const draftKey = drafts
     .map((item) => `${item.supplier}:${item.productIds.join(',')}`)
@@ -318,7 +394,7 @@ export function BuyList({
     setLevels((current) =>
       current.map((row) => {
         if (row.productId !== productId) return row;
-        nextRow = withPar(row, parCases);
+        nextRow = withPar(row, parCases, forecastRef.current);
         return nextRow;
       })
     );
@@ -343,7 +419,16 @@ export function BuyList({
         setError(json.error || 'The supplier could not be saved.');
         return false;
       }
-      setLevels((current) => current.map((item) => (item.productId === row.productId ? json.level : item)));
+      const patched = json.level as StockLevel | undefined;
+      if (!patched) {
+        setError('The supplier could not be saved.');
+        return false;
+      }
+      setLevels((current) =>
+        current.map((item) =>
+          item.productId === row.productId ? levelFromPatch(item, patched, forecastRef.current) : item
+        )
+      );
       window.dispatchEvent(new CustomEvent('freshloop-inventory-updated'));
       return true;
     } catch {
@@ -366,7 +451,7 @@ export function BuyList({
     window.clearTimeout(saveTimers.current[row.productId]);
     const parsed = parCasesInput.safeParse(raw);
     if (!parsed.success) return;
-    const next = withPar(row, parsed.data);
+    const next = withPar(row, parsed.data, forecastRef.current);
     setLevels((current) => current.map((item) => (item.productId === row.productId ? next : item)));
     void savePar(next);
   };
@@ -385,7 +470,16 @@ export function BuyList({
         setError(json.error || 'The alert level could not be saved.');
         return;
       }
-      setLevels((current) => current.map((item) => (item.productId === row.productId ? json.level : item)));
+      const patched = json.level as StockLevel | undefined;
+      if (!patched) {
+        setError('The alert level could not be saved.');
+        return;
+      }
+      setLevels((current) =>
+        current.map((item) =>
+          item.productId === row.productId ? levelFromPatch(item, patched, forecastRef.current) : item
+        )
+      );
       window.dispatchEvent(new CustomEvent('freshloop-inventory-updated'));
     } catch {
       setError('The alert level could not be saved.');
@@ -678,6 +772,14 @@ export function BuyList({
               {levelSyncWarning}
             </p>
           ) : null}
+
+          <ForecastBar
+            value={forecast}
+            onChange={(next) => {
+              forecastTouched.current = true;
+              setForecast(next);
+            }}
+          />
 
           {alertFocus ? (
             <p className="mt-4 rounded-xl border border-emerald-900/50 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-100">
@@ -1176,5 +1278,138 @@ function LineActions({
         {mark === 'approved' || mark === 'sent' ? 'Approved' : 'Approve'}
       </Button>
     </div>
+  );
+}
+
+function ForecastBar({
+  value,
+  onChange,
+}: {
+  value: ForecastControls;
+  onChange: (next: ForecastControls) => void;
+}) {
+  return (
+    <details className="group mt-4 rounded-xl border border-slate-800 bg-slate-900/70">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 marker:content-none [&::-webkit-details-marker]:hidden">
+        <span className="text-sm font-semibold text-slate-100">Forecast</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-mono text-xs text-slate-400">
+            {value.lookbackDays}d lookback · {value.leadTimeDays}d lead · {value.safetyDays}d safety · ×
+            {value.seasonalFactor.toFixed(1)}
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180" aria-hidden />
+        </span>
+      </summary>
+      <div className="grid grid-cols-2 gap-3 border-t border-slate-800 px-4 py-3 sm:grid-cols-4">
+        <ForecastNumber
+          label="Lookback days"
+          value={value.lookbackDays}
+          min={1}
+          max={90}
+          step={1}
+          integer
+          onCommit={(next) => onChange({ ...value, lookbackDays: next })}
+        />
+        <ForecastNumber
+          label="Lead time days"
+          value={value.leadTimeDays}
+          min={0}
+          max={30}
+          step={1}
+          integer
+          onCommit={(next) => onChange({ ...value, leadTimeDays: next })}
+        />
+        <ForecastNumber
+          label="Safety days"
+          value={value.safetyDays}
+          min={0}
+          max={30}
+          step={1}
+          integer
+          onCommit={(next) => onChange({ ...value, safetyDays: next })}
+        />
+        <ForecastNumber
+          label="Seasonal factor"
+          value={value.seasonalFactor}
+          min={0.25}
+          max={4}
+          step={0.1}
+          onCommit={(next) => onChange({ ...value, seasonalFactor: next })}
+        />
+      </div>
+    </details>
+  );
+}
+
+function parseForecastNumber(raw: string, min: number, max: number, integer: boolean): number | null {
+  const trimmed = raw.trim();
+  if (integer) {
+    if (!/^\d+$/.test(trimmed)) return null;
+  } else if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null;
+  if (integer && !Number.isInteger(parsed)) return null;
+  return integer ? parsed : Math.round(parsed * 1000) / 1000;
+}
+
+function ForecastNumber({
+  label,
+  value,
+  min,
+  max,
+  step,
+  integer = false,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  integer?: boolean;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(() => String(value));
+  const focused = useRef(false);
+
+  useEffect(() => {
+    if (!focused.current) setDraft(String(value));
+  }, [value]);
+
+  return (
+    <label className="block min-w-0">
+      <span className="mb-1 block text-xs font-semibold text-slate-400">{label}</span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        inputMode={integer ? 'numeric' : 'decimal'}
+        aria-label={label}
+        value={draft}
+        onFocus={() => {
+          focused.current = true;
+        }}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setDraft(raw);
+          const parsed = parseForecastNumber(raw, min, max, integer);
+          if (parsed != null && parsed !== value) onCommit(parsed);
+        }}
+        onBlur={() => {
+          focused.current = false;
+          const parsed = parseForecastNumber(draft, min, max, integer);
+          if (parsed == null) {
+            setDraft(String(value));
+            return;
+          }
+          setDraft(String(parsed));
+          if (parsed !== value) onCommit(parsed);
+        }}
+        className="h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-center font-mono text-sm font-bold text-slate-100 outline-none focus:border-blue-800/80 focus:ring-1 focus:ring-blue-900/40"
+      />
+    </label>
   );
 }

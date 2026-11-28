@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const card = fs.readFileSync(
-  path.join(process.cwd(), 'components/features/recipes/RecipeFusionCard.tsx'),
+  path.join(process.cwd(), 'components/features/recipes/RecipeCatalogCard.tsx'),
   'utf8'
 );
 const catalog = fs.readFileSync(

@@ -1,5 +1,5 @@
 import { cache } from 'react';
-import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/forecasting';
+import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/buyListLevels';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
 import { loadProductionBootstrapData } from '@/lib/domains/manufacturing/productionBootstrap';
 

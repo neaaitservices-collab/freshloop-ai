@@ -12,7 +12,6 @@ async function main() {
   console.log('Clearing catalog & inventory (keeping users, store settings, suppliers)…');
 
   await prisma.$transaction(async (tx) => {
-    await tx.recipeFusion.deleteMany();
     await tx.recipeBOM.deleteMany();
     await tx.recipe.deleteMany();
     await tx.floorBundlePromo.deleteMany();

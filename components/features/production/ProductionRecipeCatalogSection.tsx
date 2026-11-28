@@ -2,7 +2,7 @@
 
 import React, { forwardRef } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
-import { RecipeFusionCard } from '@/components/features/recipes/RecipeFusionCard';
+import { RecipeCatalogCard } from '@/components/features/recipes/RecipeCatalogCard';
 import { Input } from '@/components/ui/Input';
 import type { RecipeFusionResult } from '@/lib/types';
 import { cn } from '@/lib/utils/cn';
@@ -123,13 +123,13 @@ export const ProductionRecipeCatalogSection = forwardRef<
               </p>
               {recipes.length === 0 ? (
                 <p className="mx-auto mt-2 max-w-sm text-sm text-slate-500">
-                  Fusion cards show up after a recipe is saved. Sample cards are not listed.
+                  Saved recipes show up here. Sample cards are not listed.
                 </p>
               ) : null}
             </div>
           ) : null}
           {filtered.map((recipe) => (
-            <RecipeFusionCard
+            <RecipeCatalogCard
               key={recipe.id}
               recipe={recipe}
               onOpenDeliModal={onOpenDeliModal}
