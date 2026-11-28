@@ -3,7 +3,6 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
-import { PATCH as patchInventory } from '@/app/api/inventory/route';
 import { POST as postRecipeFusion } from '@/app/api/recipe-fusion/route';
 import { setKitchenStaffTestAuth } from '@/lib/auth/kitchenStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
@@ -55,13 +54,9 @@ test('the legacy catalog files are gone', () => {
   assert.equal(statExists(path.join(root, 'lib/legacy/db.ts')), false);
 });
 
-test('PATCH /api/inventory is retired and returns no demo stock', async () => {
-  const response = await patchInventory();
-  assert.equal(response.status, 410);
-  const body = (await response.json()) as { success?: boolean; error?: string; items?: unknown };
-  assert.equal(body.success, false);
-  assert.equal(body.items, undefined);
-  assert.match(String(body.error), /POST \/api\/inventory\/move/);
+test('retired /api/inventory route is removed', () => {
+  const root = process.cwd();
+  assert.equal(statExists(path.join(root, 'app/api/inventory/route.ts')), false);
 });
 
 test('waste percent turns on at $100 sales and stays withheld at $99.99', () => {
