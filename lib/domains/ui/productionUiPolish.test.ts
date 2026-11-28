@@ -58,7 +58,7 @@ const PHONE_POLISH_FILES = [
   'components/features/production/ProductionDashboardHeader.tsx',
   'components/features/production/ProductionMobileSectionNav.tsx',
   'components/features/recipes/ManualRecipeCreatorModal.tsx',
-  'components/features/recipes/RecipeFusionCard.tsx',
+  'components/features/recipes/RecipeCatalogCard.tsx',
   'components/features/recipes/RecipeProductionModal.tsx',
   'components/features/voice/VoiceLoggerModal.tsx',
   'components/layout/Navigation.tsx',

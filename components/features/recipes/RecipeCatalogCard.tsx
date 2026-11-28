@@ -12,21 +12,18 @@ import {
   Printer,
 } from 'lucide-react';
 
-export interface RecipeFusionCardProps {
+export interface RecipeCatalogCardProps {
   recipe: RecipeFusionResult;
   onOpenDeliModal?: (recipe: RecipeFusionResult) => void;
   onExecuteBatch?: (recipe: RecipeFusionResult) => void;
 }
 
-/**
- * Slate & Ocean Steel card for AI-generated rescue recipes.
- * Primary KPIs: gross margin (emerald), target retail, rescued ingredients.
- */
-export function RecipeFusionCard({
+/** Saved production recipe: margin, retail, ingredients, and batch actions. */
+export function RecipeCatalogCard({
   recipe,
   onOpenDeliModal,
   onExecuteBatch,
-}: RecipeFusionCardProps) {
+}: RecipeCatalogCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -55,7 +52,7 @@ export function RecipeFusionCard({
 
         <div>
           <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-            Rescued ingredients
+            Ingredients
           </p>
           <div className="flex flex-wrap gap-2">
             {recipe.ingredientsUsed.map((ing, idx) => (
