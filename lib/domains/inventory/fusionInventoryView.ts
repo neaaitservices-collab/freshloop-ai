@@ -67,33 +67,3 @@ export async function getFloorPullFusionItems(
     levelToFloorItem(level, deptById.get(level.productId) ?? 'PRODUCE')
   );
 }
-
-/** All ledger-backed floor + kitchen rows (replaces legacy InventoryItem table reads). */
-export async function getLedgerInventoryItems(options?: {
-  status?: string;
-  pullThresholdDays?: number;
-}): Promise<InventoryItem[]> {
-  void options?.pullThresholdDays;
-  const levels = await getStockLevels();
-  const products = await prisma.product.findMany({
-    where: { id: { in: levels.map((p) => p.productId) } },
-    select: { id: true, department: true },
-  });
-  const deptById = new Map(products.map((p) => [p.id, departmentFromPrisma(p.department)]));
-
-  const items: InventoryItem[] = [];
-  for (const level of levels) {
-    if (level.onHand > 0) {
-      items.push(levelToFloorItem(level, deptById.get(level.productId) ?? 'PRODUCE'));
-    }
-    if (level.kitchenPrepQty > 0) {
-      items.push(stockLevelToFusionItem(level, deptById.get(level.productId) ?? 'PRODUCE'));
-    }
-  }
-
-  const statusFilter = options?.status;
-  if (statusFilter && statusFilter !== 'ALL') {
-    return items.filter((item) => item.status === statusFilter);
-  }
-  return items.sort((a, b) => a.daysRemaining - b.daysRemaining);
-}

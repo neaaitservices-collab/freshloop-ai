@@ -3,7 +3,7 @@ import { invalidateStoreSettingCache } from '@/lib/domains/stats/storeSettingSel
 import { invalidateStoreStats } from '@/lib/domains/stats/storeStats';
 import { invalidateDuplicateCatalogCache } from '@/lib/domains/inventory/catalogMerge';
 
-/** Invalidate cached ledger reads (stock levels, `/api/inventory`) and admin store stats. */
+/** Invalidate cached ledger reads (stock levels) and admin store stats. */
 export function invalidateInventoryCaches(): void {
   invalidateLedgerReads();
   invalidateStoreStats();
