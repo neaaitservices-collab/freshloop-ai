@@ -1,10 +1,9 @@
 import { Suspense } from 'react';
-import { ExecutiveDashboard } from '@/components/features/executive/ExecutiveDashboard';
+import { ExecutiveDashboard, ExecutiveDashboardSkeleton } from '@/components/features/executive/ExecutiveDashboard';
 import { ExecutiveDashboardShell } from '@/components/features/executive/ExecutiveDashboardShell';
-import { ExecutiveDashboardSkeleton } from '@/components/features/executive/ExecutiveDashboard';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
-import { resolveAdminDateSearch } from '@/lib/domains/stats/adminDateRange';
-import { getAdminStoreStatsBundle } from '@/lib/domains/stats/storeStats';
+import { loadRoiReport } from '@/lib/domains/executive/loadRoiReport';
+import { parseRoiPeriod } from '@/lib/domains/executive/roiPeriod';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,16 +13,9 @@ async function LiveExecutiveDashboard({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await guardFreshPage('/admin/executive');
-  const dashboardWindow = resolveAdminDateSearch(await searchParams);
-  const { stats, wasteKpi } = await getAdminStoreStatsBundle(dashboardWindow.range);
-  return (
-    <ExecutiveDashboard
-      initialStats={stats}
-      initialWasteKpi={wasteKpi}
-      rangeDays={dashboardWindow.dayCount}
-      grossSalesRevenue={wasteKpi.grossSalesRevenue}
-    />
-  );
+  const params = await searchParams;
+  const report = await loadRoiReport(parseRoiPeriod(params.period));
+  return <ExecutiveDashboard report={report} />;
 }
 
 export default async function ExecutiveAnalyticsPage({
