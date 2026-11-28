@@ -79,7 +79,7 @@ test('money saved is the waste drop, and labor is labeled when there are no entr
   const margin = card(result, 'margin');
   assert.equal(margin.value, '75.0%');
   const payback = card(result, 'payback');
-  assert.match(payback.tooltip, /\$180 FreshLoop cost ÷ monthly savings/);
+  assert.match(payback.tooltip, /\$180 default FreshLoop cost ÷ monthly savings/);
   assert.notEqual(payback.value, '—');
 });
 
@@ -104,7 +104,7 @@ test('a missing labor week is not treated as zero hours', () => {
   assert.doesNotMatch(saved.detail, /\$0\.00 labor/);
 });
 
-test('payback is a dash when savings are not positive, including an edited cost', () => {
+test('payback is a dash when savings are not positive, including an injected cost of 240', () => {
   const flat = view({
     waste: [discard('2026-10-27T15:00:00.000Z', 1), discard('2026-11-03T15:00:00.000Z', 1)],
     monthlyCost: 240,

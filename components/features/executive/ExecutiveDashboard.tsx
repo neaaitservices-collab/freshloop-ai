@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { HowCalculated } from '@/components/features/executive/HowCalculated';
-import { MonthlyCostEditor } from '@/components/features/executive/MonthlyCostEditor';
 import { WasteTrendChart } from '@/components/features/executive/WasteTrendChart';
 import type { RoiPeriodPreset } from '@/lib/domains/executive/roiPeriod';
 import type { RoiView } from '@/lib/domains/executive/roiView';
@@ -11,13 +10,7 @@ const PERIODS: Array<{ id: RoiPeriodPreset; label: string }> = [
   { id: 'mtd', label: 'Month to date' },
 ];
 
-export function ExecutiveDashboard({
-  report,
-  canEditMonthlyCost,
-}: {
-  report: RoiView;
-  canEditMonthlyCost: boolean;
-}) {
+export function ExecutiveDashboard({ report }: { report: RoiView }) {
   return (
     <div className="space-y-4">
       <nav aria-label="ROI period" className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
@@ -51,9 +44,6 @@ export function ExecutiveDashboard({
             <p className="mt-2 font-mono text-2xl font-black tracking-tight text-slate-100">{card.value}</p>
             <p className="mt-1 text-[11px] leading-snug text-slate-400">{card.detail}</p>
             <HowCalculated label={card.label} text={card.tooltip} />
-            {card.id === 'payback' && canEditMonthlyCost ? (
-              <MonthlyCostEditor cost={report.monthlyCost} />
-            ) : null}
           </article>
         ))}
       </section>

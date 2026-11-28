@@ -9,15 +9,13 @@ export const dynamic = 'force-dynamic';
 
 async function LiveExecutiveDashboard({
   searchParams,
-  canEditMonthlyCost,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
-  canEditMonthlyCost: boolean;
 }) {
   await guardFreshPage('/admin/executive');
   const params = await searchParams;
   const report = await loadRoiReport(parseRoiPeriod(params.period));
-  return <ExecutiveDashboard report={report} canEditMonthlyCost={canEditMonthlyCost} />;
+  return <ExecutiveDashboard report={report} />;
 }
 
 export default async function ExecutiveAnalyticsPage({
@@ -25,11 +23,11 @@ export default async function ExecutiveAnalyticsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const user = await guardFreshPage('/admin/executive');
+  await guardFreshPage('/admin/executive');
   return (
     <ExecutiveDashboardShell>
       <Suspense fallback={<ExecutiveDashboardSkeleton />}>
-        <LiveExecutiveDashboard searchParams={searchParams} canEditMonthlyCost={user.role === 'ADMIN'} />
+        <LiveExecutiveDashboard searchParams={searchParams} />
       </Suspense>
     </ExecutiveDashboardShell>
   );

@@ -4,7 +4,7 @@ import { TransactionType } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettingsDefaults';
-import { decodeStoreSettingName, resolveFreshLoopMonthlyCost } from '@/lib/domains/executive/freshLoopMoney';
+import { DEFAULT_FRESHLOOP_MONTHLY_COST_USD } from '@/lib/domains/executive/freshLoopMoney';
 import { buildRoiView, type RoiView } from '@/lib/domains/executive/roiView';
 import { roiPeriodRange, type RoiPeriodPreset } from '@/lib/domains/executive/roiPeriod';
 import type { RoiLot, RoiSaleRow, RoiWasteRow } from '@/lib/domains/executive/roiMath';
@@ -85,7 +85,6 @@ export async function loadRoiReport(preset: RoiPeriodPreset, now = new Date()): 
     receivedAt: lot.receivedAt.toISOString(),
   }));
 
-  const decoded = decodeStoreSettingName(setting?.storeName ?? '');
   const laborRate = setting?.defaultLaborRatePerHour ?? PLATFORM_DEFAULTS.defaultLaborRatePerHour;
 
   return buildRoiView({
@@ -97,7 +96,7 @@ export async function loadRoiReport(preset: RoiPeriodPreset, now = new Date()): 
     lots,
     laborEntries: {},
     laborRate,
-    monthlyCost: resolveFreshLoopMonthlyCost(decoded.monthlyCost),
+    monthlyCost: DEFAULT_FRESHLOOP_MONTHLY_COST_USD,
     wasteGoalPct: setting?.targetWastePct ?? 2.5,
   });
 }

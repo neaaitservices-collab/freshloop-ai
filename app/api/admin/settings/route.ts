@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getPlatformSettings, parsePlatformSettings, savePlatformSettings } from '@/lib/domains/stats/platformSettings';
-import { decideMonthlyCostEdit, decodeStoreSettingName, monthlyCostField } from '@/lib/domains/executive/freshLoopMoney';
-import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
@@ -73,16 +71,6 @@ export async function PATCH(req: NextRequest) {
     if ('error' in parsed) {
       return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
     }
-    const existing = await findLatestStoreSetting();
-    const decision = decideMonthlyCostEdit({
-      role: actor.role,
-      stored: decodeStoreSettingName(existing?.storeName ?? '').monthlyCost,
-      field: monthlyCostField(body),
-    });
-    if (!decision.ok) {
-      return NextResponse.json({ success: false, error: decision.error }, { status: decision.status });
-    }
-    parsed.settings.freshLoopMonthlyCostUsd = decision.cost;
     const settings = await savePlatformSettings(parsed.settings);
     return NextResponse.json({ success: true, settings });
   } catch (error) {

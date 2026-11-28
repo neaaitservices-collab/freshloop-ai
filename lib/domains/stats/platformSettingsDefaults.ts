@@ -11,8 +11,6 @@ export interface PlatformSettings {
   priceChangeThresholdPct: number;
   /** Default minimum stock in cases (Orders par / low-stock alerts). */
   defaultParCases: number;
-  /** FreshLoop monthly cost. Missing stored values stay on this default. */
-  freshLoopMonthlyCostUsd: number;
 }
 
 export const PLATFORM_DEFAULTS: PlatformSettings = {
@@ -26,5 +24,4 @@ export const PLATFORM_DEFAULTS: PlatformSettings = {
   costGuardrailVariancePct: 20,
   priceChangeThresholdPct: 8,
   defaultParCases: 2,
-  freshLoopMonthlyCostUsd: 180,
 };

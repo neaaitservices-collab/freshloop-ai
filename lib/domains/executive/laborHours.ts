@@ -18,7 +18,9 @@ import { addCalendarDays, formatBucketLabel, torontoWeekdayIndex } from '@/lib/d
  *   @@map("store_labor_weeks")
  * }
  *
- * Store also needs laborWeeks StoreLaborWeek[]. This file does not write rows.
+ * Store also needs laborWeeks StoreLaborWeek[]. The same pending migration adds
+ * store_settings.freshloop_monthly_cost_cents INTEGER NULL. Until that lands,
+ * payback uses DEFAULT_FRESHLOOP_MONTHLY_COST_USD. This file does not write rows.
  */
 
 const LABOR_EDITORS: ReadonlySet<RoleName> = new Set(['ADMIN', 'STORE_MANAGER']);
