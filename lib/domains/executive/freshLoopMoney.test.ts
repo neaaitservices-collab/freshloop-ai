@@ -6,9 +6,9 @@ import {
   paybackTooltip,
 } from '@/lib/domains/executive/freshLoopMoney';
 
-test('FreshLoop monthly cost defaults to 180', () => {
+test('FreshLoop monthly cost defaults to 180 and is labeled a CAD placeholder', () => {
   assert.equal(DEFAULT_FRESHLOOP_MONTHLY_COST_USD, 180);
-  assert.equal(paybackTooltip(DEFAULT_FRESHLOOP_MONTHLY_COST_USD), '$180 default FreshLoop cost ÷ monthly savings');
+  assert.equal(paybackTooltip(DEFAULT_FRESHLOOP_MONTHLY_COST_USD), '$180 CAD placeholder ÷ monthly savings');
   assert.equal(paybackLabel(90, DEFAULT_FRESHLOOP_MONTHLY_COST_USD), '2.0 months');
   assert.equal(paybackLabel(360, DEFAULT_FRESHLOOP_MONTHLY_COST_USD), '0.5 months (15 days)');
 });

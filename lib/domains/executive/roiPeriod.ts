@@ -1,17 +1,19 @@
 import {
   addCalendarDays,
   calendarDaysInclusive,
-  last30StoreDays,
-  presetRange,
+  formatYmd,
   torontoRange,
+  torontoToday,
+  zonedTimeToUtc,
   type StoreInstantRange,
 } from '@/lib/domains/stats/storeTime';
 
 /**
- * Half-open America/Toronto bounds.
- * 30-day windows match last30StoreDays + torontoRange, the same pair the
- * dashboard waste window uses. Month-to-date uses presetRange('mtd').
- * kpiLookbackRange is not used: it anchors on the server's local midnight.
+ * Half-open America/Toronto bounds for completed store days.
+ * The current Toronto day is still open, so 30-day, 90-day, and month-to-date
+ * windows all end on the previous Toronto date. The prior window is the same
+ * number of full days. Bounds use the Toronto clock, so a 23-hour or 25-hour
+ * daylight-saving day stays on its calendar date.
  */
 
 export const ROI_PERIOD_PRESETS = ['30d', '90d', 'mtd'] as const;
@@ -25,9 +27,32 @@ export function parseRoiPeriod(value: string | string[] | null | undefined): Roi
 
 export function priorEqualRange(range: StoreInstantRange): StoreInstantRange {
   const days = calendarDaysInclusive(range.from, range.to);
+  if (days <= 0) {
+    return {
+      from: range.from,
+      to: range.to,
+      startUtc: range.startUtc,
+      endUtc: range.endUtc,
+    };
+  }
   const to = addCalendarDays(range.from, -1);
   const from = addCalendarDays(to, -(days - 1));
   return torontoRange(from, to);
+}
+
+/** Last Toronto date that has already ended. The store's current day is excluded. */
+export function lastFullTorontoDay(now = new Date()): string {
+  return addCalendarDays(torontoToday(now), -1);
+}
+
+function emptyMonth(monthStart: string): StoreInstantRange {
+  const start = zonedTimeToUtc(monthStart, 0, 0, 0);
+  return {
+    from: monthStart,
+    to: addCalendarDays(monthStart, -1),
+    startUtc: start,
+    endUtc: start,
+  };
 }
 
 export function roiPeriodRange(
@@ -39,13 +64,29 @@ export function roiPeriodRange(
   prior: StoreInstantRange;
   dayCount: number;
 } {
-  const bounds =
-    preset === 'mtd' ? presetRange('mtd', now) : last30StoreDays(now, preset === '90d' ? 90 : 30);
-  const current = torontoRange(bounds.from, bounds.to);
+  const endDay = lastFullTorontoDay(now);
+  if (preset === 'mtd') {
+    const [year, month] = torontoToday(now).split('-').map(Number);
+    const monthStart = formatYmd(year, month, 1);
+    if (endDay < monthStart) {
+      const current = emptyMonth(monthStart);
+      return { preset, current, prior: priorEqualRange(current), dayCount: 0 };
+    }
+    const current = torontoRange(monthStart, endDay);
+    return {
+      preset,
+      current,
+      prior: priorEqualRange(current),
+      dayCount: calendarDaysInclusive(monthStart, endDay),
+    };
+  }
+  const days = preset === '90d' ? 90 : 30;
+  const from = addCalendarDays(endDay, -(days - 1));
+  const current = torontoRange(from, endDay);
   return {
     preset,
     current,
     prior: priorEqualRange(current),
-    dayCount: calendarDaysInclusive(bounds.from, bounds.to),
+    dayCount: days,
   };
 }
