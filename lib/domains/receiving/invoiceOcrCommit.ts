@@ -30,7 +30,10 @@ import {
   planSupplierMatchWrites,
   reapplySupplierLinks,
 } from '@/lib/domains/receiving/supplierProductMatch';
-import { withDefaultCreateNew } from '@/lib/domains/receiving/invoiceLineReview';
+import {
+  assertCommitLinesProductResolved,
+  INVOICE_PRODUCT_RESOLUTION_HINT,
+} from '@/lib/domains/receiving/invoiceLineReview';
 import {
   invoiceLinePostInput,
   resolveSupplierInvoice,
@@ -409,7 +412,20 @@ export async function commitInvoiceOcrReceipts(input: {
   const relinked = supplierIdEarly
     ? await reapplyCommitLines(input.confirmedItems, supplierIdEarly)
     : input.confirmedItems;
-  const confirmedItems = withDefaultCreateNew(relinked);
+  const confirmedItems = relinked;
+  try {
+    assertCommitLinesProductResolved(
+      confirmedItems.map((item) => ({
+        product_id: item.product_id,
+        create_new: item.create_new,
+        line_name: item.line_name,
+        unit_cost: item.unit_cost,
+      }))
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : INVOICE_PRODUCT_RESOLUTION_HINT;
+    throw new InventoryLedgerError(message, 'PRODUCT_UNRESOLVED', 400, { committed: false });
+  }
   const sampleReason = sampleInvoiceCommitRejection({
     invoiceNumber: input.invoiceMeta?.invoiceNumber,
   });

@@ -1,5 +1,3 @@
-import { withDefaultCreateNew } from '@/lib/domains/receiving/invoiceLineReview';
-
 export type OcrReceiveQuantityKind = 'units' | 'cases';
 
 /** Preview lines say `unit: "cases"`. Posting must not treat that quantity as units. */
@@ -17,6 +15,7 @@ export type DraftLineForReceiving = {
   product_id?: string;
   product_picked?: boolean;
   create_new?: boolean;
+  line_name?: string | null;
   quantity: number;
   quantity_kind?: OcrReceiveQuantityKind;
   unit?: string;
@@ -37,10 +36,11 @@ export function draftLineReceivingFields(line: DraftLineForReceiving): {
   packSize: number;
   casesReceived: number;
   caseCost: number;
+  unresolved: boolean;
 } {
-  const [withCreate] = withDefaultCreateNew([line]);
-  const catalogCreateNew = withCreate?.create_new === true;
+  const catalogCreateNew = line.create_new === true;
   const productId = line.product_id?.trim() || undefined;
+  const unresolved = !catalogCreateNew && !productId;
   const kind = line.quantity_kind ?? quantityKindForInvoiceUnit(line.unit);
   return {
     productId: catalogCreateNew ? undefined : productId,
@@ -48,5 +48,6 @@ export function draftLineReceivingFields(line: DraftLineForReceiving): {
     packSize: kind === 'cases' ? draftPackSize(line) : 1,
     casesReceived: line.quantity,
     caseCost: line.unit_cost,
+    unresolved,
   };
 }

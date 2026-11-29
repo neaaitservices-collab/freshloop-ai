@@ -13,7 +13,7 @@ import {
   type OcrDraftLine,
   type OcrDraftPayload,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
-import { withDefaultCreateNew } from '@/lib/domains/receiving/invoiceLineReview';
+import { INVOICE_PRODUCT_RESOLUTION_HINT } from '@/lib/domains/receiving/invoiceLineReview';
 import { draftLineReceivingFields } from '@/lib/domains/receiving/draftLineReceivingFields';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import {
@@ -620,8 +620,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
   );
   const packed = applyPackResolutions(resolvedBase, packEdits);
   const supplierId = typeof body.supplierId === 'string' ? body.supplierId.trim() : '';
-  const relinked = await reapplyChosenSupplierLinks(packed, supplierId, deps);
-  const resolved = { ...relinked, lines: withDefaultCreateNew(relinked.lines) };
+  const resolved = await reapplyChosenSupplierLinks(packed, supplierId, deps);
   const blockers = draftPostingBlockers(resolved, actor);
   if (blockers.length > 0) {
     return failure(409, blockers[0] ?? OCR_DRAFT_NOT_ACCEPTED, 'OCR_DRAFT_BLOCKED');
@@ -661,6 +660,9 @@ export async function receiveAcceptedInvoiceOcr(input: {
       return failure(409, 'The saved invoice scan has a cost that cannot be posted.', 'OCR_DRAFT_BLOCKED');
     }
     const receiving = draftLineReceivingFields(line);
+    if (receiving.unresolved) {
+      return failure(409, INVOICE_PRODUCT_RESOLUTION_HINT, 'PRODUCT_UNRESOLVED');
+    }
     const splitFactor = line.split_factor ?? 1;
     const validated = validateReceivingLogPostInput({
       itemName: line.line_name?.trim() || 'Invoice line',

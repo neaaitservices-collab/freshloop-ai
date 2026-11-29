@@ -44,6 +44,7 @@ export function PackReceiptCard({
   saveAllProgress = null,
   saveAllDisabled = false,
   departmentBlocked = false,
+  catalogBlocked = false,
   onSave,
   onSaveAll,
   onNotReceived,
@@ -67,6 +68,7 @@ export function PackReceiptCard({
   saveAllProgress?: string | null;
   saveAllDisabled?: boolean;
   departmentBlocked?: boolean;
+  catalogBlocked?: boolean;
   onSave: () => void;
   onSaveAll?: () => void;
   onNotReceived: () => void;
@@ -93,7 +95,7 @@ export function PackReceiptCard({
     dispositionBusy,
     alreadyInInventory,
     readOnly,
-    saveDisabled: quote.totalRetailUnits === null || readOnly || departmentBlocked,
+    saveDisabled: quote.totalRetailUnits === null || readOnly || departmentBlocked || catalogBlocked,
     saveAllLabel,
     saveAllProgress,
     saveAllDisabled,

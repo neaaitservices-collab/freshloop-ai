@@ -71,7 +71,8 @@ export function receiveLinePill(line: ReceiveLineFacts): string {
   }
   if (line.matchSource === 'learned_name' && matched(line)) return 'Matched by saved name';
   if (matched(line)) return 'Matched';
-  return 'New item';
+  if (line.createNew === true) return 'Will create new SKU';
+  return 'Pick catalog item';
 }
 
 export type ReviewBucket = 'matched' | 'new' | 'check';
@@ -112,13 +113,51 @@ export function isInvoiceLevelBlocker(blocker: string): boolean {
   return true;
 }
 
-/** After supplier matching, a line with no product is saved as a new catalog item. */
+/** Unmatched lines stay unresolved until the clerk picks a catalog SKU or sets create_new. */
 export function withDefaultCreateNew<
   T extends { product_id?: string | null; product_picked?: boolean; create_new?: boolean },
 >(lines: readonly T[]): Array<T & { create_new?: boolean }> {
   return lines.map((line) => {
     if (line.create_new === true) return line;
     if (line.product_id?.trim()) return line;
-    return { ...line, create_new: true };
+    return { ...line, create_new: false };
   });
+}
+
+export function lineNeedsCatalogResolution(line: {
+  product_id?: string | null;
+  create_new?: boolean;
+}): boolean {
+  if (line.create_new === true) return false;
+  return !line.product_id?.trim();
+}
+
+export function productResolutionBlockers(
+  lines: ReadonlyArray<{ product_id?: string | null; create_new?: boolean; line_name?: string | null }>
+): string[] {
+  return lines.flatMap((line, index) => {
+    if (!lineNeedsCatalogResolution(line)) return [];
+    const label = line.line_name?.trim() || `Line ${index + 1}`;
+    return [
+      `${label} is not matched to the catalog. Search for an existing product or choose Create new item.`,
+    ];
+  });
+}
+
+export const INVOICE_PRODUCT_RESOLUTION_HINT =
+  'Match this line to a catalog product or choose Create new item before receiving.';
+
+export function assertCommitLinesProductResolved(
+  lines: ReadonlyArray<{
+    product_id?: string | null;
+    create_new?: boolean;
+    line_name?: string | null;
+    unit_cost?: number;
+  }>
+): void {
+  const blockers = productResolutionBlockers(
+    lines.filter((line) => !(typeof line.unit_cost === 'number' && line.unit_cost === 0))
+  );
+  if (blockers.length === 0) return;
+  throw new Error(blockers[0] ?? INVOICE_PRODUCT_RESOLUTION_HINT);
 }

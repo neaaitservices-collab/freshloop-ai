@@ -282,10 +282,14 @@ test('a clerk pick is stored on the draft and a rename keeps the printed name', 
   const creating = applyOcrDraftResolutions(picked, { lines: [{ index: 0, create_new: true }] });
   assert.equal(creating.lines[0]?.create_new, true);
   assert.equal(creating.lines[0]?.product_id, '');
-  assert.equal(draftPostingBlockers(creating, { actorIsManager: false, manualReviewOverride: false }).some((row) => /not matched/.test(row)), false);
   assert.equal(
-    draftPostingBlockers(draft, { actorIsManager: true, manualReviewOverride: true }).some((row) => /not matched/.test(row)),
+    draftPostingBlockers(creating, { actorIsManager: false, manualReviewOverride: false }).some((row) => /catalog/i.test(row)),
     false
+  );
+  const unresolved = { ...draft, lines: [{ ...draft.lines[0]!, product_id: '', create_new: false }] };
+  assert.equal(
+    draftPostingBlockers(unresolved, { actorIsManager: true, manualReviewOverride: true }).some((row) => /catalog/i.test(row)),
+    true
   );
 });
 

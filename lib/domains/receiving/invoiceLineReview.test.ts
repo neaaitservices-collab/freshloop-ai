@@ -52,7 +52,7 @@ test('match order falls through to a new item when nothing hits', () => {
   assert.equal(miss.product, null);
   assert.equal(miss.source, null);
   const created = withDefaultCreateNew([{ product_id: '' }, { product_id: 'lemons', create_new: false }]);
-  assert.equal(created[0]?.create_new, true);
+  assert.equal(created[0]?.create_new, false);
   assert.equal(created[1]?.create_new, false);
 });
 
@@ -95,7 +95,11 @@ test('one pill, first reason wins, and raw codes stay off the line', () => {
     'Matched by saved name'
   );
   assert.equal(receiveLinePill({ productId: 'lemons', matchSource: 'name', name: 'Lemons' }), 'Matched');
-  assert.equal(receiveLinePill({ name: 'Dragonfruit', supplierCode: 'ZZ9' } as ReceiveLineFacts), 'New item');
+  assert.equal(receiveLinePill({ name: 'Dragonfruit', supplierCode: 'ZZ9' } as ReceiveLineFacts), 'Pick catalog item');
+  assert.equal(
+    receiveLinePill({ name: 'Dragonfruit', createNew: true } as ReceiveLineFacts),
+    'Will create new SKU'
+  );
   assert.equal(receiveLinePill({ matchSource: 'code', productId: 'apples', name: 'Apples' }), 'Matched by code');
 });
 
@@ -155,14 +159,14 @@ test('a 35-line Deodato invoice is only Matched or New item, and the chip adds u
     return { productId, facts, createNew: !productId };
   });
   const decided = withDefaultCreateNew(lines.map((line) => ({ product_id: line.productId })));
-  assert.equal(decided.filter((line) => line.create_new === true).length, 32);
+  assert.equal(decided.filter((line) => line.create_new === false).length, 32);
   assert.deepEqual(
     lines.filter((line) => line.productId).map((line) => line.productId),
     ['mangoes', 'zucchini', 'yams']
   );
   for (const line of lines) {
     const pill = receiveLinePill(line.facts);
-    assert.ok(pill === 'Matched' || pill === 'New item', pill);
+    assert.ok(pill === 'Matched' || pill === 'Pick catalog item', pill);
     assert.equal(lineNeedsCheck(line.facts), false);
   }
   const counts = reviewCounts(lines.map((line) => line.facts));
