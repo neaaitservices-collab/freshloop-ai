@@ -2,11 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
-import {
-  CONTROL_LOST_GOAL_PCT,
-  WasteSemaphoreCard,
-  lostSharePct,
-} from '@/components/features/admin/WasteSemaphoreCard';
+import { WasteSalesGoalCard } from '@/components/features/admin/WasteSemaphoreCard';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import { subscribeKpiUpdated } from '@/lib/domains/stats/kpiEvents';
@@ -21,9 +17,12 @@ import {
 } from '@/lib/domains/stats/adminPeriodClient';
 import { ADMIN_DATE_PRESETS } from '@/lib/domains/stats/storeTime';
 import { FRESHLOOP_SETTINGS_UPDATED } from '@/lib/domains/stats/settingsEvents';
-import type { StoreStats } from '@/lib/domains/stats/storeStatsTypes';
+import type { DepartmentWasteRow, StoreStats } from '@/lib/domains/stats/storeStatsTypes';
 import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
-import { officialWastePctLabel } from '@/lib/domains/stats/wasteKpi';
+import {
+  computeWastePctOfStockHandled,
+  officialWastePctLabel,
+} from '@/lib/domains/stats/wasteKpi';
 import { cn } from '@/lib/utils/cn';
 
 /**
@@ -55,13 +54,6 @@ export function formatScoreMoney(value: number, digits: 0 | 2): string {
   });
 }
 
-export function scrapBucketLabel(count: number): string {
-  if (!Number.isFinite(count)) return '0 buckets';
-  const rounded = Number(count.toFixed(1));
-  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-  return `${text} ${rounded === 1 ? 'bucket' : 'buckets'}`;
-}
-
 function Pulse() {
   return <span className="inline-block h-6 w-16 animate-pulse rounded bg-slate-800" aria-hidden />;
 }
@@ -86,55 +78,86 @@ function Row({
   );
 }
 
+function TodayWasteByDepartment({
+  rows,
+  pending,
+}: {
+  rows: DepartmentWasteRow[] | null;
+  pending: boolean;
+}) {
+  if (pending || rows == null) {
+    return (
+      <Row
+        label="Today's waste $ by department"
+        detail="Discard and scrap at cost"
+        value={<Pulse />}
+      />
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <Row
+        label="Today's waste $ by department"
+        detail="Discard and scrap at cost"
+        value="—"
+      />
+    );
+  }
+  return (
+    <div className="border-t border-slate-800 py-3.5">
+      <p className="text-[13px] font-bold text-slate-300">Today's waste $ by department</p>
+      <p className="pt-0.5 text-xs font-semibold text-slate-500">Scrap folds into Kitchen</p>
+      <ul className="mt-2 space-y-1.5">
+        {rows.map((row) => (
+          <li key={row.id} className="flex items-center justify-between gap-3 text-sm">
+            <span className="font-semibold text-slate-400">{row.label}</span>
+            <span className="font-mono font-bold tabular-nums text-slate-100">
+              {formatScoreMoney(row.dollars, 2)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function StatsScorecardRows({
   rescued,
-  lost,
   inventoryValue,
-  scrapDollars,
-  scrapBuckets,
   sales,
   periodPending,
   wastePct = null,
   wastePctPending = false,
+  targetWastePct = 2.5,
+  wastePctStockHandled = null,
+  wasteByDepartment = null,
+  showTodayWasteByDept = false,
+  totalWasteValue = null,
 }: {
   rescued: number | null;
-  lost: number | null;
   /** Live on-hand dollars. Not the date-range rescued or sales figure. */
   inventoryValue: number | null;
-  scrapDollars: number | null;
-  scrapBuckets: number | null;
   sales: number | null;
   periodPending: boolean;
-  /** Ledger waste $ ÷ recognized sale revenue. Null when sales are below the floor. */
   wastePct?: number | null;
   wastePctPending?: boolean;
+  targetWastePct?: number;
+  wastePctStockHandled?: number | null;
+  wasteByDepartment?: DepartmentWasteRow[] | null;
+  showTodayWasteByDept?: boolean;
+  totalWasteValue?: number | null;
 }) {
-  const lostPct =
-    !periodPending && rescued != null && lost != null ? lostSharePct(rescued, lost) : null;
-  const lostText = periodPending ? null : lostPct == null ? '—' : `${lostPct.toFixed(1)}%`;
-
   return (
     <div>
-      <WasteSemaphoreCard lostPct={lostPct} pending={periodPending} />
+      <WasteSalesGoalCard
+        wastePct={wastePctPending ? null : wastePct}
+        targetWastePct={targetWastePct}
+        pending={wastePctPending || periodPending}
+      />
       <Row
         label="Inventory value"
         detail="On hand now"
         value={inventoryValue == null ? <Pulse /> : formatScoreMoney(inventoryValue, 2)}
-      />
-      <Row
-        label="Scraps"
-        value={
-          periodPending || scrapDollars == null || scrapBuckets == null ? (
-            <Pulse />
-          ) : (
-            <>
-              <p>{formatScoreMoney(scrapDollars, 2)}</p>
-              <p className="pt-0.5 text-[13px] font-bold text-slate-200">
-                {scrapBucketLabel(scrapBuckets)}
-              </p>
-            </>
-          )
-        }
       />
       <Row
         label="Sales"
@@ -146,22 +169,28 @@ export function StatsScorecardRows({
         detail="Ledger waste ÷ sales"
         value={wastePctPending ? <Pulse /> : officialWastePctLabel(wastePct)}
       />
-      <div className="grid grid-cols-2 gap-2 border-t border-slate-800 pb-2 pt-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued</p>
-          <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
-            {periodPending || rescued == null ? <Pulse /> : formatScoreMoney(rescued, 0)}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Lost</p>
-          <p className="pt-1 text-lg font-black tracking-tight text-rose-400">
-            {lostText == null ? <Pulse /> : lostText}
-          </p>
-          <p className="pt-0.5 text-xs font-semibold text-slate-500">Of rescued + discarded</p>
-        </div>
+      <Row
+        label="Waste % of stock handled"
+        detail={
+          totalWasteValue != null
+            ? `${formatScoreMoney(totalWasteValue, 2)} waste ÷ on-hand + transfers at cost`
+            : 'Waste $ ÷ (on-hand at cost + transfers to production at cost)'
+        }
+        value={
+          wastePctPending || periodPending
+            ? <Pulse />
+            : officialWastePctLabel(wastePctStockHandled)
+        }
+      />
+      {showTodayWasteByDept ? (
+        <TodayWasteByDepartment rows={wasteByDepartment} pending={periodPending} />
+      ) : null}
+      <div className="border-t border-slate-800 pb-2 pt-3">
+        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued</p>
+        <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
+          {periodPending || rescued == null ? <Pulse /> : formatScoreMoney(rescued, 0)}
+        </p>
       </div>
-      <p className="sr-only">Lost goal is {CONTROL_LOST_GOAL_PCT}% of rescued plus discarded.</p>
     </div>
   );
 }
@@ -173,11 +202,8 @@ function AdminStatsLive({
   inventoryValue = null,
 }: {
   stats: StoreStats | null;
-  /** Ledger waste % for `wasteRangeId`. Sales under the floor stay null. */
   wasteKpi?: WasteKpiReport | null;
-  /** Range id that `wasteKpi` was loaded for. Null until that payload arrives. */
   wasteRangeId?: string | null;
-  /** Live on-hand total. Wins over `stats.inventoryValue` so the range cannot replace it. */
   inventoryValue?: number | null;
 }) {
   const params = useSearchParams();
@@ -272,6 +298,13 @@ function AdminStatsLive({
     };
   }, [loadPreset, loader]);
 
+  const targetWastePct = wasteKpi?.targetWastePct ?? stats?.targetWastePct ?? 2.5;
+  const wastePctStockHandled = computeWastePctOfStockHandled(
+    wasteKpi?.totalWasteValue ?? stats?.totalWasteValue ?? 0,
+    onHand ?? 0,
+    visibleFigures?.productionTransfersAtCost ?? 0
+  );
+
   return (
     <DashboardCard className="p-4" aria-label="Stats" aria-busy={showingSameChip || undefined}>
       <header className="flex items-start justify-between gap-3 pb-1">
@@ -296,13 +329,15 @@ function AdminStatsLive({
         <StatsScorecardRows
           periodPending={visibleFigures == null}
           rescued={visibleFigures?.rescuedValue ?? null}
-          lost={visibleFigures?.lostValue ?? null}
           inventoryValue={onHand}
-          scrapDollars={visibleFigures?.scrapDollars ?? null}
-          scrapBuckets={visibleFigures?.scrapBuckets ?? null}
           sales={visibleFigures?.sales ?? null}
           wastePct={scorecardWastePct(wasteKpi, stats?.wastePct)}
           wastePctPending={wastePctPendingForRange(preset, wasteRangeId)}
+          targetWastePct={targetWastePct}
+          wastePctStockHandled={wastePctStockHandled}
+          wasteByDepartment={visibleFigures?.wasteByDepartment ?? null}
+          showTodayWasteByDept={preset === 'today'}
+          totalWasteValue={wasteKpi?.totalWasteValue ?? stats?.totalWasteValue ?? null}
         />
       </div>
     </DashboardCard>

@@ -36,18 +36,14 @@ test('loadRoiReport rejects anyone who is not an admin before reading the ledger
   }
 });
 
-test('weekly labor helpers and the labor-week model are not part of this report', () => {
-  for (const file of [
-    'lib/domains/executive/laborHours.ts',
-    'lib/domains/executive/laborHours.test.ts',
-  ]) {
-    assert.throws(() => readFileSync(file, 'utf8'));
-  }
-  const view = readFileSync('lib/domains/executive/roiView.ts', 'utf8');
+test('owner ROI loads labor weeks and stored FreshLoop monthly cost', () => {
   const loader = readFileSync('lib/domains/executive/loadRoiReport.ts', 'utf8');
-  assert.equal(view.includes('laborHours'), false);
-  assert.equal(view.includes('StoreLaborWeek'), false);
-  assert.equal(loader.includes('StoreLaborWeek'), false);
+  const view = readFileSync('lib/domains/executive/roiView.ts', 'utf8');
+  assert.match(loader, /loadLaborWeeksForPeriod/);
+  assert.match(loader, /laborDollarsForPeriod/);
+  assert.match(loader, /readFreshloopMonthlyCostUsd/);
+  assert.match(view, /combineWasteAndLabor/);
   assert.match(readFileSync('lib/domains/executive/roiAggregate.ts', 'utf8'), /GROUP BY/);
-  assert.match(readFileSync('lib/domains/executive/roiAggregate.ts', 'utf8'), /inventory_lots/);
+  assert.match(readFileSync('prisma/schema.prisma', 'utf8'), /store_labor_weeks/);
+  assert.match(readFileSync('prisma/schema.prisma', 'utf8'), /freshloop_monthly_cost_cents/);
 });

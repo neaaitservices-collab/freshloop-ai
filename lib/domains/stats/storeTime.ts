@@ -132,6 +132,12 @@ export function torontoToday(now = new Date()): string {
   return torontoYmd(now);
 }
 
+/** True when the half-open range covers one completed Toronto store day. */
+export function isSingleStoreDay(range: StoreInstantRange): boolean {
+  const lastInstant = new Date(range.endUtc.getTime() - 1);
+  return torontoYmd(range.startUtc) === torontoYmd(lastInstant);
+}
+
 /** Inclusive local dates → [startUtc, endUtc). */
 export function torontoRange(from: string, to: string): StoreInstantRange {
   return {

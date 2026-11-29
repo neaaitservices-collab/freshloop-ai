@@ -20,6 +20,7 @@ import {
   kpiLookbackRange,
   MIN_GROSS_SALES_FOR_WASTE_RATIO,
 } from '@/lib/domains/stats/wasteKpi';
+import { fromCents } from '@/lib/utils/money';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import {
   describeWasteFormulaBreakdown,
@@ -798,31 +799,64 @@ export async function calculateRealTimeWastePct(
     const defaultRange = kpiLookbackRange();
     const startDate = options?.startDate ?? defaultRange.startDate;
     const endDate = options?.endDate ?? defaultRange.endDate;
-    const endExclusive = options?.endExclusive === true;
+    const usingDefaultWindow = options?.startDate == null && options?.endDate == null;
+    const endExclusive =
+      options?.endExclusive === true ||
+      (usingDefaultWindow && defaultRange.endExclusive === true);
     const wasteTimeSql = endExclusive
-      ? Prisma.sql`AND "timestamp" >= ${startDate} AND "timestamp" < ${endDate}`
-      : Prisma.sql`AND "timestamp" >= ${startDate} AND "timestamp" <= ${endDate}`;
+      ? Prisma.sql`AND t."timestamp" >= ${startDate} AND t."timestamp" < ${endDate}`
+      : Prisma.sql`AND t."timestamp" >= ${startDate} AND t."timestamp" <= ${endDate}`;
 
     const [storeSetting, wasteAggRows, saleLines] = await Promise.all([
       findLatestStoreSetting(),
-      prisma.$queryRaw<Array<{ discardValue: number; bucketUnits: number }>>(Prisma.sql`
+      prisma.$queryRaw<
+        Array<{ discardValue: number; scrapCents: number; fallbackBuckets: number }>
+      >(Prisma.sql`
         SELECT
           COALESCE(SUM(
             CASE
-              WHEN ${volumetricScrapSqlPredicate()}
+              WHEN ${volumetricScrapSqlPredicate('t')}
               THEN 0
-              ELSE ABS("Qty_Change") * "Unit_Cost_At_Time"
+              ELSE ABS(t."Qty_Change") * t."Unit_Cost_At_Time"
             END
           ), 0)::float8 AS "discardValue",
           COALESCE(SUM(
             CASE
-              WHEN ${volumetricScrapSqlPredicate()}
-              THEN COALESCE("scrap_bucket_count", ABS("Qty_Change"))
+              WHEN ${volumetricScrapSqlPredicate('t')}
+                AND est.dollars IS NOT NULL
+                AND est.dollars >= 0
+              THEN ROUND((est.dollars * 100)::numeric)
               ELSE 0
             END
-          ), 0)::float8 AS "bucketUnits"
-        FROM "Inventory_Transactions"
-        WHERE "Transaction_Type" = 'Waste'
+          ), 0)::float8 AS "scrapCents",
+          COALESCE(SUM(
+            CASE
+              WHEN ${volumetricScrapSqlPredicate('t')}
+                AND (est.dollars IS NULL OR est.dollars < 0)
+              THEN buckets.n
+              ELSE 0
+            END
+          ), 0)::float8 AS "fallbackBuckets"
+        FROM "Inventory_Transactions" t
+        LEFT JOIN LATERAL (
+          SELECT
+            CASE
+              WHEN left(btrim(COALESCE(t.notes, '')), 1) = '{'
+              THEN (regexp_match(t.notes, '"estimatedDollars"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)'))[1]::float8
+              ELSE NULL
+            END AS dollars
+        ) est ON true
+        LEFT JOIN LATERAL (
+          SELECT
+            CASE
+              WHEN t."scrap_bucket_count" IS NOT NULL AND t."scrap_bucket_count" >= 0 THEN t."scrap_bucket_count"
+              WHEN ABS(t."Qty_Change") > 0 THEN ABS(t."Qty_Change")
+              WHEN left(btrim(COALESCE(t.notes, '')), 1) = '{'
+              THEN COALESCE((regexp_match(t.notes, '"buckets"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)'))[1]::float8, 0)
+              ELSE COALESCE((regexp_match(COALESCE(t.notes, ''), '([0-9]+(?:\\.[0-9]+)?)'))[1]::float8, 0)
+            END AS n
+        ) buckets ON true
+        WHERE t."Transaction_Type" = 'Waste'
         ${wasteTimeSql}
       `),
       prisma.inventoryTransaction.findMany({
@@ -849,18 +883,24 @@ export async function calculateRealTimeWastePct(
     });
     const wasteAgg = wasteAggRows[0];
     const totalDiscardValue = Number((wasteAgg?.discardValue ?? 0).toFixed(2));
-    let volumetricScrapBucketsCount = Number((wasteAgg?.bucketUnits ?? 0).toFixed(2));
-    let volumetricScrapValue = scrapTotalsForBucketCount(
-      volumetricScrapBucketsCount,
-      scrapInputs
-    ).totalDollars;
+    const fallbackBuckets = Number((wasteAgg?.fallbackBuckets ?? 0).toFixed(2));
+    const storedScrapCents = Number(wasteAgg?.scrapCents ?? 0);
+    let volumetricScrapBucketsCount = fallbackBuckets;
+    let volumetricScrapValue = Number(
+      (
+        fromCents(storedScrapCents) +
+        scrapTotalsForBucketCount(fallbackBuckets, scrapInputs).totalDollars
+      ).toFixed(2)
+    );
 
     if (options?.additionalScrapBuckets && options.additionalScrapBuckets > 0) {
       volumetricScrapBucketsCount += options.additionalScrapBuckets;
-      volumetricScrapValue = scrapTotalsForBucketCount(
-        volumetricScrapBucketsCount,
-        scrapInputs
-      ).totalDollars;
+      volumetricScrapValue = Number(
+        (
+          fromCents(storedScrapCents) +
+          scrapTotalsForBucketCount(volumetricScrapBucketsCount, scrapInputs).totalDollars
+        ).toFixed(2)
+      );
     }
 
     const recognizedSales = sumRecognizedGrossSales(saleLines);

@@ -9,9 +9,8 @@ import {
   wastePctPendingForRange,
 } from '@/components/features/admin/AdminStats';
 import {
-  controlStatus,
-  lostSharePct,
-  WasteSemaphoreCard,
+  salesWasteStatus,
+  WasteSalesGoalCard,
 } from '@/components/features/admin/WasteSemaphoreCard';
 import { statsRangeQuerySchema } from '@/lib/security/schemas/statsRange';
 import {
@@ -102,19 +101,17 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.equal(dashboard.includes('AdminActionCenter'), false);
   assert.equal(dashboard.includes('Rescue rate'), false);
   assert.equal(dashboard.includes('StatsDateFilter'), false);
-  assert.equal(/\bkitchen\b/i.test(dashboard), false);
-  assert.equal(/\bkitchen\b/i.test(stats), false);
-  assert.equal(/\bkitchen\b/i.test(semaphore), false);
 
   assert.match(stats, /Inventory value/);
   assert.match(stats, /On hand now/);
-  assert.match(stats, /Scraps/);
-  assert.match(stats, /scrapBucketLabel/);
+  assert.match(stats, /Waste % of stock handled/);
+  assert.match(stats, /Today's waste \$ by department/);
+  assert.equal(stats.includes('Scraps'), false);
   assert.match(stats, /Sales/);
   assert.match(stats, /Subtracted from main inventory/);
   assert.match(stats, /Rescued/);
-  assert.match(stats, />Lost</);
-  assert.match(stats, /Of rescued \+ discarded/);
+  assert.equal(stats.includes('>Lost<'), false);
+  assert.equal(stats.includes('Of rescued \\+ discarded'), false);
   assert.match(stats, /useSearchParams/);
   assert.match(stats, /Suspense/);
   assert.equal(stats.includes('StatsDateFilter'), false);
@@ -124,14 +121,12 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.equal(stats.includes('cardRangeLabel'), false);
   assert.equal(stats.includes('<details'), false);
 
-  assert.match(semaphore, /Waste traffic light/);
-  assert.match(semaphore, /Over goal/);
-  assert.match(semaphore, /On goal/);
-  assert.match(semaphore, /≤ \{CONTROL_LOST_GOAL_PCT\}%/);
+  assert.match(semaphore, /WasteSalesGoalCard/);
+  assert.match(semaphore, /Waste vs sales/);
+  assert.match(semaphore, /targetWastePct/);
+  assert.equal(semaphore.includes('CONTROL_LOST_GOAL'), false);
   assert.equal(semaphore.includes('Waiting for'), false);
   assert.equal(semaphore.includes('POS'), false);
-  assert.equal(semaphore.includes('grossSales'), false);
-  assert.equal(semaphore.includes('Log POS'), false);
 
   assert.equal(figures.includes('preset=${activePreset}'), false);
   assert.equal(figures.includes('useSearchParams'), false);
@@ -158,6 +153,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(periodClient, /AbortController/);
   assert.match(periodClient, /myTicket !== ticket/);
   assert.match(periodClient, /statsBoundsCacheKey/);
+  assert.match(periodClient, /productionTransfersAtCost/);
   assert.match(filter, /aria-label="Stats range"/);
   assert.match(filter, /Today/);
   assert.match(filter, /Last 7 days/);
@@ -169,10 +165,8 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(filter, /export function AdminDateFilter/);
   assert.equal(filter.includes("variant = 'full'"), false);
   assert.equal(filter.includes('variant === \'full\''), false);
-  assert.equal(/\bkitchen\b/i.test(filter), false);
   assert.match(header, /AdminDateFilter/);
   assert.match(header, /dateFilter/);
-  assert.equal(/\bkitchen\b/i.test(header), false);
   assert.match(chart, /export function RescueOutcomeChart/);
 
   assert.match(page, /resolveAdminDateSearch\(/);
@@ -197,6 +191,8 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(storeStats, /export function getAdminPeriodFigures/);
   assert.match(storeStats, /calculateRealTimeWastePct\(wasteKpiOptions\(transferRange\)\)/);
   assert.match(storeStats, /halfOpenWasteBounds\(transferRange\)/);
+  assert.match(storeStats, /loadAdminWasteByDepartment/);
+  assert.match(storeStats, /productionTransfersAtCost/);
   assert.equal(storeStats.includes('endUtc.getTime() - 1'), false);
   assert.match(storeStats, /"timestamp" < \$\{range\.endUtc\}/);
   const periodFn = storeStats.slice(
@@ -229,85 +225,50 @@ test('a withheld waste percent is not replaced by the stats copy', () => {
   assert.equal(wastePctPendingForRange('mtd', null), true);
 });
 
-test('lost percent is discarded over rescued plus discarded and lights a 10 percent goal', () => {
-  assert.equal(lostSharePct(0, 0), null);
-  assert.equal(lostSharePct(100, 0), 0);
-  assert.equal(lostSharePct(0, 50), 100);
-  assert.equal(lostSharePct(1032, 753.47), 42.2);
-  assert.equal(lostSharePct(90, 10), 10);
-  assert.equal(controlStatus(null), 'on');
-  assert.equal(controlStatus(10), 'on');
-  assert.equal(controlStatus(10.1), 'over');
-  assert.equal(controlStatus(42.2), 'over');
+test('sales waste lights the store setting goal, not a lost-share goal', () => {
+  assert.equal(salesWasteStatus(null, 2.5), 'on');
+  assert.equal(salesWasteStatus(2.5, 2.5), 'on');
+  assert.equal(salesWasteStatus(2.6, 2.5), 'over');
+  assert.equal(salesWasteStatus(0, 2.5), 'on');
 });
 
-test('the scorecard renders control, inventory, scraps, sales, rescued, and lost once', () => {
+test('the scorecard renders waste goal, inventory, sales, rescued, and stock handled', () => {
   const html = renderToStaticMarkup(
     createElement(StatsScorecardRows, {
       periodPending: false,
       rescued: 1032,
-      lost: 753.47,
       inventoryValue: 5533.6,
-      scrapDollars: 20.8,
-      scrapBuckets: 8,
-      sales: 0,
+      sales: 400,
+      wastePct: 2.2,
+      targetWastePct: 2.5,
+      wastePctStockHandled: 3.1,
+      totalWasteValue: 200,
+      showTodayWasteByDept: true,
+      wasteByDepartment: [
+        { id: 'produce', label: 'Produce', dollars: 12 },
+        { id: 'kitchen', label: 'Kitchen', dollars: 39 },
+      ],
     })
   );
-  const control = html.indexOf('Control');
-  const inventory = html.indexOf('Inventory value');
-  const scraps = html.indexOf('Scraps');
-  const sales = html.indexOf('Sales');
-  const waste = html.indexOf('>Waste<');
-  const rescued = html.indexOf('Rescued');
-  const lost = html.indexOf('>Lost<');
-  assert.ok(control >= 0 && control < inventory);
-  assert.ok(inventory < scraps && scraps < sales && sales < waste && waste < rescued && rescued < lost);
-  assert.match(html, /Ledger waste ÷ sales/);
-  assert.match(html, /Over goal/);
-  assert.match(html, /≤ 10%/);
-  assert.match(html, /On hand now/);
-  assert.match(html, /\$5,533\.60/);
-  assert.match(html, /\$20\.80/);
-  assert.match(html, /8 buckets/);
-  assert.match(html, /Subtracted from main inventory/);
-  assert.match(html, /\$0\.00/);
+  assert.match(html, /Waste vs sales/);
+  assert.match(html, /2\.2% · ≤ 2\.5%/);
+  assert.match(html, /On goal/);
+  assert.match(html, /Inventory value/);
+  assert.match(html, /Waste % of stock handled/);
+  assert.match(html, /3\.1%/);
+  assert.ok(html.includes('waste $ by department'));
+  assert.match(html, /\$39\.00/);
+  assert.equal(html.includes('Control'), false);
+  assert.equal(html.includes('Lost'), false);
+  assert.equal(html.includes('Scraps'), false);
+  assert.match(html, /Rescued/);
   assert.match(html, /\$1,032/);
-  assert.match(html, /42\.2%/);
-  assert.match(html, /Of rescued \+ discarded/);
-  assert.equal(html.includes('Rescue rate'), false);
-  assert.equal(html.includes('Waiting for'), false);
-  assert.equal(html.includes('POS'), false);
-  assert.equal(html.includes('$5,433.60'), false);
-  assert.equal(html.includes('$1.00'), false);
-
-  const quiet = renderToStaticMarkup(
-    createElement(StatsScorecardRows, {
-      periodPending: false,
-      rescued: 0,
-      lost: 0,
-      inventoryValue: 10,
-      scrapDollars: 0,
-      scrapBuckets: 0,
-      sales: 0,
-    })
-  );
-  assert.match(quiet, /On goal/);
-  assert.match(quiet, /≤ 10%/);
-  assert.match(quiet, /0 buckets/);
-  assert.match(quiet, /\$0\.00/);
-  assert.match(quiet, />—</);
-  assert.match(quiet, /Ledger waste ÷ sales/);
-  assert.equal(quiet.includes('Waiting for'), false);
-  assert.equal(quiet.includes('POS'), false);
-  assert.equal(quiet.includes('Rescue rate'), false);
+  assert.match(html, /Ledger waste ÷ sales/);
 
   const pending = renderToStaticMarkup(
-    createElement(WasteSemaphoreCard, { lostPct: null, pending: true })
+    createElement(WasteSalesGoalCard, { wastePct: null, targetWastePct: 2.5, pending: true })
   );
   assert.match(pending, /Updating/);
-  assert.match(pending, /≤ 10%/);
-  assert.match(pending, /Waste traffic light/);
-  assert.equal(pending.includes('On goal'), false);
-  assert.equal(pending.includes('Waiting for'), false);
-  assert.equal(pending.includes('POS'), false);
+  assert.match(pending, /≤ 2\.5%/);
+  assert.equal(pending.includes('10%'), false);
 });

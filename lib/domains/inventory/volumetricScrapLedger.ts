@@ -67,16 +67,19 @@ export function isVolumetricScrapLedgerRow(row: {
 
 /**
  * SQL boolean for the waste aggregate. Column text is fixed; markers are bound.
- * Matches `isVolumetricScrapLedgerRow`.
+ * Matches `isVolumetricScrapLedgerRow`. Pass a table alias when the waste row is
+ * joined to other tables (for example executive ROI aggregates).
  */
-export function volumetricScrapSqlPredicate(): Prisma.Sql {
+export function volumetricScrapSqlPredicate(tableAlias?: string): Prisma.Sql {
   const prefix = `${VOLUMETRIC_SCRAP_REF_PREFIX}%`;
   const kind = `%${SCRAP_VOLUMETRIC_BUCKET_KIND}%`;
+  const ref = tableAlias ? Prisma.raw(`${tableAlias}."Reference_ID"`) : Prisma.raw(`"Reference_ID"`);
+  const notes = tableAlias ? Prisma.raw(`${tableAlias}.notes`) : Prisma.raw(`"notes"`);
   return Prisma.sql`(
-    "Reference_ID" LIKE ${prefix}
-    OR COALESCE("notes", '') LIKE ${kind}
-    OR LOWER(COALESCE("notes", '')) LIKE '%volumetric scrap%'
-    OR LOWER(COALESCE("notes", '')) LIKE '%cubeta%'
+    ${ref} LIKE ${prefix}
+    OR COALESCE(${notes}, '') LIKE ${kind}
+    OR LOWER(COALESCE(${notes}, '')) LIKE '%volumetric scrap%'
+    OR LOWER(COALESCE(${notes}, '')) LIKE '%cubeta%'
   )`;
 }
 

@@ -85,11 +85,12 @@ test('money saved is the waste-percent change applied to current sales', () => {
   assert.notEqual(payback.value, '—');
 });
 
-test('weekly labor entries are not added on this report', () => {
+test('labor hours add to money saved for the current period', () => {
   const plain = view();
-  const withHours = view({ laborEntries: { '2026-11-02': 2 }, laborRate: 99 });
-  assert.equal(card(withHours, 'saved').value, card(plain, 'saved').value);
-  assert.equal(card(withHours, 'saved').detail.includes('labor'), false);
+  const withHours = view({ laborEntries: { '2026-11-02': 2 }, laborRate: 10 });
+  assert.equal(card(plain, 'saved').value, '$5.00');
+  assert.equal(card(withHours, 'saved').value, '$25.00');
+  assert.match(card(withHours, 'saved').detail, /labor hours saved/i);
 });
 
 test('a higher current sales base prices the waste-percent change, not the raw dollar drop', () => {
