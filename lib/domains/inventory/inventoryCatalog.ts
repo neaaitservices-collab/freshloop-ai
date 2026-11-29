@@ -16,7 +16,7 @@ export interface InventoryFilters {
 
 /** Same comparison as the catalog department select: stored department, not the product name. */
 export function matchesStoredDepartment(stored: string, selected: string): boolean {
-  return selected === 'ALL' || stored === selected;
+  return selected === 'ALL' || canonicalDepartmentCode(stored) === canonicalDepartmentCode(selected);
 }
 
 export const EMPTY_INVENTORY_FILTERS: InventoryFilters = {
@@ -57,8 +57,39 @@ export function departmentPromptUnion(): string {
 }
 
 export function departmentLabel(code: string): string {
-  if (code in DEPARTMENT_LABELS) return DEPARTMENT_LABELS[code as DepartmentType];
-  return code.replace(/_/g, ' ');
+  const canonical = canonicalDepartmentCode(code);
+  if (canonical in DEPARTMENT_LABELS) return DEPARTMENT_LABELS[canonical as DepartmentType];
+  return canonical.replace(/_/g, ' ');
+}
+
+const DEPARTMENT_LABEL_TO_CODE = (() => {
+  const map = new Map<string, string>();
+  for (const [code, label] of Object.entries(DEPARTMENT_LABELS)) {
+    map.set(code.toLowerCase(), code);
+    map.set(label.toLowerCase(), code);
+    map.set(code.replace(/_/g, ' ').toLowerCase(), code);
+  }
+  return map;
+})();
+
+/**
+ * One grouping key per catalogue department. Merges enum codes, labels (`Produce`),
+ * stray whitespace, and common casing (`produce` → `PRODUCE`).
+ */
+export function canonicalDepartmentCode(raw: string | null | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return 'PRODUCE';
+  if (trimmed in DEPARTMENT_LABELS) return trimmed;
+  const upper = trimmed.toUpperCase();
+  if (upper in DEPARTMENT_LABELS) return upper;
+  const byLabel = DEPARTMENT_LABEL_TO_CODE.get(trimmed.toLowerCase());
+  if (byLabel) return byLabel;
+  const underscored = upper
+    .replace(/\s*\/\s*/g, '_')
+    .replace(/[\s-]+/g, '_')
+    .replace(/_+/g, '_');
+  if (underscored in DEPARTMENT_LABELS) return underscored;
+  return upper;
 }
 
 export function categoryForRow(row: StockLevel): string {
@@ -73,7 +104,7 @@ export function uniqueFilterOptions(levels: StockLevel[]) {
   const suppliers = new Set<string>();
 
   for (const row of levels) {
-    departments.add(row.department);
+    departments.add(canonicalDepartmentCode(row.department));
     categories.add(categoryForRow(row));
     types.add(row.productType);
     if (row.origin?.trim()) origins.add(row.origin.trim());
@@ -123,9 +154,9 @@ export function groupInventoryRows(
   for (const row of rows) {
     const key =
       groupBy === 'supplier'
-        ? row.supplier
+        ? row.supplier.trim() || 'Unassigned supplier'
         : groupBy === 'department'
-          ? row.department
+          ? canonicalDepartmentCode(row.department)
           : 'all';
     const bucket = map.get(key) ?? [];
     bucket.push(row);
