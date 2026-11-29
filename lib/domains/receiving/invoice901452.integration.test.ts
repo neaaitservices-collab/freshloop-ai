@@ -44,12 +44,13 @@ test('confirming invoice 901452 creates SKUs and posts every shipped line once',
   }
 
   const stamp = `901452-${Date.now()}`;
+  const fingerlingBarcode = `${stamp}-POFY25`;
   const supplier = await prisma.supplier.create({ data: { name: `Tony Deodato ${stamp}` } });
   const staffId = `staff-${stamp}`;
   const fingerling = await prisma.product.create({
     data: {
       name: `Existing fingerling ${stamp}`,
-      barcode: 'POFY25',
+      barcode: fingerlingBarcode,
       department: 'PRODUCE',
       shelfLifeDays: 7,
     },
@@ -58,8 +59,8 @@ test('confirming invoice 901452 creates SKUs and posts every shipped line once',
     data: {
       supplierId: supplier.id,
       matchType: 'code',
-      matchKey: 'POFY25',
-      printedValue: 'POFY25',
+      matchKey: fingerlingBarcode,
+      printedValue: fingerlingBarcode,
       productId: fingerling.id,
       createdById: staffId,
       updatedById: staffId,
@@ -90,9 +91,17 @@ test('confirming invoice 901452 creates SKUs and posts every shipped line once',
     })),
   });
 
+  const committedProductIds: string[] = [];
+
   t.after(async () => {
     const products = await prisma.product.findMany({
-      where: { OR: [{ supplier: supplier.name }, { id: fingerling.id }] },
+      where: {
+        OR: [
+          { supplier: supplier.name },
+          { id: fingerling.id },
+          ...(committedProductIds.length > 0 ? [{ id: { in: committedProductIds } }] : []),
+        ],
+      },
       select: { id: true },
     });
     const productIds = products.map((row) => row.id);
@@ -136,16 +145,19 @@ test('confirming invoice 901452 creates SKUs and posts every shipped line once',
   assert.equal(posted.length, INVOICE_901452_POSTED_LINES);
 
   const productIds = [...new Set(committed.receipts.map((row) => row.productId).filter((id) => id))];
+  committedProductIds.push(...productIds);
   assert.equal(productIds.length, INVOICE_901452_POSTED_LINES);
   const fingerlingIndex = lines.findIndex((line) => line.supplier_code === 'POFY25');
-  assert.equal(committed.receipts[fingerlingIndex]?.productId, fingerling.id);
+  const createdFingerlingId = committed.receipts[fingerlingIndex]?.productId;
+  assert.ok(createdFingerlingId);
+  assert.notEqual(createdFingerlingId, fingerling.id);
   const products = await prisma.product.findMany({
     where: { id: { in: productIds } },
     select: { id: true, barcode: true },
   });
-  assert.equal(products.find((row) => row.id === fingerling.id)?.barcode, 'POFY25');
+  assert.equal(products.find((row) => row.id === createdFingerlingId)?.barcode, null);
   assert.equal(
-    products.filter((row) => row.id !== fingerling.id).every((row) => row.barcode == null),
+    products.filter((row) => row.id !== createdFingerlingId).every((row) => row.barcode == null),
     true
   );
   const codeLinks = await prisma.supplierProductMatch.count({

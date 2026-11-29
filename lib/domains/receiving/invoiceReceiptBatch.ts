@@ -307,6 +307,29 @@ export async function postInvoiceReceiptBatch(
   const pending = new Map<string, CatalogProduct>();
   const assignment = new Map<number, { key: string; existingId: string | null }>();
   for (const line of work) {
+    if (line.post.catalogCreateNew === true) {
+      const department = departmentFor(line, actor.supplierName);
+      const pendingName = `pending:name:${normalizeProductNameForMatch(line.post.itemName) || String(line.index)}`;
+      if (pending.has(pendingName)) {
+        assignment.set(line.index, { key: pendingName, existingId: null });
+        continue;
+      }
+      const id = randomUUID();
+      const pack = line.pack;
+      pending.set(pendingName, {
+        id,
+        name: line.post.itemName.trim(),
+        barcode: null,
+        department,
+        shelfLifeDays: 7,
+        casePackSize: pack.casePackSize,
+        receivePackSize: pack.receivePackSize,
+        splitFactor: pack.splitFactor,
+      });
+      assignment.set(line.index, { key: pendingName, existingId: null });
+      creates.set(pendingName, economicsOf(line, label, parCases, department, departmentIds, id));
+      continue;
+    }
     const explicit = line.post.productId?.trim() || '';
     if (explicit && purchasable.has(explicit)) {
       assignment.set(line.index, { key: `id:${explicit}`, existingId: explicit });

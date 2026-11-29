@@ -162,6 +162,7 @@ export async function findOrCreatePurchaseProduct(
     splitFactor?: number;
     unitCost?: number;
     retailUnit?: string;
+    catalogCreateNew?: boolean;
   },
   db?: LotTx,
   /** When provided, reused across batch lines (avoids repeated catalog scans). */
@@ -186,20 +187,22 @@ export async function findOrCreatePurchaseProduct(
     }
   }
 
-  const products =
-    nameCatalog ??
-    (await client.product.findMany({
-      where: { isManufactured: false },
-      select: { id: true, name: true },
-    }));
-  // Same normalized name in this store, including a product created earlier on this invoice.
-  const match = selectPurchaseProductByName(name, products);
-  if (match) {
-    await client.product.update({
-      where: { id: match.id },
-      data: { catalogActive: true },
-    });
-    return { id: match.id, name: match.name, created: false };
+  if (input.catalogCreateNew !== true) {
+    const products =
+      nameCatalog ??
+      (await client.product.findMany({
+        where: { isManufactured: false },
+        select: { id: true, name: true },
+      }));
+    // Same normalized name in this store, including a product created earlier on this invoice.
+    const match = selectPurchaseProductByName(name, products);
+    if (match) {
+      await client.product.update({
+        where: { id: match.id },
+        data: { catalogActive: true },
+      });
+      return { id: match.id, name: match.name, created: false };
+    }
   }
 
   const packFields = normalizeProductPackFields({
@@ -1171,6 +1174,7 @@ export async function postReceipt(input: {
   screenDepartment?: string | null;
   /** Persisted delivery UUID. A repeat of the same payload returns the original receipt. */
   externalLogId?: string;
+  catalogCreateNew?: boolean;
   delivery?: {
     payloadHash: string;
     productId?: string | null;
@@ -1231,6 +1235,7 @@ export async function postReceipt(input: {
         retailUnit: input.retailUnit,
         supplier: supplierLabel,
         department: resolvedDepartment ?? undefined,
+        catalogCreateNew: input.catalogCreateNew,
       },
       tx,
       nameCatalog

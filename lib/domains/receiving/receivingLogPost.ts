@@ -179,6 +179,8 @@ export interface ReceivingLogPostInput {
   supplierCode?: string;
   /** Client log id (invoice line) for batch result mapping. */
   externalLogId?: string;
+  /** When true, always create a new catalog SKU; skip supplier-code and fuzzy name matching. */
+  catalogCreateNew?: boolean;
 }
 
 export interface ReceivingLogPostResult {
@@ -364,6 +366,7 @@ export function validateReceivingLogPostInput(
         caseRetailPrice: body.caseRetailPrice,
         supplierId: body.supplierId?.trim() || undefined,
         externalLogId: rawDeliveryId,
+        ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
       },
     };
   }
@@ -401,6 +404,7 @@ export function validateReceivingLogPostInput(
       ...(category ? { category } : {}),
       ...(screenDepartment.value ? { screenDepartment: screenDepartment.value } : {}),
       externalLogId: deliveryId,
+      ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
     },
   };
 }
@@ -482,6 +486,7 @@ export async function postReceivingLogToInventory(
         category: input.category,
         screenDepartment: input.screenDepartment,
         externalLogId: input.externalLogId,
+        catalogCreateNew: input.catalogCreateNew,
         delivery: input.externalLogId
           ? {
               payloadHash: receivingDeliveryPayloadHash({
