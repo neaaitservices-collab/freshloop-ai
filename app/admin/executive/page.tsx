@@ -1,6 +1,8 @@
 import { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { ExecutiveDashboard, ExecutiveDashboardSkeleton } from '@/components/features/executive/ExecutiveDashboard';
 import { ExecutiveDashboardShell } from '@/components/features/executive/ExecutiveDashboardShell';
+import { AuthError } from '@/lib/auth/session';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { loadRoiReport } from '@/lib/domains/executive/loadRoiReport';
 import { parseRoiPeriod } from '@/lib/domains/executive/roiPeriod';
@@ -14,7 +16,10 @@ async function LiveExecutiveDashboard({
 }) {
   await guardFreshPage('/admin/executive');
   const params = await searchParams;
-  const report = await loadRoiReport(parseRoiPeriod(params.period));
+  const report = await loadRoiReport(parseRoiPeriod(params.period)).catch((error: unknown) => {
+    if (error instanceof AuthError && error.status === 403) redirect('/admin');
+    throw error;
+  });
   return <ExecutiveDashboard report={report} />;
 }
 

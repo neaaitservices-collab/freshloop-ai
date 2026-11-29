@@ -1,4 +1,4 @@
-/** Typed default until store_settings has a monthly-cost column. The page does not edit it. */
+/** Typed default until a settings column exists. Shown as a CAD placeholder, not a stored price. */
 export const DEFAULT_FRESHLOOP_MONTHLY_COST_USD = 180;
 
 export function monthlySavingsFromPeriod(periodSavings: number, dayCount: number): number | null {
@@ -8,9 +8,10 @@ export function monthlySavingsFromPeriod(periodSavings: number, dayCount: number
 
 export function paybackTooltip(monthlyCost: number): string {
   const shown = Number.isInteger(monthlyCost) ? String(monthlyCost) : monthlyCost.toFixed(2);
-  const name =
-    monthlyCost === DEFAULT_FRESHLOOP_MONTHLY_COST_USD ? 'default FreshLoop cost' : 'FreshLoop cost';
-  return `$${shown} ${name} ÷ monthly savings`;
+  if (monthlyCost === DEFAULT_FRESHLOOP_MONTHLY_COST_USD) {
+    return `$${shown} CAD placeholder ÷ monthly savings`;
+  }
+  return `$${shown} FreshLoop cost ÷ monthly savings`;
 }
 
 /** Months, plus days when the result is under one 30-day month. Dash when savings are not positive. */
