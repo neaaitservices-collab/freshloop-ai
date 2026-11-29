@@ -13,6 +13,7 @@ import {
   type OcrQuantityKind,
   type OcrReviewReasonCode,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { productResolutionBlockers } from '@/lib/domains/receiving/invoiceLineReview';
 import {
   normalizeLineNameKey,
   normalizeSupplierCode,
@@ -298,6 +299,11 @@ export function draftPostingBlockers(
     );
   }
   const managerMayResolve = options.manualReviewOverride && options.actorIsManager;
+  for (const blocker of productResolutionBlockers(
+    payload.lines.filter((line) => !isZeroDollarDraftLine(line))
+  )) {
+    blockers.push(blocker);
+  }
   payload.lines.forEach((line, index) => {
     if (isZeroDollarDraftLine(line)) return;
     const reasons = unresolvedLineReasons(line, managerMayResolve);

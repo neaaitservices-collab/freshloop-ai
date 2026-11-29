@@ -30,7 +30,11 @@ import {
   planSupplierMatchWrites,
   reapplySupplierLinks,
 } from '@/lib/domains/receiving/supplierProductMatch';
-import { withDefaultCreateNew } from '@/lib/domains/receiving/invoiceLineReview';
+import {
+  assertCommitLinesProductResolved,
+  INVOICE_PRODUCT_RESOLUTION_HINT,
+  ocrLinePostsAsNewCatalogItem,
+} from '@/lib/domains/receiving/invoiceLineReview';
 import {
   invoiceLinePostInput,
   resolveSupplierInvoice,
@@ -409,7 +413,20 @@ export async function commitInvoiceOcrReceipts(input: {
   const relinked = supplierIdEarly
     ? await reapplyCommitLines(input.confirmedItems, supplierIdEarly)
     : input.confirmedItems;
-  const confirmedItems = withDefaultCreateNew(relinked);
+  const confirmedItems = relinked;
+  try {
+    assertCommitLinesProductResolved(
+      confirmedItems.map((item) => ({
+        product_id: item.product_id,
+        create_new: item.create_new,
+        line_name: item.line_name,
+        unit_cost: item.unit_cost,
+      }))
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : INVOICE_PRODUCT_RESOLUTION_HINT;
+    throw new InventoryLedgerError(message, 'PRODUCT_UNRESOLVED', 400, { committed: false });
+  }
   const sampleReason = sampleInvoiceCommitRejection({
     invoiceNumber: input.invoiceMeta?.invoiceNumber,
   });
@@ -469,7 +486,7 @@ export async function commitInvoiceOcrReceipts(input: {
       await invoiceLinePostInput(
         {
           printedName: item.line_name?.trim() || '',
-          productId: item.product_id,
+          productId: ocrLinePostsAsNewCatalogItem(item) ? undefined : item.product_id,
           quantity: item.quantity,
           unitCost: item.unit_cost,
           quantityKind: item.quantity_kind === 'cases' ? 'cases' : 'units',
@@ -477,7 +494,7 @@ export async function commitInvoiceOcrReceipts(input: {
           department: item.department_assumed ? undefined : item.department,
           departmentAssumed: item.department_assumed === true,
           supplierCode: item.supplier_code,
-          catalogCreateNew: item.create_new === true,
+          catalogCreateNew: item.create_new === true || ocrLinePostsAsNewCatalogItem(item),
         },
         identity.deliveryId,
         supplierId

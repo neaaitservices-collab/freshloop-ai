@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
-import { prisma } from '@/lib/domains/inventory/ledger';
+import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
 import {
   commitInvoiceOcrReceipts,
   quantityKindForInvoiceUnit,
   saveInvoiceOcrDraft,
   type OcrCommitLine,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { draftLineReceivingFields } from '@/lib/domains/receiving/draftLineReceivingFields';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
+import { getStockLevel } from '@/lib/domains/inventory/stock';
 import {
   INVOICE_901452_POSTED_LINES,
   INVOICE_901452_TOTAL,
@@ -204,6 +206,197 @@ test('confirming invoice 901452 creates SKUs and posts every shipped line once',
     where: { productId: { in: productIds }, transactionType: 'Receive' },
   });
   assert.equal(afterConflict, INVOICE_901452_POSTED_LINES);
+});
+
+test('unmatched lines reject commit until matched or create_new', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+  const stamp = `unresolved-${Date.now()}`;
+  const supplier = await prisma.supplier.create({ data: { name: `Unresolved ${stamp}` } });
+  const staffId = `staff-${stamp}`;
+  t.after(async () => {
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+  });
+  const draft = await saveInvoiceOcrDraft(staffId, {
+    vendorName: supplier.name,
+    invoiceNumber: `UNR-${stamp}`,
+    invoiceDate: '2026-11-17',
+    totalAmount: 5,
+    departmentBreakdown: { PRODUCE: 5 },
+    lines: [
+      {
+        product_id: '',
+        quantity: 1,
+        quantity_kind: 'units',
+        unit_cost: 5,
+        line_name: 'Avocados 36 ct',
+        department: 'PRODUCE',
+        line_confidence: 0.95,
+        requires_approval: false,
+        create_new: false,
+      },
+    ],
+  });
+  await assert.rejects(
+    () =>
+      commitInvoiceOcrReceipts({
+        staffId,
+        referenceId: `UNR-${stamp}`,
+        draftId: draft.id,
+        actorIsManager: true,
+        confirmedItems: [
+          {
+            product_id: '',
+            quantity: 1,
+            quantity_kind: 'units',
+            unit_cost: 5,
+            line_name: 'Avocados 36 ct',
+            department: 'PRODUCE',
+            line_confidence: 0.95,
+            create_new: false,
+          },
+        ],
+        invoiceMeta: {
+          vendorName: supplier.name,
+          supplierId: supplier.id,
+          invoiceNumber: `UNR-${stamp}`,
+          invoiceDate: '2026-11-17',
+          totalAmount: 5,
+          departmentBreakdown: { PRODUCE: 5 },
+        },
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof InventoryLedgerError);
+      assert.equal(error.code, 'PRODUCT_UNRESOLVED');
+      assert.match(error.message, /not matched to the catalog/i);
+      return true;
+    }
+  );
+});
+
+test('receiving onto an existing SKU records a supplier code link', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+  const stamp = `link-${Date.now()}`;
+  const supplier = await prisma.supplier.create({ data: { name: `Link test ${stamp}` } });
+  const staffId = `staff-${stamp}`;
+  const product = await prisma.product.create({
+    data: { name: `Avocados bulk ${stamp}`, department: 'PRODUCE', shelfLifeDays: 7 },
+  });
+  t.after(async () => {
+    const deliveries = await prisma.receivingDelivery.findMany({
+      where: { catalogProductId: product.id },
+      select: { id: true },
+    });
+    const deliveryIds = deliveries.map((row) => row.id);
+    await prisma.ledgerIdempotencyKey.deleteMany({
+      where: { key: { in: deliveryIds.map((id) => `recv:${id}`) } },
+    });
+    await prisma.receivingDelivery.deleteMany({ where: { catalogProductId: product.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
+    await prisma.supplierProductMatch.deleteMany({ where: { productId: product.id } });
+    await prisma.vendorInvoice.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.supplierInvoiceDocument.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.invoiceOcrDraft.deleteMany({ where: { staffId } });
+    await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+  });
+  const code = `AVO${stamp.slice(-4).toUpperCase()}`;
+  const draft = await saveInvoiceOcrDraft(staffId, {
+    vendorName: supplier.name,
+    invoiceNumber: `LNK-${stamp}`,
+    invoiceDate: '2026-11-17',
+    totalAmount: 6,
+    departmentBreakdown: { PRODUCE: 6 },
+    lines: [
+      {
+        product_id: product.id,
+        product_picked: true,
+        quantity: 3,
+        quantity_kind: 'units',
+        unit_cost: 2,
+        line_name: 'Avocados 40 count',
+        department: 'PRODUCE',
+        line_confidence: 0.99,
+        requires_approval: false,
+        supplier_code: code,
+        printed_name: 'Avocados 40 count',
+        remember: true,
+        create_new: false,
+      },
+    ],
+  });
+  const before = await getStockLevel(product.id);
+  const committed = await commitInvoiceOcrReceipts({
+    staffId,
+    referenceId: `LNK-${stamp}`,
+    draftId: draft.id,
+    actorIsManager: true,
+    confirmedItems: [
+      {
+        product_id: product.id,
+        product_picked: true,
+        quantity: 3,
+        quantity_kind: 'units',
+        unit_cost: 2,
+        line_name: 'Avocados 40 count',
+        department: 'PRODUCE',
+        line_confidence: 0.99,
+        supplier_code: code,
+        printed_name: 'Avocados 40 count',
+        remember: true,
+        create_new: false,
+      },
+    ],
+    invoiceMeta: {
+      vendorName: supplier.name,
+      supplierId: supplier.id,
+      invoiceNumber: `LNK-${stamp}`,
+      invoiceDate: '2026-11-17',
+      totalAmount: 6,
+      departmentBreakdown: { PRODUCE: 6 },
+    },
+  });
+  assert.equal(committed.receipts[0]?.productId, product.id);
+  const after = await getStockLevel(product.id);
+  assert.equal(Number((after!.onHand - (before?.onHand ?? 0)).toFixed(4)), 3);
+  const link = await prisma.supplierProductMatch.findFirst({
+    where: { supplierId: supplier.id, matchType: 'code', matchKey: code },
+  });
+  assert.equal(link?.productId, product.id);
+});
+
+test('explicit create_new uses pack 1 for units and case pack for cases', () => {
+  const units = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    quantity: 6,
+    quantity_kind: 'units',
+    unit_cost: 4.5,
+    case_pack_size: 36,
+  });
+  assert.equal(units.catalogCreateNew, true);
+  assert.equal(units.packSize, 1);
+
+  const cases = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    quantity: 2,
+    quantity_kind: 'cases',
+    unit_cost: 48,
+    case_pack_size: 12,
+  });
+  assert.equal(cases.catalogCreateNew, true);
+  assert.equal(cases.packSize, 12);
 });
 
 test('a failed invoice receipt does not keep the products it created', { skip: !hasDb }, async (t) => {

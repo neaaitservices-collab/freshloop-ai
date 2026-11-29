@@ -1,3 +1,5 @@
+import { INVOICE_PRODUCT_RESOLUTION_HINT } from '@/lib/domains/receiving/invoiceLineReview';
+
 export interface InvoiceMatchChoice {
   productId?: string;
   productName?: string;
@@ -41,4 +43,44 @@ export function invoiceMatchResolutions(
     });
   }
   return lines.length > 0 ? { lines } : undefined;
+}
+
+/** True when the line will post with a catalog id or an explicit create-new flag. */
+export function receiveLineCatalogResolved(
+  log: { productId?: string | null },
+  choice?: InvoiceMatchChoice
+): boolean {
+  if (choice?.createNew === true) return true;
+  if (choice?.productPicked === true && choice.productId?.trim()) return true;
+  if (choice?.unlink === true) return false;
+  return Boolean(log.productId?.trim());
+}
+
+export function receiveLineCatalogResolutionMessage(
+  log: { productId?: string | null },
+  choice?: InvoiceMatchChoice
+): string | null {
+  return receiveLineCatalogResolved(log, choice) ? null : INVOICE_PRODUCT_RESOLUTION_HINT;
+}
+
+/** A line still needs a catalog pick or an explicit create-new before stock can post. */
+export function lineUnresolvedForReceive(
+  catalogProductId: string | null | undefined,
+  choice: InvoiceMatchChoice | undefined
+): boolean {
+  if (choice?.createNew === true) return false;
+  const picked = choice?.productPicked === true && Boolean(choice.productId?.trim());
+  const id = picked ? choice.productId : catalogProductId;
+  return !id?.trim();
+}
+
+export function catalogSearchSeedFromInvoiceName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '';
+  const simplified = trimmed
+    .replace(/\b\d+\s*(ct|count|pk|pack|x\d+|lb|lbs|kg)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = simplified.split(' ').filter(Boolean);
+  return (words.slice(0, 4).join(' ') || trimmed).slice(0, 64);
 }

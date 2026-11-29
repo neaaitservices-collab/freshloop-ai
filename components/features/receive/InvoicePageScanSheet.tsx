@@ -47,6 +47,7 @@ import type { SupplierRecord } from '@/lib/domains/suppliers/suppliers';
 import type { InvoiceLineItemExtract } from '@/lib/types';
 import {
   invoiceMatchResolutions,
+  lineUnresolvedForReceive,
   type InvoiceMatchChoice,
 } from '@/lib/domains/receiving/invoiceMatchChoice';
 import { ReceiveLineProductMatch } from '@/components/features/receive/ReceiveLineProductMatch';
@@ -626,7 +627,10 @@ export function InvoicePageScanSheet({
         blockers: view.blockers,
       })
     : false;
-  const confirmBlocked = clerkBlocked || (showOverride && signoff && !managerApproved);
+  const unresolvedCatalog =
+    view?.lines.some((line, index) => lineUnresolvedForReceive(line.productId, lineEdits[index])) ?? false;
+  const confirmBlocked =
+    clerkBlocked || (showOverride && signoff && !managerApproved) || unresolvedCatalog;
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/80 md:items-center" role="presentation">
@@ -945,7 +949,14 @@ export function InvoicePageScanSheet({
                             : ''}
                         </p>
                         <ReceiveLineProductMatch
-                          productName={null}
+                          productName={
+                            choice?.createNew
+                              ? null
+                              : choice?.productPicked
+                                ? (choice.productName ?? null)
+                                : (line.productName ?? null)
+                          }
+                          invoiceItemName={line.name}
                           supplierName={supplierLabel}
                           supplierSaved={Boolean(supplierId)}
                           pickerOpen={sheet?.index === index}
@@ -1001,6 +1012,16 @@ export function InvoicePageScanSheet({
                             setSheet(null);
                           }}
                           onChange={() => setSheet({ index, fromCheck: false })}
+                          onMatchExisting={() =>
+                            setLineEdits((current) => ({
+                              ...current,
+                              [index]: {
+                                ...current[index],
+                                createNew: false,
+                                pickerOpen: true,
+                              },
+                            }))
+                          }
                           onUnlink={() =>
                             setLineEdits((current) => ({
                               ...current,
@@ -1008,8 +1029,8 @@ export function InvoicePageScanSheet({
                                 unlink: true,
                                 productPicked: false,
                                 remember: false,
-                                createNew: true,
-                                pickerOpen: false,
+                                createNew: false,
+                                pickerOpen: true,
                               },
                             }))
                           }
@@ -1106,13 +1127,25 @@ export function InvoicePageScanSheet({
             ) : null}
             {step === 'review' ? (
               <>
+                {unresolvedCatalog ? (
+                  <p className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
+                    Some lines are not matched to the catalog. Search for an existing product or choose Create new
+                    item on each line before confirming.
+                  </p>
+                ) : null}
                 <Button variant="secondary" disabled={working} onClick={() => void discardScan()}>
                   Discard scan
                 </Button>
                 <Button
                   className="flex-1 bg-emerald-400 text-slate-950 hover:bg-emerald-300"
                   disabled={!supplierId || working || hardBlock || view?.status !== 'ready' || confirmBlocked}
-                  title={clerkBlocked ? CLERK_MANAGER_REASON : undefined}
+                  title={
+                    clerkBlocked
+                      ? CLERK_MANAGER_REASON
+                      : unresolvedCatalog
+                        ? 'Match catalog items or choose Create new item on every line'
+                        : undefined
+                  }
                   onClick={() => void confirm()}
                 >
                   {working ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -1234,7 +1267,7 @@ function factsForLine(line: ReviewLine, choice: InvoiceMatchChoice | undefined):
     matchSource: picked || createNew ? null : line.matchSource,
     matchPrintedValue: picked || createNew ? null : line.matchPrintedValue,
     productId,
-    createNew: createNew || (!picked && !productId?.trim() && line.createNew === true),
+    createNew,
   };
 }
 

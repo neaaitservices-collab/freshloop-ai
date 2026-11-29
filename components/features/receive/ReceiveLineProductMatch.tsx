@@ -2,6 +2,7 @@
 
 import React, { useEffect, useId, useState } from 'react';
 import { ModalShell } from '@/components/ui/layout/ModalShell';
+import { catalogSearchSeedFromInvoiceName } from '@/lib/domains/receiving/invoiceMatchChoice';
 
 type MatchSource = 'code' | 'learned_name' | 'name';
 
@@ -24,6 +25,7 @@ export interface CheckStep {
  */
 export function ReceiveLineProductMatch({
   productName,
+  invoiceItemName,
   matchSource,
   matchPrintedValue,
   supplierName,
@@ -37,12 +39,15 @@ export function ReceiveLineProductMatch({
   onChange,
   onUnlink,
   onRemember,
+  onMatchExisting,
   presentation = 'inline',
   pill,
   onClose,
   checkStep,
 }: {
   productName: string | null;
+  /** Printed invoice line name — used to seed catalog search when unmatched. */
+  invoiceItemName?: string;
   matchSource?: MatchSource | null;
   matchPrintedValue?: string | null;
   supplierName?: string | null;
@@ -53,6 +58,7 @@ export function ReceiveLineProductMatch({
   showRemember: boolean;
   onPick: (product: CatalogPick) => void;
   onCreateNew: () => void;
+  onMatchExisting: () => void;
   onChange: () => void;
   onUnlink: () => void;
   onRemember: (value: boolean) => void;
@@ -64,6 +70,7 @@ export function ReceiveLineProductMatch({
 }) {
   const searchId = useId();
   const titleId = useId();
+  const lineLabel = invoiceItemName?.trim() || '';
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CatalogPick[]>([]);
   const [searching, setSearching] = useState(false);
@@ -75,6 +82,14 @@ export function ReceiveLineProductMatch({
         ? 'Matched by saved name'
         : null;
   const supplierLabel = supplierName?.trim() || 'this supplier';
+  const unmatched = !productName && !createNew && !badge;
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const seed = catalogSearchSeedFromInvoiceName(lineLabel);
+    if (!seed) return;
+    setQuery((current) => (current.trim() ? current : seed));
+  }, [pickerOpen, lineLabel]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -112,6 +127,25 @@ export function ReceiveLineProductMatch({
 
   const picker = (
     <div className={presentation === 'sheet' ? '' : 'rounded-2xl border border-slate-700 bg-slate-950/70 p-3'}>
+      {unmatched ? (
+        <p className="mb-2 text-xs font-semibold text-amber-200">
+          Unmatched — select a catalog item or create new
+        </p>
+      ) : null}
+      {createNew && lineLabel ? (
+        <p className="mb-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
+          Will create new catalog item: <span className="font-semibold">{lineLabel}</span>
+          {onMatchExisting ? (
+            <button
+              type="button"
+              className="mt-2 block min-h-11 text-left text-xs font-bold text-sky-200 underline"
+              onClick={onMatchExisting}
+            >
+              Match existing item instead
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       <label htmlFor={searchId} className="text-sm font-semibold text-slate-100">
         Search the catalog
       </label>
@@ -120,7 +154,7 @@ export function ReceiveLineProductMatch({
         value={query}
         autoFocus
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Type a product name"
+        placeholder={lineLabel ? `e.g. ${catalogSearchSeedFromInvoiceName(lineLabel)}` : 'Type a product name'}
         className="mt-2 min-h-11 w-full rounded-xl border border-slate-600 bg-slate-950 px-3 text-sm text-slate-100"
       />
       {searching ? <p className="mt-2 text-xs text-slate-400">Searching…</p> : null}
@@ -140,17 +174,14 @@ export function ReceiveLineProductMatch({
           ))}
         </ul>
       ) : null}
-      <button
-        type="button"
-        className="mt-2 min-h-11 w-full rounded-xl border border-slate-600 px-3 text-left text-sm text-slate-300"
-        onClick={onCreateNew}
-      >
-        {presentation === 'sheet' ? 'Use as new item' : 'Create new item'}
-      </button>
-      {createNew ? (
-        <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-          Not in catalog yet — save posts this delivery to inventory.
-        </p>
+      {!createNew ? (
+        <button
+          type="button"
+          className="mt-3 min-h-11 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 text-left text-sm font-bold text-emerald-100"
+          onClick={onCreateNew}
+        >
+          + Create new item
+        </button>
       ) : null}
     </div>
   );
@@ -169,7 +200,7 @@ export function ReceiveLineProductMatch({
           <p className="rounded-full border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-200">{pill}</p>
         ) : null}
         <button type="button" className="min-h-11 text-sm font-semibold text-slate-300 underline" onClick={onChange}>
-          Change product
+          {unmatched || createNew ? 'Match product' : 'Change product'}
         </button>
         <ModalShell
           open={pickerOpen}
@@ -204,7 +235,7 @@ export function ReceiveLineProductMatch({
               </div>
             ) : null}
             <h2 id={titleId} className="mb-3 text-center text-base font-extrabold text-slate-50">
-              Change product
+              {unmatched ? 'Match to catalog' : 'Change product'}
             </h2>
             {picker}
             {supplierSaved ? rememberBox : null}
@@ -216,9 +247,15 @@ export function ReceiveLineProductMatch({
 
   return (
     <div className="space-y-3 px-4 pb-3 sm:px-5">
+      {lineLabel ? (
+        <p className="text-sm text-slate-200">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Invoice </span>
+          <span className="font-semibold text-white">{lineLabel}</span>
+        </p>
+      ) : null}
       {productName ? (
         <p className="text-sm text-slate-200">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Product </span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Catalog </span>
           <span className="font-semibold text-white">{productName}</span>
         </p>
       ) : null}
@@ -237,6 +274,23 @@ export function ReceiveLineProductMatch({
       ) : productName && !pickerOpen ? (
         <button type="button" className="min-h-11 rounded-xl px-3 text-sm font-bold text-slate-100" onClick={onChange}>
           Change
+        </button>
+      ) : null}
+      {createNew && !pickerOpen && lineLabel ? (
+        <p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
+          Will create new catalog item: <span className="font-semibold">{lineLabel}</span>
+          <button
+            type="button"
+            className="mt-2 block min-h-11 text-left text-xs font-bold text-emerald-200 underline"
+            onClick={onMatchExisting}
+          >
+            Match existing item instead
+          </button>
+        </p>
+      ) : null}
+      {unmatched && !pickerOpen ? (
+        <button type="button" className="min-h-11 rounded-xl bg-amber-500/15 px-3 text-sm font-bold text-amber-100" onClick={onChange}>
+          Match to catalog
         </button>
       ) : null}
       {pickerOpen ? picker : null}

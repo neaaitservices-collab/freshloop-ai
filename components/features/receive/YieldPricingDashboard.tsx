@@ -67,6 +67,8 @@ import {
 import { invoiceScanBatchFields, invoiceScanPostFields } from '@/lib/domains/receiving/receivingBridge';
 import {
   invoiceMatchResolutions,
+  receiveLineCatalogResolutionMessage,
+  receiveLineCatalogResolved,
   type InvoiceMatchChoice,
   type InvoiceMatchResolutionLine,
 } from '@/lib/domains/receiving/invoiceMatchChoice';
@@ -376,6 +378,7 @@ function ReceiveLineMatchSlot({
   return (
     <ReceiveLineProductMatch
       productName={productName}
+      invoiceItemName={log.itemName}
       matchSource={showSavedBadge ? log.matchSource : null}
       matchPrintedValue={showSavedBadge ? log.matchPrintedValue : null}
       supplierName={supplierName}
@@ -399,8 +402,16 @@ function ReceiveLineMatchSlot({
         onChoice({
           productPicked: false,
           remember: false,
-          unlink: choice?.unlink === true,
+          unlink: false,
           createNew: true,
+          pickerOpen: false,
+        })
+      }
+      onMatchExisting={() =>
+        onChoice({
+          ...(choice ?? {}),
+          createNew: false,
+          productPicked: false,
           pickerOpen: true,
         })
       }
@@ -610,6 +621,10 @@ export function YieldPricingDashboard({
       canActOnReceivingStripLine(log, openLogs, invoiceLogIds, activeSupplier)
     );
   }, [activeSupplier, invoiceLogIds, openLogs]);
+
+  const lineCatalogBlocked = (log: ReceivingLog) =>
+    invoiceLogIds.size > 0 &&
+    !receiveLineCatalogResolved(log, matchChoices[log.id]);
 
   const lineNeedsPick = (log: ReceivingLog) =>
     log.canPost !== false &&
@@ -1000,6 +1015,11 @@ export function YieldPricingDashboard({
       setErrorMessage(receivingDepartmentRequiredMessage(selected.itemName));
       return;
     }
+    const catalogMessage = receiveLineCatalogResolutionMessage(selected, matchChoices[selected.id]);
+    if (catalogMessage) {
+      setErrorMessage(catalogMessage);
+      return;
+    }
     const savedId = selected.id;
     const savedName = selected.itemName;
     const pricing = resolveLogPricing(selected, livePricing());
@@ -1057,6 +1077,14 @@ export function YieldPricingDashboard({
     const missingDepartment = targets.filter(lineNeedsPick);
     if (missingDepartment.length > 0) {
       setErrorMessage(receivingDepartmentRequiredMessage(missingDepartment[0].itemName));
+      return;
+    }
+    const missingCatalog = targets.find((log) => lineCatalogBlocked(log));
+    if (missingCatalog) {
+      setErrorMessage(
+        receiveLineCatalogResolutionMessage(missingCatalog, matchChoices[missingCatalog.id]) ??
+          'Match catalog items before saving the invoice.'
+      );
       return;
     }
     if (targets.length === 0) {
@@ -1460,8 +1488,9 @@ export function YieldPricingDashboard({
             dispositionBusy={dispositionBusy}
             saveAllLabel={bulkLogs.length > 1 ? saveAllLabel : null}
             saveAllProgress={saveAllProgress}
-            saveAllDisabled={bulkLogs.some(lineNeedsPick)}
+            saveAllDisabled={bulkLogs.some(lineNeedsPick) || bulkLogs.some(lineCatalogBlocked)}
             departmentBlocked={lineNeedsPick(selected)}
+            catalogBlocked={lineCatalogBlocked(selected)}
             onSave={() => void handleSave()}
             onSaveAll={bulkLogs.length > 1 ? () => void handleSaveAll() : undefined}
             onNotReceived={() => void postDisposition('NOT_RECEIVED')}
