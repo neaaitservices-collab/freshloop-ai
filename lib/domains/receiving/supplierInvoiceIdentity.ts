@@ -770,6 +770,7 @@ export interface NumberedInvoicePostLine {
   category?: string | null;
   screenDepartment?: string | null;
   supplierCode?: string | null;
+  catalogCreateNew?: boolean;
 }
 
 export async function invoiceLinePostInput(
@@ -808,6 +809,7 @@ export async function invoiceLinePostInput(
     ...(line.category ? { category: line.category } : {}),
     ...(line.screenDepartment ? { screenDepartment: line.screenDepartment } : {}),
     ...(line.supplierCode?.trim() ? { supplierCode: line.supplierCode.trim() } : {}),
+    ...(line.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
   };
 }
 

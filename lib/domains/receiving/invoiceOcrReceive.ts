@@ -13,9 +13,11 @@ import {
   type OcrDraftLine,
   type OcrDraftPayload,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { withDefaultCreateNew } from '@/lib/domains/receiving/invoiceLineReview';
+import { draftLineReceivingFields } from '@/lib/domains/receiving/draftLineReceivingFields';
+import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import {
   assertReceivingDepartmentsChosen,
-  postReceivingLogToInventory,
   validateReceivingLogPostInput,
   ZERO_DOLLAR_REVIEW_REASON,
   type ReceivingLogPostInput,
@@ -412,17 +414,32 @@ async function postDraftLines(input: {
       const skippedNow = input.skippedReviewIndexes ?? [];
       const rows: ReceivingLogPostResult[] = [];
       const postedNow: number[] = [];
+      const pendingPost: InvoiceOcrPostEntry[] = [];
       for (const entry of input.entries) {
         if (already.has(entry.draftLineIndex)) {
           rows.push(idempotentLine(entry));
           continue;
         }
-        const row = await postReceivingLogToInventory(entry.line, input.actorId, supplierName, tx, true);
-        if (!row.stock.posted) {
-          throw new InventoryLedgerError(row.stock.reason ?? 'Stock was not updated.', 'DELIVERY_CONFLICT', 409);
+        pendingPost.push(entry);
+      }
+      if (pendingPost.length > 0) {
+        const settled = await postInvoiceReceiptBatch(
+          tx,
+          pendingPost.map((entry) => entry.line),
+          {
+            staffId: input.actorId,
+            supplierName,
+            supplierId,
+          }
+        );
+        for (let i = 0; i < pendingPost.length; i++) {
+          const row = settled.postedRows[i];
+          if (!row?.stock.posted) {
+            throw new InventoryLedgerError(row?.stock.reason ?? 'Stock was not updated.', 'DELIVERY_CONFLICT', 409);
+          }
+          rows.push(row);
+          postedNow.push(pendingPost[i]!.draftLineIndex);
         }
-        rows.push(row);
-        postedNow.push(entry.draftLineIndex);
       }
       const covered = new Set([...already, ...postedNow, ...skippedReviewIndexes(locked[0].payload), ...skippedNow]);
       const fullyPosted =
@@ -603,7 +620,8 @@ export async function receiveAcceptedInvoiceOcr(input: {
   );
   const packed = applyPackResolutions(resolvedBase, packEdits);
   const supplierId = typeof body.supplierId === 'string' ? body.supplierId.trim() : '';
-  const resolved = await reapplyChosenSupplierLinks(packed, supplierId, deps);
+  const relinked = await reapplyChosenSupplierLinks(packed, supplierId, deps);
+  const resolved = { ...relinked, lines: withDefaultCreateNew(relinked.lines) };
   const blockers = draftPostingBlockers(resolved, actor);
   if (blockers.length > 0) {
     return failure(409, blockers[0] ?? OCR_DRAFT_NOT_ACCEPTED, 'OCR_DRAFT_BLOCKED');
@@ -642,15 +660,16 @@ export async function receiveAcceptedInvoiceOcr(input: {
     if (!Number.isFinite(line.unit_cost) || line.unit_cost < 0 || line.unit_cost > 1_000_000) {
       return failure(409, 'The saved invoice scan has a cost that cannot be posted.', 'OCR_DRAFT_BLOCKED');
     }
-    const packSize = draftPackSize(line);
+    const receiving = draftLineReceivingFields(line);
     const splitFactor = line.split_factor ?? 1;
     const validated = validateReceivingLogPostInput({
       itemName: line.line_name?.trim() || 'Invoice line',
-      productId: line.product_id?.trim() || undefined,
-      casesReceived: line.quantity,
-      caseCost: line.unit_cost,
-      packSize,
+      productId: receiving.productId,
+      casesReceived: receiving.casesReceived,
+      caseCost: receiving.caseCost,
+      packSize: receiving.packSize,
       splitFactor,
+      catalogCreateNew: receiving.catalogCreateNew,
       retailUnit: client.retailUnit as ReceivingLogPostInput['retailUnit'],
       marginMode: client.marginMode as ReceivingLogPostInput['marginMode'],
       customMarginPercent: client.customMarginPercent,

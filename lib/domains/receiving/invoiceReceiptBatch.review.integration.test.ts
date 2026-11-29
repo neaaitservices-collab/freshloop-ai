@@ -4,6 +4,7 @@ import test from 'node:test';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { commitInvoiceOcrReceipts, saveInvoiceOcrDraft } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
+import { getStockLevel } from '@/lib/domains/inventory/stock';
 import type { ReceivingLogPostInput } from '@/lib/domains/receiving/receivingLogPost';
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
@@ -482,4 +483,8 @@ test('a post-commit failure still leaves the receipt in place', { skip: !hasDb }
   const productId = committed.receipts[0]?.productId ?? '';
   createdIds.push(productId);
   assert.equal(await prisma.inventoryTransaction.count({ where: { productId, transactionType: 'Receive' } }), 1);
+  const level = await getStockLevel(productId);
+  assert.ok(level);
+  assert.equal(level!.onHand, 1);
+  assert.equal(level!.name, `After herb ${stamp}`);
 });

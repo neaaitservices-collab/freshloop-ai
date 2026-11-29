@@ -477,6 +477,7 @@ export async function commitInvoiceOcrReceipts(input: {
           department: item.department_assumed ? undefined : item.department,
           departmentAssumed: item.department_assumed === true,
           supplierCode: item.supplier_code,
+          catalogCreateNew: item.create_new === true,
         },
         identity.deliveryId,
         supplierId
