@@ -12,6 +12,8 @@ const FIGURES = {
   scrapDollars: 1.5,
   scrapBuckets: 1,
   sales: 20,
+  productionTransfersAtCost: 40,
+  wasteByDepartment: [] as const,
 };
 
 function jsonResponse(period: object, status = 200) {

@@ -375,7 +375,7 @@ export function calculateYieldQuote(input: YieldQuoteInput): YieldQuote {
 }
 
 export function formatCurrency(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '$0.00';
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   return `$${value.toFixed(2)}`;
 }
 
@@ -464,7 +464,7 @@ export function retailUnitForUnitType(unitType: string): RetailUnit {
 }
 
 export function formatPercent(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '0.00';
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   return value.toFixed(2);
 }
 

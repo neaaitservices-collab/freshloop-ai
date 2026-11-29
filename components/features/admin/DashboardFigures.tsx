@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AdminDashboard } from '@/components/features/admin/AdminDashboard';
+import { LaborWeeksPanel } from '@/components/features/admin/LaborWeeksPanel';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import { orderAlertHint, orderAlertHref } from '@/lib/domains/orders/orderAlertLink';
 import type { DepartmentAlert, StoreStats } from '@/lib/domains/stats/storeStatsTypes';
@@ -226,6 +227,7 @@ export function DashboardFigures({
         inventoryValue={inventoryValue}
         refreshing={statsRefreshing}
       />
+      <LaborWeeksPanel />
       <DepartmentAlertList alerts={alerts} known={alertsKnown} />
     </section>
   );

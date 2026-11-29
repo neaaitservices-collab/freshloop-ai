@@ -1,23 +1,13 @@
 'use client';
 
 import { cn } from '@/lib/utils/cn';
+import { officialWastePctLabel } from '@/lib/domains/stats/wasteKpi';
 
-/** Lost share that lights Control. Not the sales waste ratio. */
-export const CONTROL_LOST_GOAL_PCT = 10;
-
-/** discarded / (rescued + discarded), in percent. Null when nothing was handled. */
-export function lostSharePct(rescued: number, discarded: number): number | null {
-  if (!Number.isFinite(rescued) || !Number.isFinite(discarded)) return null;
-  const handled = rescued + discarded;
-  if (!(handled > 0)) return null;
-  return Number(((discarded / handled) * 100).toFixed(1));
-}
-
-export function controlStatus(
-  lostPct: number | null,
-  goal = CONTROL_LOST_GOAL_PCT
+export function salesWasteStatus(
+  wastePct: number | null,
+  targetPct: number
 ): 'over' | 'on' {
-  if (lostPct != null && lostPct > goal) return 'over';
+  if (wastePct != null && wastePct > targetPct) return 'over';
   return 'on';
 }
 
@@ -35,25 +25,28 @@ function Lamp({ on, tone }: { on: boolean; tone: 'red' | 'amber' | 'green' }) {
   return <span className={cn('h-3.5 w-3.5 rounded-full', on ? lit[tone] : dim[tone])} />;
 }
 
-export function WasteSemaphoreCard({
-  lostPct,
+/** Waste % of sales vs the store setting goal (default 2.5%). */
+export function WasteSalesGoalCard({
+  wastePct,
+  targetWastePct,
   pending = false,
 }: {
-  /** Lost % for the selected range. Null when rescued and discarded are both zero. */
-  lostPct: number | null;
+  wastePct: number | null;
+  targetWastePct: number;
   pending?: boolean;
 }) {
-  const over = !pending && controlStatus(lostPct) === 'over';
-  const onGoal = !pending && !over;
-  const status = pending ? 'Updating…' : over ? 'Over goal' : 'On goal';
+  const over = !pending && salesWasteStatus(wastePct, targetWastePct) === 'over';
+  const onGoal = !pending && !over && wastePct !== null;
+  const status = pending ? 'Updating…' : over ? 'Over goal' : onGoal ? 'On goal' : '—';
+  const goalText = `≤ ${targetWastePct}%`;
 
   return (
     <div
       className="flex items-start justify-between gap-3 border-t border-slate-800 py-3.5"
-      aria-label={`Waste traffic light. ${status}. Goal ≤ ${CONTROL_LOST_GOAL_PCT}%.`}
+      aria-label={`Waste traffic light. ${status}. Sales waste goal ${goalText}.`}
     >
       <div>
-        <p className="text-[13px] font-bold text-slate-300">Control</p>
+        <p className="text-[13px] font-bold text-slate-300">Waste vs sales</p>
         <p className="pt-0.5 text-xs font-semibold text-slate-500">{status}</p>
       </div>
       <div className="flex items-center gap-2">
@@ -66,7 +59,7 @@ export function WasteSemaphoreCard({
           <Lamp on={onGoal} tone="green" />
         </div>
         <p className="text-[15px] font-black tracking-tight text-slate-50">
-          ≤ {CONTROL_LOST_GOAL_PCT}%
+          {pending ? goalText : officialWastePctLabel(wastePct)} · {goalText}
         </p>
       </div>
     </div>

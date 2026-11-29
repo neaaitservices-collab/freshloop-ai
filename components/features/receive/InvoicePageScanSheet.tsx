@@ -1033,7 +1033,7 @@ export function InvoicePageScanSheet({
                 <p className="text-[11px] font-bold tracking-wide text-slate-400">
                   {view.totalsFromPage ? `TOTALS · FROM PAGE ${view.totalsFromPage}` : 'TOTALS'}
                 </p>
-                <TotalRow label="Subtotal" value={view.printedSubtotal} />
+                <TotalRow label="Subtotal (pre-tax)" value={view.printedSubtotal} />
                 <TotalRow label="HST" value={view.printedHst} />
                 <TotalRow label="PST" value={view.printedPst} />
                 <div className="mt-1 flex justify-between font-bold">

@@ -29,12 +29,22 @@ export interface DepartmentAlert {
 }
 
 /** Scorecard figures for one Day / Week / Month range. Inventory value is not included. */
+export interface DepartmentWasteRow {
+  id: string;
+  label: string;
+  dollars: number;
+}
+
 export interface AdminPeriodFigures {
   rescuedValue: number;
   lostValue: number;
   scrapDollars: number;
   scrapBuckets: number;
   sales: number;
+  /** Rescue → Kitchen_Prep at unit cost in this range. */
+  productionTransfersAtCost: number;
+  /** Single-day ranges only; scrap $ is folded into Kitchen. */
+  wasteByDepartment: DepartmentWasteRow[];
 }
 
 export interface StoreStats {

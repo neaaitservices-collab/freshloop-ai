@@ -1,4 +1,4 @@
-import { TransactionType } from '@prisma/client';
+import { Prisma, TransactionType } from '@prisma/client';
 import { prisma, VOLUMETRIC_SCRAP_REF_PREFIX } from '@/lib/domains/inventory/ledger';
 import {
   orderedDepartmentAlerts,
@@ -7,7 +7,7 @@ import {
 import { loadDepartmentRefState } from '@/lib/domains/catalog/departmentRefStore';
 import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
 import { calculateRealTimeWastePct } from '@/lib/domains/inventory/ledger';
-import { SCRAP_VOLUMETRIC_BUCKET_KIND } from '@/lib/domains/inventory/volumetricScrapLedger';
+import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { belowParSkus, isBelowPar, outOfStockSkus } from '@/lib/domains/inventory/lowStock';
 import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
@@ -19,6 +19,11 @@ import {
   scrapTotalsForBucketCount,
 } from '@/lib/domains/stats/scrapBucketEconomics';
 import { halfOpenWasteBounds } from '@/lib/domains/stats/wasteKpi';
+import {
+  loadAdminWasteByDepartment,
+  loadProductionTransfersAtCost,
+} from '@/lib/domains/stats/adminWasteByDepartment';
+import { isSingleStoreDay } from '@/lib/domains/stats/storeTime';
 import {
   formatCardRangeLabel,
   formatRangeLabel,
@@ -330,26 +335,61 @@ async function loadPeriodRescueTotals(range: StoreInstantRange) {
   };
 }
 
-async function loadPeriodScrapBuckets(range: StoreInstantRange): Promise<number> {
-  const volumetricPrefix = `${VOLUMETRIC_SCRAP_REF_PREFIX}%`;
-  const volumetricKind = `%${SCRAP_VOLUMETRIC_BUCKET_KIND}%`;
-  const rows = await prisma.$queryRaw<Array<{ buckets: number }>>`
-    SELECT COALESCE(SUM(
-      CASE
-        WHEN "Reference_ID" LIKE ${volumetricPrefix}
-          OR COALESCE("notes", '') LIKE ${volumetricKind}
-          OR LOWER(COALESCE("notes", '')) LIKE '%volumetric scrap%'
-          OR LOWER(COALESCE("notes", '')) LIKE '%cubeta%'
-        THEN COALESCE("scrap_bucket_count", ABS("Qty_Change"))
-        ELSE 0
-      END
-    ), 0)::float8 AS buckets
-    FROM "Inventory_Transactions"
-    WHERE "Transaction_Type" = 'Waste'
-      AND "timestamp" >= ${range.startUtc}
-      AND "timestamp" < ${range.endUtc}
-  `;
-  return Number(rows[0]?.buckets ?? 0);
+async function loadPeriodScrapTotals(
+  range: StoreInstantRange,
+  scrapInputs: ReturnType<typeof scrapBucketInputsFromSettings>
+): Promise<{ dollars: number; buckets: number }> {
+  const rows = await prisma.$queryRaw<
+    Array<{ scrapCents: number; fallbackBuckets: number }>
+  >(Prisma.sql`
+    SELECT
+      COALESCE(SUM(
+        CASE
+          WHEN ${volumetricScrapSqlPredicate('t')}
+            AND est.dollars IS NOT NULL
+            AND est.dollars >= 0
+          THEN ROUND((est.dollars * 100)::numeric)
+          ELSE 0
+        END
+      ), 0)::float8 AS "scrapCents",
+      COALESCE(SUM(
+        CASE
+          WHEN ${volumetricScrapSqlPredicate('t')}
+            AND (est.dollars IS NULL OR est.dollars < 0)
+          THEN buckets.n
+          ELSE 0
+        END
+      ), 0)::float8 AS "fallbackBuckets"
+    FROM "Inventory_Transactions" t
+    LEFT JOIN LATERAL (
+      SELECT
+        CASE
+          WHEN left(btrim(COALESCE(t.notes, '')), 1) = '{'
+          THEN (regexp_match(t.notes, '"estimatedDollars"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)'))[1]::float8
+          ELSE NULL
+        END AS dollars
+    ) est ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        CASE
+          WHEN t."scrap_bucket_count" IS NOT NULL AND t."scrap_bucket_count" >= 0 THEN t."scrap_bucket_count"
+          WHEN ABS(t."Qty_Change") > 0 THEN ABS(t."Qty_Change")
+          ELSE 0
+        END AS n
+    ) buckets ON true
+    WHERE t."Transaction_Type" = 'Waste'
+      AND t."timestamp" >= ${range.startUtc}
+      AND t."timestamp" < ${range.endUtc}
+  `);
+  const row = rows[0];
+  const fallbackBuckets = Number(row?.fallbackBuckets ?? 0);
+  const dollars = Number(
+    (
+      fromCents(Number(row?.scrapCents ?? 0)) +
+      scrapTotalsForBucketCount(fallbackBuckets, scrapInputs).totalDollars
+    ).toFixed(2)
+  );
+  return { dollars, buckets: fallbackBuckets };
 }
 
 async function loadPeriodSalesCents(range: StoreInstantRange): Promise<number> {
@@ -372,25 +412,32 @@ async function loadPeriodSalesCents(range: StoreInstantRange): Promise<number> {
 }
 
 async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPeriodFigures> {
-  const [rescue, bucketUnits, salesCents, setting] = await Promise.all([
-    loadPeriodRescueTotals(range),
-    loadPeriodScrapBuckets(range),
-    loadPeriodSalesCents(range),
-    findLatestStoreSetting(),
-  ]);
+  const setting = await findLatestStoreSetting();
   const scrapInputs = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  const volumetricScrapBucketsCount = Number(bucketUnits.toFixed(2));
-  const scrap = scrapTotalsForBucketCount(volumetricScrapBucketsCount, scrapInputs);
+  const [rescue, scrap, salesCents, productionTransfersAtCost, wasteByDepartment] =
+    await Promise.all([
+      loadPeriodRescueTotals(range),
+      loadPeriodScrapTotals(range, scrapInputs),
+      loadPeriodSalesCents(range),
+      loadProductionTransfersAtCost(range),
+      isSingleStoreDay(range)
+        ? loadAdminWasteByDepartment(range).then((rows) =>
+            rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
+          )
+        : Promise.resolve([]),
+    ]);
   return {
     rescuedValue: money(rescue.rescued),
     lostValue: money(rescue.lost),
-    scrapDollars: scrap.totalDollars,
-    scrapBuckets: volumetricScrapBucketsCount,
+    scrapDollars: scrap.dollars,
+    scrapBuckets: scrap.buckets,
     sales: fromCents(salesCents),
+    productionTransfersAtCost: money(productionTransfersAtCost),
+    wasteByDepartment,
   };
 }
 

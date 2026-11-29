@@ -82,7 +82,7 @@ test('the $2 standardCost fallback flag is set when cost is not on file', () => 
   assert.equal(cost.standardCostFallbacks[0]?.standardCostFallback, true);
   assert.equal(cost.standardCostFallbacks[0]?.name, 'Gala');
   assert.equal(cost.standardCostFallbacks[0]?.unitCost, 2);
-  assert.equal(STANDARD_COST_FALLBACK_NOTE, 'est. $2.00, no cost on file');
+  assert.equal(STANDARD_COST_FALLBACK_NOTE, 'at catalog cost');
 });
 
 test('production batch sheet shows the cost breakdown and fallback notes', () => {

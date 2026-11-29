@@ -220,9 +220,25 @@ model Store {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  settings StoreSetting[]
+  settings   StoreSetting[]
+  laborWeeks StoreLaborWeek[]
 
   @@map("stores")
+}
+
+model StoreLaborWeek {
+  id               String   @id @default(uuid())
+  storeId          String   @map("store_id")
+  store            Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  weekStart        DateTime @map("week_start") @db.Date
+  hoursSaved       Decimal  @map("hours_saved") @db.Decimal(10, 2)
+  hourlyRateCents  Int      @map("hourly_rate_cents")
+  createdById      String?  @map("created_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@unique([storeId, weekStart])
+  @@index([storeId, weekStart])
+  @@map("store_labor_weeks")
 }
 
 model InventoryTransaction {
@@ -276,6 +292,8 @@ model StoreSetting {
   defaultLaborRatePerHour   Float    @default(17.6) @map("Default_Labor_Rate_Per_Hour")
   /// Default par (cases) for new SKUs and any item with alert level 0 — drives Orders low-stock.
   defaultParCases           Int      @default(2) @map("default_par_cases")
+  /// FreshLoop subscription used in owner ROI payback. Null uses code default ($180).
+  freshloopMonthlyCostCents Int?     @map("freshloop_monthly_cost_cents")
   updatedAt                 DateTime @updatedAt
 
   @@index([updatedAt])

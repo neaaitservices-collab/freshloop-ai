@@ -39,20 +39,40 @@ function normalizeCategory(raw: string | null | undefined): RecipeFusionResult['
   return 'Prepared Hot Meal';
 }
 
+export function recipeHasMarginInputs(r: DbRecipeForCard): boolean {
+  const retail = r.targetRetailPrice;
+  if (retail == null || !(Number(retail) > 0)) return false;
+  for (const line of r.bomLines ?? []) {
+    const cost = line.ingredientProduct?.standardCost;
+    if (cost == null || !(Number(cost) > 0)) return false;
+  }
+  return true;
+}
+
 export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResult {
-  const ingredientCost = (r.bomLines ?? []).reduce(
-    (sum, line) =>
-      sum + line.quantityRequired * Number(line.ingredientProduct?.standardCost ?? 0),
-    0
-  );
+  const marginInputs = recipeHasMarginInputs(r);
+  const ingredientCost = marginInputs
+    ? (r.bomLines ?? []).reduce(
+        (sum, line) =>
+          sum + line.quantityRequired * Number(line.ingredientProduct?.standardCost ?? 0),
+        0
+      )
+    : 0;
   const yieldPortions = Math.max(0, r.yieldPortions ?? 0);
-  const retail = Number(r.targetRetailPrice ?? 0);
+  const retail = marginInputs ? Number(r.targetRetailPrice) : 0;
   const batch = computeRecipeBatchCost({
     ingredientCost,
     laborHours: Number(r.laborHours ?? 0),
     laborRatePerHour: Number(r.laborRate ?? 17.6),
     packagingCostPerUnit: Number(r.packagingCostPerUnit ?? 0),
     yieldUnits: yieldPortions || 1,
+    ingredients: marginInputs
+      ? (r.bomLines ?? []).map((line) => ({
+          name: line.ingredientProduct?.name ?? 'Ingredient',
+          movingAverageCost: null,
+          standardCost: line.ingredientProduct?.standardCost ?? null,
+        }))
+      : undefined,
   });
 
   return {
@@ -69,7 +89,7 @@ export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResul
     estimatedYield: yieldPortions ? `${yieldPortions} portions` : '—',
     estimatedCost: batch.totalBatchCost,
     targetRetailPrice: retail,
-    grossMarginPct: batch.grossMarginPct(retail),
+    grossMarginPct: marginInputs ? batch.grossMarginPct(retail) : Number.NaN,
     instructions: r.instructions
       ? r.instructions.split(/\n+/).filter((s) => s.trim().length > 0)
       : [],

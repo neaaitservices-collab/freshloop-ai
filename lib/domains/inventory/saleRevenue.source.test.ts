@@ -8,12 +8,19 @@ const ledger = fs.readFileSync(ledgerPath, 'utf8');
 
 test('waste sales path stays on per-line realized revenue after conflict merges', () => {
   assert.equal(ledger.includes('salesTimeSql'), false);
-  assert.equal(ledger.includes('p."retailPrice"'), false);
-  assert.equal(ledger.includes('ABS(t."Qty_Change") * t."Unit_Cost_At_Time"'), false);
   assert.equal(ledger.includes('t."extended_revenue"'), false);
   assert.equal(ledger.includes('recorded?'), false);
   assert.match(ledger, /sumRecognizedGrossSales\(saleLines\)/);
-  assert.match(ledger, /realizedLineRevenue:\s*true/);
+  const wasteFn = ledger.slice(
+    ledger.indexOf('export async function calculateRealTimeWastePct'),
+    ledger.indexOf('const wasteKpiCache')
+  );
+  assert.match(wasteFn, /realizedLineRevenue:\s*true/);
+  assert.equal(wasteFn.includes('p."retailPrice"'), false);
   assert.match(ledger, /realizedLineRevenue:\s*plan\.recorded\.realizedLineRevenue/);
-  assert.match(ledger, /ABS\("Qty_Change"\) \* "Unit_Cost_At_Time"/);
+  assert.match(
+    wasteFn,
+    /ABS\(t\."Qty_Change"\) \* t\."Unit_Cost_At_Time"/,
+    'discard $ in the waste KPI still uses stored unit cost, not shelf price'
+  );
 });
