@@ -1,3 +1,5 @@
+import { ocrLinePostsAsNewCatalogItem } from '@/lib/domains/receiving/invoiceLineReview';
+
 export type OcrReceiveQuantityKind = 'units' | 'cases';
 
 /** Preview lines say `unit: "cases"`. Posting must not treat that quantity as units. */
@@ -49,5 +51,26 @@ export function draftLineReceivingFields(line: DraftLineForReceiving): {
     casesReceived: line.quantity,
     caseCost: line.unit_cost,
     unresolved,
+  };
+}
+
+/** Posting defaults unmatched lines to a new SKU unless the draft set create_new: false. */
+export function draftLinePostingCatalog(line: DraftLineForReceiving): {
+  productId: string | undefined;
+  catalogCreateNew: boolean;
+  packSize: number;
+  casesReceived: number;
+  caseCost: number;
+  blocked: boolean;
+} {
+  const fields = draftLineReceivingFields(line);
+  const implicitNew = ocrLinePostsAsNewCatalogItem(line);
+  return {
+    productId: fields.catalogCreateNew || implicitNew ? undefined : fields.productId,
+    catalogCreateNew: fields.catalogCreateNew || implicitNew,
+    packSize: fields.packSize,
+    casesReceived: fields.casesReceived,
+    caseCost: fields.caseCost,
+    blocked: fields.unresolved && line.create_new === false,
   };
 }

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftLineReceivingFields } from '@/lib/domains/receiving/draftLineReceivingFields';
+import {
+  draftLinePostingCatalog,
+  draftLineReceivingFields,
+} from '@/lib/domains/receiving/draftLineReceivingFields';
 import type { DraftLineForReceiving } from '@/lib/domains/receiving/draftLineReceivingFields';
 import {
   assertCommitLinesProductResolved,
@@ -38,8 +41,23 @@ test('unmatched lines without create_new stay unresolved and do not auto-create'
   assert.equal(fields.catalogCreateNew, false);
   assert.equal(fields.productId, undefined);
   assert.equal(fields.unresolved, true);
+  assert.equal(lineNeedsCatalogResolution({ product_id: '' }), false);
   assert.equal(lineNeedsCatalogResolution({ product_id: '', create_new: false }), true);
-  assert.throws(() => assertCommitLinesProductResolved([baseLine({ product_id: '' })]), /catalog/);
+  assert.doesNotThrow(() => assertCommitLinesProductResolved([baseLine({ product_id: '' })]));
+  assert.throws(
+    () => assertCommitLinesProductResolved([baseLine({ product_id: '', create_new: false })]),
+    /catalog/
+  );
+});
+
+test('posting catalog treats unmatched lines as new unless create_new is false', () => {
+  const implicit = draftLinePostingCatalog(baseLine({ product_id: '' }));
+  assert.equal(implicit.catalogCreateNew, true);
+  assert.equal(implicit.productId, undefined);
+  assert.equal(implicit.blocked, false);
+  const refused = draftLinePostingCatalog(baseLine({ product_id: '', create_new: false }));
+  assert.equal(refused.catalogCreateNew, false);
+  assert.equal(refused.blocked, true);
 });
 
 test('explicit create_new creates a new SKU', () => {

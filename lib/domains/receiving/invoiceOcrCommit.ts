@@ -33,6 +33,7 @@ import {
 import {
   assertCommitLinesProductResolved,
   INVOICE_PRODUCT_RESOLUTION_HINT,
+  ocrLinePostsAsNewCatalogItem,
 } from '@/lib/domains/receiving/invoiceLineReview';
 import {
   invoiceLinePostInput,
@@ -485,7 +486,7 @@ export async function commitInvoiceOcrReceipts(input: {
       await invoiceLinePostInput(
         {
           printedName: item.line_name?.trim() || '',
-          productId: item.product_id,
+          productId: ocrLinePostsAsNewCatalogItem(item) ? undefined : item.product_id,
           quantity: item.quantity,
           unitCost: item.unit_cost,
           quantityKind: item.quantity_kind === 'cases' ? 'cases' : 'units',
@@ -493,7 +494,7 @@ export async function commitInvoiceOcrReceipts(input: {
           department: item.department_assumed ? undefined : item.department,
           departmentAssumed: item.department_assumed === true,
           supplierCode: item.supplier_code,
-          catalogCreateNew: item.create_new === true,
+          catalogCreateNew: item.create_new === true || ocrLinePostsAsNewCatalogItem(item),
         },
         identity.deliveryId,
         supplierId

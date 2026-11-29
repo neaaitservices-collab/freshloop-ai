@@ -14,7 +14,7 @@ import {
   type OcrDraftPayload,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { INVOICE_PRODUCT_RESOLUTION_HINT } from '@/lib/domains/receiving/invoiceLineReview';
-import { draftLineReceivingFields } from '@/lib/domains/receiving/draftLineReceivingFields';
+import { draftLinePostingCatalog } from '@/lib/domains/receiving/draftLineReceivingFields';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import {
   assertReceivingDepartmentsChosen,
@@ -659,19 +659,19 @@ export async function receiveAcceptedInvoiceOcr(input: {
     if (!Number.isFinite(line.unit_cost) || line.unit_cost < 0 || line.unit_cost > 1_000_000) {
       return failure(409, 'The saved invoice scan has a cost that cannot be posted.', 'OCR_DRAFT_BLOCKED');
     }
-    const receiving = draftLineReceivingFields(line);
-    if (receiving.unresolved) {
+    const posting = draftLinePostingCatalog(line);
+    if (posting.blocked) {
       return failure(409, INVOICE_PRODUCT_RESOLUTION_HINT, 'PRODUCT_UNRESOLVED');
     }
     const splitFactor = line.split_factor ?? 1;
     const validated = validateReceivingLogPostInput({
       itemName: line.line_name?.trim() || 'Invoice line',
-      productId: receiving.productId,
-      casesReceived: receiving.casesReceived,
-      caseCost: receiving.caseCost,
-      packSize: receiving.packSize,
+      productId: posting.productId,
+      casesReceived: posting.casesReceived,
+      caseCost: posting.caseCost,
+      packSize: posting.packSize,
       splitFactor,
-      catalogCreateNew: receiving.catalogCreateNew,
+      catalogCreateNew: posting.catalogCreateNew,
       retailUnit: client.retailUnit as ReceivingLogPostInput['retailUnit'],
       marginMode: client.marginMode as ReceivingLogPostInput['marginMode'],
       customMarginPercent: client.customMarginPercent,
