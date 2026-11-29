@@ -6,7 +6,7 @@
 /** Catalog stand-in when an ingredient has no moving average and no standardCost. */
 export const STANDARD_COST_FALLBACK_USD = 2;
 
-export const STANDARD_COST_FALLBACK_NOTE = 'est. $2.00, no cost on file';
+export const STANDARD_COST_FALLBACK_NOTE = 'at catalog cost';
 
 export interface BatchIngredientCostSource {
   ingredientProductId?: string | null;

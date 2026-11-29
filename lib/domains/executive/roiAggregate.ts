@@ -70,12 +70,12 @@ export async function loadRoiAggregates(
         to_char(t."timestamp" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Toronto', 'YYYY-MM-DD') AS day,
         p.department::text AS department,
         CASE
-          WHEN ${volumetricScrapSqlPredicate()} OR t."From_Location"::text = 'Kitchen_Prep' THEN 1
+          WHEN ${volumetricScrapSqlPredicate('t')} OR t."From_Location"::text = 'Kitchen_Prep' THEN 1
           ELSE 0
         END AS kitchen,
         COALESCE(SUM(
           CASE
-            WHEN ${volumetricScrapSqlPredicate()} THEN 0
+            WHEN ${volumetricScrapSqlPredicate('t')} THEN 0
             WHEN t."Unit_Cost_At_Time" >= 0 THEN
               ROUND(ROUND((t."Unit_Cost_At_Time" * 100)::numeric) * ABS(t."Qty_Change"))
             ELSE 0
@@ -83,13 +83,13 @@ export async function loadRoiAggregates(
         ), 0)::float8 AS discard_cents,
         COALESCE(SUM(
           CASE
-            WHEN NOT (${volumetricScrapSqlPredicate()}) AND t."Unit_Cost_At_Time" < 0 THEN 1
+            WHEN NOT (${volumetricScrapSqlPredicate('t')}) AND t."Unit_Cost_At_Time" < 0 THEN 1
             ELSE 0
           END
         ), 0)::float8 AS omitted,
         COALESCE(SUM(
           CASE
-            WHEN ${volumetricScrapSqlPredicate()}
+            WHEN ${volumetricScrapSqlPredicate('t')}
               AND est.dollars IS NOT NULL
               AND est.dollars >= 0
             THEN ROUND((est.dollars * 100)::numeric)
@@ -98,7 +98,7 @@ export async function loadRoiAggregates(
         ), 0)::float8 AS scrap_cents,
         COALESCE(SUM(
           CASE
-            WHEN ${volumetricScrapSqlPredicate()}
+            WHEN ${volumetricScrapSqlPredicate('t')}
               AND (est.dollars IS NULL OR est.dollars < 0)
             THEN buckets.n
             ELSE 0
@@ -212,7 +212,7 @@ export async function loadRoiAggregates(
   };
 }
 
-function foldWaste(
+export function foldWaste(
   groups: WasteGroup[],
   period: 'current' | 'prior',
   hasActivity: boolean,
@@ -246,7 +246,7 @@ function foldWaste(
   return { ok: true, amount: fromCents(cents), omitted, byDay, byDept };
 }
 
-function foldSales(groups: SaleGroup[], period: 'current' | 'prior'): PeriodSalesFigure {
+export function foldSales(groups: SaleGroup[], period: 'current' | 'prior'): PeriodSalesFigure {
   const group = groups.find((row) => row.period === period);
   if (!group) return { gross: 0, marginRevenue: 0, cogs: 0, omitted: 0 };
   return {

@@ -314,9 +314,15 @@ export function ProductionActiveBomPanel({
       (r) => r.status === 'below_par' || r.status === 'low_stock'
     ).length;
     const totalYield = rows.reduce((sum, r) => sum + r.portions, 0);
+    const marginRows = rows.filter(
+      (r) =>
+        Number.isFinite(r.recipe.grossMarginPct) &&
+        r.recipe.targetRetailPrice > 0 &&
+        r.recipe.estimatedCost > 0
+    );
     const avgMargin =
-      totalRecipes > 0
-        ? rows.reduce((sum, r) => sum + r.recipe.grossMarginPct, 0) / totalRecipes
+      marginRows.length > 0
+        ? marginRows.reduce((sum, r) => sum + r.recipe.grossMarginPct, 0) / marginRows.length
         : 0;
     return { totalRecipes, belowPar, totalYield, avgMargin };
   }, [rows]);
@@ -589,7 +595,9 @@ export function ProductionActiveBomPanel({
                 <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-300">
                   <span>
                     <span className="font-mono font-bold text-emerald-400">
-                      {recipe.grossMarginPct.toFixed(1)}%
+                      {Number.isFinite(recipe.grossMarginPct)
+                        ? `${recipe.grossMarginPct.toFixed(1)}%`
+                        : '—'}
                     </span>{' '}
                     margin
                   </span>
@@ -724,7 +732,9 @@ export function ProductionActiveBomPanel({
                   </td>
                   <td className="px-4 py-4 text-right">
                     <span className="font-mono text-sm font-bold tabular-nums text-emerald-400">
-                      {recipe.grossMarginPct.toFixed(1)}%
+                      {Number.isFinite(recipe.grossMarginPct)
+                        ? `${recipe.grossMarginPct.toFixed(1)}%`
+                        : '—'}
                     </span>
                   </td>
                   <td className="px-4 py-4 text-right">

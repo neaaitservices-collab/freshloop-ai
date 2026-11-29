@@ -3,6 +3,7 @@ import test from 'node:test';
 import { torontoRange } from '@/lib/domains/stats/storeTime';
 import {
   computeWastePct,
+  computeWastePctOfStockHandled,
   DEFAULT_KPI_LOOKBACK_DAYS,
   halfOpenWasteBounds,
   kpiLookbackRange,
@@ -34,15 +35,19 @@ test('official waste label stays a dash when the ratio is withheld', () => {
   assert.equal(officialWastePctLabel(150), '>100%');
 });
 
-test('kpiLookbackRange spans DEFAULT_KPI_LOOKBACK_DAYS inclusive', () => {
-  const end = new Date('2026-03-15T15:30:00Z');
-  const { startDate, endDate } = kpiLookbackRange(DEFAULT_KPI_LOOKBACK_DAYS, end);
-  /** UTC calendar-day anchors — raw ms span rounds wrong when endDate keeps a time-of-day. */
-  const utcMidnight = (d: Date) =>
-    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-  const inclusiveCalendarDays =
-    (utcMidnight(endDate) - utcMidnight(startDate)) / (24 * 60 * 60 * 1000) + 1;
-  assert.equal(inclusiveCalendarDays, DEFAULT_KPI_LOOKBACK_DAYS);
+test('kpiLookbackRange spans DEFAULT_KPI_LOOKBACK_DAYS in America/Toronto', () => {
+  const now = new Date('2026-03-15T15:30:00Z');
+  const bounds = kpiLookbackRange(DEFAULT_KPI_LOOKBACK_DAYS, now);
+  assert.equal(bounds.endExclusive, true);
+  const range = torontoRange('2026-02-14', '2026-03-15');
+  assert.equal(bounds.startDate.toISOString(), range.startUtc.toISOString());
+  assert.equal(bounds.endDate.toISOString(), range.endUtc.toISOString());
+});
+
+test('computeWastePctOfStockHandled divides waste by on-hand plus transfers', () => {
+  assert.equal(computeWastePctOfStockHandled(50, 1000, 1000), 2.5);
+  assert.equal(computeWastePctOfStockHandled(50, 0, 0), null);
+  assert.equal(computeWastePctOfStockHandled(0, 200, 0), 0);
 });
 
 test('a passed store range stays half-open and does not clip the end by a millisecond', () => {

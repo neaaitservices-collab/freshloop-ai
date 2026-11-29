@@ -102,15 +102,37 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
   const scrapDollars = Number(row.scrapDollars);
   const scrapBuckets = Number(row.scrapBuckets);
   const sales = Number(row.sales);
+  const productionTransfersAtCost = Number(row.productionTransfersAtCost ?? 0);
   if (
-    ![rescuedValue, lostValue, scrapDollars, scrapBuckets, sales].every((item) =>
-      Number.isFinite(item)
+    ![rescuedValue, lostValue, scrapDollars, scrapBuckets, sales, productionTransfersAtCost].every(
+      (item) => Number.isFinite(item)
     )
   ) {
     return null;
   }
   if ('inventoryValue' in row) return null;
-  return { rescuedValue, lostValue, scrapDollars, scrapBuckets, sales };
+  const wasteByDepartment = Array.isArray(row.wasteByDepartment)
+    ? row.wasteByDepartment
+        .map((entry) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const item = entry as Record<string, unknown>;
+          const id = typeof item.id === 'string' ? item.id : '';
+          const label = typeof item.label === 'string' ? item.label : '';
+          const dollars = Number(item.dollars);
+          if (!id || !label || !Number.isFinite(dollars)) return null;
+          return { id, label, dollars };
+        })
+        .filter((item): item is NonNullable<typeof item> => item != null)
+    : [];
+  return {
+    rescuedValue,
+    lostValue,
+    scrapDollars,
+    scrapBuckets,
+    sales,
+    productionTransfersAtCost,
+    wasteByDepartment,
+  };
 }
 
 /**
