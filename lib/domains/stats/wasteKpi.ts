@@ -2,6 +2,7 @@
 export const MIN_GROSS_SALES_FOR_WASTE_RATIO = 100;
 
 import { addCalendarDays, torontoRange, torontoToday } from '@/lib/domains/stats/storeTime';
+import { formatCad } from '@/lib/utils/money';
 
 /** Rolling window for waste KPI and admin rescue/waste charts (days). */
 export const DEFAULT_KPI_LOOKBACK_DAYS = 30;
@@ -54,9 +55,7 @@ export function ledgerAmountWhenPresent(amount: number, rowCount: number): numbe
 
 /** Missing money is an em dash. A real zero stays $0.00. */
 export function ledgerMoneyLabel(amount: number | null | undefined): string {
-  if (amount == null || !Number.isFinite(amount)) return '—';
-  const abs = Math.abs(amount).toFixed(2);
-  return amount < 0 ? `−$${abs}` : `$${abs}`;
+  return formatCad(amount);
 }
 
 /**

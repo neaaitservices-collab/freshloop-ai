@@ -29,7 +29,7 @@ import {
   paybackLabel,
   paybackTooltip,
 } from '@/lib/domains/executive/freshLoopMoney';
-import { toCents, fromCents } from '@/lib/utils/money';
+import { toCents, fromCents, formatCad } from '@/lib/utils/money';
 import { calendarDaysInclusive, formatAdminRangeLabel } from '@/lib/domains/stats/storeTime';
 import type { ScrapBucketInputs } from '@/lib/domains/stats/scrapBucketEconomics';
 import { computeWastePct, MIN_GROSS_SALES_FOR_WASTE_RATIO } from '@/lib/domains/stats/wasteKpi';
@@ -58,8 +58,7 @@ export type RoiView = {
 };
 
 function money(amount: number): string {
-  const abs = Math.abs(amount).toFixed(2);
-  return amount < 0 ? `−$${abs}` : `$${abs}`;
+  return formatCad(amount);
 }
 
 function sliceOf(range: { from: string; to: string; startUtc: Date; endUtc: Date }): PeriodSlice {
@@ -135,7 +134,7 @@ function combineWasteAndLabor(waste: MoneyFigure, labor?: LaborDollars): { figur
   if (labor?.status === 'missing') {
     laborNote = labor.message;
   } else if (labor?.status === 'ok' && labor.dollars > 0) {
-    laborNote = `Includes $${labor.dollars.toFixed(2)} from ${labor.hours.toFixed(1)} labor hours saved.`;
+    laborNote = `Includes ${formatCad(labor.dollars)} from ${labor.hours.toFixed(1)} labor hours saved.`;
   }
   if (!waste.ok) return { figure: waste, laborNote };
   if (!labor || labor.status !== 'ok') {
@@ -215,7 +214,7 @@ export function renderRoiView(input: RoiFigures): RoiView {
     const reason =
       input.currentSales.omitted > 0 && input.currentSales.marginRevenue === 0
         ? saleNote
-        : withNote('Sales are under $100, so margin is not shown.', saleNote);
+        : withNote(`Sales are under ${formatCad(MIN_GROSS_SALES_FOR_WASTE_RATIO)}, so margin is not shown.`, saleNote);
     marginCard = card('margin', 'Margin', '—', reason, MARGIN_TOOLTIP);
   } else {
     const marginPct = Number(

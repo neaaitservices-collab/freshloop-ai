@@ -5,11 +5,12 @@ import {
   type AdminInvoiceListInput,
 } from '@/lib/domains/receiving/adminInvoiceQuery';
 import { STORE_TIME_ZONE } from '@/lib/domains/stats/storeTime';
+import { formatCad } from '@/lib/utils/money';
 
 const FOCUS =
   'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const money = { format: (value: number) => formatCad(value) };
 
 function formatWhen(iso: string): string {
   const date = new Date(iso);

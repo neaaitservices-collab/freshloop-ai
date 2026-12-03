@@ -7,10 +7,10 @@ import { CORAL, EMERALD, GRID, TICK } from '@/components/ui/chartColors';
 import type { RevenueDay } from '@/lib/domains/stats/storeStatsTypes';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import { cn } from '@/lib/utils/cn';
+import { formatCadCompact } from '@/lib/utils/money';
 
 function formatAxisMoney(value: number): string {
-  if (value >= 1000) return `$${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}k`;
-  return `$${value}`;
+  return formatCadCompact(value);
 }
 
 export function RevenueRecoveryChart({
@@ -47,7 +47,7 @@ export function RevenueRecoveryChart({
               width={52}
               tickFormatter={formatAxisMoney}
               label={{
-                value: 'USD',
+                value: 'CAD',
                 angle: -90,
                 position: 'insideLeft',
                 fill: TICK,

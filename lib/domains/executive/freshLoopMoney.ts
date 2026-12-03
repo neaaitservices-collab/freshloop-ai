@@ -1,9 +1,13 @@
 import {
-  DEFAULT_FRESHLOOP_MONTHLY_COST_USD,
+  DEFAULT_FRESHLOOP_MONTHLY_COST_CAD,
   isDefaultFreshLoopMonthlyCost,
 } from '@/lib/domains/executive/freshLoopMonthlyCost';
+import { formatCad } from '@/lib/utils/money';
 
-export { DEFAULT_FRESHLOOP_MONTHLY_COST_USD } from '@/lib/domains/executive/freshLoopMonthlyCost';
+export {
+  DEFAULT_FRESHLOOP_MONTHLY_COST_CAD,
+  DEFAULT_FRESHLOOP_MONTHLY_COST_USD,
+} from '@/lib/domains/executive/freshLoopMonthlyCost';
 
 export function monthlySavingsFromPeriod(periodSavings: number, dayCount: number): number | null {
   if (!Number.isFinite(periodSavings) || !Number.isFinite(dayCount) || dayCount <= 0) return null;
@@ -11,11 +15,12 @@ export function monthlySavingsFromPeriod(periodSavings: number, dayCount: number
 }
 
 export function paybackTooltip(monthlyCost: number, monthlyCostCents?: number | null): string {
-  const shown = Number.isInteger(monthlyCost) ? String(monthlyCost) : monthlyCost.toFixed(2);
-  if (monthlyCostCents != null ? isDefaultFreshLoopMonthlyCost(monthlyCostCents) : monthlyCost === DEFAULT_FRESHLOOP_MONTHLY_COST_USD) {
-    return `$${shown} CAD placeholder ÷ monthly savings`;
-  }
-  return `$${shown} FreshLoop cost ÷ monthly savings`;
+  const usingDefault =
+    monthlyCostCents != null
+      ? isDefaultFreshLoopMonthlyCost(monthlyCostCents)
+      : monthlyCost === DEFAULT_FRESHLOOP_MONTHLY_COST_CAD;
+  const cost = formatCad(monthlyCost);
+  return usingDefault ? `${cost} default ÷ monthly savings` : `${cost} ÷ monthly savings`;
 }
 
 /** Months, plus days when the result is under one 30-day month. Dash when savings are not positive. */
@@ -37,6 +42,5 @@ export function netMonthlyLabel(monthlySavings: number | null, monthlyCost: numb
     return null;
   }
   const net = Number((monthlySavings - monthlyCost).toFixed(2));
-  const abs = Math.abs(net).toFixed(2);
-  return net < 0 ? `Net −$${abs}/mo` : `Net $${abs}/mo`;
+  return `Net ${formatCad(net)}/mo`;
 }

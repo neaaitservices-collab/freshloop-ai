@@ -3,6 +3,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Camera, Check, GripVertical, ImagePlus, Loader2, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { formatCad } from '@/lib/utils/money';
 import { useRole } from '@/components/auth/RoleProvider';
 import { InvoiceDateField } from '@/components/features/receive/InvoiceDateField';
 import { OcrSupplierCreateButton } from '@/components/features/receive/OcrSupplierCreateButton';
@@ -1309,7 +1310,7 @@ function ReviewSummary({
 
 function money(value: number | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  return formatCad(value);
 }
 
 function invoiceTotal(view: ScanView): number | undefined {

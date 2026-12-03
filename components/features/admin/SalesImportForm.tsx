@@ -8,6 +8,7 @@ import {
   type CsvSalesPreview,
 } from '@/lib/domains/inventory/csvSalesParse';
 import type { CsvColumnMapping } from '@/lib/security/schemas/csvSalesImport';
+import { formatCad } from '@/lib/utils/money';
 
 const FIELDS: { key: keyof CsvColumnMapping; label: string; required: boolean }[] = [
   { key: 'sku', label: 'PLU / SKU', required: true },
@@ -26,7 +27,7 @@ type ConfirmBody = {
 };
 
 function money(value: number): string {
-  return `$${value.toFixed(2)}`;
+  return formatCad(value);
 }
 
 function withColumn(current: CsvColumnMapping | null, key: keyof CsvColumnMapping, value: string): CsvColumnMapping {

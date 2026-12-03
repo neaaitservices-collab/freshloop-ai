@@ -1,14 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { DEFAULT_FRESHLOOP_MONTHLY_COST_USD } from '@/lib/domains/executive/freshLoopMoney';
+import { DEFAULT_FRESHLOOP_MONTHLY_COST_CAD } from '@/lib/domains/executive/freshLoopMoney';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 
 const INPUT =
   'mt-1 w-full min-h-12 max-w-xs rounded-xl border border-slate-700 bg-slate-950 px-3 font-mono text-sm text-slate-100';
 
 export function FreshloopCostPanel() {
-  const [value, setValue] = useState(String(DEFAULT_FRESHLOOP_MONTHLY_COST_USD));
+  const [value, setValue] = useState(String(DEFAULT_FRESHLOOP_MONTHLY_COST_CAD));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

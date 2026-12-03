@@ -1,3 +1,5 @@
+import { formatCad } from '@/lib/utils/money';
+
 export const RETAIL_UNITS = ['units', 'quarts', 'lbs'] as const;
 
 export type RetailUnit = (typeof RETAIL_UNITS)[number];
@@ -375,8 +377,7 @@ export function calculateYieldQuote(input: YieldQuoteInput): YieldQuote {
 }
 
 export function formatCurrency(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  return `$${value.toFixed(2)}`;
+  return formatCad(value);
 }
 
 export function formatUnits(value: number | null | undefined): string {

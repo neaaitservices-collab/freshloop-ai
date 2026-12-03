@@ -25,6 +25,7 @@ import {
   officialWastePctLabel,
 } from '@/lib/domains/stats/wasteKpi';
 import { cn } from '@/lib/utils/cn';
+import { formatCadDigits } from '@/lib/utils/money';
 
 /**
  * A null waste percent on a loaded KPI is intentional (sales under the floor).
@@ -46,13 +47,7 @@ export function scorecardWastePct(
 }
 
 export function formatScoreMoney(value: number, digits: 0 | 2): string {
-  if (!Number.isFinite(value)) return '—';
-  return value.toLocaleString('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
+  return formatCadDigits(value, digits);
 }
 
 function Pulse() {

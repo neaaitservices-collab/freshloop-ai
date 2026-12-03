@@ -6,6 +6,7 @@ import type { PlatformSettings } from '@/lib/domains/stats/platformSettings';
 import { dispatchSettingsUpdated } from '@/lib/domains/stats/settingsEvents';
 import Link from 'next/link';
 import { scrapDollarsPerBucket } from '@/lib/domains/stats/scrapBucketEconomics';
+import { formatCad } from '@/lib/utils/money';
 import { ScrapBucketFormulaSummary } from '@/components/features/admin/WasteFormulaBreakdown';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { z } from 'zod';
@@ -213,7 +214,7 @@ export function ScrapBucketSettingsModal({
               <div className="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-slate-400">
                 <ScrapBucketFormulaSummary inputs={scrapInputs} bucketCount={bucketCount} />
                 <p className="mt-2 text-center font-mono text-sm text-amber-200">
-                  ≈ ${costPerBucket.toFixed(2)} per bucket logged
+                  ≈ {formatCad(costPerBucket)} per bucket logged
                 </p>
               </div>
             ) : null}

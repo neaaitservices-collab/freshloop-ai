@@ -141,7 +141,7 @@ export function WasteFormulaBreakdown({
             <div className="flex items-center justify-between">
               <span className="font-sans text-slate-500">Cost per bucket</span>
               <span className="text-amber-200">
-                {econ.kgPerBucket} kg × ${econ.inputs.costPerKg.toFixed(2)}/kg ={' '}
+                {econ.kgPerBucket} kg × {formatCurrency(econ.inputs.costPerKg)}/kg ={' '}
                 {formatCurrency(econ.dollarsPerBucket)}
               </span>
             </div>
@@ -195,7 +195,7 @@ export function ScrapBucketFormulaSummary({
           <span className="text-slate-200">{econ.kgPerBucket} kg</span> per bucket
         </li>
         <li>
-          {econ.kgPerBucket} kg × ${inputs.costPerKg.toFixed(2)}/kg ={' '}
+          {econ.kgPerBucket} kg × {formatCurrency(inputs.costPerKg)}/kg ={' '}
           <span className="text-amber-200">{formatCurrency(econ.dollarsPerBucket)}</span>
         </li>
         {bucketCount > 0 ? (
