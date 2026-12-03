@@ -1,6 +1,6 @@
 import type { RoleName } from '@/lib/utils/roles';
 import { fromCents, multiplyMoney, toCents } from '@/lib/utils/money';
-import { addCalendarDays, formatBucketLabel, torontoWeekdayIndex } from '@/lib/domains/stats/storeTime';
+import { addCalendarDays, formatBucketLabel, isValidYmd, torontoWeekdayIndex } from '@/lib/domains/stats/storeTime';
 
 const LABOR_EDITORS: ReadonlySet<RoleName> = new Set(['ADMIN', 'STORE_MANAGER']);
 
@@ -21,6 +21,13 @@ export function parseLaborHours(
     return { ok: false, error: 'Hours must be a non-negative number.' };
   }
   return { ok: true, hours: Number(hours.toFixed(2)) };
+}
+
+/** Null when `ymd` is a Monday on the America/Toronto calendar. */
+export function laborWeekStartError(ymd: string): string | null {
+  if (!isValidYmd(ymd)) return 'Week start must be a Toronto date (YYYY-MM-DD).';
+  if (torontoWeekdayIndex(ymd) !== 1) return 'Labor weeks start on Monday (Toronto).';
+  return null;
 }
 
 /** Monday of the America/Toronto week that contains `ymd`. */

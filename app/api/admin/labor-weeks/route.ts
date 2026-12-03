@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
-import { laborHoursEditAllowed, parseLaborHours } from '@/lib/domains/executive/laborHours';
+import { laborHoursEditAllowed, laborWeekStartError, parseLaborHours } from '@/lib/domains/executive/laborHours';
 import {
   defaultLaborRateCents,
   loadLaborWeekEntries,
@@ -55,6 +55,10 @@ export async function PUT(req: NextRequest) {
     if (limited) return limited;
 
     const body = await parseJsonBody(req, saveBody);
+    const weekError = laborWeekStartError(body.weekStart);
+    if (weekError) {
+      return NextResponse.json({ success: false, error: weekError }, { status: 400 });
+    }
     const hours = parseLaborHours(body.hoursSaved);
     if (!hours.ok) {
       return NextResponse.json({ success: false, error: hours.error }, { status: 400 });
