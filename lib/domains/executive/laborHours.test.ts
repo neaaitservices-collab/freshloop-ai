@@ -4,12 +4,21 @@ import {
   laborDollarsForPeriod,
   laborDollarsForWeeks,
   laborHoursEditAllowed,
+  laborWeekStartError,
   mondayWeekStart,
   mondaysFallingInPeriod,
   parseLaborHours,
   type LaborWeekEntry,
 } from '@/lib/domains/executive/laborHours';
 import { toCents } from '@/lib/utils/money';
+
+test('only a Toronto Monday can be saved, including the DST Sundays on either side', () => {
+  assert.equal(laborWeekStartError('2026-03-09'), null);
+  assert.equal(laborWeekStartError('2026-11-02'), null);
+  assert.equal(laborWeekStartError('2026-03-08'), 'Labor weeks start on Monday (Toronto).');
+  assert.equal(laborWeekStartError('2026-11-01'), 'Labor weeks start on Monday (Toronto).');
+  assert.equal(laborWeekStartError('2026-02-31'), 'Week start must be a Toronto date (YYYY-MM-DD).');
+});
 
 test('weeks start on Monday in America/Toronto', () => {
   assert.equal(mondayWeekStart('2026-11-28'), '2026-11-23');

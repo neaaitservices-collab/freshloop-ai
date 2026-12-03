@@ -2,7 +2,6 @@ import { prisma } from '@/lib/db/prisma';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import type { LaborWeekEntry } from '@/lib/domains/executive/laborHours';
 import { mondayWeekStart, mondaysFallingInPeriod } from '@/lib/domains/executive/laborHours';
-import { lastFullTorontoDay } from '@/lib/domains/executive/roiPeriod';
 import { addCalendarDays, torontoToday } from '@/lib/domains/stats/storeTime';
 
 export { mondaysFallingInPeriod, mondayWeekStart } from '@/lib/domains/executive/laborHours';
@@ -27,9 +26,9 @@ export async function resolveStoreIdForLabor(): Promise<string> {
   return store.id;
 }
 
+/** Mondays of the current Toronto week and the weeks before it. Each one is editable. */
 export function recentLaborWeekStarts(now = new Date(), count = 12): string[] {
-  const anchor = lastFullTorontoDay(now);
-  const firstMonday = mondayWeekStart(anchor);
+  const firstMonday = mondayWeekStart(torontoToday(now));
   const weeks: string[] = [];
   let monday = firstMonday;
   for (let i = 0; i < count; i += 1) {
