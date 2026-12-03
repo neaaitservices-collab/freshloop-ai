@@ -37,13 +37,13 @@ function draftFrom(lines: AuditedDraftSourceLine[], printedSubtotal?: number) {
   });
 }
 
-test('an unmatched line does not block, and a low extraction confidence still does', () => {
+test('an unmatched line blocks confirm, and a low extraction confidence still does', () => {
   const draft = draftFrom([
     source({ item_name: 'Unknown greens', product_id: null, line_confidence: 0.96 }),
     source({ item_name: 'Apples', product_id: 'apples', line_confidence: 0.4, requires_approval: true }),
   ]);
   const blockers = draftPostingBlockers(draft, { actorIsManager: false, manualReviewOverride: false });
-  assert.equal(blockers.some((line) => /not matched/.test(line)), false);
+  assert.match(blockers.join(' '), /Unknown greens is not matched/);
   assert.match(blockers.join(' '), /Line 2 is unresolved/);
   const overridden = draftPostingBlockers(draft, { actorIsManager: true, manualReviewOverride: true });
   assert.match(overridden.join(' '), /Line 2 is unresolved \(low_confidence\)/);

@@ -41,20 +41,20 @@ test('unmatched lines without create_new stay unresolved and do not auto-create'
   assert.equal(fields.catalogCreateNew, false);
   assert.equal(fields.productId, undefined);
   assert.equal(fields.unresolved, true);
-  assert.equal(lineNeedsCatalogResolution({ product_id: '' }), false);
+  assert.equal(lineNeedsCatalogResolution({ product_id: '' }), true);
   assert.equal(lineNeedsCatalogResolution({ product_id: '', create_new: false }), true);
-  assert.doesNotThrow(() => assertCommitLinesProductResolved([baseLine({ product_id: '' })]));
+  assert.throws(() => assertCommitLinesProductResolved([baseLine({ product_id: '' })]), /catalog/);
   assert.throws(
     () => assertCommitLinesProductResolved([baseLine({ product_id: '', create_new: false })]),
     /catalog/
   );
 });
 
-test('posting catalog treats unmatched lines as new unless create_new is false', () => {
+test('posting catalog blocks unmatched lines unless create_new is explicit', () => {
   const implicit = draftLinePostingCatalog(baseLine({ product_id: '' }));
-  assert.equal(implicit.catalogCreateNew, true);
+  assert.equal(implicit.catalogCreateNew, false);
   assert.equal(implicit.productId, undefined);
-  assert.equal(implicit.blocked, false);
+  assert.equal(implicit.blocked, true);
   const refused = draftLinePostingCatalog(baseLine({ product_id: '', create_new: false }));
   assert.equal(refused.catalogCreateNew, false);
   assert.equal(refused.blocked, true);
