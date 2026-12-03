@@ -512,6 +512,12 @@ export function InvoicePageScanSheet({
 
   const confirm = async () => {
     if (!view?.draftId || !supplierId) return;
+    if (view.lines.some((line, index) => lineUnresolvedForReceive(line.productId, lineEdits[index]))) {
+      setError(
+        'Some lines are not matched to the catalog. Search for an existing product or choose Create new item on each line before confirming.'
+      );
+      return;
+    }
     setWorking(true);
     setError(null);
     try {

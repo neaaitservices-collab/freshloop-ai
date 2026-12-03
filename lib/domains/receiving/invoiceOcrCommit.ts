@@ -394,6 +394,36 @@ async function reapplyCommitLines(items: OcrCommitLine[], supplierId: string): P
   });
 }
 
+/**
+ * Preview never writes stock or a SKU. Confirm writes only after every paid line
+ * is matched or explicitly marked create-new.
+ */
+export function planOcrCommitEffects(input: {
+  confirmCommit: boolean;
+  lines: ReadonlyArray<{
+    product_id?: string | null;
+    create_new?: boolean;
+    unit_cost?: number;
+    line_name?: string | null;
+  }>;
+}): { writesLedger: boolean; createsSku: boolean; blocked: string | null } {
+  if (input.confirmCommit !== true) {
+    return { writesLedger: false, createsSku: false, blocked: null };
+  }
+  try {
+    assertCommitLinesProductResolved(input.lines);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : INVOICE_PRODUCT_RESOLUTION_HINT;
+    return { writesLedger: false, createsSku: false, blocked: message };
+  }
+  const stockLines = input.lines.filter((line) => !(typeof line.unit_cost === 'number' && line.unit_cost === 0));
+  return {
+    writesLedger: stockLines.length > 0,
+    createsSku: stockLines.some((line) => ocrLinePostsAsNewCatalogItem(line)),
+    blocked: null,
+  };
+}
+
 export async function commitInvoiceOcrReceipts(input: {
   staffId: string;
   referenceId: string;
