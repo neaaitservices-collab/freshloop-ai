@@ -233,3 +233,66 @@ Follow [Post-deploy smoke tests](#post-deploy-smoke-tests). Also confirm the Ver
 | New code 500s after a merge, health DB ok | Likely the auto-deploy / migrate race — check `prisma migrate status` and roll back the Vercel deployment if needed |
 
 See also: [FOR_DEVELOPERS.md](./FOR_DEVELOPERS.md).
+
+---
+
+## 7. Pilot launch reset (operational data only)
+
+Use this **only** when you need a clean pilot catalog and ledger while keeping **staff logins**, **department_refs**, and **store_settings** / **stores** unchanged.
+
+### Before you run
+
+1. Take a **Supabase backup or snapshot** (required — especially in production).
+   - Dashboard: [Database → Backups](https://supabase.com/dashboard/project/_/database/backups) (replace `_` with your project ref, e.g. `jpbdelumayzidlllmqlg` for **freshloop1**).
+   - Local SQL dump (uses `DIRECT_URL` from `.env`, writes to `backups/`, gitignored):
+
+```bash
+# optional label prefix (default: db-backup)
+npm run db:backup -- pilot-pre-reset
+# or:
+./scripts/backup-db.sh pilot-pre-reset
+```
+
+   Use **PostgreSQL 17** `pg_dump` when the server is Postgres 17 (`brew install postgresql@17` on macOS).
+2. Confirm `DATABASE_URL` points at the database you intend to wipe.
+3. Set **`PILOT_RESET_TARGET_DB`** to either the **hostname** or **database name** from that URL (must match exactly, case-insensitive).
+
+The script **fails closed** unless all guards pass:
+
+| Variable | Required value |
+|----------|----------------|
+| `ALLOW_PILOT_RESET` | `CONFIRM` |
+| `PILOT_RESET_TARGET_DB` | Host or DB name from `DATABASE_URL` |
+| `ALLOW_PRODUCTION_PILOT_RESET` | `YES_I_BACKED_UP_DB` when `NODE_ENV=production` |
+
+### Example (non-production)
+
+```bash
+# After backup, from repo root with .env loaded:
+export ALLOW_PILOT_RESET=CONFIRM
+export PILOT_RESET_TARGET_DB=your-project-ref.supabase.co   # or postgres database name
+
+npm run db:reset:pilot
+```
+
+### Example (production)
+
+```bash
+# Supabase backup/snapshot first, then:
+export NODE_ENV=production
+export ALLOW_PILOT_RESET=CONFIRM
+export ALLOW_PRODUCTION_PILOT_RESET=YES_I_BACKED_UP_DB
+export PILOT_RESET_TARGET_DB=<hostname-or-db-name-from-DATABASE_URL>
+
+npm run db:reset:pilot
+```
+
+Clears operational tables (invoices/OCR, receiving, inventory ledger, products, suppliers, recipes, bundles, labor weeks, voice logs, etc.). Does **not** delete `staff_users`, auth session/account tables, `department_refs`, `store_settings`, or `stores`.
+
+### Restore from a local dump (emergency only)
+
+Test on a **Supabase branch** or non-production database first. Restoring over an existing DB can fail or leave a mixed schema.
+
+```bash
+/opt/homebrew/opt/postgresql@17/bin/psql "$DIRECT_URL" -f backups/<your-dump>.sql
+```

@@ -18,7 +18,9 @@
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
     "db:push:prod": "node scripts/prisma-migrate-deploy.mjs",
-    "db:seed:prod": "NODE_ENV=production prisma db seed"
+    "db:seed:prod": "NODE_ENV=production prisma db seed",
+    "db:backup": "node scripts/backup-db.mjs",
+    "db:reset:pilot": "node --import tsx --import ./lib/testing/register-server-only.mjs scripts/reset-for-pilot.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
