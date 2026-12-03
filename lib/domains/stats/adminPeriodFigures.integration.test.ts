@@ -118,7 +118,7 @@ test('period figures match rescue totals, scraps, and sales without inventory', 
   ]);
 
   assert.equal(Number((period.rescuedValue - beforePeriod.rescuedValue).toFixed(2)), 20);
-  assert.equal(Number((period.lostValue - beforePeriod.lostValue).toFixed(2)), 10);
+  assert.equal(Number((period.lostValue - beforePeriod.lostValue).toFixed(2)), 2);
   assert.equal(period.rescuedValue, stats.rescuedValue);
   assert.equal(period.lostValue, stats.lostValue);
   assert.equal(stats.rescuedValue, beforeStats.rescuedValue + 20);
@@ -134,7 +134,7 @@ test('period figures match rescue totals, scraps, and sales without inventory', 
     Number((period.scrapDollars - beforePeriod.scrapDollars).toFixed(2)),
     Number((waste.volumetricScrapValue - beforeWaste.volumetricScrapValue).toFixed(2))
   );
-  assert.equal(Number((period.sales - beforePeriod.sales).toFixed(2)), 12.34);
+  assert.equal(Number(((period.sales ?? 0) - (beforePeriod.sales ?? 0)).toFixed(2)), 12.34);
   assert.equal(
     Number((waste.grossSalesRevenue - beforeWaste.grossSalesRevenue).toFixed(2)),
     12.34

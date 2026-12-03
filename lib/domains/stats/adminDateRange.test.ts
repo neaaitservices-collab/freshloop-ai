@@ -53,6 +53,23 @@ test('preset and custom queries resolve, and legacy presets still work', () => {
   assert.equal(exact.dayCount, 366);
 });
 
+test('custom ranges stay half-open across Toronto DST', () => {
+  const spring = resolveAdminDateRange(
+    { from: '2026-03-08', to: '2026-03-08' },
+    new Date('2026-03-09T16:00:00.000Z')
+  );
+  assert.equal(spring.mode, 'custom');
+  assert.equal(spring.range.endUtc.getTime() - spring.range.startUtc.getTime(), 23 * 60 * 60 * 1000);
+  assert.equal(spring.range.endUtc.toISOString(), torontoRange('2026-03-08', '2026-03-08').endUtc.toISOString());
+
+  const fall = resolveAdminDateRange(
+    { from: '2026-11-01', to: '2026-11-01' },
+    new Date('2026-11-02T16:00:00.000Z')
+  );
+  assert.equal(fall.range.endUtc.getTime() - fall.range.startUtc.getTime(), 25 * 60 * 60 * 1000);
+  assert.equal(fall.range.startUtc.toISOString(), torontoRange('2026-11-01', '2026-11-01').startUtc.toISOString());
+});
+
 test('a custom range caps from and to at the store today', () => {
   const futureTo = resolveAdminDateRange({ from: '2026-11-01', to: '2026-12-31' }, NOW);
   assert.equal(futureTo.mode, 'custom');

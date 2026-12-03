@@ -101,12 +101,13 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
   const lostValue = Number(row.lostValue);
   const scrapDollars = Number(row.scrapDollars);
   const scrapBuckets = Number(row.scrapBuckets);
-  const sales = Number(row.sales);
+  const sales = row.sales == null ? null : Number(row.sales);
   const productionTransfersAtCost = Number(row.productionTransfersAtCost ?? 0);
   if (
-    ![rescuedValue, lostValue, scrapDollars, scrapBuckets, sales, productionTransfersAtCost].every(
+    ![rescuedValue, lostValue, scrapDollars, scrapBuckets, productionTransfersAtCost].every(
       (item) => Number.isFinite(item)
-    )
+    ) ||
+    (sales != null && !Number.isFinite(sales))
   ) {
     return null;
   }

@@ -23,6 +23,14 @@ function jsonResponse(period: object, status = 200) {
   });
 }
 
+test('a period with no priced sales stays null instead of $0', async () => {
+  const fetchImpl: typeof fetch = async () => jsonResponse({ ...FIGURES, sales: null });
+  const loader = createPeriodLoader(fetchImpl);
+  const result = await loader.load('day');
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.figures.sales, null);
+});
+
 test('period fetch asks only for period figures and ignores a stale response', async () => {
   const urls: string[] = [];
   let releaseDay: () => void = () => {};

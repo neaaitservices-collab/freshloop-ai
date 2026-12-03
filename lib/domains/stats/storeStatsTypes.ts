@@ -40,7 +40,8 @@ export interface AdminPeriodFigures {
   lostValue: number;
   scrapDollars: number;
   scrapBuckets: number;
-  sales: number;
+  /** Null when the window has no priced Sale or POS_Sale rows. Zero is a real total. */
+  sales: number | null;
   /** Rescue → Kitchen_Prep at unit cost in this range. */
   productionTransfersAtCost: number;
   /** Single-day ranges only; scrap $ is folded into Kitchen. */
@@ -55,10 +56,10 @@ export interface StoreStats {
   inventoryValue: number;
   wasteReductionPct: number | null;
   wastePct: number | null;
-  /** Discard COGS + volumetric scrap $ (ledger numerator). */
-  totalWasteValue: number;
-  /** POS / sale revenue denominator for waste %. */
-  grossSalesRevenue: number;
+  /** Discard COGS + volumetric scrap $ (ledger numerator). Null until the waste KPI is loaded. */
+  totalWasteValue: number | null;
+  /** POS / sale revenue denominator for waste %. Null until the waste KPI is loaded. */
+  grossSalesRevenue: number | null;
   targetWastePct: number;
   /** Store setting: days-to-expiry window used for the pulls count. */
   pullSensitivityDays: number;

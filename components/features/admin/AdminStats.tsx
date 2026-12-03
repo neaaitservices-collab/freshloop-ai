@@ -21,6 +21,7 @@ import type { DepartmentWasteRow, StoreStats } from '@/lib/domains/stats/storeSt
 import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
 import {
   computeWastePctOfStockHandled,
+  ledgerMoneyLabel,
   officialWastePctLabel,
 } from '@/lib/domains/stats/wasteKpi';
 import { cn } from '@/lib/utils/cn';
@@ -45,7 +46,7 @@ export function scorecardWastePct(
 }
 
 export function formatScoreMoney(value: number, digits: 0 | 2): string {
-  if (!Number.isFinite(value)) return digits === 0 ? '$0' : '$0.00';
+  if (!Number.isFinite(value)) return '—';
   return value.toLocaleString('en-US', {
     style: 'currency',
     currency: 'USD',
@@ -162,7 +163,7 @@ export function StatsScorecardRows({
       <Row
         label="Sales"
         detail="Subtracted from main inventory"
-        value={periodPending || sales == null ? <Pulse /> : formatScoreMoney(sales, 2)}
+        value={periodPending ? <Pulse /> : sales == null ? ledgerMoneyLabel(sales) : formatScoreMoney(sales, 2)}
       />
       <Row
         label="Waste"
@@ -299,11 +300,15 @@ function AdminStatsLive({
   }, [loadPreset, loader]);
 
   const targetWastePct = wasteKpi?.targetWastePct ?? stats?.targetWastePct ?? 2.5;
-  const wastePctStockHandled = computeWastePctOfStockHandled(
-    wasteKpi?.totalWasteValue ?? stats?.totalWasteValue ?? 0,
-    onHand ?? 0,
-    visibleFigures?.productionTransfersAtCost ?? 0
-  );
+  const wasteDollars = wasteKpi?.totalWasteValue ?? stats?.totalWasteValue ?? null;
+  const wastePctStockHandled =
+    wasteDollars == null
+      ? null
+      : computeWastePctOfStockHandled(
+          wasteDollars,
+          onHand ?? 0,
+          visibleFigures?.productionTransfersAtCost ?? 0
+        );
 
   return (
     <DashboardCard className="p-4" aria-label="Stats" aria-busy={showingSameChip || undefined}>
@@ -337,7 +342,7 @@ function AdminStatsLive({
           wastePctStockHandled={wastePctStockHandled}
           wasteByDepartment={visibleFigures?.wasteByDepartment ?? null}
           showTodayWasteByDept={preset === 'today'}
-          totalWasteValue={wasteKpi?.totalWasteValue ?? stats?.totalWasteValue ?? null}
+          totalWasteValue={wasteDollars}
         />
       </div>
     </DashboardCard>
