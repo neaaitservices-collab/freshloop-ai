@@ -1,11 +1,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_FRESHLOOP_MONTHLY_COST_CENTS,
   DEFAULT_FRESHLOOP_MONTHLY_COST_USD,
   freshLoopMonthlyCostUsd,
   isDefaultFreshLoopMonthlyCost,
 } from '@/lib/domains/executive/freshLoopMonthlyCost';
+import { paybackLabel } from '@/lib/domains/executive/freshLoopMoney';
+import { recentLaborWeekStarts } from '@/lib/domains/executive/storeLaborWeeks';
+import { torontoWeekdayIndex } from '@/lib/domains/stats/storeTime';
+
+test('payback uses stored cents or the $180 CAD default', () => {
+  assert.equal(freshLoopMonthlyCostUsd(null), 180);
+  assert.equal(paybackLabel(90, freshLoopMonthlyCostUsd(null)), '2.0 months');
+  assert.equal(paybackLabel(90, freshLoopMonthlyCostUsd(undefined)), '2.0 months');
+  assert.equal(paybackLabel(90, freshLoopMonthlyCostUsd(24_000)), '2.7 months');
+});
+
+test('every listed labor week is a Toronto Monday, including the open week around DST', () => {
+  const spring = recentLaborWeekStarts(new Date('2026-03-10T15:00:00.000Z'), 4);
+  assert.equal(spring.at(-1), '2026-03-09');
+  const fall = recentLaborWeekStarts(new Date('2026-11-02T16:00:00.000Z'), 3);
+  assert.equal(fall.at(-1), '2026-11-02');
+  for (const week of [...spring, ...fall]) {
+    assert.equal(torontoWeekdayIndex(week), 1);
+  }
+});
+
+test('the owner ROI screen edits labor weeks and monthly cost', () => {
+  const screen = readFileSync('components/features/executive/ExecutiveDashboard.tsx', 'utf8');
+  assert.match(screen, /LaborWeeksPanel/);
+  assert.match(screen, /FreshloopCostPanel/);
+  const route = readFileSync('app/api/admin/labor-weeks/route.ts', 'utf8');
+  assert.match(route, /laborWeekStartError/);
+});
 
 test('freshLoop monthly cost defaults to $180 when unset', () => {
   assert.equal(DEFAULT_FRESHLOOP_MONTHLY_COST_CENTS, 18_000);
