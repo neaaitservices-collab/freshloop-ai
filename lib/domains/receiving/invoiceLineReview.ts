@@ -129,19 +129,15 @@ export function lineNeedsCatalogResolution(line: {
   create_new?: boolean;
 }): boolean {
   if (line.create_new === true) return false;
-  if (line.product_id?.trim()) return false;
-  /** Unmatched scans may post as new SKUs unless the clerk explicitly refused create-new. */
-  return line.create_new === false;
+  return !line.product_id?.trim();
 }
 
-/** Unmatched draft lines post as new catalog items unless create_new was explicitly set false. */
+/** A new SKU is created only when the clerk explicitly chose create-new. */
 export function ocrLinePostsAsNewCatalogItem(line: {
   product_id?: string | null;
   create_new?: boolean;
 }): boolean {
-  if (line.create_new === false) return false;
-  if (line.product_id?.trim()) return false;
-  return true;
+  return line.create_new === true && !line.product_id?.trim();
 }
 
 export function productResolutionBlockers(
