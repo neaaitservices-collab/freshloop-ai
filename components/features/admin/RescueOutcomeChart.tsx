@@ -7,16 +7,16 @@ import { CORAL, EMERALD, GRID, TICK } from '@/components/ui/chartColors';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import type { RescueOutcomeDay } from '@/lib/domains/stats/storeStatsTypes';
 import { cn } from '@/lib/utils/cn';
+import { formatCadCompact, formatCadDigits } from '@/lib/utils/money';
 
-type Measure = 'usd' | 'units';
+type Measure = 'cad' | 'units';
 
 function formatAxis(value: number, measure: Measure): string {
   if (measure === 'units') {
     if (value >= 1000) return `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}k`;
     return String(Math.round(value));
   }
-  if (value >= 1000) return `$${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}k`;
-  return `$${value}`;
+  return formatCadCompact(value);
 }
 
 function totals(days: RescueOutcomeDay[]) {
@@ -52,7 +52,7 @@ export function RescueOutcomeChart({
   rangeLabel?: string | null;
   loading?: boolean;
 }) {
-  const [measure, setMeasure] = useState<Measure>('usd');
+  const [measure, setMeasure] = useState<Measure>('cad');
 
   const summary = useMemo(() => totals(data), [data]);
 
@@ -60,8 +60,8 @@ export function RescueOutcomeChart({
     () =>
       data.map((day) => ({
         label: day.label,
-        recovered: measure === 'usd' ? day.recoveredUsd : day.rescueUnits,
-        lost: measure === 'usd' ? day.lostUsd : day.discardUnits,
+        recovered: measure === 'cad' ? day.recoveredUsd : day.rescueUnits,
+        lost: measure === 'cad' ? day.lostUsd : day.discardUnits,
       })),
     [data, measure]
   );
@@ -92,7 +92,7 @@ export function RescueOutcomeChart({
           >
             {(
               [
-                ['usd', 'Retail $'],
+                ['cad', 'CAD'],
                 ['units', 'Units'],
               ] as const
             ).map(([id, label]) => (
@@ -147,8 +147,8 @@ export function RescueOutcomeChart({
                   variant === 'dashboard' ? 'text-2xl' : 'text-sm'
                 )}
               >
-                {measure === 'usd'
-                  ? `$${summary.recoveredUsd.toFixed(0)}`
+                {measure === 'cad'
+                  ? formatCadDigits(summary.recoveredUsd, 0)
                   : summary.rescueUnits.toFixed(0)}
               </dd>
             </div>
@@ -167,7 +167,7 @@ export function RescueOutcomeChart({
                   variant === 'dashboard' ? 'text-2xl' : 'text-sm text-rose-300'
                 )}
               >
-                {measure === 'usd' ? `$${summary.lostUsd.toFixed(0)}` : summary.discardUnits.toFixed(0)}
+                {measure === 'cad' ? formatCadDigits(summary.lostUsd, 0) : summary.discardUnits.toFixed(0)}
               </dd>
             </div>
           </dl>
@@ -215,7 +215,7 @@ export function RescueOutcomeChart({
                 width={52}
                 tickFormatter={(v) => formatAxis(Number(v), measure)}
                 label={{
-                  value: measure === 'usd' ? 'USD' : 'Units',
+                  value: measure === 'cad' ? 'CAD' : 'Units',
                   angle: -90,
                   position: 'insideLeft',
                   fill: TICK,
@@ -224,7 +224,7 @@ export function RescueOutcomeChart({
                 }}
               />
               <Tooltip
-                content={<ChartTooltip money={measure === 'usd'} />}
+                content={<ChartTooltip money={measure === 'cad'} />}
                 cursor={{ fill: 'rgba(148,163,184,0.08)' }}
               />
               <Bar

@@ -1,3 +1,4 @@
+import { formatCad } from '@/lib/utils/money';
 import type { RoleName } from '@/lib/utils/roles';
 import {
   parseManualActivity,
@@ -149,7 +150,7 @@ const forbidden = () => fail(403, 'Forbidden — your role cannot perform this a
 
 function money(value: number | null): string | null {
   if (value == null || !Number.isFinite(value)) return null;
-  return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  return formatCad(value);
 }
 
 function joinDetail(parts: Array<string | null | undefined>): string {

@@ -1,4 +1,5 @@
 import type { PlatformSettings } from '@/lib/domains/stats/platformSettings';
+import { formatCad } from '@/lib/utils/money';
 
 /** Inputs that define $ value of one volumetric scrap bucket log. */
 export interface ScrapBucketInputs {
@@ -92,5 +93,5 @@ export function describeWasteFormulaBreakdown(params: {
 }
 
 function formatMoney(value: number): string {
-  return `$${value.toFixed(2)}`;
+  return formatCad(value);
 }

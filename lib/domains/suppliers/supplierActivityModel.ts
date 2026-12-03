@@ -1,3 +1,4 @@
+import { formatCad } from '@/lib/utils/money';
 import type { RoleName } from '@/lib/utils/roles';
 
 /** Rows kept in memory for one timeline page. */
@@ -94,7 +95,7 @@ export function parseActivityFilter(value: string | null | undefined): ActivityF
 /** Header copy: Open credits $X (n). Counts only non-voided OPEN credits. */
 export function openCreditsLabel(total: number, count: number): string {
   const amount = Number.isFinite(total) ? total : 0;
-  const formatted = amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  const formatted = formatCad(amount);
   const n = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
   return `Open credits ${formatted} (${n})`;
 }

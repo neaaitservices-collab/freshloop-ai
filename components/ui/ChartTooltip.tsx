@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { formatCad } from '@/lib/utils/money';
 
 export function ChartTooltip({
   active,
@@ -29,7 +30,7 @@ export function ChartTooltip({
         const share = item.payload?.percentOfTotal ?? (total > 0 ? (value / total) * 100 : 0);
         return (
           <p key={item.name} className="font-semibold" style={{ color: item.color ?? '#e4e4e7' }}>
-            {item.name}: {money ? `$${value.toFixed(2)}` : value}{' '}
+            {item.name}: {money ? formatCad(value) : value}{' '}
             <span className="text-zinc-400">({share.toFixed(1)}%)</span>
           </p>
         );

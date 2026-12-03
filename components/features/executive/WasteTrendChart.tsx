@@ -1,4 +1,5 @@
 import { HowCalculated } from '@/components/features/executive/HowCalculated';
+import { formatCad } from '@/lib/utils/money';
 
 export function WasteTrendChart({
   points,
@@ -33,7 +34,7 @@ export function WasteTrendChart({
               rx={0.15}
               fill="#34d399"
             >
-              <title>{`${point.label}: $${point.amount.toFixed(2)}. ${tooltip}`}</title>
+              <title>{`${point.label}: ${formatCad(point.amount)}. ${tooltip}`}</title>
             </rect>
           );
         })}

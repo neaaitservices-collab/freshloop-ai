@@ -81,7 +81,8 @@ test('money saved is the waste-percent change applied to current sales', () => {
   assert.equal(margin.value, '75.0%');
   assert.match(margin.tooltip, /Refunds are not netted/);
   const payback = card(result, 'payback');
-  assert.match(payback.tooltip, /\$180 CAD placeholder ÷ monthly savings/);
+  assert.match(payback.tooltip, /\$180\.00 default ÷ monthly savings/);
+  assert.equal(payback.tooltip.includes('placeholder'), false);
   assert.notEqual(payback.value, '—');
 });
 
@@ -108,12 +109,12 @@ test('payback is a dash when savings are not positive, including an injected cos
   });
   assert.equal(card(flat, 'saved').value, '$0.00');
   assert.equal(card(flat, 'payback').value, '—');
-  assert.match(card(flat, 'payback').tooltip, /\$240 FreshLoop cost ÷ monthly savings/);
+  assert.match(card(flat, 'payback').tooltip, /\$240\.00 ÷ monthly savings/);
 
   const worse = view({
     waste: [discard('2026-10-27T15:00:00.000Z', 1), discard('2026-11-03T15:00:00.000Z', 3)],
   });
-  assert.equal(card(worse, 'saved').value, '−$10.00');
+  assert.equal(card(worse, 'saved').value, '-$10.00');
   assert.equal(card(worse, 'payback').value, '—');
 });
 
