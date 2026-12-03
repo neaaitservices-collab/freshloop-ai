@@ -80,8 +80,8 @@ test('card totals follow the Toronto range, including DST edges and an empty win
 
   const day = await getStoreStats(spring);
   assert.equal(day.rescuedValue, 10);
-  assert.equal(day.lostValue, 20);
-  assert.equal(day.wasteReductionPct, 33.3);
+  assert.equal(day.lostValue, 4);
+  assert.equal(day.wasteReductionPct, 71.4);
   assert.equal(day.cardRangeLabel, 'Mar 8');
 
   const empty = await getStoreStats(torontoRange('2099-01-01', '2099-01-01'));

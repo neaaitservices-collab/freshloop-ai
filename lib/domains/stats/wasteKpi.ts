@@ -43,6 +43,23 @@ export function officialWastePctLabel(wastePct: number | null | undefined): stri
 }
 
 /**
+ * A window with no priced ledger rows is missing, not zero.
+ * A counted zero stays zero.
+ */
+export function ledgerAmountWhenPresent(amount: number, rowCount: number): number | null {
+  if (!Number.isFinite(rowCount) || rowCount <= 0) return null;
+  if (!Number.isFinite(amount)) return null;
+  return Number(amount.toFixed(2));
+}
+
+/** Missing money is an em dash. A real zero stays $0.00. */
+export function ledgerMoneyLabel(amount: number | null | undefined): string {
+  if (amount == null || !Number.isFinite(amount)) return '—';
+  const abs = Math.abs(amount).toFixed(2);
+  return amount < 0 ? `−$${abs}` : `$${abs}`;
+}
+
+/**
  * waste $ ÷ (on-hand at cost + transfers to production at cost).
  * Returns null when the denominator is not positive.
  */

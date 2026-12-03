@@ -32,6 +32,7 @@ import {
   torontoRange,
 } from '@/lib/domains/stats/storeTime';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
+import { ledgerAmountWhenPresent } from '@/lib/domains/stats/wasteKpi';
 import { fromCents } from '@/lib/utils/money';
 
 export type {
@@ -105,13 +106,7 @@ export async function loadRangeChart(range: StoreInstantRange): Promise<RangeCha
                   AND position('cubeta' in lower(t.notes)) = 0
                 )
               )
-            THEN abs(t."Qty_Change") * (
-              CASE
-                WHEN p."retailPrice" IS NOT NULL AND p."retailPrice" > 0 THEN p."retailPrice"
-                WHEN t."Unit_Cost_At_Time" > 0 THEN t."Unit_Cost_At_Time"
-                ELSE 0
-              END
-            )
+            THEN abs(t."Qty_Change") * t."Unit_Cost_At_Time"
             ELSE 0
           END
         ), 0)::float8 AS lost,
@@ -283,13 +278,7 @@ async function loadPeriodRescueTotals(range: StoreInstantRange) {
                 AND position('cubeta' in lower(t.notes)) = 0
               )
             )
-          THEN abs(t."Qty_Change") * (
-            CASE
-              WHEN p."retailPrice" IS NOT NULL AND p."retailPrice" > 0 THEN p."retailPrice"
-              WHEN t."Unit_Cost_At_Time" > 0 THEN t."Unit_Cost_At_Time"
-              ELSE 0
-            END
-          )
+          THEN abs(t."Qty_Change") * t."Unit_Cost_At_Time"
           ELSE 0
         END
       ), 0)::float8 AS lost,
@@ -392,23 +381,28 @@ async function loadPeriodScrapTotals(
   return { dollars, buckets: fallbackBuckets };
 }
 
-async function loadPeriodSalesCents(range: StoreInstantRange): Promise<number> {
-  const rows = await prisma.$queryRaw<Array<{ cents: number }>>`
-    SELECT COALESCE(SUM(
-      CASE
-        WHEN "Qty_Change" < 0
+async function loadPeriodSales(range: StoreInstantRange): Promise<number | null> {
+  const rows = await prisma.$queryRaw<Array<{ cents: number; priced: number }>>`
+    SELECT
+      COALESCE(SUM(
+        CASE
+          WHEN "Qty_Change" < 0
+            AND "realized_line_revenue" IS NOT NULL
+            AND "realized_line_revenue" >= 0
+          THEN ROUND(("realized_line_revenue" * 100)::numeric)
+          ELSE 0
+        END
+      ), 0)::float8 AS cents,
+      COUNT(*) FILTER (
+        WHERE "Qty_Change" < 0
           AND "realized_line_revenue" IS NOT NULL
-          AND "realized_line_revenue" >= 0
-        THEN ROUND(("realized_line_revenue" * 100)::numeric)
-        ELSE 0
-      END
-    ), 0)::float8 AS cents
+      )::int AS priced
     FROM "Inventory_Transactions"
     WHERE "timestamp" >= ${range.startUtc}
       AND "timestamp" < ${range.endUtc}
       AND "Transaction_Type" IN ('Sale', 'POS_Sale')
   `;
-  return Number(rows[0]?.cents ?? 0);
+  return ledgerAmountWhenPresent(fromCents(Number(rows[0]?.cents ?? 0)), Number(rows[0]?.priced ?? 0));
 }
 
 async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPeriodFigures> {
@@ -418,11 +412,11 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  const [rescue, scrap, salesCents, productionTransfersAtCost, wasteByDepartment] =
+  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment] =
     await Promise.all([
       loadPeriodRescueTotals(range),
       loadPeriodScrapTotals(range, scrapInputs),
-      loadPeriodSalesCents(range),
+      loadPeriodSales(range),
       loadProductionTransfersAtCost(range),
       isSingleStoreDay(range)
         ? loadAdminWasteByDepartment(range).then((rows) =>
@@ -435,7 +429,7 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     lostValue: money(rescue.lost),
     scrapDollars: scrap.dollars,
     scrapBuckets: scrap.buckets,
-    sales: fromCents(salesCents),
+    sales,
     productionTransfersAtCost: money(productionTransfersAtCost),
     wasteByDepartment,
   };
@@ -574,8 +568,8 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
     inventoryValue: money(inventoryValue),
     wasteReductionPct,
     wastePct: null,
-    totalWasteValue: 0,
-    grossSalesRevenue: 0,
+    totalWasteValue: null,
+    grossSalesRevenue: null,
     targetWastePct: setting?.targetWastePct ?? 2.5,
     pullSensitivityDays,
     pulls,
