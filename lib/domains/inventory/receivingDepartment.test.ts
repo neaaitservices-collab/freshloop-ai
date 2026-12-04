@@ -3,6 +3,7 @@ import test from 'node:test';
 import { CATALOG_DEPARTMENTS, departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import {
   RECEIVING_DEPARTMENTS,
+  inferLineDepartment,
   receivingDepartmentFieldErrors,
   receivingLineNeedsDepartmentPick,
   resolveReceivingDepartment,
@@ -93,6 +94,38 @@ test('an unclear line with no pick blocks the save, and a pick clears only that 
     []
   );
   assert.deepEqual(picked, []);
+});
+
+test('beer, ale, lager, ipa, and stout lines are beer and alcohol', () => {
+  for (const name of [
+    'Headspace IPA',
+    'Harvest Gold Lager',
+    'Holiday Stout',
+    'Disco Blonde Ale',
+    'Biscuit Lager',
+    'Headwaters Red Ale',
+  ]) {
+    assert.equal(resolveReceivingDepartment({ itemName: name }), 'BEER_ALCOHOL', name);
+    assert.equal(inferLineDepartment(name, 'Harvest'), 'BEER_ALCOHOL', name);
+  }
+  assert.equal(resolveReceivingDepartment({ itemName: 'Blueberry' }), 'PRODUCE');
+  assert.equal(inferLineDepartment('Blueberry', 'Harvest'), 'PRODUCE');
+  assert.equal(
+    resolveReceivingDepartment({ itemName: 'Headspace IPA', supplier: 'Dairy Brewing' }),
+    'BEER_ALCOHOL'
+  );
+  assert.equal(inferLineDepartment('Headspace IPA', 'Dairy Brewing'), 'BEER_ALCOHOL');
+  assert.equal(departmentLabel('BEER_ALCOHOL'), 'Beer & Alcohol');
+  assert.ok(CATALOG_DEPARTMENTS.includes('BEER_ALCOHOL'));
+  assert.ok(RECEIVING_DEPARTMENTS.includes('BEER_ALCOHOL'));
+});
+
+test('new-supplier inference does not use a receive-screen department', () => {
+  assert.equal(inferLineDepartment('Mystery Gadget', 'North Market'), null);
+  assert.equal(
+    resolveReceivingDepartment({ itemName: 'Mystery Gadget', screenDepartment: 'DELI_KITCHEN' }),
+    'DELI_KITCHEN'
+  );
 });
 
 test('an unclear item uses the receive-screen department', () => {

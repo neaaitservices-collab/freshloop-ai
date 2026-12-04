@@ -23,6 +23,8 @@ export const invoiceOcrResolutionsSchema = z
             line_name: z.string().trim().min(1).max(256).optional(),
             quantity: z.number().finite().positive().max(1_000_000).optional(),
             department: z.nativeEnum(Department).optional(),
+            unit_cost: z.number().finite().nonnegative().max(1_000_000).optional(),
+            case_pack_size: z.number().finite().positive().max(1_000_000).optional(),
             product_id: z.preprocess(blankToUndefined, z.string().min(1).max(128).optional()),
             remember: z.boolean().optional(),
             unlink: z.boolean().optional(),

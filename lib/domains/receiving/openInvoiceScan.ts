@@ -38,6 +38,7 @@ const DEPARTMENTS = new Set<Department>([
   'PANTRY',
   'DELI_KITCHEN',
   'GROCERY',
+  'BEER_ALCOHOL',
 ]);
 
 const EMPTY_BREAKDOWN: InvoiceOcrResult['departmentBreakdown'] = {

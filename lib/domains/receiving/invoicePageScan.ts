@@ -55,7 +55,8 @@ export type InvoicePageDepartment =
   | 'BAKERY'
   | 'PANTRY'
   | 'DELI_KITCHEN'
-  | 'GROCERY';
+  | 'GROCERY'
+  | 'BEER_ALCOHOL';
 
 export interface InvoicePageLine {
   page: number;

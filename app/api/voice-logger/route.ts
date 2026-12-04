@@ -70,7 +70,7 @@ export interface VoiceLoggerApiResponse {
       name: string;
       quantity: number;
       unit: string;
-      department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY';
+      department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL';
       condition: string;
       allergenWarnings: string[];
       productId?: string | null;

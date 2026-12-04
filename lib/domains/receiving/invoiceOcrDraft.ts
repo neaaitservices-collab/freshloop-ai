@@ -75,6 +75,8 @@ export interface OcrDraftResolution {
     remember?: boolean;
     unlink?: boolean;
     create_new?: boolean;
+    unit_cost?: number;
+    case_pack_size?: number;
   }>;
 }
 
@@ -425,6 +427,14 @@ export function applyOcrDraftResolutions(
       line.quantity_unreadable = false;
       line.review_reasons = withoutReason(line.review_reasons, 'quantity_unreadable');
     }
+    if (typeof edit.unit_cost === 'number' && Number.isFinite(edit.unit_cost) && edit.unit_cost >= 0) {
+      line.unit_cost = edit.unit_cost;
+      line.cost_unreadable = false;
+      line.review_reasons = withoutReason(line.review_reasons, 'cost_unreadable');
+    }
+    if (typeof edit.case_pack_size === 'number' && edit.case_pack_size > 0) {
+      line.case_pack_size = edit.case_pack_size;
+    }
     if (edit.unlink === true) line.unlink_match = true;
     if (edit.create_new === true) {
       line.create_new = true;
@@ -443,7 +453,8 @@ export function applyOcrDraftResolutions(
     }
     const managerMayClearAssumed = actor.actorIsManager && actor.manualReviewOverride;
     if (edit.department && line.department_assumed) {
-      if (managerMayClearAssumed) {
+      const confirmingPlaceholder = edit.department === line.department;
+      if (!confirmingPlaceholder || managerMayClearAssumed) {
         line.department = edit.department;
         line.department_assumed = false;
         line.review_reasons = withoutReason(line.review_reasons, 'department_assumed');

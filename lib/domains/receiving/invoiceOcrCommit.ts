@@ -1,4 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { Department, InventoryLocation, Prisma } from '@prisma/client';
+import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentity';
+import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
+import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
+import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
 import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
@@ -422,6 +427,172 @@ export function planOcrCommitEffects(input: {
     createsSku: stockLines.some((line) => ocrLinePostsAsNewCatalogItem(line)),
     blocked: null,
   };
+}
+
+export interface BulkCreateNewItemsResult {
+  skusCreated: number;
+  receiptsPosted: number;
+  productIds: string[];
+}
+
+const EMPTY_BULK_CREATE: BulkCreateNewItemsResult = {
+  skusCreated: 0,
+  receiptsPosted: 0,
+  productIds: [],
+};
+
+function departmentForConfirmedNewItem(line: OcrCommitLine, supplierName: string): Department | null {
+  const name = line.line_name?.trim() || line.printed_name?.trim() || '';
+  if (line.department_assumed === true || !line.department) {
+    return inferLineDepartment(name, supplierName);
+  }
+  return line.department;
+}
+
+/**
+ * Human confirm only. Creates the new SKUs and their receive receipts in one
+ * transaction. A second or overlapping confirm reuses the delivery ids and
+ * does not add SKUs or ledger rows.
+ */
+export async function bulkCreateConfirmedNewItems(input: {
+  confirm: boolean;
+  staffId: string;
+  supplierId: string;
+  supplierName?: string | null;
+  invoiceNumber: string;
+  invoiceDate: string;
+  lines: OcrCommitLine[];
+}): Promise<BulkCreateNewItemsResult> {
+  if (input.confirm !== true) return { ...EMPTY_BULK_CREATE };
+  assertCommitLinesProductResolved(input.lines);
+  const targets = input.lines
+    .map((line, index) => ({ line, index }))
+    .filter(
+      ({ line }) =>
+        ocrLinePostsAsNewCatalogItem(line) && !(typeof line.unit_cost === 'number' && line.unit_cost === 0)
+    );
+  if (targets.length === 0) return { ...EMPTY_BULK_CREATE };
+
+  const supplierName = input.supplierName?.trim() || (await getSupplierNameById(input.supplierId)) || '';
+  const resolved = await resolveSupplierInvoice({
+    supplierId: input.supplierId,
+    invoiceNumber: input.invoiceNumber,
+    invoiceDate: input.invoiceDate,
+    lines: input.lines.map((line) => ({
+      printedName: line.line_name?.trim() || line.printed_name?.trim() || '',
+    })),
+  });
+  if (!resolved.ok) {
+    throw new InventoryLedgerError(resolved.error, resolved.code, 409, { committed: false, ...resolved.details });
+  }
+
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "supplier_invoice_documents" WHERE id = ${resolved.documentId} FOR UPDATE`;
+      const catalog = await tx.product.findMany({
+        where: { isManufactured: false },
+        select: { id: true, name: true },
+      });
+      const nameCatalog = catalog.map((row) => ({ id: row.id, name: row.name }));
+      let skusCreated = 0;
+      let receiptsPosted = 0;
+      const productIds: string[] = [];
+
+      for (const { line, index } of targets) {
+        const identity = resolved.lines[index];
+        if (!identity) {
+          throw new InventoryLedgerError('A saved invoice line was missing.', 'LINE_MISMATCH', 409, {
+            committed: false,
+          });
+        }
+        const existing = await tx.receivingDelivery.findUnique({ where: { id: identity.deliveryId } });
+        if (existing?.catalogProductId) {
+          productIds.push(existing.catalogProductId);
+          continue;
+        }
+        const name = line.line_name?.trim() || line.printed_name?.trim() || '';
+        const department = departmentForConfirmedNewItem(line, supplierName);
+        if (!department) {
+          throw new InventoryLedgerError(
+            'Pick a department for this new item before receiving it.',
+            'DEPARTMENT_REQUIRED',
+            400,
+            { committed: false }
+          );
+        }
+        const claimed = claimPurchaseProduct(name, nameCatalog, () => randomUUID());
+        let productId = claimed.id;
+        if (claimed.created) {
+          const phantom = nameCatalog.findIndex((row) => row.id === claimed.id);
+          if (phantom >= 0) nameCatalog.splice(phantom, 1);
+          const pack = line.case_pack_size && line.case_pack_size > 0 ? line.case_pack_size : 1;
+          const ensured = await findOrCreatePurchaseProduct(
+            {
+              itemName: name,
+              department,
+              supplier: supplierName,
+              casePackSize: pack,
+              receivePackSize: pack,
+              unitCost: line.unit_cost,
+              catalogCreateNew: true,
+            },
+            tx,
+            nameCatalog
+          );
+          if (!ensured) {
+            throw new InventoryLedgerError(
+              'Pick a department for this new item before receiving it.',
+              'DEPARTMENT_REQUIRED',
+              400,
+              { committed: false }
+            );
+          }
+          productId = ensured.id;
+          if (ensured.created) skusCreated += 1;
+        }
+        const cases = line.quantity_kind === 'cases';
+        const pack = cases && line.case_pack_size && line.case_pack_size > 0 ? line.case_pack_size : 1;
+        const posted = await postReceipt(
+          {
+            itemName: name,
+            productId,
+            casesReceived: line.quantity,
+            caseCost: line.unit_cost,
+            packSize: pack,
+            splitFactor: 1,
+            retailPrice: 0,
+            staffId: input.staffId,
+            supplier: supplierName,
+            department,
+            externalLogId: identity.deliveryId,
+            catalogCreateNew: false,
+            delivery: {
+              payloadHash: receivingDeliveryPayloadHash({
+                itemName: name,
+                productId,
+                casesReceived: line.quantity,
+                caseCost: line.unit_cost,
+                packSize: pack,
+                splitFactor: 1,
+              }),
+              productId,
+            },
+          },
+          tx,
+          nameCatalog
+        );
+        if (!posted.posted) {
+          throw new InventoryLedgerError(posted.reason || 'Stock was not updated.', 'DELIVERY_CONFLICT', 409, {
+            committed: false,
+          });
+        }
+        if (posted.idempotent !== true) receiptsPosted += 1;
+        productIds.push(posted.productId);
+      }
+      return { skusCreated, receiptsPosted, productIds };
+    },
+    { timeout: 20_000 }
+  );
 }
 
 export async function commitInvoiceOcrReceipts(input: {

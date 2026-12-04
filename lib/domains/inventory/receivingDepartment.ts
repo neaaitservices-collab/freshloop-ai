@@ -9,6 +9,7 @@ export const RECEIVING_DEPARTMENTS = [
   'PANTRY',
   'DELI_KITCHEN',
   'GROCERY',
+  'BEER_ALCOHOL',
 ] as const;
 
 export type ReceivingDepartment = (typeof RECEIVING_DEPARTMENTS)[number];
@@ -32,7 +33,12 @@ export function receivingDepartmentRequiredMessage(itemName: string): string {
   return `Pick a department for ${name} before this receipt can be saved.`;
 }
 
+/** Word-bounded so "sale", "swine", and "blueberry" do not match. */
+export const BEER_ALCOHOL_PATTERN =
+  /\b(?:beer|ale|lager|ipa|stout|pilsner|porter|cider|wine|brew|seltzer)\b/;
+
 const RULES: { department: ReceivingDepartment; pattern: RegExp }[] = [
+  { department: 'BEER_ALCOHOL', pattern: BEER_ALCOHOL_PATTERN },
   { department: 'DAIRY', pattern: /dairy|cream|yogurt|yoghurt|milk|cheese|butter|kefir/ },
   { department: 'BAKERY', pattern: /bakery|bread|sourdough|loaf|baguette|pastry|croissant|muffin|bagel/ },
   { department: 'PANTRY', pattern: /pantry|vinegar|flour|sugar|rice|pasta|bean|canned|spice|cereal|\boil\b/ },
@@ -56,14 +62,19 @@ export function receivingDepartment(value: unknown): ReceivingDepartment | null 
     : null;
 }
 
-function fromText(value: string | null | undefined): ReceivingDepartment | null {
+function fromText(
+  value: string | null | undefined,
+  rules: readonly { department: ReceivingDepartment; pattern: RegExp }[] = RULES
+): ReceivingDepartment | null {
   const text = value?.trim().toLowerCase() ?? '';
   if (!text) return null;
-  for (const rule of RULES) {
+  for (const rule of rules) {
     if (rule.pattern.test(text)) return rule.department;
   }
   return null;
 }
+
+const SUPPLIER_CATEGORY_RULES = RULES.filter((rule) => rule.department !== 'BEER_ALCOHOL');
 
 /**
  * Invoice-line or per-line department wins, then supplier and category, then the item name.
@@ -82,11 +93,27 @@ export function resolveReceivingDepartment(input: {
     const explicit = receivingDepartment(input.explicitDepartment);
     if (explicit) return explicit;
   }
-  const fromSupplier = fromText(input.supplier) ?? fromText(input.category);
+  // Beer words on the item name win before supplier text and category.
+  // "Dairy Brewing" must not pull a beer line into dairy.
+  const fromBeerName = fromText(input.itemName, RULES.filter((rule) => rule.department === 'BEER_ALCOHOL'));
+  if (fromBeerName) return fromBeerName;
+  const fromSupplier = fromText(input.supplier, SUPPLIER_CATEGORY_RULES) ?? fromText(input.category, SUPPLIER_CATEGORY_RULES);
   if (fromSupplier) return fromSupplier;
-  const fromName = fromText(input.itemName);
+  const fromName = fromText(input.itemName, SUPPLIER_CATEGORY_RULES);
   if (fromName) return fromName;
   return receivingDepartment(input.screenDepartment);
+}
+
+/**
+ * Department for a new-supplier prefill. Item name, then supplier.
+ * A receive-screen department is not a silent fallback. Null means the pill
+ * should read "Pick department".
+ */
+export function inferLineDepartment(name: string, supplier?: string | null): ReceivingDepartment | null {
+  return resolveReceivingDepartment({
+    itemName: name,
+    supplier: supplier ?? null,
+  });
 }
 
 /** Lines that still have no department signal. A catalog match is not unclear. */

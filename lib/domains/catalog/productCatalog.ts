@@ -12,7 +12,10 @@ export interface CatalogProductRow {
 }
 
 /** Active purchasable catalog for the receive product picker. Blank query returns the first page. */
-export async function searchActiveCatalog(query: string, limit = 20): Promise<Array<{ id: string; name: string }>> {
+export async function searchActiveCatalog(
+  query: string,
+  limit = 20
+): Promise<Array<{ id: string; name: string; supplier: string | null }>> {
   const q = query.trim().slice(0, 80);
   const take = Math.min(20, Math.max(1, limit));
   return prisma.product.findMany({
@@ -23,7 +26,7 @@ export async function searchActiveCatalog(query: string, limit = 20): Promise<Ar
     },
     orderBy: { name: 'asc' },
     take,
-    select: { id: true, name: true },
+    select: { id: true, name: true, supplier: true },
   });
 }
 
