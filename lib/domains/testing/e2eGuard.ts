@@ -1,7 +1,11 @@
 import { parseDatabaseUrl } from '@/scripts/pilotResetGuard';
 
-/** Hostnames that must never run confirmCommit E2E against production. */
-const PRODUCTION_HOST_BLOCKLIST = new Set(['freshloop.ai', 'www.freshloop.ai', 'app.freshloop.ai']);
+const PRODUCTION_HOST_BLOCKLIST = new Set([
+  'freshloop.ai',
+  'www.freshloop.ai',
+  'app.freshloop.ai',
+  'freshloop-ai-zeta.vercel.app',
+]);
 
 export class E2eGuardError extends Error {
   constructor(message: string) {
@@ -10,16 +14,49 @@ export class E2eGuardError extends Error {
   }
 }
 
-function databaseLooksLikeTestTarget(database: string, host: string): boolean {
+function productionHostBlocklist(): Set<string> {
+  const blocked = new Set(PRODUCTION_HOST_BLOCKLIST);
+  for (const host of (process.env.FRESHLOOP_PROD_HOSTS ?? '').split(',')) {
+    const trimmed = host.trim().toLowerCase();
+    if (trimmed) blocked.add(trimmed);
+  }
+  return blocked;
+}
+
+function parseAllowHostsEnv(raw: string | undefined): Set<string> {
+  const allowed = new Set<string>();
+  for (const host of (raw ?? '').split(',')) {
+    const trimmed = host.trim().toLowerCase();
+    if (trimmed) allowed.add(trimmed);
+  }
+  return allowed;
+}
+
+const CI_DB_TOKEN = /(^|[_-])ci($|[_-])/;
+
+export function databaseLooksLikeTestTarget(database: string, host: string): boolean {
   const db = database.toLowerCase();
   const h = host.toLowerCase();
   if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
-  if (db.includes('test') || db.includes('ci') || db.includes('pilot') || db.includes('scratch')) {
+  if (
+    db.includes('test') ||
+    CI_DB_TOKEN.test(db) ||
+    db.includes('pilot') ||
+    db.includes('scratch')
+  ) {
     return true;
   }
   const allow = process.env.FRESHLOOP_E2E_ALLOW_DB?.trim().toLowerCase();
   if (allow && (allow === db || allow === h)) return true;
   return false;
+}
+
+/** True for localhost scratch DBs and CI/pilot names — used by guarded integration tests. */
+export function isE2eOrTestDatabase(databaseUrl = process.env.DATABASE_URL): boolean {
+  if (process.env.FRESHLOOP_DB_TESTS === '0') return false;
+  const parsed = parseDatabaseUrl(databaseUrl);
+  if (!parsed) return false;
+  return databaseLooksLikeTestTarget(parsed.database, parsed.host);
 }
 
 /** Fail closed unless FRESHLOOP_E2E=1 and DATABASE_URL points at an allowed test/pilot DB. */
@@ -38,7 +75,12 @@ export function assertE2eDatabaseAllowed(databaseUrl = process.env.DATABASE_URL)
   }
 }
 
-/** Preview or local only — never production marketing domains. */
+function isLocalBaseHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+/** Local dev or explicitly allowlisted preview hosts only. */
 export function assertE2eBaseUrlAllowed(baseUrl = process.env.FRESHLOOP_E2E_BASE_URL): void {
   if (process.env.FRESHLOOP_E2E !== '1') {
     throw new E2eGuardError('Set FRESHLOOP_E2E=1 to run browser OCR confirm tests.');
@@ -53,17 +95,15 @@ export function assertE2eBaseUrlAllowed(baseUrl = process.env.FRESHLOOP_E2E_BASE
   } catch {
     throw new E2eGuardError('FRESHLOOP_E2E_BASE_URL is not a valid URL.');
   }
-  if (PRODUCTION_HOST_BLOCKLIST.has(url.hostname.toLowerCase())) {
-    throw new E2eGuardError(`Refusing E2E against production host ${url.hostname}.`);
+  const hostname = url.hostname.toLowerCase();
+  if (productionHostBlocklist().has(hostname)) {
+    throw new E2eGuardError(`Refusing E2E against blocked host ${url.hostname}.`);
   }
   const allowedHost =
-    url.hostname === 'localhost' ||
-    url.hostname === '127.0.0.1' ||
-    url.hostname.endsWith('.vercel.app') ||
-    process.env.FRESHLOOP_E2E_ALLOW_HOST?.trim() === url.hostname;
+    isLocalBaseHostname(hostname) || parseAllowHostsEnv(process.env.FRESHLOOP_E2E_ALLOW_HOSTS).has(hostname);
   if (!allowedHost) {
     throw new E2eGuardError(
-      `FRESHLOOP_E2E_BASE_URL host "${url.hostname}" must be localhost or a *.vercel.app preview.`
+      `FRESHLOOP_E2E_BASE_URL host "${url.hostname}" must be localhost or listed in FRESHLOOP_E2E_ALLOW_HOSTS.`
     );
   }
 }

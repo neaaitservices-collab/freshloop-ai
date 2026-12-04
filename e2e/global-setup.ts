@@ -1,7 +1,7 @@
 import { chromium, type FullConfig } from '@playwright/test';
 import { hashPassword } from '@/lib/auth/password';
 import { saveInvoiceOcrDraft } from '@/lib/domains/receiving/invoiceOcrCommit';
-import { assertE2eEnvironment } from '@/lib/domains/testing/e2eGuard';
+import { assertConfirmCommitE2eOnly, assertE2eEnvironment } from '@/lib/domains/testing/e2eGuard';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { clearE2eState, writeE2eState } from './e2e-state';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import path from 'node:path';
 
 async function globalSetup(config: FullConfig): Promise<void> {
   assertE2eEnvironment();
+  assertConfirmCommitE2eOnly('browser');
   clearE2eState();
 
   const stamp = `e2e-ocr-${Date.now()}`;

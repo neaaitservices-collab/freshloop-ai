@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { assertConfirmCommitE2eOnly } from '@/lib/domains/testing/e2eGuard';
 import { readE2eState } from './e2e-state';
 import {
   countLedgerRowsForStaffSince,
@@ -7,6 +8,7 @@ import {
 
 test.describe('OCR confirm (#184) human-in-the-loop', () => {
   test('unmatched scan posts nothing until clerk confirms create-new', async ({ page }) => {
+    assertConfirmCommitE2eOnly('browser');
     const state = readE2eState();
     const startedAt = new Date();
 
@@ -32,6 +34,7 @@ test.describe('OCR confirm (#184) human-in-the-loop', () => {
       await supplierField.selectOption(state.supplierId);
     }
 
+    assertConfirmCommitE2eOnly('browser');
     await page.getByRole('button', { name: /confirm invoice/i }).click();
     await expect(page.getByText(/received/i)).toBeVisible({ timeout: 90_000 });
 
