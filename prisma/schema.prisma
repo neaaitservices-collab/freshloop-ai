@@ -42,6 +42,7 @@ enum Department {
   PANTRY
   DELI_KITCHEN
   GROCERY
+  BEER_ALCOHOL
 }
 
 enum UnitType {

@@ -78,3 +78,20 @@ test('groupInventoryRows merges rows that share one department after normalizati
   assert.equal(produce.rows.length, 3);
   assert.equal(bakery.rows.length, 2);
 });
+
+test('121 rows with mixed produce labels collapse to one produce group of 69', () => {
+  const rows: StockLevel[] = [];
+  for (let index = 0; index < 69; index += 1) {
+    const department = index % 3 === 0 ? 'Produce' : index % 3 === 1 ? ' produce ' : 'PRODUCE';
+    rows.push(row(department, `Produce ${index}`));
+  }
+  for (let index = 0; index < 52; index += 1) {
+    rows.push(row(index % 2 === 0 ? 'DAIRY' : 'BAKERY', `Other ${index}`));
+  }
+  assert.equal(rows.length, 121);
+  const groups = groupInventoryRows(rows, 'department');
+  const produceGroups = groups.filter((group) => group.key === 'PRODUCE');
+  assert.equal(produceGroups.length, 1);
+  assert.equal(produceGroups[0]?.rows.length, 69);
+  assert.equal(produceGroups[0]?.label, 'Produce');
+});

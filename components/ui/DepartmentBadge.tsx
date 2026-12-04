@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { DepartmentType } from '@/lib/types';
-import { Apple, Milk, Cake, Package, UtensilsCrossed, ShoppingBasket } from 'lucide-react';
+import { Apple, Milk, Cake, Package, UtensilsCrossed, ShoppingBasket, Beer } from 'lucide-react';
 
 interface DepartmentBadgeProps {
   department: DepartmentType;
@@ -57,6 +57,13 @@ export const DepartmentBadge: React.FC<DepartmentBadgeProps> = ({
       text: 'text-sky-300',
       border: 'border-sky-500/30',
       icon: ShoppingBasket
+    },
+    BEER_ALCOHOL: {
+      label: 'Beer & Alcohol',
+      bg: 'bg-yellow-950/70',
+      text: 'text-yellow-200',
+      border: 'border-yellow-500/30',
+      icon: Beer
     }
   };
 

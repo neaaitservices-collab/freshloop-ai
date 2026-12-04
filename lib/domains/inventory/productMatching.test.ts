@@ -78,6 +78,16 @@ test('a new purchase reuses the same normalized name in this catalog', () => {
   assert.equal(matchProduct('Organic Bananas', [{ id: 'chips', name: 'Banana Chips' }]), null);
 });
 
+test('a create-new claim uses the exact normalized name and skips a fuzzy neighbor', () => {
+  const catalog = [{ id: 'ipa', name: 'Headspace IPA' }];
+  const fuzzy = claimPurchaseProduct('Headspace Pale', catalog, () => 'new-fuzzy');
+  assert.equal(fuzzy.created, true);
+  assert.notEqual(fuzzy.id, 'ipa');
+  const exact = claimPurchaseProduct(' headspace ipa ', catalog, () => 'new-exact', { exactName: true });
+  assert.equal(exact.created, false);
+  assert.equal(exact.id, 'ipa');
+});
+
 test('two new lines with the same name claim one product', () => {
   const catalog: { id: string; name: string }[] = [];
   let n = 0;

@@ -58,11 +58,7 @@ export function AdminInventoryWorkspace({
   const [catalogOffset, setCatalogOffset] = useState(0);
   const [catalogTotal, setCatalogTotal] = useState(() => initialLevels?.length ?? 0);
   const [catalogPageLoading, setCatalogPageLoading] = useState(false);
-  const [levels, setLevels] = useState<StockLevel[]>(() => {
-    if (!initialLevels) return [];
-    if (initialLevels.length <= pageSize) return initialLevels;
-    return initialLevels.slice(0, pageSize);
-  });
+  const [levels, setLevels] = useState<StockLevel[]>(() => initialLevels ?? []);
   const [filters, setFilters] = useState<InventoryFilters>(EMPTY_INVENTORY_FILTERS);
   const [groupBy, setGroupBy] = useState<InventoryGroupBy>('department');
   const [modalRow, setModalRow] = useState<StockLevel | null>(null);
@@ -141,12 +137,12 @@ export function AdminInventoryWorkspace({
     preferLocalSliceRef.current = initialLevels.length > pageSize;
     setCatalogOffset(0);
     setFullCatalog(initialLevels);
-    if (initialLevels.length <= pageSize) {
-      setLevels(initialLevels);
-    } else {
+    if (groupBy === 'none' && initialLevels.length > pageSize) {
       setLevels(initialLevels.slice(0, pageSize));
+    } else {
+      setLevels(initialLevels);
     }
-  }, [initialLevels, pageSize]);
+  }, [initialLevels, pageSize, groupBy]);
 
   const filtersActive = useMemo(() => !inventoryFiltersAreDefault(filters), [filters]);
 
@@ -202,6 +198,7 @@ export function AdminInventoryWorkspace({
   const prevFiltersActiveRef = useRef(filtersActive);
 
   useEffect(() => {
+    if (groupBy !== 'none') return;
     if (!filtersActive) {
       if (prevFiltersActiveRef.current) {
         setCatalogOffset(0);
@@ -226,7 +223,31 @@ export function AdminInventoryWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [filters, filtersActive, ensureFullCatalog, loadCatalogPage, pageSize]);
+  }, [filters, filtersActive, ensureFullCatalog, loadCatalogPage, pageSize, groupBy]);
+
+  useEffect(() => {
+    if (groupBy === 'none') return;
+    let cancelled = false;
+    void fetchInventoryLevelsAll()
+      .then((rows) => {
+        if (cancelled) return;
+        setFullCatalog(rows);
+        initialCatalogRef.current = rows;
+        preferLocalSliceRef.current = rows.length > pageSize;
+        setCatalogTotal(rows.length);
+        setLevels(rows);
+        setLevelsRefreshError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLevelsRefreshError(
+          err instanceof Error ? err.message : 'Network error — catalog may be out of date.'
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupBy, pageSize]);
 
   const handleCatalogPageChange = useCallback(
     (nextOffset: number) => {
@@ -249,6 +270,22 @@ export function AdminInventoryWorkspace({
 
   useEffect(() => {
     const refreshLevelsFromApi = () => {
+      if (groupBy !== 'none') {
+        void fetchInventoryLevelsAll()
+          .then((rows) => {
+            setFullCatalog(rows);
+            initialCatalogRef.current = rows;
+            setCatalogTotal(rows.length);
+            setLevels(rows);
+            setLevelsRefreshError(null);
+          })
+          .catch((err: unknown) => {
+            setLevelsRefreshError(
+              err instanceof Error ? err.message : 'Network error — catalog may be out of date.'
+            );
+          });
+        return;
+      }
       if (filtersActive) {
         void fetchInventoryLevelsAll()
           .then((rows) => {
@@ -286,7 +323,7 @@ export function AdminInventoryWorkspace({
       refreshLevelsFromApi();
     };
     return subscribeInventoryUpdated(refreshLevels);
-  }, [catalogOffset, filters, filtersActive, loadCatalogPage, pageSize]);
+  }, [catalogOffset, filters, filtersActive, groupBy, loadCatalogPage, pageSize]);
 
   const catalog = useMemo(
     () => [...levels].sort((a, b) => a.name.localeCompare(b.name)),
@@ -386,7 +423,10 @@ export function AdminInventoryWorkspace({
               setFullCatalog(rows);
               initialCatalogRef.current = rows;
               setLevelsRefreshError(null);
-              if (filtersActive) {
+              if (groupBy !== 'none') {
+                setCatalogTotal(rows.length);
+                setLevels(rows);
+              } else if (filtersActive) {
                 const filtered = applyInventoryFilters(
                   [...rows].sort((a, b) => a.name.localeCompare(b.name)),
                   filters
@@ -418,13 +458,15 @@ export function AdminInventoryWorkspace({
         onReset={() => setGroupBy('department')}
       />
 
-      <InventoryCatalogPagination
-        offset={catalogOffset}
-        pageSize={pageSize}
-        total={catalogTotal}
-        loading={loading || catalogPageLoading}
-        onPageChange={handleCatalogPageChange}
-      />
+      {groupBy === 'none' ? (
+        <InventoryCatalogPagination
+          offset={catalogOffset}
+          pageSize={pageSize}
+          total={catalogTotal}
+          loading={loading || catalogPageLoading}
+          onPageChange={handleCatalogPageChange}
+        />
+      ) : null}
 
       <InventoryDataGrid
         groups={groups}

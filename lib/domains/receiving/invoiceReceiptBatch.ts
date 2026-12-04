@@ -308,6 +308,11 @@ export async function postInvoiceReceiptBatch(
   const assignment = new Map<number, { key: string; existingId: string | null }>();
   for (const line of work) {
     if (line.post.catalogCreateNew === true) {
+      const preparedId = line.post.productId?.trim() || '';
+      if (preparedId && purchasable.has(preparedId)) {
+        assignment.set(line.index, { key: `id:${preparedId}`, existingId: preparedId });
+        continue;
+      }
       const department = departmentFor(line, actor.supplierName);
       const pendingName = `pending:name:${normalizeProductNameForMatch(line.post.itemName) || String(line.index)}`;
       if (pending.has(pendingName)) {
@@ -757,7 +762,7 @@ async function saveSupplierCodeLinks(
     const matchKey = skuOf(line.post);
     if (!matchKey || rows.has(matchKey)) continue;
     const createdHere = assignment.get(line.index)?.existingId == null;
-    if (!createdHere && !rememberSupplierCode(line.post)) continue;
+    if (!createdHere && line.post.catalogCreateNew !== true && !rememberSupplierCode(line.post)) continue;
     const printed = (line.post.supplierCode ?? matchKey).trim().slice(0, 160);
     rows.set(matchKey, {
       supplierId,

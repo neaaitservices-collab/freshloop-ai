@@ -121,7 +121,7 @@ export interface InvoiceOcrLineItemWithGuardrail {
   item_name: string;
   product_id: string | null;
   matched_product_name: string | null;
-  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY';
+  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL';
   quantity: number;
   unit: string;
   case_pack_size: number;
@@ -186,7 +186,7 @@ export interface InvoiceOcrApiResponse {
     lineItems: Array<{
       name: string;
       deliveryId?: string;
-      department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY';
+      department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL';
       quantity: number;
       unit: string;
       casePackSize: number;
@@ -255,7 +255,7 @@ async function loadCatalogForCostComparison(): Promise<CatalogLookupEntry[]> {
 type RawOcrLineItem = {
   name: string;
   code?: string;
-  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY';
+  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL';
   quantity: number;
   unit: string;
   casePackSize: number;
@@ -513,7 +513,7 @@ async function extractInvoiceWithGemini15FlashVision(
   lineItems: Array<{
     name: string;
     code?: string;
-    department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY';
+    department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL';
     quantity: number;
     unit: string;
     casePackSize: number;
@@ -926,6 +926,7 @@ export async function POST(req: NextRequest) {
             unit_cost: line.unit_cost,
             line_name: line.line_name,
             department: line.department,
+            department_assumed: line.department_assumed,
             case_pack_size: line.case_pack_size,
             line_confidence: line.line_confidence,
             supplier_code: line.supplier_code,
@@ -1079,11 +1080,12 @@ export async function POST(req: NextRequest) {
       PANTRY: 0,
       DELI_KITCHEN: 0,
       GROCERY: 0,
+      BEER_ALCOHOL: 0,
     };
 
     for (const item of auditedItems) {
       departmentBreakdown[item.department] = Number(
-        (departmentBreakdown[item.department] + item.total_cost).toFixed(2)
+        ((departmentBreakdown[item.department] ?? 0) + item.total_cost).toFixed(2)
       );
     }
 

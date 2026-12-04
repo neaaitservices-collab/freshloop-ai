@@ -52,6 +52,17 @@ import {
   type InvoiceMatchChoice,
 } from '@/lib/domains/receiving/invoiceMatchChoice';
 import { ReceiveLineProductMatch } from '@/components/features/receive/ReceiveLineProductMatch';
+import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
+import {
+  RECEIVING_DEPARTMENTS,
+  receivingDepartment,
+} from '@/lib/domains/inventory/receivingDepartment';
+import {
+  applyNewSupplierPreset,
+  suggestNewSupplier,
+  type NewSupplierMatchCheck,
+  type NewSupplierPresetLine,
+} from '@/lib/domains/receiving/newSupplierLines';
 import {
   isInvoiceLevelBlocker,
   lineNeedsCheck,
@@ -99,6 +110,8 @@ interface ReviewLine {
   unitInvalid?: boolean;
   lineTotalMismatch?: boolean;
   departmentAssumed?: boolean;
+  department?: string;
+  casePackSize?: number;
   requiresApproval?: boolean;
   fuzzyAmbiguous?: boolean;
   createNew?: boolean;
@@ -172,6 +185,12 @@ export function InvoicePageScanSheet({
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
+  const [newSupplier, setNewSupplier] = useState(false);
+  const [supplierBaseline, setSupplierBaseline] = useState<{
+    lines: ReviewLine[];
+    edits: Record<number, InvoiceMatchChoice>;
+  } | null>(null);
+  const [matchCheck, setMatchCheck] = useState<Record<number, NewSupplierMatchCheck>>({});
   const [sheet, setSheet] = useState<{ index: number; fromCheck: boolean } | null>(null);
   const lineRefs = useRef<Map<number, HTMLLIElement>>(new Map());
   const [continueAt, setContinueAt] = useState<number | null>(null);
@@ -194,6 +213,9 @@ export function InvoicePageScanSheet({
     setManagerApproved(false);
     setCreatingSupplier(false);
     setLineEdits({});
+    setNewSupplier(false);
+    setSupplierBaseline(null);
+    setMatchCheck({});
     setSheet(null);
     setContinueAt(null);
     localImages.current = new Map();
@@ -225,6 +247,109 @@ export function InvoicePageScanSheet({
     const match = matchSupplierByName(view.vendorName, suppliers);
     if (match.status === 'matched') setSupplierId(match.supplier.id);
   }, [open, step, view, supplierId, suppliers]);
+
+  const supplierNameForPreset = () =>
+    suppliers.find((row) => row.id === supplierId)?.name ?? view?.vendorName ?? '';
+
+  const applyPresetToView = (
+    current: ScanView,
+    checks: ReadonlyArray<NewSupplierMatchCheck | boolean>,
+    baselineLines?: ReviewLine[]
+  ) => {
+    const source = baselineLines ?? current.lines;
+    const preset = applyNewSupplierPreset(
+      source.map((line) => reviewToPreset(line, supplierNameForPreset())),
+      checks,
+      true
+    );
+    rememberView({
+      ...current,
+      lines: preset.map((line, index) => presetToReview(source[index] ?? current.lines[index]!, line)),
+    });
+    setLineEdits((edits) => {
+      const next = { ...edits };
+      preset.forEach((line, index) => {
+        next[index] = {
+          ...next[index],
+          createNew: line.create_new === true,
+          ...(line.create_new === true ? { productPicked: false, productId: undefined } : {}),
+        };
+      });
+      return next;
+    });
+  };
+
+  const setNewSupplierMode = (enabled: boolean) => {
+    if (!view) {
+      setNewSupplier(enabled);
+      return;
+    }
+    if (enabled) {
+      setSupplierBaseline({ lines: view.lines, edits: lineEdits });
+      applyPresetToView(
+        view,
+        view.lines.map((_, index) => matchCheck[index] ?? 'pending'),
+        view.lines
+      );
+    } else if (supplierBaseline) {
+      rememberView({ ...view, lines: supplierBaseline.lines });
+      setLineEdits(supplierBaseline.edits);
+      setSupplierBaseline(null);
+    }
+    setNewSupplier(enabled);
+  };
+
+  const noteMatchCheck = (index: number, status: NewSupplierMatchCheck) => {
+    setMatchCheck((current) => {
+      if (
+        status === 'pending' &&
+        (current[index] === 'none' || current[index] === 'strong' || current[index] === 'failed')
+      ) {
+        return current;
+      }
+      if (current[index] === status) return current;
+      return { ...current, [index]: status };
+    });
+    if (!newSupplier || status === 'pending') return;
+    const currentView = viewRef.current;
+    const baseline = supplierBaseline;
+    if (!currentView) return;
+    if (status === 'strong' || status === 'failed') {
+      const source = baseline?.lines[index] ?? currentView.lines[index];
+      if (!source) return;
+      rememberView({
+        ...currentView,
+        lines: currentView.lines.map((row, rowIndex) => (rowIndex === index ? source : row)),
+      });
+      setLineEdits((edits) => ({
+        ...edits,
+        [index]: {
+          ...(baseline?.edits[index] ?? edits[index]),
+          createNew: false,
+          productPicked: false,
+        },
+      }));
+      return;
+    }
+    const source = baseline?.lines[index] ?? currentView.lines[index];
+    if (!source) return;
+    const [preset] = applyNewSupplierPreset(
+      [reviewToPreset(source, supplierNameForPreset())],
+      ['none'],
+      true
+    );
+    if (!preset) return;
+    rememberView({
+      ...currentView,
+      lines: currentView.lines.map((row, rowIndex) =>
+        rowIndex === index ? presetToReview(source, preset) : row
+      ),
+    });
+    setLineEdits((edits) => ({
+      ...edits,
+      [index]: { ...edits[index], createNew: true, productPicked: false, productId: undefined },
+    }));
+  };
 
   useEffect(() => {
     if (!open || step !== 'scanning' || !view?.draftId) return;
@@ -528,11 +653,13 @@ export function InvoicePageScanSheet({
         Object.fromEntries(Object.entries(lineEdits).map(([index, choice]) => [index, choice])),
         Boolean(supplierId)
       );
+      const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits);
+      const mergedLines = mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions);
       const resolutions =
-        dateResolution || lineResolution
+        dateResolution || mergedLines.length > 0
           ? {
               ...(dateResolution ? { invoiceDate: dateResolution.invoiceDate } : {}),
-              ...(lineResolution ? { lines: lineResolution.lines } : {}),
+              ...(mergedLines.length > 0 ? { lines: mergedLines } : {}),
             }
           : undefined;
       const json = await postJson({
@@ -864,6 +991,23 @@ export function InvoicePageScanSheet({
                 </div>
               ) : null}
               <SupplierSelect suppliers={suppliers} value={supplierId} onChange={setSupplierId} label="Supplier" />
+              <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-slate-100">
+                <input
+                  type="checkbox"
+                  checked={newSupplier}
+                  onChange={(event) => setNewSupplierMode(event.target.checked)}
+                />
+                New supplier
+              </label>
+              {suggestNewSupplier({
+                vendorName: view.vendorName,
+                supplierKnown: Boolean(supplierId),
+              }).suggestToggle && !newSupplier ? (
+                <p className="text-xs font-semibold text-amber-200">
+                  This vendor is not a saved supplier yet. New supplier only suggests the toggle. Turn it on to
+                  prefill unmatched lines.
+                </p>
+              ) : null}
               <OcrSupplierCreateButton
                 vendorName={view.vendorName}
                 suppliers={suppliers}
@@ -1047,7 +1191,24 @@ export function InvoicePageScanSheet({
                               [index]: { ...(current[index] ?? {}), remember: value },
                             }))
                           }
+                          watchCatalog={newSupplier}
+                          onMatchCheck={(status) => noteMatchCheck(index, status)}
                         />
+                        {newSupplier && choice?.createNew === true ? (
+                          <NewSupplierLineFields
+                            line={line}
+                            onChange={(next) => {
+                              rememberView(
+                                view
+                                  ? {
+                                      ...view,
+                                      lines: view.lines.map((row, rowIndex) => (rowIndex === index ? next : row)),
+                                    }
+                                  : view
+                              );
+                            }}
+                          />
+                        ) : null}
                       </li>
                     );
                   })}
@@ -1308,6 +1469,131 @@ function ReviewSummary({
   );
 }
 
+function reviewToPreset(line: ReviewLine, supplierName: string): NewSupplierPresetLine {
+  return {
+    product_id: line.productId,
+    create_new: line.createNew,
+    line_name: line.name,
+    name: line.name,
+    pack: line.casePackSize,
+    case_pack_size: line.casePackSize,
+    unit_cost: line.unitCost,
+    department: line.department,
+    department_assumed: line.departmentAssumed,
+    supplier: supplierName,
+  };
+}
+
+function presetToReview(line: ReviewLine, preset: NewSupplierPresetLine): ReviewLine {
+  const name = preset.line_name?.trim() || line.name;
+  return {
+    ...line,
+    name,
+    unitCost: typeof preset.unit_cost === 'number' ? preset.unit_cost : line.unitCost,
+    casePackSize: typeof preset.case_pack_size === 'number' ? preset.case_pack_size : line.casePackSize,
+    department: preset.department ?? undefined,
+    departmentAssumed: preset.department_assumed === true,
+    createNew: preset.create_new === true,
+    productId: preset.create_new === true ? null : line.productId,
+  };
+}
+
+function newSupplierLineResolutions(lines: ReviewLine[], edits: Record<number, InvoiceMatchChoice>) {
+  return lines.flatMap((line, index) => {
+    if (edits[index]?.createNew !== true) return [];
+    const department = receivingDepartment(line.department);
+    return [
+      {
+        index,
+        line_name: line.name,
+        create_new: true as const,
+        ...(department && line.departmentAssumed !== true ? { department } : {}),
+        ...(typeof line.unitCost === 'number' ? { unit_cost: line.unitCost } : {}),
+        ...(typeof line.casePackSize === 'number' && line.casePackSize > 0
+          ? { case_pack_size: line.casePackSize }
+          : {}),
+      },
+    ];
+  });
+}
+
+function mergeLineResolutions<T extends { index: number }>(base: readonly T[], extra: readonly T[]): T[] {
+  const byIndex = new Map<number, T>();
+  for (const line of base) byIndex.set(line.index, { ...line });
+  for (const line of extra) {
+    const current = byIndex.get(line.index);
+    byIndex.set(line.index, current ? { ...current, ...line } : { ...line });
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+function NewSupplierLineFields({
+  line,
+  onChange,
+}: {
+  line: ReviewLine;
+  onChange: (next: ReviewLine) => void;
+}) {
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Name
+        <input
+          value={line.name}
+          onChange={(event) => onChange({ ...line, name: event.target.value })}
+          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+        />
+      </label>
+      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Pack
+        <input
+          inputMode="decimal"
+          value={line.casePackSize ?? ''}
+          onChange={(event) => {
+            const pack = Number(event.target.value);
+            onChange({ ...line, casePackSize: Number.isFinite(pack) && pack > 0 ? pack : undefined });
+          }}
+          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+        />
+      </label>
+      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Unit cost
+        <input
+          inputMode="decimal"
+          value={line.unitCost ?? ''}
+          onChange={(event) => {
+            const cost = Number(event.target.value);
+            onChange({ ...line, unitCost: Number.isFinite(cost) && cost >= 0 ? cost : undefined });
+          }}
+          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+        />
+      </label>
+      <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Department
+        <select
+          value={line.departmentAssumed ? '' : (line.department ?? '')}
+          onChange={(event) => {
+            const department = receivingDepartment(event.target.value);
+            onChange({
+              ...line,
+              department: department ?? undefined,
+              departmentAssumed: department == null,
+            });
+          }}
+          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+        >
+          <option value="">Pick department</option>
+          {RECEIVING_DEPARTMENTS.map((code) => (
+            <option key={code} value={code}>
+              {departmentLabel(code)}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 function money(value: number | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   return formatCad(value);
@@ -1353,6 +1639,8 @@ function asLines(value: unknown): ReviewLine[] {
         unitInvalid: flag(line.unitInvalid),
         lineTotalMismatch: flag(line.lineTotalMismatch),
         departmentAssumed: flag(line.departmentAssumed),
+        department: typeof line.department === 'string' ? line.department : undefined,
+        casePackSize: typeof line.casePackSize === 'number' ? line.casePackSize : undefined,
         requiresApproval: flag(line.requires_approval),
         fuzzyAmbiguous: flag(line.fuzzyAmbiguous),
         createNew: flag(line.createNew),

@@ -46,6 +46,7 @@ export const DEPARTMENT_LABELS = {
   PANTRY: 'Pantry',
   DELI_KITCHEN: 'Deli / Production',
   GROCERY: 'Grocery',
+  BEER_ALCOHOL: 'Beer & Alcohol',
 } satisfies Record<Department, string>;
 
 /** Every catalogue department, in label order. Prompts must use this list. */
@@ -143,6 +144,11 @@ export function applyInventoryFilters(
   });
 }
 
+function departmentGroupIndex(code: string): number {
+  const index = CATALOG_DEPARTMENTS.indexOf(code as DepartmentType);
+  return index === -1 ? CATALOG_DEPARTMENTS.length : index;
+}
+
 export function groupInventoryRows(
   rows: StockLevel[],
   groupBy: InventoryGroupBy
@@ -163,7 +169,13 @@ export function groupInventoryRows(
     map.set(key, bucket);
   }
   return Array.from(map.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => {
+      if (groupBy === 'department') {
+        const rank = departmentGroupIndex(a) - departmentGroupIndex(b);
+        if (rank !== 0) return rank;
+      }
+      return a.localeCompare(b);
+    })
     .map(([key, groupRows]) => ({
       key,
       label:
