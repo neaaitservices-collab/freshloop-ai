@@ -178,3 +178,13 @@ test('the receive sheet wires the override checkbox and the new-supplier button'
   assert.equal(sheet.includes('kitchen'), false);
   assert.equal(screen.slice(screen.indexOf('function ReceiveScreen')).includes('kitchen'), false);
 });
+
+test('unmatched invoice lines show duplicate guard actions in the receive sheet', () => {
+  const match = fs.readFileSync(
+    path.join(process.cwd(), 'components/features/receive/ReceiveLineProductMatch.tsx'),
+    'utf8'
+  );
+  assert.match(match, /Use existing/);
+  assert.match(match, /Create new item anyway/);
+  assert.match(match, /shouldHideCreateNewSkuButton/);
+});
