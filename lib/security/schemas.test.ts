@@ -156,6 +156,39 @@ describe('security schemas', () => {
     assert.equal(fractional.quantity, 12.5);
   });
 
+  it('rejects bad yield factors and cross-type units on inventory levels', () => {
+    const base = { productId: 'prod_1', packSize: 15, splitFactor: 1 };
+    for (const yieldMultiplier of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const parsed = inventoryLevelsPatchSchema.safeParse({ ...base, yieldMultiplier });
+      assert.equal(parsed.success, false, String(yieldMultiplier));
+      if (!parsed.success) {
+        assert.ok(
+          schemaMessages(parsed.error).some((message) =>
+            message.includes('Multiplier must be a finite number greater than 0.')
+          )
+        );
+      }
+    }
+    const cross = inventoryLevelsPatchSchema.safeParse({
+      ...base,
+      yieldMultiplier: 1,
+      packMeasureUnit: 'kg',
+      yieldMeasureUnit: 'ml',
+    });
+    assert.equal(cross.success, false);
+    if (!cross.success) {
+      assert.ok(schemaMessages(cross.error).some((message) => message.includes('Cannot convert kg to ml')));
+    }
+    const ok = inventoryLevelsPatchSchema.parse({
+      ...base,
+      yieldMultiplier: 1000,
+      packMeasureUnit: 'kg',
+      yieldMeasureUnit: 'g',
+    });
+    assert.equal(ok.yieldMultiplier, 1000);
+    assert.equal(ok.packMeasureUnit, 'kg');
+  });
+
   it('rejects a blank casesOnHand on inventory levels', () => {
     assert.equal(
       inventoryLevelsPatchSchema.safeParse({ productId: 'prod_1', casesOnHand: '' }).success,

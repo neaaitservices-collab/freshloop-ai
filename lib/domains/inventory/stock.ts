@@ -34,6 +34,13 @@ import {
   type LotTx,
 } from '@/lib/domains/inventory/lots';
 import { markdownRevenueImpact } from '@/lib/utils/money';
+import {
+  YieldPricingError,
+  roundYieldMultiplier,
+  unitCostChangeWarning,
+  unitTypeForMeasure,
+  validateYieldInputs,
+} from '@/lib/domains/receiving/units';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import {
   buildVolumetricScrapNotes,
@@ -75,6 +82,10 @@ export interface StockLevel {
   /** Invoice/receive pack before yield (defaults to casePackSize when unset). */
   receivePackSize: number;
   splitFactor: number;
+  /** Pack × multiplier ÷ split. Omitted on older rows means 1. */
+  yieldMultiplier?: number;
+  packMeasureUnit?: string | null;
+  yieldMeasureUnit?: string | null;
   unitCost: number;
   /** Shopper-facing units: `Retail_Floor` plus `Deli_Grab_N_Go`. */
   onHand: number;
@@ -160,6 +171,7 @@ export async function findOrCreatePurchaseProduct(
     casePackSize?: number;
     receivePackSize?: number;
     splitFactor?: number;
+    yieldMultiplier?: number | null;
     unitCost?: number;
     retailUnit?: string;
     catalogCreateNew?: boolean;
@@ -209,6 +221,7 @@ export async function findOrCreatePurchaseProduct(
     receivePackSize: coalesceReceivePack(input.receivePackSize, input.casePackSize),
     splitFactor: input.splitFactor,
     casePackSize: input.casePackSize,
+    multiplier: input.yieldMultiplier,
   });
   const unitCost = input.unitCost && input.unitCost > 0 ? Number(input.unitCost.toFixed(4)) : null;
   const storeDefaultPar = await loadStoreStockDefaults().then((d) => d.defaultParCases);
@@ -261,19 +274,21 @@ export type ProductPackFields = {
 /**
  * Read path: use persisted receive pack + split when present; otherwise treat
  * `casePackSize` as both receive pack and sellable (splitFactor = 1).
- * Recomputes sellable from receive ÷ split when receive is set; falls back to DB
- * `casePackSize` if the formula yields zero.
+ * Sellable = receive pack × multiplier ÷ split. Falls back to stored
+ * `casePackSize` if that formula yields zero.
  */
 export function normalizeProductPackFields(input: {
   receivePackSize?: number | null;
   splitFactor?: number | null;
   casePackSize?: number | null;
+  multiplier?: number | null;
 }): ProductPackFields {
   const storedSellable = positiveOrOne(input.casePackSize);
   const hasReceive = input.receivePackSize != null && input.receivePackSize > 0;
   const receivePackSize = hasReceive ? positiveOrOne(input.receivePackSize) : storedSellable;
   const splitFactor = hasReceive ? positiveOrOne(input.splitFactor) : 1;
-  const sellable = sellableUnitsPerCase(receivePackSize, splitFactor);
+  const multiplier = input.multiplier ?? 1;
+  const sellable = sellableUnitsPerCase(receivePackSize, splitFactor, multiplier);
   return {
     receivePackSize,
     splitFactor,
@@ -281,12 +296,30 @@ export function normalizeProductPackFields(input: {
   };
 }
 
+/** Case pack for a receive that must keep the catalog yield multiplier. */
+export function packFieldsPreservingMultiplier(input: {
+  packSize: number;
+  splitFactor: number;
+  storedMultiplier?: number | null;
+}): ProductPackFields {
+  const raw = input.storedMultiplier == null ? 1 : Number(input.storedMultiplier);
+  const multiplier = Number.isFinite(raw) && raw > 0 ? roundYieldMultiplier(raw) : 1;
+  return productPackWriteData(input.packSize, input.splitFactor, multiplier);
+}
+
 /** Write path: all three Product columns stay in sync (receive, split, sellable). */
-export function productPackWriteData(packSize: number, splitFactor: number): ProductPackFields {
+export function productPackWriteData(
+  packSize: number,
+  splitFactor: number,
+  multiplier = 1
+): ProductPackFields {
   if (!(packSize > 0) || !(splitFactor > 0)) {
     throw new Error('Pack size and split factor must be greater than 0.');
   }
-  const unitsPerCase = sellableUnitsPerCase(packSize, splitFactor);
+  if (!Number.isFinite(multiplier) || !(multiplier > 0)) {
+    throw new Error('Multiplier must be a finite number greater than 0.');
+  }
+  const unitsPerCase = sellableUnitsPerCase(packSize, splitFactor, multiplier);
   if (!(unitsPerCase > 0)) {
     throw new Error('Pack size and split factor did not produce sellable units.');
   }
@@ -334,6 +367,9 @@ export function buildStockLevel(input: {
   casePackSize: number | null;
   receivePackSize?: number | null;
   splitFactor?: number | null;
+  yieldMultiplier?: number | null;
+  packMeasureUnit?: string | null;
+  yieldMeasureUnit?: string | null;
   unitCost: number | null;
   onHand: number;
   kitchenPrepQty?: number;
@@ -351,6 +387,7 @@ export function buildStockLevel(input: {
     receivePackSize: input.receivePackSize,
     splitFactor: input.splitFactor,
     casePackSize: input.casePackSize,
+    multiplier: input.yieldMultiplier,
   });
   const { casePackSize, receivePackSize, splitFactor } = packFields;
   const unitCost = input.unitCost && input.unitCost > 0 ? input.unitCost : 0;
@@ -394,6 +431,12 @@ export function buildStockLevel(input: {
     casePackSize,
     receivePackSize,
     splitFactor,
+    yieldMultiplier:
+      input.yieldMultiplier != null && Number(input.yieldMultiplier) > 0
+        ? Number(input.yieldMultiplier)
+        : 1,
+    packMeasureUnit: input.packMeasureUnit ?? null,
+    yieldMeasureUnit: input.yieldMeasureUnit ?? null,
     unitCost,
     onHand,
     kitchenPrepQty,
@@ -520,6 +563,9 @@ interface StockLevelRow {
   casePackSize: number | null;
   receivePackSize: number | null;
   splitFactor: number | null;
+  yieldMultiplier: number | null;
+  packMeasureUnit: string | null;
+  yieldMeasureUnit: string | null;
   standardCost: number | null;
   receiveCaseCost: number | null;
   parCases: number | null;
@@ -554,6 +600,9 @@ function stockLevelFromRow(
       casePackSize: row.casePackSize,
       receivePackSize: row.receivePackSize,
       splitFactor: row.splitFactor,
+      yieldMultiplier: row.yieldMultiplier,
+      packMeasureUnit: row.packMeasureUnit,
+      yieldMeasureUnit: row.yieldMeasureUnit,
       unitCost: row.standardCost,
       onHand: Number(row.onHand) || 0,
       kitchenPrepQty: Number(row.kitchenPrepQty) || 0,
@@ -635,6 +684,9 @@ async function queryStockLevelRows(
         p."casePackSize",
         p."receivePackSize",
         p."splitFactor",
+        p."yield_multiplier"::float8 AS "yieldMultiplier",
+        p."pack_measure_unit" AS "packMeasureUnit",
+        p."yield_measure_unit" AS "yieldMeasureUnit",
         p."standardCost",
         p."receive_case_cost" AS "receiveCaseCost",
         p."parCases",
@@ -690,6 +742,9 @@ async function queryStockLevelRows(
       p."casePackSize",
       p."receivePackSize",
       p."splitFactor",
+      p."yield_multiplier"::float8 AS "yieldMultiplier",
+      p."pack_measure_unit" AS "packMeasureUnit",
+      p."yield_measure_unit" AS "yieldMeasureUnit",
       p."standardCost",
       p."receive_case_cost" AS "receiveCaseCost",
       p."parCases",
@@ -1056,8 +1111,39 @@ export async function updateCase(input: {
   retailPrice?: number;
   caseRetailPrice?: number | null;
   caseCost?: number;
+  yieldMultiplier?: number;
+  packMeasureUnit?: string | null;
+  yieldMeasureUnit?: string | null;
+  confirmUnitCostChange?: boolean;
 }): Promise<StockLevel> {
-  const packData = productPackWriteData(input.packSize, input.splitFactor);
+  const existing = await prisma.product.findUnique({
+    where: { id: input.productId },
+    select: { standardCost: true, yieldMultiplier: true },
+  });
+  if (!existing) {
+    throw new Error('Product not found.');
+  }
+  const storedMultiplier = Number(existing.yieldMultiplier);
+  const multiplier = roundYieldMultiplier(
+    input.yieldMultiplier !== undefined
+      ? input.yieldMultiplier
+      : Number.isFinite(storedMultiplier) && storedMultiplier > 0
+        ? storedMultiplier
+        : 1
+  );
+  const packUnit = input.packMeasureUnit ?? null;
+  const yieldUnit = input.yieldMeasureUnit ?? input.retailUnit;
+  const invalid = validateYieldInputs({
+    packSize: input.packSize,
+    multiplier,
+    splitFactor: input.splitFactor,
+    packUnit,
+    yieldUnit,
+  });
+  if (invalid) {
+    throw new YieldPricingError(invalid);
+  }
+  const packData = productPackWriteData(input.packSize, input.splitFactor, multiplier);
   const caseRetail =
     input.caseRetailPrice !== undefined && input.caseRetailPrice !== null && input.caseRetailPrice > 0
       ? input.caseRetailPrice
@@ -1066,17 +1152,24 @@ export async function updateCase(input: {
         : undefined;
   let standardCost: number | undefined;
   if (input.caseCost !== undefined && Number.isFinite(input.caseCost) && input.caseCost >= 0) {
-    const sellable = sellableUnitsPerCase(input.packSize, input.splitFactor);
+    const sellable = sellableUnitsPerCase(input.packSize, input.splitFactor, multiplier);
     standardCost =
       sellable > 0
         ? Number((input.caseCost / sellable).toFixed(4))
         : Number(input.caseCost.toFixed(4));
+    const warning = unitCostChangeWarning(existing.standardCost ?? 0, standardCost);
+    if (warning && !input.confirmUnitCostChange) {
+      throw new YieldPricingError(warning, true);
+    }
   }
   await prisma.product.update({
     where: { id: input.productId },
     data: {
       ...packData,
-      unitType: unitTypeFor(input.retailUnit),
+      unitType: unitTypeFor(yieldUnit),
+      ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
+      ...(input.packMeasureUnit !== undefined ? { packMeasureUnit: input.packMeasureUnit } : {}),
+      ...(input.yieldMeasureUnit !== undefined ? { yieldMeasureUnit: input.yieldMeasureUnit } : {}),
       ...(input.retailPrice !== undefined
         ? { retailPrice: input.retailPrice > 0 ? input.retailPrice : null }
         : {}),
@@ -1150,7 +1243,8 @@ export async function lookupOnHand(itemName: string): Promise<OnHandLookup> {
 
 function unitTypeFor(retailUnit: string): UnitType {
   if (retailUnit === 'lbs') return UnitType.LBS;
-  return UnitType.UNIT;
+  if (retailUnit === 'units' || retailUnit === 'quarts') return UnitType.UNIT;
+  return unitTypeForMeasure(retailUnit) as UnitType;
 }
 
 export async function postReceipt(input: {
@@ -1193,6 +1287,7 @@ export async function postReceipt(input: {
   }
 
   const unitCost = unitsPerCase > 0 ? input.caseCost / unitsPerCase : input.caseCost;
+  let committedUnits = unitsAdded;
   const supplierLabel = input.supplier?.trim() || 'Received at the dock';
   const deliveryId = input.externalLogId?.trim().toLowerCase() ?? '';
   const idempotencyKey = deliveryId ? `recv:${deliveryId}` : '';
@@ -1255,12 +1350,25 @@ export async function postReceipt(input: {
       });
     }
     const productId = ensured.id;
+    const storedYield = await tx.product.findUnique({
+      where: { id: productId },
+      select: { yieldMultiplier: true },
+    });
+    const packForSave = packFieldsPreservingMultiplier({
+      packSize: input.packSize,
+      splitFactor: input.splitFactor,
+      storedMultiplier: storedYield?.yieldMultiplier == null ? null : Number(storedYield.yieldMultiplier),
+    });
+    const lineUnits = Number((input.casesReceived * packForSave.casePackSize).toFixed(4));
+    const lineUnitCost =
+      packForSave.casePackSize > 0 ? input.caseCost / packForSave.casePackSize : input.caseCost;
+    committedUnits = lineUnits;
     const product = await tx.product.update({
       where: { id: productId },
       data: {
-        ...packData,
+        ...packForSave,
         unitType: unitTypeFor(input.retailUnit ?? 'units'),
-        standardCost: Number(unitCost.toFixed(4)),
+        standardCost: Number(lineUnitCost.toFixed(4)),
         receiveCaseCost: Number(input.caseCost.toFixed(4)),
         supplier: supplierLabel,
         ...(input.retailPrice > 0 ? { retailPrice: input.retailPrice } : {}),
@@ -1281,11 +1389,11 @@ export async function postReceipt(input: {
       data: {
         productId: product.id,
         staffId: input.staffId?.trim() || 'staff-receiver-01',
-        qtyChange: unitsAdded,
+        qtyChange: lineUnits,
         transactionType: TransactionType.Receive,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation: InventoryLocation.Retail_Floor,
-        unitCostAtTime: Number(unitCost.toFixed(4)),
+        unitCostAtTime: Number(lineUnitCost.toFixed(4)),
         referenceId,
         expirationDate,
         notes: `Received ${input.casesReceived} cases of ${input.itemName}`,
@@ -1294,8 +1402,8 @@ export async function postReceipt(input: {
     await createLotOnReceive(tx, {
       productId: product.id,
       location: InventoryLocation.Retail_Floor,
-      qty: unitsAdded,
-      unitCostAtTime: Number(unitCost.toFixed(4)),
+      qty: lineUnits,
+      unitCostAtTime: Number(lineUnitCost.toFixed(4)),
       expirationDate,
       receiveReferenceId: referenceId,
       receiveTransactionId: created.id,
@@ -1311,7 +1419,7 @@ export async function postReceipt(input: {
           caseCost: input.caseCost,
           packSize: input.packSize,
           splitFactor: input.splitFactor,
-          unitsAdded,
+          unitsAdded: lineUnits,
           transactionId: created.id,
           catalogProductId: product.id,
           productName: product.name,
@@ -1377,7 +1485,7 @@ export async function postReceipt(input: {
     posted: true,
     productId: posted.product.id,
     productName: posted.product.name,
-    unitsAdded,
+    unitsAdded: committedUnits,
     onHand,
     transactionId: posted.created.id,
   };

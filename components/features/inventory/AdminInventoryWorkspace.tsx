@@ -12,6 +12,7 @@ import {
   EMPTY_INVENTORY_FILTERS,
   groupInventoryRows,
   inventoryFiltersAreDefault,
+  replaceCatalogLevel,
   type InventoryFilters,
   type InventoryGroupBy,
   uniqueFilterOptions,
@@ -32,6 +33,7 @@ import {
 import { dispatchSettingsUpdated } from '@/lib/domains/stats/settingsEvents';
 import { isManager } from '@/lib/utils/roles';
 import { CatalogDuplicateMergePanel } from '@/components/features/inventory/CatalogDuplicateMergePanel';
+import { UnitCostConfirmRequiredError } from '@/lib/domains/receiving/catalogItemPricing';
 import { OFFLINE_MUTATION_KIND } from '@/lib/offline/types';
 import { patchJsonOrQueue } from '@/lib/offline/mutationClient';
 import { createClientMutationId } from '@/lib/offline/queue';
@@ -315,8 +317,9 @@ export function AdminInventoryWorkspace({
 
     const refreshLevels = (detail?: InventoryUpdatedDetail) => {
       if (detail?.source === 'level-patch' && detail.level) {
-        setLevels((current) =>
-          current.map((row) => (row.productId === detail.level!.productId ? detail.level! : row))
+        setLevels((current) => replaceCatalogLevel(current, detail.level!));
+        setFullCatalog((current) =>
+          current ? replaceCatalogLevel(current, detail.level!) : current
         );
         return;
       }
@@ -349,7 +352,11 @@ export function AdminInventoryWorkspace({
   const groups = useMemo(() => groupInventoryRows(filtered, groupBy), [filtered, groupBy]);
 
   const patchLevel = (level: StockLevel) => {
-    setLevels((current) => current.map((row) => (row.productId === level.productId ? level : row)));
+    setLevels((current) => replaceCatalogLevel(current, level));
+    setFullCatalog((current) => (current ? replaceCatalogLevel(current, level) : current));
+    if (initialCatalogRef.current) {
+      initialCatalogRef.current = replaceCatalogLevel(initialCatalogRef.current, level);
+    }
     setModalRow((current) => (current?.productId === level.productId ? level : current));
   };
 
@@ -534,22 +541,39 @@ export function AdminInventoryWorkspace({
               productId: modalRow.productId,
               packSize: payload.packSize,
               splitFactor: payload.splitFactor,
+              yieldMultiplier: payload.multiplier,
+              packMeasureUnit: payload.packMeasureUnit,
+              yieldMeasureUnit: payload.yieldMeasureUnit,
               retailUnit: payload.retailUnit,
               retailPrice: payload.retailPrice,
+              ...(payload.confirmUnitCostChange ? { confirmUnitCostChange: true } : {}),
               ...(payload.caseRetailPrice !== undefined
                 ? { caseRetailPrice: payload.caseRetailPrice }
                 : {}),
               caseCost: payload.caseCost,
             }),
           });
-          const json = await res.json();
+          const json = (await res.json()) as {
+            success?: boolean;
+            error?: string;
+            confirmRequired?: boolean;
+            level?: StockLevel;
+          };
+          if (res.status === 409 && json.confirmRequired) {
+            throw new UnitCostConfirmRequiredError(
+              json.error || 'Unit cost changes by more than 50%. Confirm to save this price.'
+            );
+          }
           if (!res.ok || !json.success) throw new Error(json.error || 'Could not save case.');
-          patchLevel(json.level as StockLevel);
+          const level = json.level as StockLevel;
+          patchLevel(level);
           notifyInventoryUpdated({
-            level: json.level as StockLevel,
+            level,
             productId: modalRow.productId,
             source: 'level-patch',
           });
+          router.refresh();
+          return level;
         }}
         onUpdatePhysicalCount={async (cases) => {
           if (!modalRow) throw new Error('No item selected.');

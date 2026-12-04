@@ -1,4 +1,5 @@
 import { formatCad } from '@/lib/utils/money';
+import { floorPriceAtMargin, sellableUnitCount } from '@/lib/domains/receiving/units';
 
 export const RETAIL_UNITS = ['units', 'quarts', 'lbs'] as const;
 
@@ -60,6 +61,8 @@ export interface YieldQuoteInput {
   caseCost: number;
   packSize: number;
   splitFactor: number;
+  /** Defaults to 1 so pack ÷ split stays the sellable count. */
+  multiplier?: number;
   targetMargin: number;
   currentRetailPrice: number;
 }
@@ -76,9 +79,7 @@ export function unitFloorPriceForMarginPreset(
   unitCostPerSellable: number,
   marginMode: '35' | '40'
 ): number | null {
-  if (!(unitCostPerSellable >= 0)) return null;
-  const marginRoom = marginMode === '35' ? 0.65 : 0.60;
-  return Number((unitCostPerSellable / marginRoom).toFixed(2));
+  return floorPriceAtMargin(unitCostPerSellable, marginMode);
 }
 
 /** Shelf floor price from unit cost and target margin: cost / (1 − margin). */
@@ -88,17 +89,17 @@ export function sellableUnitShortLabel(unit: RetailUnit): string {
   return 'unit';
 }
 
-export function sellableUnitsPerCase(packSize: number, splitFactor: number): number {
-  if (!(packSize > 0) || !(splitFactor > 0)) return 0;
-  return packSize / splitFactor;
+export function sellableUnitsPerCase(packSize: number, splitFactor: number, multiplier = 1): number {
+  return sellableUnitCount(packSize, multiplier, splitFactor);
 }
 
 export function perUnitFloorFromCaseFloor(
   caseFloorPrice: number,
   packSize: number,
-  splitFactor: number
+  splitFactor: number,
+  multiplier = 1
 ): number | null {
-  const sellable = sellableUnitsPerCase(packSize, splitFactor);
+  const sellable = sellableUnitsPerCase(packSize, splitFactor, multiplier);
   if (!(caseFloorPrice > 0) || !(sellable > 0)) return null;
   return Number((caseFloorPrice / sellable).toFixed(4));
 }
@@ -349,9 +350,9 @@ export function floorPriceForTargetMargin(input: {
  */
 export function calculateYieldQuote(input: YieldQuoteInput): YieldQuote {
   const { caseCost, packSize, splitFactor, targetMargin, currentRetailPrice } = input;
+  const multiplier = input.multiplier ?? 1;
 
-  const totalRetailUnits =
-    packSize > 0 && splitFactor > 0 ? packSize / splitFactor : null;
+  const totalRetailUnits = sellableUnitsPerCase(packSize, splitFactor, multiplier) || null;
 
   const unitCost =
     totalRetailUnits !== null && totalRetailUnits > 0 && caseCost >= 0
