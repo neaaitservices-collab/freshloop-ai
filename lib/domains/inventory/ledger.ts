@@ -154,6 +154,17 @@ export interface WasteKpiReport {
 // Prefix used in `referenceId` to distinguish volumetric kitchen scrap bucket logs
 export const VOLUMETRIC_SCRAP_REF_PREFIX = 'VOL-SCRAP-BUCKET';
 
+/** Internal catalog-merge transfers; excluded from vendor receive MAC. */
+export const CATALOG_MERGE_REF_PREFIX = 'merge:';
+
+export function excludeCatalogMergeFromMacReceive(): {
+  OR: Array<{ referenceId: null } | { NOT: { referenceId: { startsWith: string } } }>;
+} {
+  return {
+    OR: [{ referenceId: null }, { NOT: { referenceId: { startsWith: CATALOG_MERGE_REF_PREFIX } } }],
+  };
+}
+
 /**
  * Stock sums ignore volumetric scrap rows.
  * New rows store the bucket count with `qtyChange` 0. Older rows stored a
@@ -314,6 +325,7 @@ export async function getMovingAverageCost(
         productId: normalizedProductId,
         transactionType: TransactionType.Receive,
         qtyChange: { gt: 0 },
+        ...excludeCatalogMergeFromMacReceive(),
       },
       select: {
         qtyChange: true,
@@ -407,6 +419,7 @@ export async function getMovingAverageCostMap(
       productId: { in: ids },
       transactionType: TransactionType.Receive,
       qtyChange: { gt: 0 },
+      ...excludeCatalogMergeFromMacReceive(),
     },
     select: {
       productId: true,
@@ -952,61 +965,67 @@ export async function transferOnHandForCatalogMerge(
     location: InventoryLocation;
     qty: number;
     unitCost: number;
-    expirationDate: Date;
     referenceId: string;
   }
 ): Promise<void> {
   const qty = input.qty;
   if (!(qty > 0.0001)) return;
   const unitCost = input.unitCost;
-  const noteOut = `Catalog merge: moved ${qty} to ${input.primaryName}`;
-  const noteIn = `Catalog merge: received ${qty} from ${input.sourceName}`;
 
-  await consumeLotsFifo(tx, {
+  const allocations = await consumeLotsFifo(tx, {
     productId: input.sourceProductId,
     location: input.location,
     qty,
     unitCost,
   });
 
-  const outTx = await tx.inventoryTransaction.create({
-    data: {
-      productId: input.sourceProductId,
-      staffId: input.staffId,
-      qtyChange: -qty,
-      transactionType: TransactionType.Rescue,
-      fromLocation: input.location,
-      toLocation: InventoryLocation.Main_Storage,
-      unitCostAtTime: unitCost,
-      referenceId: input.referenceId,
-      notes: noteOut,
-    },
-  });
+  for (const alloc of allocations) {
+    const sliceQty = alloc.qty;
+    const expirationDate =
+      alloc.expirationDate ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const noteOut = `Catalog merge: moved ${sliceQty} to ${input.primaryName}`;
+    const noteIn = `Catalog merge: received ${sliceQty} from ${input.sourceName}`;
 
-  await createLotOnReceive(tx, {
-    productId: input.primaryProductId,
-    location: input.location,
-    qty,
-    unitCostAtTime: unitCost,
-    expirationDate: input.expirationDate,
-    receiveReferenceId: input.referenceId,
-    receiveTransactionId: outTx.id,
-  });
+    const outTx = await tx.inventoryTransaction.create({
+      data: {
+        productId: input.sourceProductId,
+        staffId: input.staffId,
+        qtyChange: -sliceQty,
+        transactionType: TransactionType.Rescue,
+        fromLocation: input.location,
+        toLocation: input.location,
+        unitCostAtTime: unitCost,
+        referenceId: input.referenceId,
+        expirationDate,
+        notes: noteOut,
+      },
+    });
 
-  await tx.inventoryTransaction.create({
-    data: {
+    await createLotOnReceive(tx, {
       productId: input.primaryProductId,
-      staffId: input.staffId,
-      qtyChange: qty,
-      transactionType: TransactionType.Receive,
-      fromLocation: InventoryLocation.External_Vendor,
-      toLocation: input.location,
+      location: input.location,
+      qty: sliceQty,
       unitCostAtTime: unitCost,
-      referenceId: input.referenceId,
-      expirationDate: input.expirationDate,
-      notes: noteIn,
-    },
-  });
+      expirationDate,
+      receiveReferenceId: input.referenceId,
+      receiveTransactionId: outTx.id,
+    });
+
+    await tx.inventoryTransaction.create({
+      data: {
+        productId: input.primaryProductId,
+        staffId: input.staffId,
+        qtyChange: sliceQty,
+        transactionType: TransactionType.Receive,
+        fromLocation: InventoryLocation.External_Vendor,
+        toLocation: input.location,
+        unitCostAtTime: unitCost,
+        referenceId: input.referenceId,
+        expirationDate,
+        notes: noteIn,
+      },
+    });
+  }
 }
 
 /** Move supplier codes, barcodes, and POS mappings from the archived SKU onto the survivor. */

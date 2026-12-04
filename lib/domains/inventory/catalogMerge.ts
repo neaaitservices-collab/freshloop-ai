@@ -1,5 +1,7 @@
-import { InventoryLocation } from '@prisma/client';
+import { InventoryLocation, Prisma } from '@prisma/client';
+import { canonicalDepartmentCode } from '@/lib/domains/inventory/inventoryCatalog';
 import {
+  CATALOG_MERGE_REF_PREFIX,
   excludeVolumetricScrapFromStock,
   getMovingAverageCost,
   prisma,
@@ -13,6 +15,7 @@ import {
   catalogNamePreference,
   normalizeProductNameForMatch,
 } from '@/lib/domains/inventory/productMatching';
+import { formatCad } from '@/lib/utils/money';
 
 const CONSOL_TX = { maxWait: 15_000, timeout: 45_000 } as const;
 
@@ -50,8 +53,22 @@ export type DuplicateCatalogGroup = {
 };
 
 function pairMatchScore(a: CatalogProductRef, b: CatalogProductRef): number {
-  if (a.department !== b.department) return 0;
+  if (canonicalDepartmentCode(a.department) !== canonicalDepartmentCode(b.department)) return 0;
   return Math.max(catalogDuplicateScore(a.name, b.name), catalogDuplicateScore(b.name, a.name));
+}
+
+export function catalogMergeReferenceId(
+  primaryId: string,
+  sourceId: string,
+  location: InventoryLocation
+): string {
+  return `${CATALOG_MERGE_REF_PREFIX}${primaryId}:${sourceId}:${location}`;
+}
+
+async function lockMergeProducts(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return;
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM "Product" WHERE id IN (${Prisma.join(unique)}) FOR UPDATE`);
 }
 
 export function pickPrimaryProduct(members: CatalogProductRef[]): CatalogProductRef {
@@ -199,8 +216,8 @@ async function assertConsolidateAllowed(primaryId: string, sourceIds: string[]) 
   }
   const primary = products.find((p) => p.id === primaryId);
   if (!primary) throw new Error('Primary product not found.');
-  const dept = primary.department;
-  if (products.some((p) => p.department !== dept)) {
+  const dept = canonicalDepartmentCode(primary.department);
+  if (products.some((p) => canonicalDepartmentCode(p.department) !== dept)) {
     throw new Error('Consolidation group must share the same department.');
   }
 }
@@ -247,16 +264,22 @@ export async function mergeCatalogProducts(input: {
   let unitsMoved = 0;
 
   await prisma.$transaction(async (tx) => {
+    await lockMergeProducts(tx, [primaryId, ...mergeProductIds]);
+
     for (const source of sources) {
       const unitCost = await resolveUnitCost(source.id, source.standardCost);
-      const shelfDays = source.shelfLifeDays > 0 ? source.shelfLifeDays : 7;
-      const expirationDate = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
 
       for (const location of CONSOL_LOCATIONS) {
+        const referenceId = catalogMergeReferenceId(primaryId, source.id, location);
+        const alreadyMoved = await tx.inventoryTransaction.findFirst({
+          where: { referenceId },
+          select: { id: true },
+        });
+        if (alreadyMoved) continue;
+
         const qty = await readLocationOnHand(tx, source.id, location);
         if (!(qty > 0.0001)) continue;
 
-        const referenceId = `MERGE-${source.id.slice(0, 8)}-${location}-${Date.now()}`;
         await transferOnHandForCatalogMerge(tx, {
           staffId: actor,
           sourceProductId: source.id,
@@ -266,7 +289,6 @@ export async function mergeCatalogProducts(input: {
           location,
           qty,
           unitCost,
-          expirationDate,
           referenceId,
         });
 
@@ -367,9 +389,9 @@ export function mergeConfirmSummary(input: {
   losers: DuplicateCatalogMember[];
 }): string {
   const lines = [
-    `Keep: ${input.primary.name} (${input.primary.onHand} on hand @ ${input.primary.unitCost.toFixed(2)})`,
+    `Keep: ${input.primary.name} (${input.primary.onHand} on hand @ ${formatCad(input.primary.unitCost)})`,
     ...input.losers.map(
-      (row) => `Merge: ${row.name} (${row.onHand} on hand @ ${row.unitCost.toFixed(2)})`
+      (row) => `Merge: ${row.name} (${row.onHand} on hand @ ${formatCad(row.unitCost)})`
     ),
     '',
     'On-hand stock transfers through the inventory ledger. Supplier codes and barcodes move to the surviving SKU. Duplicate rows are archived.',
