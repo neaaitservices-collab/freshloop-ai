@@ -14,7 +14,7 @@ import { ScrollTable } from '@/components/ui/layout';
 import { OfflineSyncBadge } from '@/components/ui/OfflineSyncBadge';
 import { cn } from '@/lib/utils/cn';
 
-const CATALOG_COLUMN_COUNT = 7;
+const CATALOG_COLUMN_COUNT = 8;
 
 const TH =
   'px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap';
@@ -126,6 +126,10 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
           <dd className="font-mono tabular-nums text-slate-300">{displayCaseCost(row)}</dd>
         </div>
         <div>
+          <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Floor</dt>
+          <dd className="font-mono tabular-nums text-slate-300">{formatCurrency(row.retailPrice)}</dd>
+        </div>
+        <div>
           <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Shelf life</dt>
           <dd className={cn('text-xs', shelf.cell)}>
             {row.daysRemaining}d{shelf.sub}
@@ -198,6 +202,9 @@ export function InventoryDataGrid({
               </th>
               <th scope="col" className={cn(TH, 'text-right')}>
                 Case cost
+              </th>
+              <th scope="col" className={cn(TH, 'text-right')}>
+                Floor
               </th>
               <th scope="col" className={cn(TH, 'text-right')}>
                 Shelf life
@@ -326,6 +333,9 @@ function GroupTableBlock({
                 </td>
                 <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-300">
                   {displayCaseCost(row)}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-200">
+                  {formatCurrency(row.retailPrice)}
                 </td>
                 <td className={cn('px-4 py-2.5 text-right text-xs', shelf.cell)}>
                   {row.daysRemaining}d

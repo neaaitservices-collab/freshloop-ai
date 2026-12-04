@@ -34,6 +34,12 @@ import {
   type LotTx,
 } from '@/lib/domains/inventory/lots';
 import { markdownRevenueImpact } from '@/lib/utils/money';
+import {
+  YieldPricingError,
+  unitCostChangeWarning,
+  unitTypeForMeasure,
+  validateYieldInputs,
+} from '@/lib/domains/receiving/units';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import {
   buildVolumetricScrapNotes,
@@ -75,6 +81,10 @@ export interface StockLevel {
   /** Invoice/receive pack before yield (defaults to casePackSize when unset). */
   receivePackSize: number;
   splitFactor: number;
+  /** Pack × multiplier ÷ split. Omitted on older rows means 1. */
+  yieldMultiplier?: number;
+  packMeasureUnit?: string | null;
+  yieldMeasureUnit?: string | null;
   unitCost: number;
   /** Shopper-facing units: `Retail_Floor` plus `Deli_Grab_N_Go`. */
   onHand: number;
@@ -282,11 +292,18 @@ export function normalizeProductPackFields(input: {
 }
 
 /** Write path: all three Product columns stay in sync (receive, split, sellable). */
-export function productPackWriteData(packSize: number, splitFactor: number): ProductPackFields {
+export function productPackWriteData(
+  packSize: number,
+  splitFactor: number,
+  multiplier = 1
+): ProductPackFields {
   if (!(packSize > 0) || !(splitFactor > 0)) {
     throw new Error('Pack size and split factor must be greater than 0.');
   }
-  const unitsPerCase = sellableUnitsPerCase(packSize, splitFactor);
+  if (!Number.isFinite(multiplier) || !(multiplier > 0)) {
+    throw new Error('Multiplier must be a finite number greater than 0.');
+  }
+  const unitsPerCase = sellableUnitsPerCase(packSize, splitFactor, multiplier);
   if (!(unitsPerCase > 0)) {
     throw new Error('Pack size and split factor did not produce sellable units.');
   }
@@ -334,6 +351,9 @@ export function buildStockLevel(input: {
   casePackSize: number | null;
   receivePackSize?: number | null;
   splitFactor?: number | null;
+  yieldMultiplier?: number | null;
+  packMeasureUnit?: string | null;
+  yieldMeasureUnit?: string | null;
   unitCost: number | null;
   onHand: number;
   kitchenPrepQty?: number;
@@ -394,6 +414,12 @@ export function buildStockLevel(input: {
     casePackSize,
     receivePackSize,
     splitFactor,
+    yieldMultiplier:
+      input.yieldMultiplier != null && Number(input.yieldMultiplier) > 0
+        ? Number(input.yieldMultiplier)
+        : 1,
+    packMeasureUnit: input.packMeasureUnit ?? null,
+    yieldMeasureUnit: input.yieldMeasureUnit ?? null,
     unitCost,
     onHand,
     kitchenPrepQty,
@@ -520,6 +546,9 @@ interface StockLevelRow {
   casePackSize: number | null;
   receivePackSize: number | null;
   splitFactor: number | null;
+  yieldMultiplier: number | null;
+  packMeasureUnit: string | null;
+  yieldMeasureUnit: string | null;
   standardCost: number | null;
   receiveCaseCost: number | null;
   parCases: number | null;
@@ -554,6 +583,9 @@ function stockLevelFromRow(
       casePackSize: row.casePackSize,
       receivePackSize: row.receivePackSize,
       splitFactor: row.splitFactor,
+      yieldMultiplier: row.yieldMultiplier,
+      packMeasureUnit: row.packMeasureUnit,
+      yieldMeasureUnit: row.yieldMeasureUnit,
       unitCost: row.standardCost,
       onHand: Number(row.onHand) || 0,
       kitchenPrepQty: Number(row.kitchenPrepQty) || 0,
@@ -635,6 +667,9 @@ async function queryStockLevelRows(
         p."casePackSize",
         p."receivePackSize",
         p."splitFactor",
+        p."yield_multiplier"::float8 AS "yieldMultiplier",
+        p."pack_measure_unit" AS "packMeasureUnit",
+        p."yield_measure_unit" AS "yieldMeasureUnit",
         p."standardCost",
         p."receive_case_cost" AS "receiveCaseCost",
         p."parCases",
@@ -690,6 +725,9 @@ async function queryStockLevelRows(
       p."casePackSize",
       p."receivePackSize",
       p."splitFactor",
+      p."yield_multiplier"::float8 AS "yieldMultiplier",
+      p."pack_measure_unit" AS "packMeasureUnit",
+      p."yield_measure_unit" AS "yieldMeasureUnit",
       p."standardCost",
       p."receive_case_cost" AS "receiveCaseCost",
       p."parCases",
@@ -1056,8 +1094,38 @@ export async function updateCase(input: {
   retailPrice?: number;
   caseRetailPrice?: number | null;
   caseCost?: number;
+  yieldMultiplier?: number;
+  packMeasureUnit?: string | null;
+  yieldMeasureUnit?: string | null;
+  confirmUnitCostChange?: boolean;
 }): Promise<StockLevel> {
-  const packData = productPackWriteData(input.packSize, input.splitFactor);
+  const existing = await prisma.product.findUnique({
+    where: { id: input.productId },
+    select: { standardCost: true, yieldMultiplier: true },
+  });
+  if (!existing) {
+    throw new Error('Product not found.');
+  }
+  const storedMultiplier = Number(existing.yieldMultiplier);
+  const multiplier =
+    input.yieldMultiplier !== undefined
+      ? input.yieldMultiplier
+      : Number.isFinite(storedMultiplier) && storedMultiplier > 0
+        ? storedMultiplier
+        : 1;
+  const packUnit = input.packMeasureUnit ?? null;
+  const yieldUnit = input.yieldMeasureUnit ?? input.retailUnit;
+  const invalid = validateYieldInputs({
+    packSize: input.packSize,
+    multiplier,
+    splitFactor: input.splitFactor,
+    packUnit,
+    yieldUnit,
+  });
+  if (invalid) {
+    throw new YieldPricingError(invalid);
+  }
+  const packData = productPackWriteData(input.packSize, input.splitFactor, multiplier);
   const caseRetail =
     input.caseRetailPrice !== undefined && input.caseRetailPrice !== null && input.caseRetailPrice > 0
       ? input.caseRetailPrice
@@ -1066,17 +1134,24 @@ export async function updateCase(input: {
         : undefined;
   let standardCost: number | undefined;
   if (input.caseCost !== undefined && Number.isFinite(input.caseCost) && input.caseCost >= 0) {
-    const sellable = sellableUnitsPerCase(input.packSize, input.splitFactor);
+    const sellable = sellableUnitsPerCase(input.packSize, input.splitFactor, multiplier);
     standardCost =
       sellable > 0
         ? Number((input.caseCost / sellable).toFixed(4))
         : Number(input.caseCost.toFixed(4));
+    const warning = unitCostChangeWarning(existing.standardCost ?? 0, standardCost);
+    if (warning && !input.confirmUnitCostChange) {
+      throw new YieldPricingError(warning, true);
+    }
   }
   await prisma.product.update({
     where: { id: input.productId },
     data: {
       ...packData,
-      unitType: unitTypeFor(input.retailUnit),
+      unitType: unitTypeFor(yieldUnit),
+      ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
+      ...(input.packMeasureUnit !== undefined ? { packMeasureUnit: input.packMeasureUnit } : {}),
+      ...(input.yieldMeasureUnit !== undefined ? { yieldMeasureUnit: input.yieldMeasureUnit } : {}),
       ...(input.retailPrice !== undefined
         ? { retailPrice: input.retailPrice > 0 ? input.retailPrice : null }
         : {}),
@@ -1150,7 +1225,8 @@ export async function lookupOnHand(itemName: string): Promise<OnHandLookup> {
 
 function unitTypeFor(retailUnit: string): UnitType {
   if (retailUnit === 'lbs') return UnitType.LBS;
-  return UnitType.UNIT;
+  if (retailUnit === 'units' || retailUnit === 'quarts') return UnitType.UNIT;
+  return unitTypeForMeasure(retailUnit) as UnitType;
 }
 
 export async function postReceipt(input: {

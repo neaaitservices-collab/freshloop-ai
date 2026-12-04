@@ -10,6 +10,11 @@ export function fromCents(cents: number): number {
   return Number((cents / 100).toFixed(2));
 }
 
+/** Round a dollar amount to cents. */
+export function roundCad(dollars: number): number {
+  return fromCents(toCents(dollars));
+}
+
 const cadMoney = new Intl.NumberFormat('en-CA', {
   style: 'currency',
   currency: 'CAD',

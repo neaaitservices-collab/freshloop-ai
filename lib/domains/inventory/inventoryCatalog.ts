@@ -28,6 +28,11 @@ export const EMPTY_INVENTORY_FILTERS: InventoryFilters = {
   supplier: 'ALL',
 };
 
+/** Replace one catalog row in place so a saved price shows without a reload. */
+export function replaceCatalogLevel<T extends { productId: string }>(rows: T[], level: T): T[] {
+  return rows.map((row) => (row.productId === level.productId ? level : row));
+}
+
 export function inventoryFiltersAreDefault(filters: InventoryFilters): boolean {
   return (
     filters.query.trim() === '' &&

@@ -113,12 +113,18 @@ model Product {
   departmentRef      DepartmentRef?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   targetMargin       Float                  @default(0.4)
   unitType           UnitType               @default(UNIT)
-  /// Sellable catalog units per case (after split): receivePackSize ÷ splitFactor.
+  /// Sellable catalog units per case: receivePackSize × yieldMultiplier ÷ splitFactor.
   casePackSize       Float?                 @default(1)
   /// Invoice / receive pack size before split (e.g. lbs or units on the case).
   receivePackSize    Float?
   /// Split factor at receive (e.g. 2 when half the case pack is sellable per unit).
   splitFactor        Float?                 @default(1)
+  /// Pack size × this ÷ split factor. Default 1 keeps the previous pack ÷ split yield.
+  yieldMultiplier    Decimal                @default(1) @map("yield_multiplier") @db.Decimal(14, 6)
+  /// Pack size unit (kg, lb, each, …). Null keeps the legacy unitType mapping.
+  packMeasureUnit    String?                @map("pack_measure_unit") @db.VarChar(16)
+  /// Split-into unit. Null keeps the legacy unitType mapping.
+  yieldMeasureUnit   String?                @map("yield_measure_unit") @db.VarChar(16)
   parCases           Int                    @default(2)
   yieldPct           Float?                 @default(100)
   shelfLifeDays      Int                    @default(7)

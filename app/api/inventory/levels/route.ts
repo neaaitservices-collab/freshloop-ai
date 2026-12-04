@@ -11,6 +11,7 @@ import { isManager } from '@/lib/utils/roles';
 import { parsePosSalesDaysParam } from '@/lib/domains/inventory/posSalesUnits';
 import { paginateStockLevels, parseLevelsPagination } from '@/lib/domains/inventory/levelsList';
 import { filterLevelsWithAnyStock } from '@/lib/domains/inventory/subInventoryView';
+import { YieldPricingError } from '@/lib/domains/receiving/units';
 import {
   applyRetailMarkdown,
   getStockLevel,
@@ -247,6 +248,10 @@ export async function PATCH(req: NextRequest) {
         packSize,
         splitFactor,
         retailUnit: body.retailUnit ?? 'units',
+        ...(body.yieldMultiplier !== undefined ? { yieldMultiplier: body.yieldMultiplier } : {}),
+        ...(body.packMeasureUnit !== undefined ? { packMeasureUnit: body.packMeasureUnit } : {}),
+        ...(body.yieldMeasureUnit !== undefined ? { yieldMeasureUnit: body.yieldMeasureUnit } : {}),
+        ...(body.confirmUnitCostChange ? { confirmUnitCostChange: true } : {}),
         ...(retailPrice !== undefined ? { retailPrice } : {}),
         ...(caseRetailPrice !== undefined ? { caseRetailPrice } : {}),
         ...(caseCost !== undefined ? { caseCost } : {}),
@@ -267,6 +272,12 @@ export async function PATCH(req: NextRequest) {
       { status: 400 }
     );
   } catch (error) {
+    if (error instanceof YieldPricingError) {
+      return NextResponse.json(
+        { success: false, error: error.message, confirmRequired: error.confirmRequired },
+        { status: error.statusCode }
+      );
+    }
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
     return handleApiRouteError(

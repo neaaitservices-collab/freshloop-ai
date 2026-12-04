@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import type { RetailUnit } from '@/lib/domains/receiving/yieldPricing';
 import { CurrencyField, NumberField, UnitSelect } from '@/components/ui/YieldFields';
 
 /** Catalog: Pack | Unit | Case price on row 1; Split | Into (+ unit price) below. */
@@ -18,18 +17,22 @@ const DEFAULT_IDS = {
   caseFloor: 'case-floor-price',
   unitFloor: 'unit-floor-price',
   splitFactor: 'split-factor',
+  multiplier: 'yield-multiplier',
   yieldInto: 'yield-into-unit',
 } as const;
 
-export function YieldPackInputs({
+export function YieldPackInputs<U extends string>({
   packSize,
   splitFactor,
+  multiplier,
   packUnit,
   yieldUnit,
   onPackSize,
   onSplitFactor,
+  onMultiplier,
   onPackUnit,
   onYieldUnit,
+  unitGroups,
   caseFloorPrice,
   onCaseFloorPrice,
   unitFloorPrice,
@@ -41,12 +44,15 @@ export function YieldPackInputs({
 }: {
   packSize: string;
   splitFactor: string;
-  packUnit: RetailUnit;
-  yieldUnit: RetailUnit;
+  multiplier?: string;
+  packUnit: U;
+  yieldUnit: U;
   onPackSize: (value: string) => void;
   onSplitFactor: (value: string) => void;
-  onPackUnit: (value: RetailUnit) => void;
-  onYieldUnit: (value: RetailUnit) => void;
+  onMultiplier?: (value: string) => void;
+  onPackUnit: (value: U) => void;
+  onYieldUnit: (value: U) => void;
+  unitGroups?: ReadonlyArray<{ label: string; options: ReadonlyArray<{ value: U; label: string }> }>;
   caseFloorPrice?: string;
   onCaseFloorPrice?: (value: string) => void;
   unitFloorPrice?: string;
@@ -63,10 +69,28 @@ export function YieldPackInputs({
   const caseLabel = dualPrice ? 'Case price ($)' : 'Floor price';
   const fourFieldLayout = !showCaseFloor && !dualPrice;
   const fieldShell = 'block min-w-0 space-y-1.5';
+  const intoLabel = unitGroups ? 'Split INTO' : 'Into';
+  const multiplierField =
+    onMultiplier != null ? (
+      <NumberField
+        id={fieldIds.multiplier}
+        label="Multiply by"
+        value={multiplier ?? '1'}
+        onChange={onMultiplier}
+        step="any"
+        className={fieldShell}
+      />
+    ) : null;
 
   if (fourFieldLayout) {
     return (
-      <div className={YIELD_PACK_FOUR_FIELD_GRID_CLASS}>
+      <div
+        className={
+          onMultiplier
+            ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:items-end'
+            : YIELD_PACK_FOUR_FIELD_GRID_CLASS
+        }
+      >
         <NumberField
           id={fieldIds.packSize}
           label="Pack size"
@@ -80,7 +104,9 @@ export function YieldPackInputs({
           aria-label="Pack size unit"
           value={packUnit}
           onChange={onPackUnit}
+          groups={unitGroups}
         />
+        {multiplierField}
         <NumberField
           id={fieldIds.splitFactor}
           label="Split factor"
@@ -91,10 +117,11 @@ export function YieldPackInputs({
         />
         <UnitSelect
           id={fieldIds.yieldInto}
-          label="Into"
-          aria-label="Split factor unit"
+          label={intoLabel}
+          aria-label="Split INTO"
           value={yieldUnit}
           onChange={onYieldUnit}
+          groups={unitGroups}
         />
       </div>
     );
@@ -115,6 +142,7 @@ export function YieldPackInputs({
         aria-label="Pack size unit"
         value={packUnit}
         onChange={onPackUnit}
+        groups={unitGroups}
       />
       {showCaseFloor ? (
         <CurrencyField
@@ -126,6 +154,7 @@ export function YieldPackInputs({
         />
       ) : null}
 
+      {multiplierField}
       <NumberField
         id={fieldIds.splitFactor}
         label="Split factor"
@@ -136,10 +165,11 @@ export function YieldPackInputs({
       />
       <UnitSelect
         id={fieldIds.yieldInto}
-        label="Into"
-        aria-label="Split factor unit"
+        label={intoLabel}
+        aria-label="Split INTO"
         value={yieldUnit}
         onChange={onYieldUnit}
+        groups={unitGroups}
       />
       {dualPrice ? (
         <CurrencyField
