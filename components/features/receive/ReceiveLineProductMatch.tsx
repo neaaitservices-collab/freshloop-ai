@@ -154,10 +154,7 @@ export function ReceiveLineProductMatch({
             setResults([]);
             return;
           }
-          const catalog = json.products.filter((row) => row.id && row.name);
-          setResults(catalog);
-          setInlineSuggestions(rankCatalogCandidatesForInvoiceLine(lineLabel, catalog));
-          setStrongMatch(invoiceLineStrongCatalogMatch(lineLabel, catalog));
+          setResults(json.products.filter((row) => row.id && row.name));
         })
         .catch((error: unknown) => {
           if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -172,7 +169,7 @@ export function ReceiveLineProductMatch({
       window.clearTimeout(handle);
       controller.abort();
     };
-  }, [pickerOpen, query]);
+  }, [pickerOpen, query, lineLabel]);
 
   const picker = (
     <div className={presentation === 'sheet' ? '' : 'rounded-2xl border border-slate-700 bg-slate-950/70 p-3'}>

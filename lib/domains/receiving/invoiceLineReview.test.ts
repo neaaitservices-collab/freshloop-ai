@@ -56,6 +56,14 @@ test('unmatched lines surface top catalog suggestions and hide create-new on a s
   assert.equal(ambiguous, null);
 });
 
+test('plain create-new button stays hidden when seed strong match beats picker query', () => {
+  const shelf = [{ id: 'lemons', name: 'Lemons' }];
+  const seedStrong = invoiceLineStrongCatalogMatch('LEMONS 40LB CASE', shelf);
+  assert.equal(shouldHideCreateNewSkuButton(seedStrong, false), true);
+  const pickerStrong = invoiceLineStrongCatalogMatch('unlikely picker noise', shelf);
+  assert.equal(shouldHideCreateNewSkuButton(pickerStrong, false), false);
+});
+
 test('match order falls through to a new item when nothing hits', () => {
   const byCode = matchInvoiceLine({ code: 'ab-12', name: 'Lemons', links: [coded, learned], catalog });
   assert.equal(byCode.source, 'code');
