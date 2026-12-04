@@ -1,9 +1,11 @@
+import { replaceCatalogLevel } from '@/lib/domains/inventory/inventoryCatalog';
 import {
   perUnitFloorFromCaseFloor,
   sellableUnitsPerCase,
   unitFloorPriceForMarginPreset,
   type MarginMode,
 } from '@/lib/domains/receiving/yieldPricing';
+import { roundCad } from '@/lib/utils/money';
 
 /** Parse currency input; empty → null, invalid → null. */
 export function parseCatalogPriceInput(raw: string): number | null {
@@ -56,6 +58,58 @@ export function displayedCustomFloorAfterRefresh(input: {
 }): string {
   if (input.userEditedCustom && input.typedFloor.trim() !== '') return input.typedFloor;
   return input.caseDerivedFloor;
+}
+
+/** Item settings floor and the catalog list after a custom price save, without a reload. */
+export function syncCustomPriceSurfaces<T extends { productId: string; retailPrice: number | null }>(input: {
+  rows: T[];
+  saved: T;
+  caseDerivedFloor: string;
+}): { rows: T[]; settingsFloor: string } {
+  const price = input.saved.retailPrice;
+  const settingsFloor =
+    price != null && price > 0
+      ? displayedCustomFloorAfterRefresh({
+          userEditedCustom: true,
+          typedFloor: roundCad(price).toFixed(2),
+          caseDerivedFloor: input.caseDerivedFloor,
+        })
+      : input.caseDerivedFloor;
+  return {
+    rows: replaceCatalogLevel(input.rows, input.saved),
+    settingsFloor,
+  };
+}
+
+export class UnitCostConfirmRequiredError extends Error {
+  readonly confirmRequired = true;
+  readonly statusCode = 409;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnitCostConfirmRequiredError';
+  }
+}
+
+export function isUnitCostConfirmRequired(error: unknown): error is UnitCostConfirmRequiredError {
+  return error instanceof UnitCostConfirmRequiredError && error.confirmRequired === true;
+}
+
+/**
+ * First save omits confirmation. A 409 confirmRequired response prompts once,
+ * then the same save is sent with confirmUnitCostChange.
+ */
+export async function saveCatalogPricing<T>(input: {
+  save: (confirmUnitCostChange: boolean) => Promise<T>;
+  confirm: (message: string) => boolean;
+}): Promise<T> {
+  try {
+    return await input.save(false);
+  } catch (error) {
+    if (!isUnitCostConfirmRequired(error)) throw error;
+    if (!input.confirm(error.message)) throw error;
+    return input.save(true);
+  }
 }
 
 export function applyPresetMarginToUnitPrice(input: {

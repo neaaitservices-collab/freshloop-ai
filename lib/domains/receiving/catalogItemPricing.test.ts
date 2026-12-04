@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   applyPresetMarginToUnitPrice,
   displayedCustomFloorAfterRefresh,
   formatUnitPriceFromCase,
   grossMarginPercent,
   parseCatalogPriceInput,
+  saveCatalogPricing,
+  syncCustomPriceSurfaces,
+  UnitCostConfirmRequiredError,
 } from '@/lib/domains/receiving/catalogItemPricing';
 import { replaceCatalogLevel } from '@/lib/domains/inventory/inventoryCatalog';
 
@@ -58,22 +59,52 @@ test('saving a custom price replaces the inventory list row immediately', () => 
   assert.equal(rows[0]?.retailPrice, 5.97);
 });
 
-test('item settings and the catalog list apply a custom price without waiting for reload', () => {
-  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
-  const modal = read('components/features/inventory/ItemSettingsModal.tsx');
-  const workspace = read('components/features/inventory/AdminInventoryWorkspace.tsx');
-  const grid = read('components/features/inventory/InventoryDataGrid.tsx');
-  assert.match(modal, /displayedCustomFloorAfterRefresh/);
-  assert.match(modal, /customFloorEditedRef/);
-  const customEffect = modal.slice(modal.indexOf('displayedCustomFloorAfterRefresh({'));
-  const effectDeps = customEffect.slice(customEffect.indexOf('}, ['), customEffect.indexOf(']);'));
-  assert.equal(effectDeps.includes('row'), false);
-  const saveCase = workspace.slice(
-    workspace.indexOf('onSaveCase={async'),
-    workspace.indexOf('onUpdatePhysicalCount')
+test('custom price updates item settings and the inventory list without a refresh', () => {
+  const rows = [
+    { productId: 'clementines', retailPrice: 5.97 },
+    { productId: 'other', retailPrice: 2 },
+  ];
+  const synced = syncCustomPriceSurfaces({
+    rows,
+    saved: { productId: 'clementines', retailPrice: 9.99 },
+    caseDerivedFloor: '5.97',
+  });
+  assert.equal(synced.settingsFloor, '9.99');
+  assert.equal(synced.rows[0]?.retailPrice, 9.99);
+  assert.equal(synced.rows[1]?.retailPrice, 2);
+  assert.equal(rows[0]?.retailPrice, 5.97);
+});
+
+test('409 confirmRequired prompts once and resubmits with confirmation', async () => {
+  const calls: boolean[] = [];
+  const saved = await saveCatalogPricing({
+    save: async (confirmUnitCostChange) => {
+      calls.push(confirmUnitCostChange);
+      if (!confirmUnitCostChange) {
+        throw new UnitCostConfirmRequiredError(
+          'Unit cost changes by more than 50% ($4.00 to $10.00). Confirm to save this price.'
+        );
+      }
+      return { retailPrice: 9.99 };
+    },
+    confirm: (message) => message.includes('more than 50%'),
+  });
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(saved.retailPrice, 9.99);
+});
+
+test('declining the unit-cost confirm does not send a second save', async () => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      saveCatalogPricing({
+        save: async () => {
+          calls += 1;
+          throw new UnitCostConfirmRequiredError('Confirm to save this price.');
+        },
+        confirm: () => false,
+      }),
+    (error: unknown) => error instanceof UnitCostConfirmRequiredError
   );
-  assert.match(saveCase, /replaceCatalogLevel|patchLevel/);
-  assert.match(saveCase, /router\.refresh\(\)/);
-  assert.match(saveCase, /retailPrice: payload\.retailPrice/);
-  assert.match(grid, /formatCurrency\(row\.retailPrice\)/);
+  assert.equal(calls, 1);
 });

@@ -282,6 +282,12 @@ export function unitTypeForMeasure(unit: string): 'KG' | 'LBS' | 'LITER' | 'ML' 
   }
 }
 
+/** Match `yield_multiplier` Decimal(14, 6). */
+export function roundYieldMultiplier(value: number): number {
+  if (!Number.isFinite(value)) return value;
+  return Number(value.toFixed(6));
+}
+
 export function formatConversionFactor(factor: number): string {
   if (!Number.isFinite(factor) || !(factor > 0)) return '1';
   if (Number.isInteger(factor)) return String(factor);

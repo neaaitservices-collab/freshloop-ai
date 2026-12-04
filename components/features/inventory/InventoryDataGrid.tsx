@@ -31,7 +31,7 @@ function displayCaseCost(row: StockLevel): string {
   const cost = catalogDisplayCaseCost({
     receiveCaseCost: row.receiveCaseCost,
     standardCost: row.unitCost,
-    packSize: packForPricing(row),
+    packSize: packForPricing(row) * (row.yieldMultiplier ?? 1),
     splitFactor: splitForPricing(row),
   });
   return cost > 0 ? formatCurrency(cost) : '—';

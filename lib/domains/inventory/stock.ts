@@ -36,6 +36,7 @@ import {
 import { markdownRevenueImpact } from '@/lib/utils/money';
 import {
   YieldPricingError,
+  roundYieldMultiplier,
   unitCostChangeWarning,
   unitTypeForMeasure,
   validateYieldInputs,
@@ -170,6 +171,7 @@ export async function findOrCreatePurchaseProduct(
     casePackSize?: number;
     receivePackSize?: number;
     splitFactor?: number;
+    yieldMultiplier?: number | null;
     unitCost?: number;
     retailUnit?: string;
     catalogCreateNew?: boolean;
@@ -219,6 +221,7 @@ export async function findOrCreatePurchaseProduct(
     receivePackSize: coalesceReceivePack(input.receivePackSize, input.casePackSize),
     splitFactor: input.splitFactor,
     casePackSize: input.casePackSize,
+    multiplier: input.yieldMultiplier,
   });
   const unitCost = input.unitCost && input.unitCost > 0 ? Number(input.unitCost.toFixed(4)) : null;
   const storeDefaultPar = await loadStoreStockDefaults().then((d) => d.defaultParCases);
@@ -271,24 +274,37 @@ export type ProductPackFields = {
 /**
  * Read path: use persisted receive pack + split when present; otherwise treat
  * `casePackSize` as both receive pack and sellable (splitFactor = 1).
- * Recomputes sellable from receive ÷ split when receive is set; falls back to DB
- * `casePackSize` if the formula yields zero.
+ * Sellable = receive pack × multiplier ÷ split. Falls back to stored
+ * `casePackSize` if that formula yields zero.
  */
 export function normalizeProductPackFields(input: {
   receivePackSize?: number | null;
   splitFactor?: number | null;
   casePackSize?: number | null;
+  multiplier?: number | null;
 }): ProductPackFields {
   const storedSellable = positiveOrOne(input.casePackSize);
   const hasReceive = input.receivePackSize != null && input.receivePackSize > 0;
   const receivePackSize = hasReceive ? positiveOrOne(input.receivePackSize) : storedSellable;
   const splitFactor = hasReceive ? positiveOrOne(input.splitFactor) : 1;
-  const sellable = sellableUnitsPerCase(receivePackSize, splitFactor);
+  const multiplier = input.multiplier ?? 1;
+  const sellable = sellableUnitsPerCase(receivePackSize, splitFactor, multiplier);
   return {
     receivePackSize,
     splitFactor,
     casePackSize: sellable > 0 ? sellable : storedSellable,
   };
+}
+
+/** Case pack for a receive that must keep the catalog yield multiplier. */
+export function packFieldsPreservingMultiplier(input: {
+  packSize: number;
+  splitFactor: number;
+  storedMultiplier?: number | null;
+}): ProductPackFields {
+  const raw = input.storedMultiplier == null ? 1 : Number(input.storedMultiplier);
+  const multiplier = Number.isFinite(raw) && raw > 0 ? roundYieldMultiplier(raw) : 1;
+  return productPackWriteData(input.packSize, input.splitFactor, multiplier);
 }
 
 /** Write path: all three Product columns stay in sync (receive, split, sellable). */
@@ -371,6 +387,7 @@ export function buildStockLevel(input: {
     receivePackSize: input.receivePackSize,
     splitFactor: input.splitFactor,
     casePackSize: input.casePackSize,
+    multiplier: input.yieldMultiplier,
   });
   const { casePackSize, receivePackSize, splitFactor } = packFields;
   const unitCost = input.unitCost && input.unitCost > 0 ? input.unitCost : 0;
@@ -1107,12 +1124,13 @@ export async function updateCase(input: {
     throw new Error('Product not found.');
   }
   const storedMultiplier = Number(existing.yieldMultiplier);
-  const multiplier =
+  const multiplier = roundYieldMultiplier(
     input.yieldMultiplier !== undefined
       ? input.yieldMultiplier
       : Number.isFinite(storedMultiplier) && storedMultiplier > 0
         ? storedMultiplier
-        : 1;
+        : 1
+  );
   const packUnit = input.packMeasureUnit ?? null;
   const yieldUnit = input.yieldMeasureUnit ?? input.retailUnit;
   const invalid = validateYieldInputs({
@@ -1269,6 +1287,7 @@ export async function postReceipt(input: {
   }
 
   const unitCost = unitsPerCase > 0 ? input.caseCost / unitsPerCase : input.caseCost;
+  let committedUnits = unitsAdded;
   const supplierLabel = input.supplier?.trim() || 'Received at the dock';
   const deliveryId = input.externalLogId?.trim().toLowerCase() ?? '';
   const idempotencyKey = deliveryId ? `recv:${deliveryId}` : '';
@@ -1331,12 +1350,25 @@ export async function postReceipt(input: {
       });
     }
     const productId = ensured.id;
+    const storedYield = await tx.product.findUnique({
+      where: { id: productId },
+      select: { yieldMultiplier: true },
+    });
+    const packForSave = packFieldsPreservingMultiplier({
+      packSize: input.packSize,
+      splitFactor: input.splitFactor,
+      storedMultiplier: storedYield?.yieldMultiplier == null ? null : Number(storedYield.yieldMultiplier),
+    });
+    const lineUnits = Number((input.casesReceived * packForSave.casePackSize).toFixed(4));
+    const lineUnitCost =
+      packForSave.casePackSize > 0 ? input.caseCost / packForSave.casePackSize : input.caseCost;
+    committedUnits = lineUnits;
     const product = await tx.product.update({
       where: { id: productId },
       data: {
-        ...packData,
+        ...packForSave,
         unitType: unitTypeFor(input.retailUnit ?? 'units'),
-        standardCost: Number(unitCost.toFixed(4)),
+        standardCost: Number(lineUnitCost.toFixed(4)),
         receiveCaseCost: Number(input.caseCost.toFixed(4)),
         supplier: supplierLabel,
         ...(input.retailPrice > 0 ? { retailPrice: input.retailPrice } : {}),
@@ -1357,11 +1389,11 @@ export async function postReceipt(input: {
       data: {
         productId: product.id,
         staffId: input.staffId?.trim() || 'staff-receiver-01',
-        qtyChange: unitsAdded,
+        qtyChange: lineUnits,
         transactionType: TransactionType.Receive,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation: InventoryLocation.Retail_Floor,
-        unitCostAtTime: Number(unitCost.toFixed(4)),
+        unitCostAtTime: Number(lineUnitCost.toFixed(4)),
         referenceId,
         expirationDate,
         notes: `Received ${input.casesReceived} cases of ${input.itemName}`,
@@ -1370,8 +1402,8 @@ export async function postReceipt(input: {
     await createLotOnReceive(tx, {
       productId: product.id,
       location: InventoryLocation.Retail_Floor,
-      qty: unitsAdded,
-      unitCostAtTime: Number(unitCost.toFixed(4)),
+      qty: lineUnits,
+      unitCostAtTime: Number(lineUnitCost.toFixed(4)),
       expirationDate,
       receiveReferenceId: referenceId,
       receiveTransactionId: created.id,
@@ -1387,7 +1419,7 @@ export async function postReceipt(input: {
           caseCost: input.caseCost,
           packSize: input.packSize,
           splitFactor: input.splitFactor,
-          unitsAdded,
+          unitsAdded: lineUnits,
           transactionId: created.id,
           catalogProductId: product.id,
           productName: product.name,
@@ -1453,7 +1485,7 @@ export async function postReceipt(input: {
     posted: true,
     productId: posted.product.id,
     productName: posted.product.name,
-    unitsAdded,
+    unitsAdded: committedUnits,
     onHand,
     transactionId: posted.created.id,
   };

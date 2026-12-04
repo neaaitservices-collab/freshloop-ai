@@ -7,6 +7,8 @@ import type { StockLevel, StockOverrideAudit } from '@/lib/domains/inventory/sto
 import {
   applyPresetMarginToUnitPrice,
   displayedCustomFloorAfterRefresh,
+  saveCatalogPricing,
+  syncCustomPriceSurfaces,
   formatUnitPriceFromCase,
   parseCatalogPriceInput,
   sellableCountForPack,
@@ -32,12 +34,10 @@ import {
   conversionFactor,
   formatConversionFactor,
   isYieldMeasureUnit,
-  unitCostChangeWarning,
   validateYieldInputs,
   YIELD_UNIT_GROUPS,
   type YieldMeasureUnit,
 } from '@/lib/domains/receiving/units';
-import { roundCad } from '@/lib/utils/money';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
@@ -929,16 +929,9 @@ export function ItemSettingsModal({
                     setError(yieldError);
                     return;
                   }
-                  const shiftWarning = unitCostChangeWarning(row.unitCost, unitCostPerSellable);
-                  if (shiftWarning && !window.confirm(shiftWarning)) {
-                    setError(shiftWarning);
-                    return;
-                  }
                   const caseCostToSave =
                     caseCost > 0 ? caseCost : toNumber(caseCostInput);
-                  setBusy('case');
-                  setError(null);
-                  void onSaveCase({
+                  const payload = {
                     packSize: pack,
                     splitFactor: divisor,
                     multiplier: mult,
@@ -947,7 +940,16 @@ export function ItemSettingsModal({
                     retailUnit: yieldUnit,
                     retailPrice: priceNumber,
                     caseCost: caseCostToSave,
-                    ...(shiftWarning ? { confirmUnitCostChange: true } : {}),
+                  };
+                  setBusy('case');
+                  setError(null);
+                  void saveCatalogPricing({
+                    save: (confirmUnitCostChange) =>
+                      onSaveCase({
+                        ...payload,
+                        ...(confirmUnitCostChange ? { confirmUnitCostChange: true } : {}),
+                      }),
+                    confirm: (message) => window.confirm(message),
                   })
                     .then((saved) => {
                       caseCostDirtyRef.current = false;
@@ -958,15 +960,13 @@ export function ItemSettingsModal({
                       );
                       setCaseCostEditing(false);
                       if (saved && saved.retailPrice != null && saved.retailPrice > 0) {
-                        const shown = roundCad(saved.retailPrice).toFixed(2);
+                        const synced = syncCustomPriceSurfaces({
+                          rows: [{ productId: row.productId, retailPrice: row.retailPrice }],
+                          saved: { productId: row.productId, retailPrice: saved.retailPrice },
+                          caseDerivedFloor: currentRetailPrice,
+                        });
                         if (marginMode === 'custom') customFloorEditedRef.current = true;
-                        setCurrentRetailPrice(
-                          displayedCustomFloorAfterRefresh({
-                            userEditedCustom: true,
-                            typedFloor: shown,
-                            caseDerivedFloor: shown,
-                          })
-                        );
+                        setCurrentRetailPrice(synced.settingsFloor);
                       }
                       setMessage('Pricing & pack saved.');
                     })
