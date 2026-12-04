@@ -16,6 +16,8 @@ export interface NewSupplierPresetLine {
   catalog_pick?: boolean;
 }
 
+export type NewSupplierMatchCheck = 'pending' | 'none' | 'strong' | 'failed';
+
 export interface NewSupplierSuggestion {
   /** Hint only. Callers must not assign this to the toggle. */
   suggestToggle: boolean;
@@ -33,18 +35,21 @@ export function suggestNewSupplier(input: {
   return { suggestToggle: Boolean(input.vendorName?.trim()) };
 }
 
-function isFlagMap(
-  value: ReadonlyArray<boolean> | ReadonlyMap<number, boolean>
-): value is ReadonlyMap<number, boolean> {
+function isFlagMap<T>(
+  value: ReadonlyArray<T> | ReadonlyMap<number, T>
+): value is ReadonlyMap<number, T> {
   return !Array.isArray(value);
 }
 
-function strongAt(
-  strongByLine: ReadonlyArray<boolean> | ReadonlyMap<number, boolean>,
+function matchCheckAt(
+  strongByLine: ReadonlyArray<boolean | NewSupplierMatchCheck> | ReadonlyMap<number, boolean | NewSupplierMatchCheck>,
   index: number
-): boolean {
-  if (isFlagMap(strongByLine)) return strongByLine.get(index) === true;
-  return strongByLine[index] === true;
+): NewSupplierMatchCheck {
+  const value = isFlagMap(strongByLine) ? strongByLine.get(index) : strongByLine[index];
+  if (value === true || value === 'strong') return 'strong';
+  if (value === 'pending' || value === 'failed') return value;
+  if (value === false || value === 'none') return 'none';
+  return 'pending';
 }
 
 function lineName(line: NewSupplierPresetLine): string {
@@ -58,7 +63,9 @@ function lineName(line: NewSupplierPresetLine): string {
  */
 export function applyNewSupplierPreset<T extends NewSupplierPresetLine>(
   lines: readonly T[],
-  strongByLine: ReadonlyArray<boolean> | ReadonlyMap<number, boolean>,
+  strongByLine:
+    | ReadonlyArray<boolean | NewSupplierMatchCheck>
+    | ReadonlyMap<number, boolean | NewSupplierMatchCheck>,
   enabled = true,
   baseline?: readonly T[]
 ): Array<T & NewSupplierPresetLine> {
@@ -67,7 +74,8 @@ export function applyNewSupplierPreset<T extends NewSupplierPresetLine>(
   }
   return lines.map((line, index) => {
     const productId = line.product_id?.trim() ?? '';
-    if (productId || strongAt(strongByLine, index)) {
+    const check = matchCheckAt(strongByLine, index);
+    if (productId || check !== 'none') {
       return {
         ...line,
         create_new: false,

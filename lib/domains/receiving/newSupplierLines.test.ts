@@ -102,3 +102,21 @@ test('new-supplier preset changes only unmatched lines and reverts when turned o
   assert.equal(reverted[3]?.create_new, undefined);
   assert.deepEqual(reverted, lines.map((line) => ({ ...line })));
 });
+
+test('new-supplier preset waits for a resolved check and leaves pending or failed lines flagged', () => {
+  const lines = [
+    { product_id: '', line_name: 'Harvest Gold Lager', unit_cost: 11, case_pack_size: 4 },
+    { product_id: '', line_name: 'Headspace IPA', unit_cost: 9, case_pack_size: 6 },
+    { product_id: '', line_name: 'Holiday Stout', unit_cost: 8, case_pack_size: 4 },
+    { product_id: '', line_name: 'Blueberry', unit_cost: 3, case_pack_size: 12 },
+  ];
+  const preset = applyNewSupplierPreset(lines, ['pending', 'none', 'failed', 'strong'], true);
+  assert.equal(preset[0]?.create_new, false);
+  assert.equal(preset[0]?.catalog_pick, true);
+  assert.equal(preset[1]?.create_new, true);
+  assert.equal(preset[1]?.department, 'BEER_ALCOHOL');
+  assert.equal(preset[2]?.create_new, false);
+  assert.equal(preset[2]?.catalog_pick, true);
+  assert.equal(preset[3]?.create_new, false);
+  assert.equal(preset[3]?.catalog_pick, true);
+});

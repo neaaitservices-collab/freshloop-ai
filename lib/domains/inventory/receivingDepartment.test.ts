@@ -115,6 +115,11 @@ test('beer, ale, lager, ipa, and stout lines are beer and alcohol', () => {
     'BEER_ALCOHOL'
   );
   assert.equal(inferLineDepartment('Headspace IPA', 'Dairy Brewing'), 'BEER_ALCOHOL');
+  for (const name of ['Ginger Ale', 'Root Beer', 'Cold Brew', 'Wine Vinegar', 'Cooking Wine']) {
+    assert.notEqual(resolveReceivingDepartment({ itemName: name }), 'BEER_ALCOHOL', name);
+    assert.notEqual(inferLineDepartment(name), 'BEER_ALCOHOL', name);
+  }
+  assert.equal(resolveReceivingDepartment({ itemName: 'Wine Vinegar' }), 'PANTRY');
   assert.equal(departmentLabel('BEER_ALCOHOL'), 'Beer & Alcohol');
   assert.ok(CATALOG_DEPARTMENTS.includes('BEER_ALCOHOL'));
   assert.ok(RECEIVING_DEPARTMENTS.includes('BEER_ALCOHOL'));

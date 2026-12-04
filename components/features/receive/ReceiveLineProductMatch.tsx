@@ -50,7 +50,8 @@ export function ReceiveLineProductMatch({
   pill,
   onClose,
   checkStep,
-  onStrongMatch,
+  onMatchCheck,
+  watchCatalog = false,
 }: {
   productName: string | null;
   /** Printed invoice line name — used to seed catalog search when unmatched. */
@@ -74,11 +75,13 @@ export function ReceiveLineProductMatch({
   onClose?: () => void;
   /** Set only when the sheet was opened from the Check chip. */
   checkStep?: CheckStep | null;
-  /** True when this line has a strong catalog hit. Does not change create-new by itself. */
-  onStrongMatch?: (strong: boolean) => void;
+  /** Catalog check for this line. Pending until the search resolves or fails. */
+  onMatchCheck?: (check: 'pending' | 'none' | 'strong' | 'failed') => void;
+  /** Keep searching after create-new is set, so a late strong hit can be undone. */
+  watchCatalog?: boolean;
 }) {
-  const onStrongMatchRef = useRef(onStrongMatch);
-  onStrongMatchRef.current = onStrongMatch;
+  const onMatchCheckRef = useRef(onMatchCheck);
+  onMatchCheckRef.current = onMatchCheck;
   const searchId = useId();
   const titleId = useId();
   const lineLabel = invoiceItemName?.trim() || '';
@@ -99,14 +102,14 @@ export function ReceiveLineProductMatch({
   const hideCreateNew = shouldHideCreateNewSkuButton(strongMatch, createNew);
 
   useEffect(() => {
-    if (!lineLabel.trim() || productName || createNew) {
+    if (!lineLabel.trim() || productName || (createNew && !watchCatalog)) {
       setInlineSuggestions([]);
       setStrongMatch(null);
-      onStrongMatchRef.current?.(false);
       return;
     }
     const controller = new AbortController();
     const seed = catalogSearchSeedFromInvoiceName(lineLabel);
+    onMatchCheckRef.current?.('pending');
     const handle = window.setTimeout(() => {
       void fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(seed || lineLabel)}`, {
         cache: 'no-store',
@@ -120,20 +123,20 @@ export function ReceiveLineProductMatch({
           if (!response.ok || !json.success || !Array.isArray(json.products)) {
             setInlineSuggestions([]);
             setStrongMatch(null);
-            onStrongMatchRef.current?.(false);
+            onMatchCheckRef.current?.('failed');
             return;
           }
           const catalog = json.products.filter((row) => row.id && row.name);
           const strong = invoiceLineStrongCatalogMatch(lineLabel, catalog, supplierName);
           setInlineSuggestions(rankCatalogCandidatesForInvoiceLine(lineLabel, catalog, 3, supplierName));
           setStrongMatch(strong);
-          onStrongMatchRef.current?.(strong !== null);
+          onMatchCheckRef.current?.(strong ? 'strong' : 'none');
         })
         .catch(() => {
           if (!controller.signal.aborted) {
             setInlineSuggestions([]);
             setStrongMatch(null);
-            onStrongMatchRef.current?.(false);
+            onMatchCheckRef.current?.('failed');
           }
         });
     }, 150);
@@ -141,7 +144,7 @@ export function ReceiveLineProductMatch({
       window.clearTimeout(handle);
       controller.abort();
     };
-  }, [lineLabel, productName, createNew, supplierName]);
+  }, [lineLabel, productName, createNew, supplierName, watchCatalog]);
 
   useEffect(() => {
     if (!pickerOpen) return;

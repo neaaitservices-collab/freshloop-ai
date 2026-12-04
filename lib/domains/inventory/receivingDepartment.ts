@@ -37,6 +37,10 @@ export function receivingDepartmentRequiredMessage(itemName: string): string {
 export const BEER_ALCOHOL_PATTERN =
   /\b(?:beer|ale|lager|ipa|stout|pilsner|porter|cider|wine|brew|seltzer)\b/;
 
+/** Grocery or pantry names that contain a beer word and stay out of Beer & Alcohol. */
+export const BEER_ALCOHOL_EXCLUSION =
+  /\b(?:ginger\s+ale|root\s+beer|cold\s+brew|wine\s+vinegar|cooking\s+wine)\b/;
+
 const RULES: { department: ReceivingDepartment; pattern: RegExp }[] = [
   { department: 'BEER_ALCOHOL', pattern: BEER_ALCOHOL_PATTERN },
   { department: 'DAIRY', pattern: /dairy|cream|yogurt|yoghurt|milk|cheese|butter|kefir/ },
@@ -69,6 +73,7 @@ function fromText(
   const text = value?.trim().toLowerCase() ?? '';
   if (!text) return null;
   for (const rule of rules) {
+    if (rule.department === 'BEER_ALCOHOL' && BEER_ALCOHOL_EXCLUSION.test(text)) continue;
     if (rule.pattern.test(text)) return rule.department;
   }
   return null;

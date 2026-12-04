@@ -113,6 +113,45 @@ test('header total uses the printed subtotal, otherwise the line sum', () => {
   assert.equal(summed.totalAmount, 1500.75);
 });
 
+test('pack and cost edits apply only to a new item, and a zero cost is rejected', () => {
+  const matched = draftFrom([source({ product_id: 'apples', unit_cost: 10, case_pack_size: 1 })]);
+  const ignored = applyOcrDraftResolutions(matched, {
+    lines: [{ index: 0, product_id: 'apples', unit_cost: 4, case_pack_size: 8 }],
+  });
+  assert.equal(ignored.lines[0]?.unit_cost, 10);
+  assert.equal(ignored.lines[0]?.case_pack_size, 1);
+
+  const fresh = draftFrom([source({ product_id: '', unit_cost: 10, case_pack_size: 1 })]);
+  const edited = applyOcrDraftResolutions(fresh, {
+    lines: [{ index: 0, create_new: true, unit_cost: 6, case_pack_size: 4 }],
+  });
+  assert.equal(edited.lines[0]?.unit_cost, 6);
+  assert.equal(edited.lines[0]?.case_pack_size, 4);
+  assert.equal(edited.lines[0]?.create_new, true);
+
+  assert.throws(
+    () =>
+      applyOcrDraftResolutions(fresh, {
+        lines: [{ index: 0, create_new: true, unit_cost: 0 }],
+      }),
+    /greater than zero/
+  );
+  assert.equal(fresh.lines[0]?.unit_cost, 10);
+});
+
+test('a clerk cannot clear an assumed department', () => {
+  const draft = draftFrom([
+    source({ product_id: 'cream', item_name: 'Cream', department: 'PRODUCE', department_assumed: true }),
+  ]);
+  const staff = applyOcrDraftResolutions(
+    draft,
+    { lines: [{ index: 0, department: 'DAIRY' }] },
+    { actorIsManager: false, manualReviewOverride: true }
+  );
+  assert.equal(staff.lines[0]?.department_assumed, true);
+  assert.equal(staff.lines[0]?.department, 'PRODUCE');
+});
+
 test('a $0 line stays on the draft for review and does not block the other lines', () => {
   assert.equal(isZeroDollarDraftLine({ unit_cost: 0 }), true);
   assert.equal(isZeroDollarDraftLine({ unit_cost: 0, cost_unreadable: true }), false);

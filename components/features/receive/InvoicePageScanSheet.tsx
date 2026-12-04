@@ -60,6 +60,7 @@ import {
 import {
   applyNewSupplierPreset,
   suggestNewSupplier,
+  type NewSupplierMatchCheck,
   type NewSupplierPresetLine,
 } from '@/lib/domains/receiving/newSupplierLines';
 import {
@@ -189,7 +190,7 @@ export function InvoicePageScanSheet({
     lines: ReviewLine[];
     edits: Record<number, InvoiceMatchChoice>;
   } | null>(null);
-  const [strongByLine, setStrongByLine] = useState<Record<number, boolean>>({});
+  const [matchCheck, setMatchCheck] = useState<Record<number, NewSupplierMatchCheck>>({});
   const [sheet, setSheet] = useState<{ index: number; fromCheck: boolean } | null>(null);
   const lineRefs = useRef<Map<number, HTMLLIElement>>(new Map());
   const [continueAt, setContinueAt] = useState<number | null>(null);
@@ -214,7 +215,7 @@ export function InvoicePageScanSheet({
     setLineEdits({});
     setNewSupplier(false);
     setSupplierBaseline(null);
-    setStrongByLine({});
+    setMatchCheck({});
     setSheet(null);
     setContinueAt(null);
     localImages.current = new Map();
@@ -247,38 +248,107 @@ export function InvoicePageScanSheet({
     if (match.status === 'matched') setSupplierId(match.supplier.id);
   }, [open, step, view, supplierId, suppliers]);
 
+  const supplierNameForPreset = () =>
+    suppliers.find((row) => row.id === supplierId)?.name ?? view?.vendorName ?? '';
+
+  const applyPresetToView = (
+    current: ScanView,
+    checks: ReadonlyArray<NewSupplierMatchCheck | boolean>,
+    baselineLines?: ReviewLine[]
+  ) => {
+    const source = baselineLines ?? current.lines;
+    const preset = applyNewSupplierPreset(
+      source.map((line) => reviewToPreset(line, supplierNameForPreset())),
+      checks,
+      true
+    );
+    rememberView({
+      ...current,
+      lines: preset.map((line, index) => presetToReview(source[index] ?? current.lines[index]!, line)),
+    });
+    setLineEdits((edits) => {
+      const next = { ...edits };
+      preset.forEach((line, index) => {
+        next[index] = {
+          ...next[index],
+          createNew: line.create_new === true,
+          ...(line.create_new === true ? { productPicked: false, productId: undefined } : {}),
+        };
+      });
+      return next;
+    });
+  };
+
   const setNewSupplierMode = (enabled: boolean) => {
     if (!view) {
       setNewSupplier(enabled);
       return;
     }
-    const supplierName = suppliers.find((row) => row.id === supplierId)?.name ?? view.vendorName;
     if (enabled) {
       setSupplierBaseline({ lines: view.lines, edits: lineEdits });
-      const preset = applyNewSupplierPreset(
-        view.lines.map((line) => reviewToPreset(line, supplierName)),
-        view.lines.map((_, index) => strongByLine[index] === true),
-        true
+      applyPresetToView(
+        view,
+        view.lines.map((_, index) => matchCheck[index] ?? 'pending'),
+        view.lines
       );
-      rememberView({
-        ...view,
-        lines: preset.map((line, index) => presetToReview(view.lines[index]!, line)),
-      });
-      const edits: Record<number, InvoiceMatchChoice> = { ...lineEdits };
-      preset.forEach((line, index) => {
-        edits[index] = {
-          ...edits[index],
-          createNew: line.create_new === true,
-          ...(line.create_new === true ? { productPicked: false, productId: undefined } : {}),
-        };
-      });
-      setLineEdits(edits);
     } else if (supplierBaseline) {
       rememberView({ ...view, lines: supplierBaseline.lines });
       setLineEdits(supplierBaseline.edits);
       setSupplierBaseline(null);
     }
     setNewSupplier(enabled);
+  };
+
+  const noteMatchCheck = (index: number, status: NewSupplierMatchCheck) => {
+    setMatchCheck((current) => {
+      if (
+        status === 'pending' &&
+        (current[index] === 'none' || current[index] === 'strong' || current[index] === 'failed')
+      ) {
+        return current;
+      }
+      if (current[index] === status) return current;
+      return { ...current, [index]: status };
+    });
+    if (!newSupplier || status === 'pending') return;
+    const currentView = viewRef.current;
+    const baseline = supplierBaseline;
+    if (!currentView) return;
+    if (status === 'strong' || status === 'failed') {
+      const source = baseline?.lines[index] ?? currentView.lines[index];
+      if (!source) return;
+      rememberView({
+        ...currentView,
+        lines: currentView.lines.map((row, rowIndex) => (rowIndex === index ? source : row)),
+      });
+      setLineEdits((edits) => ({
+        ...edits,
+        [index]: {
+          ...(baseline?.edits[index] ?? edits[index]),
+          createNew: false,
+          productPicked: false,
+        },
+      }));
+      return;
+    }
+    const source = baseline?.lines[index] ?? currentView.lines[index];
+    if (!source) return;
+    const [preset] = applyNewSupplierPreset(
+      [reviewToPreset(source, supplierNameForPreset())],
+      ['none'],
+      true
+    );
+    if (!preset) return;
+    rememberView({
+      ...currentView,
+      lines: currentView.lines.map((row, rowIndex) =>
+        rowIndex === index ? presetToReview(source, preset) : row
+      ),
+    });
+    setLineEdits((edits) => ({
+      ...edits,
+      [index]: { ...edits[index], createNew: true, productPicked: false, productId: undefined },
+    }));
   };
 
   useEffect(() => {
@@ -1121,16 +1191,8 @@ export function InvoicePageScanSheet({
                               [index]: { ...(current[index] ?? {}), remember: value },
                             }))
                           }
-                          onStrongMatch={(isStrong) => {
-                            setStrongByLine((current) =>
-                              current[index] === isStrong ? current : { ...current, [index]: isStrong }
-                            );
-                            if (!isStrong || !newSupplier) return;
-                            setLineEdits((current) => ({
-                              ...current,
-                              [index]: { ...current[index], createNew: false, productPicked: false },
-                            }));
-                          }}
+                          watchCatalog={newSupplier}
+                          onMatchCheck={(status) => noteMatchCheck(index, status)}
                         />
                         {newSupplier && choice?.createNew === true ? (
                           <NewSupplierLineFields
