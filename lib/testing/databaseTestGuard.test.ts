@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canRunDbIntegrationTests,
+  catalogMergeIntegrationSkip,
   isFreshloopCiTestDatabase,
   isSafeTestDatabaseUrl,
 } from '@/lib/testing/databaseTestGuard';
@@ -34,4 +35,15 @@ test('canRunDbIntegrationTests honors FRESHLOOP_DB_TESTS', () => {
   assert.equal(canRunDbIntegrationTests(localTest, undefined), true);
   assert.equal(canRunDbIntegrationTests(localTest, '0'), false);
   assert.equal(canRunDbIntegrationTests('', undefined), false);
+});
+
+test('catalogMergeIntegrationSkip never skips in CI', () => {
+  const prev = process.env.CI;
+  process.env.CI = 'true';
+  try {
+    assert.equal(catalogMergeIntegrationSkip(), false);
+  } finally {
+    if (prev === undefined) delete process.env.CI;
+    else process.env.CI = prev;
+  }
 });

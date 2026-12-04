@@ -5,7 +5,12 @@ import {
   catalogMergeReferenceId,
   mergeCatalogProducts,
 } from '@/lib/domains/inventory/catalogMerge';
-import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+import {
+  canRunDbIntegrationTests,
+  catalogMergeIntegrationSkip,
+  connectIntegrationDbOrSkip,
+  isCiTestRun,
+} from '@/lib/testing/databaseTestGuard';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { readLocationOnHand } from '@/lib/domains/inventory/lots';
 import { postProductReceipt } from '@/lib/domains/inventory/stock';
@@ -17,7 +22,14 @@ const MERGE_LOCATIONS: InventoryLocation[] = [
   InventoryLocation.Main_Storage,
 ];
 
-const hasDb = canRunDbIntegrationTests();
+const skipCatalogMerge = catalogMergeIntegrationSkip();
+
+test('catalog merge integration has a safe CI database URL', { skip: !isCiTestRun() }, () => {
+  assert.ok(
+    canRunDbIntegrationTests(),
+    'CI must set loopback DATABASE_URL with a test/ci/scratch database name',
+  );
+});
 
 async function totalOnHand(productId: string): Promise<number> {
   const row = await prisma.inventoryTransaction.aggregate({
@@ -33,13 +45,8 @@ async function countMergeReferenceRows(referenceIds: string[]): Promise<number> 
   });
 }
 
-test('mergeCatalogProducts moves stock once and stays idempotent', { skip: !hasDb }, async (t) => {
-  try {
-    await prisma.$connect();
-  } catch {
-    t.skip('Database unreachable.');
-    return;
-  }
+test('mergeCatalogProducts moves stock once and stays idempotent', { skip: skipCatalogMerge }, async (t) => {
+  await connectIntegrationDbOrSkip(() => prisma.$connect(), t.skip.bind(t));
 
   const stamp = `merge-${Date.now()}`;
   const staffId = `staff-${stamp}`;
@@ -133,13 +140,8 @@ test('mergeCatalogProducts moves stock once and stays idempotent', { skip: !hasD
   }
 });
 
-test('concurrent mergeCatalogProducts cannot double-move stock', { skip: !hasDb }, async (t) => {
-  try {
-    await prisma.$connect();
-  } catch {
-    t.skip('Database unreachable.');
-    return;
-  }
+test('concurrent mergeCatalogProducts cannot double-move stock', { skip: skipCatalogMerge }, async (t) => {
+  await connectIntegrationDbOrSkip(() => prisma.$connect(), t.skip.bind(t));
 
   const stamp = `merge-race-${Date.now()}`;
   const staffId = `staff-${stamp}`;

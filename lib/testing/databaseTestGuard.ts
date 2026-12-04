@@ -32,6 +32,30 @@ export function assertSafeTestDatabaseForRun(): void {
   process.exit(1);
 }
 
+export function isCiTestRun(): boolean {
+  return process.env.CI === 'true';
+}
+
+export function catalogMergeIntegrationSkip(): boolean {
+  const hasDb = canRunDbIntegrationTests();
+  if (isCiTestRun()) return false;
+  return !hasDb;
+}
+
+export async function connectIntegrationDbOrSkip(
+  connect: () => Promise<unknown>,
+  skip: (message?: string) => void,
+): Promise<void> {
+  try {
+    await connect();
+  } catch (error) {
+    if (isCiTestRun()) {
+      throw error;
+    }
+    skip('Database unreachable.');
+  }
+}
+
 export function canRunDbIntegrationTests(
   databaseUrl: string | undefined = process.env.DATABASE_URL,
   dbTestsFlag: string | undefined = process.env.FRESHLOOP_DB_TESTS,
