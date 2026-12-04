@@ -12,9 +12,9 @@ import {
   reconcileSupplierInvoice,
   resolveSupplierInvoice,
 } from '@/lib/domains/receiving/supplierInvoiceIdentity';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('supplier invoice identity is shared by the board and OCR commit', { skip: !hasDb }, async (t) => {
   try {

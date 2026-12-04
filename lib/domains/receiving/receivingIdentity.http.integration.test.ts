@@ -11,9 +11,9 @@ import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
 import { saveInvoiceOcrDraft } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 function request(path: string, body: unknown) {
   return new NextRequest(`http://localhost:3000${path}`, {

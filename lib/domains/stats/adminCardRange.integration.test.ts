@@ -5,9 +5,9 @@ import { prisma } from '@/lib/domains/inventory/ledger';
 import { adminDashboardWindow } from '@/lib/domains/stats/adminDashboardWindow';
 import { getAdminPeriodFigures, getStoreStats, invalidateStoreStats } from '@/lib/domains/stats/storeStats';
 import { formatCardRangeLabel, last30StoreDays, torontoRange } from '@/lib/domains/stats/storeTime';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('card totals follow the Toronto range, including DST edges and an empty window', { skip: !hasDb }, async (t) => {
   try {

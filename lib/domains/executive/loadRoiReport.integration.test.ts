@@ -10,9 +10,9 @@ import { scrapBucketInputsFromSettings, scrapTotalsForBucketCount } from '@/lib/
 import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettingsDefaults';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import { fromCents } from '@/lib/utils/money';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 const admin: AuthSessionUser = {
   id: 'roi-admin',

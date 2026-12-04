@@ -9,9 +9,9 @@ import {
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { getCurrentStock } from '@/lib/domains/inventory/ledger';
 import { InventoryLocation } from '@prisma/client';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('concurrent bundle sales cannot drive on-hand negative', { skip: !hasDb }, async (t) => {
   try {

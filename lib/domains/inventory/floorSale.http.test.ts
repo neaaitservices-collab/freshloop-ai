@@ -12,6 +12,7 @@ import { InventoryLocation } from '@prisma/client';
 import { salesPostBodySchema } from '@/lib/security/schemas/sales';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
 import { staffSaleIdempotencyKey } from '@/lib/domains/inventory/saleIdempotency';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 const staff = {
   id: 'floor-sale-test',
@@ -78,8 +79,7 @@ test('POST /api/sales rejects a zero, negative, or oversized quantity', async (t
   }
 });
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('POST /api/sales rejects a store id outside the session', { skip: !hasDb }, async (t) => {
   try {

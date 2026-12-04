@@ -6,24 +6,9 @@ import { recordProductSale } from '@/lib/domains/inventory/recordSale';
 import { postProductReceipt } from '@/lib/domains/inventory/stock';
 import { rebuildLotsFromLedger } from '@/lib/domains/inventory/rebuildLots';
 import { sumRecognizedGrossSales } from '@/lib/domains/inventory/saleRevenue';
+import { isIsolatedLocalTestDatabase } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-
-function isolatedLoopbackDatabase(url: string): boolean {
-  if (!url || process.env.FRESHLOOP_DB_TESTS === '0' || url.includes('freshloop_ci')) return false;
-  const lower = url.toLowerCase();
-  if (lower.includes('supabase') || lower.includes('pooler.supabase') || lower.includes('amazonaws')) {
-    return false;
-  }
-  try {
-    const hostname = new URL(url).hostname;
-    return hostname === '127.0.0.1' || hostname === 'localhost';
-  } catch {
-    return false;
-  }
-}
-
-const hasIsolatedDb = isolatedLoopbackDatabase(databaseUrl);
+const hasIsolatedDb = isIsolatedLocalTestDatabase();
 
 const WINDOW_AT = new Date('2099-03-01T12:00:00.000Z');
 const WINDOW_START = new Date('2099-03-01T00:00:00.000Z');

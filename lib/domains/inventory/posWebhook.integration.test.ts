@@ -11,9 +11,9 @@ import {
   posWebhookJsonRequest,
   readJsonResponse,
 } from '@/lib/testing/posWebhookHttp';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 function withPosSecret<T>(fn: () => Promise<T>): Promise<T> {
   const prev = process.env.POS_WEBHOOK_SECRET;

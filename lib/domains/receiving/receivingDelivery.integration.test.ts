@@ -4,9 +4,9 @@ import { InventoryLocation } from "@prisma/client";
 import { getCurrentStock, prisma } from "@/lib/domains/inventory/ledger";
 import { postReceivingLogToInventory } from "@/lib/domains/receiving/receivingLogPost";
 import { DELIVERY_PAYLOAD_CONFLICT_ERROR } from "@/lib/domains/receiving/deliveryIdentity";
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== "0";
+const hasDb = canRunDbIntegrationTests();
 
 const ID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01";
 const ID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb02";

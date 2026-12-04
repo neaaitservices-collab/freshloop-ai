@@ -14,7 +14,7 @@ import {
   SaleReplayUnavailableError,
 } from '@/lib/domains/inventory/saleIdempotency';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
-import { consumeLotsFifo, LotAllocationError } from '@/lib/domains/inventory/lots';
+import { consumeLotsFifo, createLotOnReceive, LotAllocationError } from '@/lib/domains/inventory/lots';
 import {
   computeWastePct,
   kpiLookbackRange,
@@ -153,6 +153,17 @@ export interface WasteKpiReport {
 
 // Prefix used in `referenceId` to distinguish volumetric kitchen scrap bucket logs
 export const VOLUMETRIC_SCRAP_REF_PREFIX = 'VOL-SCRAP-BUCKET';
+
+/** Internal catalog-merge transfers; excluded from vendor receive MAC. */
+export const CATALOG_MERGE_REF_PREFIX = 'merge:';
+
+export function excludeCatalogMergeFromMacReceive(): {
+  OR: Array<{ referenceId: null } | { NOT: { referenceId: { startsWith: string } } }>;
+} {
+  return {
+    OR: [{ referenceId: null }, { NOT: { referenceId: { startsWith: CATALOG_MERGE_REF_PREFIX } } }],
+  };
+}
 
 /**
  * Stock sums ignore volumetric scrap rows.
@@ -314,6 +325,7 @@ export async function getMovingAverageCost(
         productId: normalizedProductId,
         transactionType: TransactionType.Receive,
         qtyChange: { gt: 0 },
+        ...excludeCatalogMergeFromMacReceive(),
       },
       select: {
         qtyChange: true,
@@ -407,6 +419,7 @@ export async function getMovingAverageCostMap(
       productId: { in: ids },
       transactionType: TransactionType.Receive,
       qtyChange: { gt: 0 },
+      ...excludeCatalogMergeFromMacReceive(),
     },
     select: {
       productId: true,
@@ -938,4 +951,123 @@ export function getCachedRealTimeWastePct(): Promise<WasteKpiReport> {
   return rememberLedgerRead(wasteKpiCache, 'waste-kpi-default', WASTE_KPI_CACHE_MS, () =>
     calculateRealTimeWastePct()
   );
+}
+
+/** Double-entry stock move when admin merges duplicate catalog SKUs (per location). */
+export async function transferOnHandForCatalogMerge(
+  tx: Prisma.TransactionClient,
+  input: {
+    staffId: string;
+    sourceProductId: string;
+    primaryProductId: string;
+    sourceName: string;
+    primaryName: string;
+    location: InventoryLocation;
+    qty: number;
+    unitCost: number;
+    referenceId: string;
+  }
+): Promise<void> {
+  const qty = input.qty;
+  if (!(qty > 0.0001)) return;
+  const unitCost = input.unitCost;
+
+  const allocations = await consumeLotsFifo(tx, {
+    productId: input.sourceProductId,
+    location: input.location,
+    qty,
+    unitCost,
+  });
+
+  for (const alloc of allocations) {
+    const sliceQty = alloc.qty;
+    const expirationDate =
+      alloc.expirationDate ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const noteOut = `Catalog merge: moved ${sliceQty} to ${input.primaryName}`;
+    const noteIn = `Catalog merge: received ${sliceQty} from ${input.sourceName}`;
+
+    const outTx = await tx.inventoryTransaction.create({
+      data: {
+        productId: input.sourceProductId,
+        staffId: input.staffId,
+        qtyChange: -sliceQty,
+        transactionType: TransactionType.Rescue,
+        fromLocation: input.location,
+        toLocation: input.location,
+        unitCostAtTime: unitCost,
+        referenceId: input.referenceId,
+        expirationDate,
+        notes: noteOut,
+      },
+    });
+
+    await createLotOnReceive(tx, {
+      productId: input.primaryProductId,
+      location: input.location,
+      qty: sliceQty,
+      unitCostAtTime: unitCost,
+      expirationDate,
+      receiveReferenceId: input.referenceId,
+      receiveTransactionId: outTx.id,
+    });
+
+    await tx.inventoryTransaction.create({
+      data: {
+        productId: input.primaryProductId,
+        staffId: input.staffId,
+        qtyChange: sliceQty,
+        transactionType: TransactionType.Receive,
+        fromLocation: InventoryLocation.External_Vendor,
+        toLocation: input.location,
+        unitCostAtTime: unitCost,
+        referenceId: input.referenceId,
+        expirationDate,
+        notes: noteIn,
+      },
+    });
+  }
+}
+
+/** Move supplier codes, barcodes, and POS mappings from the archived SKU onto the survivor. */
+export async function relinkMergedCatalogProductMetadata(
+  tx: Prisma.TransactionClient,
+  primaryId: string,
+  sourceId: string
+): Promise<void> {
+  const [primary, source] = await Promise.all([
+    tx.product.findUnique({ where: { id: primaryId }, select: { barcode: true } }),
+    tx.product.findUnique({ where: { id: sourceId }, select: { barcode: true } }),
+  ]);
+  if (!primary || !source) return;
+
+  if (!primary.barcode?.trim() && source.barcode?.trim()) {
+    await tx.product.update({ where: { id: sourceId }, data: { barcode: null } });
+    await tx.product.update({ where: { id: primaryId }, data: { barcode: source.barcode.trim() } });
+  }
+
+  const links = await tx.supplierProductMatch.findMany({ where: { productId: sourceId } });
+  for (const link of links) {
+    const conflict = await tx.supplierProductMatch.findUnique({
+      where: {
+        supplierId_matchType_matchKey: {
+          supplierId: link.supplierId,
+          matchType: link.matchType,
+          matchKey: link.matchKey,
+        },
+      },
+    });
+    if (conflict && conflict.id !== link.id) {
+      await tx.supplierProductMatch.delete({ where: { id: link.id } });
+      continue;
+    }
+    await tx.supplierProductMatch.update({
+      where: { id: link.id },
+      data: { productId: primaryId, updatedById: link.updatedById },
+    });
+  }
+
+  await tx.pOSMapping.updateMany({
+    where: { productId: sourceId },
+    data: { productId: primaryId },
+  });
 }

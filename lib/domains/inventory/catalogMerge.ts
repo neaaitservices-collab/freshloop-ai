@@ -1,15 +1,21 @@
-import { InventoryLocation, TransactionType } from '@prisma/client';
-import { excludeVolumetricScrapFromStock, getMovingAverageCost, prisma } from '@/lib/domains/inventory/ledger';
-import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
+import { InventoryLocation, Prisma } from '@prisma/client';
+import { canonicalDepartmentCode } from '@/lib/domains/inventory/inventoryCatalog';
 import {
-  consumeLotsFifo,
-  createLotOnReceive,
-  readLocationOnHand,
-} from '@/lib/domains/inventory/lots';
+  CATALOG_MERGE_REF_PREFIX,
+  excludeVolumetricScrapFromStock,
+  getMovingAverageCost,
+  prisma,
+  relinkMergedCatalogProductMetadata,
+  transferOnHandForCatalogMerge,
+} from '@/lib/domains/inventory/ledger';
+import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
+import { readLocationOnHand } from '@/lib/domains/inventory/lots';
 import {
   catalogDuplicateScore,
   catalogNamePreference,
+  normalizeProductNameForMatch,
 } from '@/lib/domains/inventory/productMatching';
+import { formatCad } from '@/lib/utils/money';
 
 const CONSOL_TX = { maxWait: 15_000, timeout: 45_000 } as const;
 
@@ -25,19 +31,44 @@ export type CatalogProductRef = {
   name: string;
   department: string;
   onHand?: number;
+  unitCost?: number;
   catalogActive?: boolean;
+};
+
+export type DuplicateMatchReason = 'normalized_name' | 'supplier_code';
+
+export type DuplicateCatalogMember = {
+  id: string;
+  name: string;
+  onHand: number;
+  unitCost: number;
 };
 
 export type DuplicateCatalogGroup = {
   primaryId: string;
   primaryName: string;
-  members: Array<{ id: string; name: string; onHand: number }>;
+  members: DuplicateCatalogMember[];
   matchScore: number;
+  matchReasons: DuplicateMatchReason[];
 };
 
 function pairMatchScore(a: CatalogProductRef, b: CatalogProductRef): number {
-  if (a.department !== b.department) return 0;
+  if (canonicalDepartmentCode(a.department) !== canonicalDepartmentCode(b.department)) return 0;
   return Math.max(catalogDuplicateScore(a.name, b.name), catalogDuplicateScore(b.name, a.name));
+}
+
+export function catalogMergeReferenceId(
+  primaryId: string,
+  sourceId: string,
+  location: InventoryLocation
+): string {
+  return `${CATALOG_MERGE_REF_PREFIX}${primaryId}:${sourceId}:${location}`;
+}
+
+async function lockMergeProducts(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return;
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM products WHERE id IN (${Prisma.join(unique)}) FOR UPDATE`);
 }
 
 export function pickPrimaryProduct(members: CatalogProductRef[]): CatalogProductRef {
@@ -53,13 +84,62 @@ export function pickPrimaryProduct(members: CatalogProductRef[]): CatalogProduct
   })[0];
 }
 
-/** Cluster purchasable SKUs that describe the same item (invoice vs catalog naming). */
+function unionPairsFromSupplierCodes(
+  productIds: Set<string>,
+  links: ReadonlyArray<{ supplierId: string; matchKey: string; productId: string }>
+): Array<[string, string]> {
+  const buckets = new Map<string, string[]>();
+  for (const link of links) {
+    if (!productIds.has(link.productId)) continue;
+    const key = `${link.supplierId}:${link.matchKey}`;
+    const list = buckets.get(key) ?? [];
+    list.push(link.productId);
+    buckets.set(key, list);
+  }
+  const pairs: Array<[string, string]> = [];
+  for (const ids of buckets.values()) {
+    const unique = [...new Set(ids)];
+    if (unique.length < 2) continue;
+    const head = unique[0]!;
+    for (let i = 1; i < unique.length; i++) {
+      pairs.push([head, unique[i]!]);
+    }
+  }
+  return pairs;
+}
+
+function reasonsForGroup(
+  members: CatalogProductRef[],
+  supplierPairs: Array<[string, string]>,
+  minScore: number
+): DuplicateMatchReason[] {
+  const reasons = new Set<DuplicateMatchReason>();
+  const ids = new Set(members.map((m) => m.id));
+  for (let i = 0; i < members.length; i++) {
+    for (let j = i + 1; j < members.length; j++) {
+      if (pairMatchScore(members[i]!, members[j]!) >= minScore) {
+        reasons.add('normalized_name');
+      }
+      const a = normalizeProductNameForMatch(members[i]!.name);
+      const b = normalizeProductNameForMatch(members[j]!.name);
+      if (a && a === b) reasons.add('normalized_name');
+    }
+  }
+  for (const [left, right] of supplierPairs) {
+    if (ids.has(left) && ids.has(right)) reasons.add('supplier_code');
+  }
+  return reasons.size > 0 ? [...reasons] : ['normalized_name'];
+}
+
+/** Cluster purchasable SKUs that describe the same item (normalized name and/or supplier code). */
 export function findDuplicateCatalogGroups(
   products: CatalogProductRef[],
-  minScore = 85
+  minScore = 85,
+  extraPairs: Array<[string, string]> = []
 ): DuplicateCatalogGroup[] {
   const purchasable = products.filter((p) => p.id && p.name.trim());
   const parent = new Map<string, string>();
+  const idSet = new Set(purchasable.map((p) => p.id));
 
   function find(id: string): string {
     const parentId = parent.get(id);
@@ -70,6 +150,7 @@ export function findDuplicateCatalogGroups(
   }
 
   function union(a: string, b: string) {
+    if (!idSet.has(a) || !idSet.has(b)) return;
     const ra = find(a);
     const rb = find(b);
     if (ra !== rb) parent.set(rb, ra);
@@ -79,8 +160,13 @@ export function findDuplicateCatalogGroups(
     for (let j = i + 1; j < purchasable.length; j++) {
       const score = pairMatchScore(purchasable[i], purchasable[j]);
       if (score >= minScore) union(purchasable[i].id, purchasable[j].id);
+      const a = normalizeProductNameForMatch(purchasable[i].name);
+      const b = normalizeProductNameForMatch(purchasable[j].name);
+      if (a && a === b) union(purchasable[i].id, purchasable[j].id);
     }
   }
+
+  for (const [a, b] of extraPairs) union(a, b);
 
   const buckets = new Map<string, CatalogProductRef[]>();
   for (const product of purchasable) {
@@ -103,10 +189,12 @@ export function findDuplicateCatalogGroups(
       primaryId: primary.id,
       primaryName: primary.name,
       matchScore: Number(bestPair.toFixed(1)),
+      matchReasons: reasonsForGroup(members, extraPairs, minScore),
       members: members.map((m) => ({
         id: m.id,
         name: m.name,
         onHand: Number(m.onHand ?? 0),
+        unitCost: Number((m.unitCost ?? 0).toFixed(4)),
       })),
     });
   }
@@ -128,8 +216,8 @@ async function assertConsolidateAllowed(primaryId: string, sourceIds: string[]) 
   }
   const primary = products.find((p) => p.id === primaryId);
   if (!primary) throw new Error('Primary product not found.');
-  const dept = primary.department;
-  if (products.some((p) => p.department !== dept)) {
+  const dept = canonicalDepartmentCode(primary.department);
+  if (products.some((p) => canonicalDepartmentCode(p.department) !== dept)) {
     throw new Error('Consolidation group must share the same department.');
   }
 }
@@ -145,7 +233,7 @@ async function resolveUnitCost(productId: string, fallback: number | null): Prom
   return 0;
 }
 
-/** Fast path: move on-hand qty to the primary SKU and hide duplicates (no full ledger rewrite). */
+/** Move on-hand qty to the primary SKU via ledger transfer rows; archive duplicates. */
 export async function mergeCatalogProducts(input: {
   primaryId: string;
   mergeProductIds: string[];
@@ -176,67 +264,38 @@ export async function mergeCatalogProducts(input: {
   let unitsMoved = 0;
 
   await prisma.$transaction(async (tx) => {
+    await lockMergeProducts(tx, [primaryId, ...mergeProductIds]);
+
     for (const source of sources) {
       const unitCost = await resolveUnitCost(source.id, source.standardCost);
-      const shelfDays = source.shelfLifeDays > 0 ? source.shelfLifeDays : 7;
-      const expirationDate = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
 
       for (const location of CONSOL_LOCATIONS) {
+        const referenceId = catalogMergeReferenceId(primaryId, source.id, location);
+        const alreadyMoved = await tx.inventoryTransaction.findFirst({
+          where: { referenceId },
+          select: { id: true },
+        });
+        if (alreadyMoved) continue;
+
         const qty = await readLocationOnHand(tx, source.id, location);
         if (!(qty > 0.0001)) continue;
 
-        const referenceId = `CONSOL-${source.id.slice(0, 8)}-${location}-${Date.now()}`;
-        const noteOut = `Catalog consolidate: moved ${qty} to ${primary.name}`;
-        const noteIn = `Catalog consolidate: received ${qty} from ${source.name}`;
-
-        await consumeLotsFifo(tx, {
-          productId: source.id,
+        await transferOnHandForCatalogMerge(tx, {
+          staffId: actor,
+          sourceProductId: source.id,
+          primaryProductId: primaryId,
+          sourceName: source.name,
+          primaryName: primary.name,
           location,
           qty,
           unitCost,
-        });
-
-        const outTx = await tx.inventoryTransaction.create({
-          data: {
-            productId: source.id,
-            staffId: actor,
-            qtyChange: -qty,
-            transactionType: TransactionType.Rescue,
-            fromLocation: location,
-            toLocation: InventoryLocation.Main_Storage,
-            unitCostAtTime: unitCost,
-            referenceId,
-            notes: noteOut,
-          },
-        });
-
-        await createLotOnReceive(tx, {
-          productId: primaryId,
-          location,
-          qty,
-          unitCostAtTime: unitCost,
-          expirationDate,
-          receiveReferenceId: referenceId,
-          receiveTransactionId: outTx.id,
-        });
-
-        await tx.inventoryTransaction.create({
-          data: {
-            productId: primaryId,
-            staffId: actor,
-            qtyChange: qty,
-            transactionType: TransactionType.Receive,
-            fromLocation: InventoryLocation.External_Vendor,
-            toLocation: location,
-            unitCostAtTime: unitCost,
-            referenceId,
-            expirationDate,
-            notes: noteIn,
-          },
+          referenceId,
         });
 
         unitsMoved = Number((unitsMoved + qty).toFixed(4));
       }
+
+      await relinkMergedCatalogProductMetadata(tx, primaryId, source.id);
 
       await tx.product.update({
         where: { id: source.id },
@@ -264,7 +323,13 @@ export function invalidateDuplicateCatalogCache(): void {
 async function loadDuplicateCatalogGroups(): Promise<DuplicateCatalogGroup[]> {
   const rows = await prisma.product.findMany({
     where: { isManufactured: false, catalogActive: true },
-    select: { id: true, name: true, department: true, catalogActive: true },
+    select: {
+      id: true,
+      name: true,
+      department: true,
+      catalogActive: true,
+      standardCost: true,
+    },
     orderBy: { name: 'asc' },
   });
 
@@ -283,15 +348,27 @@ async function loadDuplicateCatalogGroups(): Promise<DuplicateCatalogGroup[]> {
     stockRows.map((row) => [row.productId, Number((row._sum.qtyChange ?? 0).toFixed(2))])
   );
 
+  const codeLinks =
+    productIds.length === 0
+      ? []
+      : await prisma.supplierProductMatch.findMany({
+          where: { matchType: 'code', productId: { in: productIds } },
+          select: { supplierId: true, matchKey: true, productId: true },
+        });
+
+  const idSet = new Set(productIds);
+  const extraPairs = unionPairsFromSupplierCodes(idSet, codeLinks);
+
   const refs: CatalogProductRef[] = rows.map((row) => ({
     id: row.id,
     name: row.name,
     department: row.department,
     catalogActive: row.catalogActive,
     onHand: onHandByProduct.get(row.id) ?? 0,
+    unitCost: row.standardCost ?? 0,
   }));
 
-  return findDuplicateCatalogGroups(refs);
+  return findDuplicateCatalogGroups(refs, 85, extraPairs);
 }
 
 export function listDuplicateCatalogGroups(): Promise<DuplicateCatalogGroup[]> {
@@ -305,4 +382,19 @@ export function listDuplicateCatalogGroups(): Promise<DuplicateCatalogGroup[]> {
   });
   duplicateCatalogCache = { at: now, value };
   return value;
+}
+
+export function mergeConfirmSummary(input: {
+  primary: DuplicateCatalogMember;
+  losers: DuplicateCatalogMember[];
+}): string {
+  const lines = [
+    `Keep: ${input.primary.name} (${input.primary.onHand} on hand @ ${formatCad(input.primary.unitCost)})`,
+    ...input.losers.map(
+      (row) => `Merge: ${row.name} (${row.onHand} on hand @ ${formatCad(row.unitCost)})`
+    ),
+    '',
+    'On-hand stock transfers through the inventory ledger. Supplier codes and barcodes move to the surviving SKU. Duplicate rows are archived.',
+  ];
+  return lines.join('\n');
 }

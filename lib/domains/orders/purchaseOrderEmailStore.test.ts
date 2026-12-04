@@ -13,9 +13,9 @@ import {
   PURCHASE_ORDER_HISTORY_LIMIT,
   PURCHASE_ORDER_RECIPIENT_REQUIRED,
 } from '@/lib/domains/orders/purchaseOrderSubmit';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 let restoreDatabaseTimezone: (() => Promise<void>) | null = null;
 

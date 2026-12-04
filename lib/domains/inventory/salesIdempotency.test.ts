@@ -16,6 +16,7 @@ import {
 } from '@/lib/domains/inventory/saleIdempotency';
 import { salesPostBodySchema } from '@/lib/security/schemas/sales';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 const staff = {
   id: 'sales-route-test',
@@ -80,8 +81,7 @@ test('POST /api/sales returns 400 for a missing or short clientMutationId', asyn
   assert.equal(short.body.success, false);
 });
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 async function stockProduct(stamp: string, units: number) {
   const product = await prisma.product.create({

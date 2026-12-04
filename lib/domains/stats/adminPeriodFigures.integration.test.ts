@@ -8,9 +8,9 @@ import {
 } from '@/lib/domains/inventory/ledger';
 import { getAdminPeriodFigures, getStoreStats, invalidateStoreStats } from '@/lib/domains/stats/storeStats';
 import { torontoRange } from '@/lib/domains/stats/storeTime';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('period figures match rescue totals, scraps, and sales without inventory', { skip: !hasDb }, async (t) => {
   try {
