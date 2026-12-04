@@ -9,6 +9,9 @@ import {
   reviewChipLabel,
   reviewCounts,
   withDefaultCreateNew,
+  invoiceLineStrongCatalogMatch,
+  rankCatalogCandidatesForInvoiceLine,
+  shouldHideCreateNewSkuButton,
   type ReceiveLineFacts,
 } from '@/lib/domains/receiving/invoiceLineReview';
 
@@ -33,6 +36,25 @@ const learned: SupplierProductLinkRef = {
   productId: 'tomatoes',
   productName: 'Hot House Tomatoes',
 };
+
+test('unmatched lines surface top catalog suggestions and hide create-new on a strong match', () => {
+  const shelf = [
+    { id: 'lemons', name: 'Lemons' },
+    { id: 'limes', name: 'Limes' },
+    { id: 'apples', name: 'Honeycrisp Apples' },
+  ];
+  const ranked = rankCatalogCandidatesForInvoiceLine('LEMONS 40LB CASE', shelf);
+  assert.ok(ranked[0]?.id === 'lemons');
+  const strong = invoiceLineStrongCatalogMatch('LEMONS 40LB CASE', shelf);
+  assert.equal(strong?.id, 'lemons');
+  assert.equal(shouldHideCreateNewSkuButton(strong, false), true);
+  assert.equal(shouldHideCreateNewSkuButton(strong, true), false);
+  const ambiguous = invoiceLineStrongCatalogMatch('Citrus', [
+    { id: 'lemons', name: 'Lemons' },
+    { id: 'limes', name: 'Limes' },
+  ]);
+  assert.equal(ambiguous, null);
+});
 
 test('match order falls through to a new item when nothing hits', () => {
   const byCode = matchInvoiceLine({ code: 'ab-12', name: 'Lemons', links: [coded, learned], catalog });

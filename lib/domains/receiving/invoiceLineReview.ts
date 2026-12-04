@@ -1,7 +1,17 @@
-import { PRODUCT_MATCH_MIN_SCORE } from '@/lib/domains/inventory/productMatching';
+import {
+  catalogDuplicateScore,
+  matchNormalizedProductName,
+  PRODUCT_MATCH_MIN_SCORE,
+  scoreProductMatch,
+} from '@/lib/domains/inventory/productMatching';
 
 /** Top two fuzzy scores within this many points are too close to auto-pick. */
 export const FUZZY_CHECK_GAP = 5;
+
+/** Strong catalog hit on an unmatched invoice line — hide create-new until the clerk opts in. */
+export const INVOICE_STRONG_MATCH_MIN_SCORE = 85;
+
+export type CatalogSuggestion = { id: string; name: string; score: number };
 
 export type InvoiceMatchSource = 'code' | 'learned_name' | 'name';
 
@@ -154,6 +164,48 @@ export function productResolutionBlockers(
 
 export const INVOICE_PRODUCT_RESOLUTION_HINT =
   'Match this line to a catalog product or choose Create new item before receiving.';
+
+export function rankCatalogCandidatesForInvoiceLine<T extends { id: string; name: string }>(
+  lineName: string,
+  catalog: readonly T[],
+  limit = 3
+): CatalogSuggestion[] {
+  const trimmed = lineName.trim();
+  if (!trimmed || catalog.length === 0) return [];
+  const scored = catalog.map((product) => ({
+    id: product.id,
+    name: product.name,
+    score: Number(
+      Math.max(scoreProductMatch(trimmed, product.name), catalogDuplicateScore(trimmed, product.name)).toFixed(1)
+    ),
+  }));
+  return scored
+    .filter((row) => row.score >= PRODUCT_MATCH_MIN_SCORE)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
+/** Clear winner among existing catalog names for an unmatched OCR line. */
+export function invoiceLineStrongCatalogMatch<T extends { id: string; name: string }>(
+  lineName: string,
+  catalog: readonly T[]
+): CatalogSuggestion | null {
+  const exact = matchNormalizedProductName(lineName, catalog);
+  if (exact) return { id: exact.id, name: exact.name, score: 100 };
+  const ranked = rankCatalogCandidatesForInvoiceLine(lineName, catalog, 2);
+  const top = ranked[0];
+  if (!top || top.score < INVOICE_STRONG_MATCH_MIN_SCORE) return null;
+  const runnerUp = ranked[1];
+  if (runnerUp && top.score - runnerUp.score <= FUZZY_CHECK_GAP) return null;
+  return top;
+}
+
+export function shouldHideCreateNewSkuButton(
+  strong: CatalogSuggestion | null,
+  createNew: boolean
+): boolean {
+  return strong !== null && createNew !== true;
+}
 
 export function assertCommitLinesProductResolved(
   lines: ReadonlyArray<{

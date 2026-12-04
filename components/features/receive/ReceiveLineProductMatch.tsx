@@ -3,6 +3,12 @@
 import React, { useEffect, useId, useState } from 'react';
 import { ModalShell } from '@/components/ui/layout/ModalShell';
 import { catalogSearchSeedFromInvoiceName } from '@/lib/domains/receiving/invoiceMatchChoice';
+import {
+  invoiceLineStrongCatalogMatch,
+  rankCatalogCandidatesForInvoiceLine,
+  shouldHideCreateNewSkuButton,
+  type CatalogSuggestion,
+} from '@/lib/domains/receiving/invoiceLineReview';
 
 type MatchSource = 'code' | 'learned_name' | 'name';
 
@@ -75,6 +81,8 @@ export function ReceiveLineProductMatch({
   const [results, setResults] = useState<CatalogPick[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [inlineSuggestions, setInlineSuggestions] = useState<CatalogSuggestion[]>([]);
+  const [strongMatch, setStrongMatch] = useState<CatalogSuggestion | null>(null);
   const badge =
     matchSource === 'code'
       ? `Matched by code${matchPrintedValue ? ` · ${matchPrintedValue}` : ''}`
@@ -83,6 +91,44 @@ export function ReceiveLineProductMatch({
         : null;
   const supplierLabel = supplierName?.trim() || 'this supplier';
   const unmatched = !productName && !createNew && !badge;
+  const hideCreateNew = shouldHideCreateNewSkuButton(strongMatch, createNew);
+
+  useEffect(() => {
+    if (presentation !== 'sheet' || !lineLabel.trim() || productName || createNew) {
+      setInlineSuggestions([]);
+      setStrongMatch(null);
+      return;
+    }
+    const controller = new AbortController();
+    const seed = catalogSearchSeedFromInvoiceName(lineLabel);
+    const handle = window.setTimeout(() => {
+      void fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(seed || lineLabel)}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          const json = (await response.json()) as { success?: boolean; products?: CatalogPick[] };
+          if (!response.ok || !json.success || !Array.isArray(json.products)) {
+            setInlineSuggestions([]);
+            setStrongMatch(null);
+            return;
+          }
+          const catalog = json.products.filter((row) => row.id && row.name);
+          setInlineSuggestions(rankCatalogCandidatesForInvoiceLine(lineLabel, catalog));
+          setStrongMatch(invoiceLineStrongCatalogMatch(lineLabel, catalog));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setInlineSuggestions([]);
+            setStrongMatch(null);
+          }
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(handle);
+      controller.abort();
+    };
+  }, [presentation, lineLabel, productName, createNew]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -108,7 +154,10 @@ export function ReceiveLineProductMatch({
             setResults([]);
             return;
           }
-          setResults(json.products.filter((row) => row.id && row.name));
+          const catalog = json.products.filter((row) => row.id && row.name);
+          setResults(catalog);
+          setInlineSuggestions(rankCatalogCandidatesForInvoiceLine(lineLabel, catalog));
+          setStrongMatch(invoiceLineStrongCatalogMatch(lineLabel, catalog));
         })
         .catch((error: unknown) => {
           if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -129,8 +178,27 @@ export function ReceiveLineProductMatch({
     <div className={presentation === 'sheet' ? '' : 'rounded-2xl border border-slate-700 bg-slate-950/70 p-3'}>
       {unmatched ? (
         <p className="mb-2 text-xs font-semibold text-amber-200">
-          Unmatched — select a catalog item or create new
+          Unmatched — pick an existing item or create new
         </p>
+      ) : null}
+      {unmatched && inlineSuggestions.length > 0 ? (
+        <div className="mb-3 rounded-xl border border-slate-700 bg-slate-900/80 p-3">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Possible matches</p>
+          <ul className="mt-2 space-y-1">
+            {inlineSuggestions.map((row) => (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  className="min-h-11 w-full rounded-xl px-3 text-left text-sm font-semibold text-emerald-100 hover:bg-emerald-500/10"
+                  onClick={() => onPick({ id: row.id, name: row.name })}
+                >
+                  Use existing · {row.name}
+                  <span className="ml-2 font-mono text-xs tabular-nums text-slate-400">{row.score}%</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {createNew && lineLabel ? (
         <p className="mb-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
@@ -174,13 +242,22 @@ export function ReceiveLineProductMatch({
           ))}
         </ul>
       ) : null}
-      {!createNew ? (
+      {!createNew && !hideCreateNew ? (
         <button
           type="button"
           className="mt-3 min-h-11 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 text-left text-sm font-bold text-emerald-100"
           onClick={onCreateNew}
         >
           + Create new item
+        </button>
+      ) : null}
+      {!createNew && hideCreateNew ? (
+        <button
+          type="button"
+          className="mt-3 min-h-11 w-full rounded-xl border border-slate-600 px-3 text-left text-sm font-semibold text-slate-200"
+          onClick={onCreateNew}
+        >
+          Create new item anyway
         </button>
       ) : null}
     </div>
@@ -198,6 +275,29 @@ export function ReceiveLineProductMatch({
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
         {pill ? (
           <p className="rounded-full border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-200">{pill}</p>
+        ) : null}
+        {unmatched && inlineSuggestions.length > 0 && !pickerOpen ? (
+          <div className="mt-1 w-full space-y-1">
+            {inlineSuggestions.slice(0, 2).map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                className="min-h-11 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 text-left text-xs font-bold text-emerald-100"
+                onClick={() => onPick({ id: row.id, name: row.name })}
+              >
+                Use existing · {row.name}
+              </button>
+            ))}
+            {hideCreateNew ? (
+              <button
+                type="button"
+                className="min-h-11 text-xs font-semibold text-slate-400 underline"
+                onClick={onCreateNew}
+              >
+                Create new item anyway
+              </button>
+            ) : null}
+          </div>
         ) : null}
         <button type="button" className="min-h-11 text-sm font-semibold text-slate-300 underline" onClick={onChange}>
           {unmatched || createNew ? 'Match product' : 'Change product'}
