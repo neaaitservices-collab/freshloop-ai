@@ -7,6 +7,7 @@ import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import { purchaseOrderLineKey, purchaseOrderOpenedWarning } from '@/components/features/orders/supplierMail';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 function manager(): AuthSessionUser {
   return {
@@ -107,8 +108,7 @@ describe('purchase order open log', { concurrency: 1 }, () => {
     }
   });
 
-  const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-  const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+  const hasDb = canRunDbIntegrationTests();
 
   test('records the edited To and warns before opening the same order again', { skip: !hasDb }, async (t) => {
     try {

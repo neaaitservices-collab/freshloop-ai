@@ -68,7 +68,7 @@ export function catalogMergeReferenceId(
 async function lockMergeProducts(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
   const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
   if (unique.length === 0) return;
-  await tx.$queryRaw(Prisma.sql`SELECT id FROM "Product" WHERE id IN (${Prisma.join(unique)}) FOR UPDATE`);
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM products WHERE id IN (${Prisma.join(unique)}) FOR UPDATE`);
 }
 
 export function pickPrimaryProduct(members: CatalogProductRef[]): CatalogProductRef {

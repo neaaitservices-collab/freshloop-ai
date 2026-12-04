@@ -5,9 +5,9 @@ import { InventoryLocation, TransactionType } from '@prisma/client';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { loadRangeChart } from '@/lib/domains/stats/storeStats';
 import { torontoRange } from '@/lib/domains/stats/storeTime';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 async function connectOrSkip(t: { skip: (message?: string) => void }): Promise<boolean> {
   if (!hasDb) {

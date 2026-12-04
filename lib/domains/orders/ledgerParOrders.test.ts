@@ -4,6 +4,7 @@ import { marksFromPurchaseOrders, openOrderRows } from '@/components/features/or
 import { stockFromPar } from '@/lib/domains/inventory/parLevel';
 import { getStockLevel, postProductReceipt, type StockLevel } from '@/lib/domains/inventory/stock';
 import { prisma } from '@/lib/db/prisma';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 const now = new Date('2026-11-26T12:00:00.000Z');
 
@@ -80,8 +81,7 @@ test('a recent order newer than the last receipt still marks the line', () => {
   assert.equal(openOrderRows([lowRow('A')], marks).length, 0);
 });
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('low stock comes from a ledger receipt against par', { skip: !hasDb }, async (t) => {
   try {

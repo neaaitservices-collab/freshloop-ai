@@ -10,20 +10,9 @@ import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import type { SupplierTimelineItem } from '@/lib/domains/suppliers/supplierActivityModel';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-function scratchDatabaseUrl(): string | null {
-  const url = process.env.DATABASE_URL?.trim() ?? '';
-  if (!url || process.env.FRESHLOOP_DB_TESTS === '0') return null;
-  try {
-    const host = new URL(url).hostname;
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return url;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-const hasScratchDb = Boolean(scratchDatabaseUrl());
+const hasScratchDb = canRunDbIntegrationTests();
 
 function user(role: AuthSessionUser['role'], id: string): AuthSessionUser {
   return {

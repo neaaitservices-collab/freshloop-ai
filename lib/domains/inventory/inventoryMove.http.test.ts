@@ -10,6 +10,7 @@ import { rebuildLotsFromLedger } from '@/lib/domains/inventory/rebuildLots';
 import { explicitMoveQuantity, postProductReceipt } from '@/lib/domains/inventory/stock';
 import { inventoryMoveBodySchema } from '@/lib/security/schemas/inventory';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 const staff: AuthSessionUser = {
   id: 'inventory-move-http',
@@ -77,8 +78,7 @@ test('POST /api/inventory/move rejects a missing or blank quantity', async (t) =
   }
 });
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('POST /api/inventory/move rejects over-on-hand and posts a real quantity', { skip: !hasDb }, async (t) => {
   try {

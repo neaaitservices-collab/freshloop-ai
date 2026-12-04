@@ -7,21 +7,9 @@ import {
   moveRetailStock,
   postProductReceipt,
 } from '@/lib/domains/inventory/stock';
+import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-
-/** True only for the CI database named freshloop_ci. Any other DATABASE_URL skips. */
-function isFreshloopCiTestDatabase(url: string, dbTestsFlag: string | undefined): boolean {
-  if (!url.trim() || dbTestsFlag === '0') return false;
-  try {
-    const database = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
-    return database === 'freshloop_ci';
-  } catch {
-    return false;
-  }
-}
-
-const hasCiDb = isFreshloopCiTestDatabase(databaseUrl, process.env.FRESHLOOP_DB_TESTS);
+const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
 function assertOneOverOnHand(results: PromiseSettledResult<unknown>): void {
   assert.equal(results.status, 'rejected');

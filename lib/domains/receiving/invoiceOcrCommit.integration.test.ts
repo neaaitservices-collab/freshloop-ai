@@ -4,9 +4,9 @@ import test from 'node:test';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { postReceipt } from '@/lib/domains/inventory/stock';
 import { commitConfirmedVoiceItems } from '@/lib/domains/inventory/voiceCommit';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 test('concurrent voice commits write one movement and one voice log', { skip: !hasDb }, async (t) => {
   try {

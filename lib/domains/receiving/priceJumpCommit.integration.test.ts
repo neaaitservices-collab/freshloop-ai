@@ -6,22 +6,10 @@ import { POST as postInvoiceOcr } from '@/app/api/invoice-ocr/route';
 import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
 import { saveInvoiceOcrDraft } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-
-/** True only for the CI database named freshloop_ci. Any other DATABASE_URL skips. */
-function isFreshloopCiTestDatabase(url: string, dbTestsFlag: string | undefined): boolean {
-  if (!url.trim() || dbTestsFlag === '0') return false;
-  try {
-    const database = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
-    return database === 'freshloop_ci';
-  } catch {
-    return false;
-  }
-}
-
-const hasCiDb = isFreshloopCiTestDatabase(databaseUrl, process.env.FRESHLOOP_DB_TESTS);
+const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
 function request(body: unknown) {
   return new NextRequest('http://localhost:3000/api/invoice-ocr', {

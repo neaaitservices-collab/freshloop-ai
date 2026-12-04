@@ -8,20 +8,9 @@ import {
   loadOpenInvoiceScan,
 } from '@/lib/domains/receiving/openInvoiceScanStore';
 import { resolveSupplierInvoice } from '@/lib/domains/receiving/supplierInvoiceIdentity';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-function scratchDatabaseUrl(): string | null {
-  const url = process.env.DATABASE_URL?.trim() ?? '';
-  if (!url || process.env.FRESHLOOP_DB_TESTS === '0') return null;
-  try {
-    const host = new URL(url).hostname;
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return url;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-const hasScratchDb = Boolean(scratchDatabaseUrl());
+const hasScratchDb = canRunDbIntegrationTests();
 
 test('an open invoice scan survives a reload until it is discarded', { skip: !hasScratchDb }, async (t) => {
   const staffId = `scan-draft-${Date.now()}`;

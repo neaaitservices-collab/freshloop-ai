@@ -5,21 +5,9 @@ import { deactivateStaff, saveStaffProfile } from '@/lib/auth/staffAccount';
 import { createPasswordResetToken } from '@/lib/auth/passwordReset';
 import { staffAccountDb } from '@/lib/auth/staffAccountStore';
 import { staffUserFromRow } from '@/lib/auth/staffSnapshot';
+import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-
-/** True only for the CI database named freshloop_ci. Any other DATABASE_URL skips. */
-function isFreshloopCiTestDatabase(url: string, dbTestsFlag: string | undefined): boolean {
-  if (!url.trim() || dbTestsFlag === '0') return false;
-  try {
-    const database = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
-    return database === 'freshloop_ci';
-  } catch {
-    return false;
-  }
-}
-
-const hasCiDb = isFreshloopCiTestDatabase(databaseUrl, process.env.FRESHLOOP_DB_TESTS);
+const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
 test(
   'deactivating a staff user keeps their inventory transactions',

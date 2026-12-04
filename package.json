@@ -12,7 +12,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --import ./lib/testing/register-server-only.mjs --test 'lib/**/*.test.ts'",
+    "test": "node --import ./lib/testing/loadTestEnv.mjs --import tsx --import ./lib/testing/register-server-only.mjs --import ./lib/testing/assertTestDatabase.mjs --test 'lib/**/*.test.ts'",
     "test:e2e": "node --import tsx --import ./lib/testing/register-server-only.mjs ./node_modules/@playwright/test/cli.js test",
     "test:e2e:install": "playwright install chromium",
     "ci": "npm run lint && npm run typecheck && npm run test && npm run build",

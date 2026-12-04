@@ -6,9 +6,9 @@ import { POST } from '@/app/api/receiving-logs/batch/route';
 import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { postReceivingLogBatch, type ReceivingLogPostInput } from '@/lib/domains/receiving/receivingLogPost';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 function line(itemName: string, externalLogId: string, screenDepartment?: string) {
   return {

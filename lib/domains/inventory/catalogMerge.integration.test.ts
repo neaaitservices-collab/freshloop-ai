@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { InventoryLocation } from '@prisma/client';
-import { parseDatabaseUrl } from '@/scripts/pilotResetGuard';
 import {
   catalogMergeReferenceId,
   mergeCatalogProducts,
 } from '@/lib/domains/inventory/catalogMerge';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { readLocationOnHand } from '@/lib/domains/inventory/lots';
 import { postProductReceipt } from '@/lib/domains/inventory/stock';
 
-const CI_DB_TOKEN = /(^|[_-])ci($|[_-])/;
 const MERGE_LOCATIONS: InventoryLocation[] = [
   InventoryLocation.Retail_Floor,
   InventoryLocation.Kitchen_Prep,
@@ -18,18 +17,7 @@ const MERGE_LOCATIONS: InventoryLocation[] = [
   InventoryLocation.Main_Storage,
 ];
 
-function hasCatalogMergeTestDb(): boolean {
-  if (process.env.FRESHLOOP_DB_TESTS === '0') return false;
-  const parsed = parseDatabaseUrl(process.env.DATABASE_URL);
-  if (!parsed) return false;
-  const db = parsed.database.toLowerCase();
-  const h = parsed.host.toLowerCase();
-  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
-  if (db.includes('test') || CI_DB_TOKEN.test(db) || db.includes('pilot') || db.includes('scratch')) {
-    return true;
-  }
-  return false;
-}
+const hasDb = canRunDbIntegrationTests();
 
 async function totalOnHand(productId: string): Promise<number> {
   const row = await prisma.inventoryTransaction.aggregate({
@@ -45,7 +33,7 @@ async function countMergeReferenceRows(referenceIds: string[]): Promise<number> 
   });
 }
 
-test('mergeCatalogProducts moves stock once and stays idempotent', { skip: !hasCatalogMergeTestDb() }, async (t) => {
+test('mergeCatalogProducts moves stock once and stays idempotent', { skip: !hasDb }, async (t) => {
   try {
     await prisma.$connect();
   } catch {
@@ -145,7 +133,7 @@ test('mergeCatalogProducts moves stock once and stays idempotent', { skip: !hasC
   }
 });
 
-test('concurrent mergeCatalogProducts cannot double-move stock', { skip: !hasCatalogMergeTestDb() }, async (t) => {
+test('concurrent mergeCatalogProducts cannot double-move stock', { skip: !hasDb }, async (t) => {
   try {
     await prisma.$connect();
   } catch {

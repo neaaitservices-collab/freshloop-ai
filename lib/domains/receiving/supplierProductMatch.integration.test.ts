@@ -6,21 +6,9 @@ import {
   loadActiveSupplierProductLinks,
   matchInvoiceLine,
 } from '@/lib/domains/receiving/supplierProductMatch';
+import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-
-/** True only for the CI database named freshloop_ci. Any other DATABASE_URL skips. */
-function isFreshloopCiTestDatabase(url: string, dbTestsFlag: string | undefined): boolean {
-  if (!url.trim() || dbTestsFlag === '0') return false;
-  try {
-    const database = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
-    return database === 'freshloop_ci';
-  } catch {
-    return false;
-  }
-}
-
-const hasCiDb = isFreshloopCiTestDatabase(databaseUrl, process.env.FRESHLOOP_DB_TESTS);
+const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
 test('supplier match database test runs only when the database name is freshloop_ci', () => {
   const ci = 'postgresql://ci:ci@127.0.0.1:5432/freshloop_ci?schema=public';

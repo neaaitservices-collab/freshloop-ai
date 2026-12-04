@@ -6,9 +6,9 @@ import { commitInvoiceOcrReceipts, saveInvoiceOcrDraft } from '@/lib/domains/rec
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import { getStockLevel } from '@/lib/domains/inventory/stock';
 import type { ReceivingLogPostInput } from '@/lib/domains/receiving/receivingLogPost';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
-const hasDb = Boolean(databaseUrl) && process.env.FRESHLOOP_DB_TESTS !== '0';
+const hasDb = canRunDbIntegrationTests();
 
 function line(overrides: Partial<ReceivingLogPostInput> & { remember?: boolean }): ReceivingLogPostInput {
   return {
