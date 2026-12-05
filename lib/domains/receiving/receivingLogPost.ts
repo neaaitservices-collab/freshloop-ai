@@ -192,6 +192,8 @@ export interface ReceivingLogPostInput {
   externalLogId?: string;
   /** When true, always create a new catalog SKU; skip supplier-code and fuzzy name matching. */
   catalogCreateNew?: boolean;
+  /** Set on the human-confirmed OCR commit path. Other posts keep the existing cost. */
+  enforcePriceGuard?: boolean;
   /** Manager acknowledged a large unit-cost move on human-confirmed OCR commit. */
   managerPriceOverride?: boolean;
   /** Required when managerPriceOverride is true (stored on the receipt audit trail). */
@@ -518,7 +520,7 @@ export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Pro
       select: { receiveCaseCost: true },
     });
     const benchmark = product?.receiveCaseCost ?? 0;
-    if (benchmark > 0) {
+    if (input.enforcePriceGuard === true && benchmark > 0) {
       const threshold = await getPriceChangeThresholdPct();
       const exceeds = unitCostExceedsPriceChangeThreshold({
         newUnitCost: input.caseCost,

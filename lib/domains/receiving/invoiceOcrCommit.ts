@@ -662,7 +662,7 @@ export async function bulkCreateConfirmedNewItems(
       }
       return { skusCreated, receiptsPosted, productIds, lineProductIds };
     },
-    { timeout: 20_000 }
+    { timeout: 45_000 }
   );
 }
 
@@ -780,6 +780,7 @@ export async function commitInvoiceOcrReceipts(input: {
       supplierId
     );
     if (creating) post.packSize = newCatalogPack(item);
+    post.enforcePriceGuard = true;
     if (input.managerPriceOverride === true) {
       post.managerPriceOverride = true;
       post.priceOverrideAuditNote = priceOverrideNote;
@@ -972,7 +973,7 @@ export async function commitInvoiceOcrReceipts(input: {
         }
         return committed;
       },
-      { timeout: 20_000 }
+      { timeout: 45_000 }
     );
   } catch (error) {
     if (error instanceof InventoryLedgerError) throw error;
