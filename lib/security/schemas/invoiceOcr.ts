@@ -56,10 +56,21 @@ export const invoiceOcrCommitBodySchema = z
       .trim()
       .min(1, 'Select a saved supplier before this invoice can be received.'),
     manualReviewOverride: z.boolean().optional(),
+    /** Required when manualReviewOverride is true. Stored on the receipt. */
+    priceOverrideAuditNote: z.string().trim().min(3).max(500).optional(),
     /** Fills stored gaps. A clerk cannot clear an assumed department with this. */
     resolutions: invoiceOcrResolutionsSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    if (body.manualReviewOverride === true && !body.priceOverrideAuditNote) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['priceOverrideAuditNote'],
+        message: 'A price override requires an audit note.',
+      });
+    }
+  });
 
 export type InvoiceOcrCommitBody = z.infer<typeof invoiceOcrCommitBodySchema>;
 

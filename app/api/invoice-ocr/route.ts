@@ -883,6 +883,7 @@ export async function POST(req: NextRequest) {
       }
       const managerRoles: RoleName[] = ['ADMIN', 'STORE_MANAGER'];
       const actorIsManager = managerRoles.includes(actor.role);
+      const managerPriceOverride = actorIsManager && commitBody.manualReviewOverride === true;
       const storedPayload = draft.payload as unknown as OcrDraftPayload;
       const payload = commitBody.resolutions
         ? applyOcrDraftResolutions(storedPayload, commitBody.resolutions, {
@@ -948,6 +949,10 @@ export async function POST(req: NextRequest) {
           },
           manualReviewOverride: commitBody.manualReviewOverride,
           actorIsManager,
+          managerPriceOverride,
+          ...(managerPriceOverride
+            ? { priceOverrideAuditNote: commitBody.priceOverrideAuditNote }
+            : {}),
           draftId: draft.id,
         });
       } catch (error) {
