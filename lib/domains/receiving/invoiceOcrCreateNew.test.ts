@@ -28,6 +28,29 @@ test('unit quantity_kind uses pack 1 so sellable units are not multiplied by cas
   assert.equal(fields.unresolved, true);
 });
 
+test('a bag line keeps the printed pack when quantity kind is inferred', () => {
+  const fields = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    line_name: '10LB CANDY CANE BEETS',
+    quantity: 1,
+    unit: 'BAG',
+    unit_cost: 14,
+    case_pack_size: 10,
+  });
+  assert.equal(fields.packSize, 10);
+  assert.equal(fields.casesReceived, 1);
+  assert.equal(fields.caseCost, 14);
+  assert.equal(fields.catalogCreateNew, true);
+});
+
+test('an explicit unit kind still posts one-for-one when a pack is printed', () => {
+  const fields = draftLineReceivingFields(
+    baseLine({ quantity: 1, quantity_kind: 'units', unit: 'BAG', case_pack_size: 10, unit_cost: 14 })
+  );
+  assert.equal(fields.packSize, 1);
+});
+
 test('cases quantity_kind keeps invoice case pack for ledger math', () => {
   const fields = draftLineReceivingFields(
     baseLine({ quantity: 2, quantity_kind: 'cases', case_pack_size: 12 })

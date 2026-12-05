@@ -113,6 +113,40 @@ test('header total uses the printed subtotal, otherwise the line sum', () => {
   assert.equal(summed.totalAmount, 1500.75);
 });
 
+test('a bag with a printed pack is reviewed as cases and a pound line stays units', () => {
+  const beets = draftFrom([
+    source({
+      item_name: '10LB CANDY CANE BEETS',
+      product_id: '',
+      quantity: 1,
+      unit: 'BAG',
+      unit_cost: 14,
+      case_pack_size: 10,
+    }),
+  ]);
+  const beet = beets.lines[0];
+  assert.ok(beet);
+  assert.equal(beet.quantity_kind, 'cases');
+  assert.equal(beet.case_pack_size, 10);
+  const shown = beet.unit || (beet.quantity_kind === 'cases' ? 'cases' : 'units');
+  assert.equal(shown, 'cases');
+
+  const onions = draftFrom([
+    source({
+      item_name: 'SPANISH ONIONS',
+      product_id: '',
+      quantity: 1,
+      unit: 'lb',
+      unit_cost: 20,
+      case_pack_size: 50,
+    }),
+  ]);
+  const onion = onions.lines[0];
+  assert.ok(onion);
+  assert.equal(onion.quantity_kind, 'units');
+  assert.equal(onion.unit, undefined);
+});
+
 test('pack and cost edits apply only to a new item, and a zero cost is rejected', () => {
   const matched = draftFrom([source({ product_id: 'apples', unit_cost: 10, case_pack_size: 1 })]);
   const ignored = applyOcrDraftResolutions(matched, {

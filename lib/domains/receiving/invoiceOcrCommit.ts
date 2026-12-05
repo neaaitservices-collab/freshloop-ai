@@ -26,6 +26,7 @@ import {
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
+import { type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { loadProductCatalog } from '@/lib/domains/catalog/productCatalog';
@@ -45,6 +46,8 @@ import {
   resolveSupplierInvoice,
   SUPPLIER_REQUIRED_ERROR,
 } from '@/lib/domains/receiving/supplierInvoiceIdentity';
+
+export { quantityKindForInvoiceUnit, type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
 
 export interface CommitReceiptSlot {
   transactionId: string;
@@ -90,19 +93,6 @@ export async function settleCommitPosts(
     });
   }
   return { receipts, postedRows };
-}
-
-export type OcrQuantityKind = 'units' | 'cases';
-
-/** Preview lines say `unit: "cases"`. Commit must not treat that quantity as units. */
-export function quantityKindForInvoiceUnit(
-  unit: string | undefined,
-  explicit?: OcrQuantityKind
-): OcrQuantityKind {
-  if (explicit === 'cases' || explicit === 'units') return explicit;
-  const value = (unit ?? '').trim().toLowerCase();
-  if (value.includes('case') || value === 'cs' || value === 'ctn') return 'cases';
-  return 'units';
 }
 
 export type OcrReviewReasonCode =

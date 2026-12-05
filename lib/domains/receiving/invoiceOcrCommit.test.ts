@@ -6,6 +6,8 @@ import {
   settleCommitPosts,
   vendorInvoiceDuplicateKey,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { invoiceLinePostInput } from '@/lib/domains/receiving/supplierInvoiceIdentity';
+import { roundCad } from '@/lib/utils/money';
 import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
 import type { ReceivingLogPostInput, ReceivingLogPostResult } from '@/lib/domains/receiving/receivingLogPost';
 import { draftIsFullyPosted } from '@/lib/domains/receiving/invoiceOcrReceive';
@@ -38,6 +40,37 @@ test('case receipts use catalog sellable units per case, not raw invoice pack', 
   );
   assert.equal(resolved.units, 12);
   assert.equal(resolved.unitCost, 4);
+});
+
+test('a case post keeps a printed pack and a unit post does not multiply it', async () => {
+  const bag = await invoiceLinePostInput(
+    {
+      printedName: '10LB CANDY CANE BEETS',
+      quantity: 1,
+      unitCost: 14,
+      quantityKind: 'cases',
+      casePackSize: 10,
+    },
+    '33333333-3333-4333-8333-333333333333',
+    'supplier-beets'
+  );
+  assert.equal(bag.packSize, 10);
+  assert.equal(bag.casesReceived, 1);
+  assert.equal(roundCad(bag.caseCost / bag.packSize), roundCad(1.4));
+
+  const pounds = await invoiceLinePostInput(
+    {
+      printedName: 'SPANISH ONIONS',
+      quantity: 50,
+      unitCost: 0.8,
+      quantityKind: 'units',
+      casePackSize: 50,
+    },
+    '33333333-3333-4333-8333-333333333334',
+    'supplier-onions'
+  );
+  assert.equal(pounds.packSize, 1);
+  assert.equal(pounds.casesReceived, 50);
 });
 
 test('unit receipts keep the quoted unit cost', () => {
