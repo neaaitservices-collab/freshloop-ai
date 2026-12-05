@@ -37,6 +37,7 @@ import {
   clerkCannotConfirm,
   clerkManagerReviewCopy,
   CLERK_MANAGER_REASON,
+  invoicePriceOverrideCommitFields,
   invoiceRequestErrorMessage,
   lineBlockerNeedsManager,
   managerApprovalLabel,
@@ -183,6 +184,7 @@ export function InvoicePageScanSheet({
   const [dateConfirmed, setDateConfirmed] = useState(false);
   const [showAllLines, setShowAllLines] = useState(false);
   const [managerApproved, setManagerApproved] = useState(false);
+  const [priceOverrideAuditNote, setPriceOverrideAuditNote] = useState('');
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
@@ -213,6 +215,7 @@ export function InvoicePageScanSheet({
     setDateConfirmed(false);
     setShowAllLines(false);
     setManagerApproved(false);
+    setPriceOverrideAuditNote('');
     setCreatingSupplier(false);
     setLineEdits({});
     setNewSupplier(false);
@@ -664,12 +667,21 @@ export function InvoicePageScanSheet({
               ...(mergedLines.length > 0 ? { lines: mergedLines } : {}),
             }
           : undefined;
+      const priceOverride = invoicePriceOverrideCommitFields({
+        manager,
+        optedIn: managerApproved,
+        lines: view.lines,
+        blockers: view.blockers,
+        auditNote: priceOverrideAuditNote,
+      });
       const json = await postJson({
         confirmCommit: true,
         draftId: view.draftId,
         supplierId,
         ...(resolutions ? { resolutions } : {}),
-        ...(managerApproved && manager ? { manualReviewOverride: true } : {}),
+        ...(priceOverride
+          ? { manualReviewOverride: true, priceOverrideAuditNote: priceOverride.priceOverrideAuditNote }
+          : {}),
       });
       if (json.committed !== true && json.success !== true) {
         throw new Error(typeof json.error === 'string' ? json.error : 'The invoice was not received.');
@@ -765,8 +777,20 @@ export function InvoicePageScanSheet({
     : false;
   const unresolvedCatalog =
     view?.lines.some((line, index) => lineUnresolvedForReceive(line.productId, lineEdits[index])) ?? false;
+  const auditNote = priceOverrideAuditNote.trim();
+  const auditNoteReady = auditNote.length >= 3 && auditNote.length <= 500;
   const confirmBlocked =
-    clerkBlocked || (showOverride && signoff && !managerApproved) || unresolvedCatalog;
+    clerkBlocked ||
+    (showOverride && signoff && !managerApproved) ||
+    (signoff && manager && !auditNoteReady) ||
+    unresolvedCatalog;
+  const reviewWarnings = (view?.reviewFlags ?? []).filter(
+    (flag) => flag.trim().length > 0 && !shownBlockers.includes(flag)
+  );
+  const invoiceWarnings = [
+    ...shownBlockers.filter((blocker) => isInvoiceLevelBlocker(blocker) || lineBlockerNeedsManager(blocker)),
+    ...reviewWarnings,
+  ];
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/80 md:items-center" role="presentation">
@@ -1063,13 +1087,11 @@ export function InvoicePageScanSheet({
                   setSheet({ index, fromCheck: true });
                 }}
               />
-              {shownBlockers.some((blocker) => isInvoiceLevelBlocker(blocker) || lineBlockerNeedsManager(blocker)) ? (
+              {invoiceWarnings.length > 0 ? (
                 <ul className="space-y-1 rounded-xl border border-amber-800/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-100">
-                  {shownBlockers
-                    .filter((blocker) => isInvoiceLevelBlocker(blocker) || lineBlockerNeedsManager(blocker))
-                    .map((blocker) => (
-                      <li key={blocker}>{blocker}</li>
-                    ))}
+                  {invoiceWarnings.map((blocker) => (
+                    <li key={blocker}>{blocker}</li>
+                  ))}
                 </ul>
               ) : null}
               <ul className="divide-y divide-slate-800 rounded-2xl border border-slate-800">
@@ -1270,6 +1292,21 @@ export function InvoicePageScanSheet({
         <footer className="border-t border-slate-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {step === 'review' && dateBlocksConfirm ? (
             <p className="mb-2 text-sm font-semibold text-amber-200">{PICK_INVOICE_DATE_TO_CONFIRM}</p>
+          ) : null}
+          {step === 'review' && signoff && manager ? (
+            <label className="mb-2 block text-xs font-semibold text-amber-100">
+              Price override audit note
+              <textarea
+                value={priceOverrideAuditNote}
+                onChange={(event) => setPriceOverrideAuditNote(event.target.value)}
+                maxLength={500}
+                rows={3}
+                className="mt-1 min-h-20 w-full rounded-xl border border-amber-400/60 bg-slate-950 px-3 py-2 text-sm font-normal text-slate-100"
+                aria-label="Price override audit note"
+                placeholder="Why this cost is accepted"
+              />
+              <span className="mt-1 block font-normal text-amber-200/80">3-500 characters</span>
+            </label>
           ) : null}
           <div className="flex gap-2">
             {step === 'choose' ? (
@@ -1680,7 +1717,7 @@ function viewFromRestored(scan: RestoredInvoiceScan): ScanView {
     ...(pageScan?.printedSubtotal !== undefined ? { printedSubtotal: pageScan.printedSubtotal } : {}),
     ...(pageScan?.printedHst !== undefined ? { printedHst: pageScan.printedHst } : {}),
     ...(pageScan?.printedPst !== undefined ? { printedPst: pageScan.printedPst } : {}),
-    blockers: [...(pageScan?.blockers ?? []), ...(pageScan?.reviewFlags ?? [])],
+    blockers: pageScan?.blockers ?? [],
     reviewFlags: pageScan?.reviewFlags ?? [],
     vendorName: scan.vendorName,
     invoiceNumber: scan.invoiceNumber,

@@ -291,6 +291,7 @@ test('a case-cost jump from 5 to 6 needs a manager note', { skip: !canRunDbInteg
     )
   );
   assert.equal(missingNote.status, 400);
+  assert.match(String(missingNote.body.error ?? ''), /priceOverrideAuditNote: A price override requires an audit note\./);
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 0);
 
   asRole('RECEIVING_CLERK');
@@ -330,3 +331,230 @@ test('a case-cost jump from 5 to 6 needs a manager note', { skip: !canRunDbInteg
   });
   assert.match(receipt?.notes ?? '', new RegExp(note));
 });
+
+async function cleanupCommitFixture(ids: {
+  user?: string;
+  supplier?: string;
+  products?: string[];
+  names?: string[];
+  draft?: string;
+}) {
+  setReceivingStaffTestAuth(null);
+  const named = ids.names?.length
+    ? await prisma.product.findMany({ where: { name: { in: ids.names } }, select: { id: true } })
+    : [];
+  const productIds = [...new Set([...(ids.products ?? []), ...named.map((row) => row.id)])];
+  if (productIds.length) {
+    const deliveries = await prisma.receivingDelivery.findMany({
+      where: { catalogProductId: { in: productIds } },
+      select: { id: true },
+    });
+    const deliveryIds = deliveries.map((row) => row.id);
+    await prisma.ledgerIdempotencyKey.deleteMany({
+      where: { key: { in: deliveryIds.map((id) => `recv:${id}`) } },
+    });
+    await prisma.receivingDelivery.deleteMany({ where: { id: { in: deliveryIds } } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: { in: productIds } } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: { in: productIds } } });
+    await prisma.supplierProductMatch.deleteMany({ where: { productId: { in: productIds } } });
+  }
+  if (ids.supplier) {
+    await prisma.invoiceLineItem.deleteMany({ where: { invoice: { supplierId: ids.supplier } } });
+    await prisma.vendorInvoice.deleteMany({ where: { supplierId: ids.supplier } });
+    await prisma.supplierInvoiceDocument.deleteMany({ where: { supplierId: ids.supplier } });
+    await prisma.supplierProductMatch.deleteMany({ where: { supplierId: ids.supplier } });
+    await prisma.supplier.deleteMany({ where: { id: ids.supplier } });
+  }
+  if (ids.draft) await prisma.invoiceOcrDraft.deleteMany({ where: { id: ids.draft } });
+  if (ids.user) {
+    await prisma.invoiceOcrDraft.deleteMany({ where: { staffId: ids.user } });
+    await prisma.user.deleteMany({ where: { id: ids.user } });
+  }
+  if (productIds.length) await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+}
+
+test(
+  'a new-supplier commit with no prior cost succeeds without a note or override flag',
+  { skip: !canRunDbIntegrationTests() },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `newsup-${Date.now()}`;
+    const lineName = `Jonluca bananas ${stamp}`;
+    const ids: { user?: string; supplier?: string; draft?: string } = {};
+    t.after(() => cleanupCommitFixture({ ...ids, names: [lineName] }));
+
+    const user = await prisma.user.create({
+      data: {
+        name: `Manager ${stamp}`,
+        email: `${stamp}@example.com`,
+        position: 'Receiver',
+        role: 'STORE_MANAGER',
+      },
+    });
+    ids.user = user.id;
+    const supplier = await prisma.supplier.create({ data: { name: `JONLUCA NEAL ${stamp}` } });
+    ids.supplier = supplier.id;
+    const draft = await saveInvoiceOcrDraft(user.id, {
+      vendorName: supplier.name,
+      invoiceNumber: `1259978-${stamp}`,
+      invoiceDate: '2026-11-20',
+      totalAmount: 1945.55,
+      printedSubtotal: 1945.55,
+      pageScanReviewFlags: ['Invoice subtotal 1945.55 does not match the line sum 20.00.'],
+      departmentBreakdown: { PRODUCE: 20 },
+      lines: [
+        {
+          product_id: '',
+          create_new: true,
+          quantity: 2,
+          quantity_kind: 'units',
+          unit_cost: 10,
+          case_pack_size: 1,
+          line_name: lineName,
+          department: 'PRODUCE',
+          line_confidence: 0.99,
+          requires_approval: false,
+          line_total_mismatch: true,
+        },
+      ],
+    });
+    ids.draft = draft.id;
+
+    setReceivingStaffTestAuth(async () => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: 'STORE_MANAGER',
+      position: user.position,
+      hourlyRate: null,
+    }));
+
+    const committed = await readJsonResponse(
+      await postInvoiceOcr(
+        request({
+          confirmCommit: true,
+          draftId: draft.id,
+          supplierId: supplier.id,
+        })
+      )
+    );
+    assert.equal(committed.status, 200, String(committed.body.error ?? committed.body));
+    assert.equal(committed.body.committed, true);
+    const product = await prisma.product.findFirst({ where: { name: lineName }, select: { id: true } });
+    assert.ok(product);
+    assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 2);
+  }
+);
+
+test(
+  'a zero or null prior receive cost commits without a price override',
+  { skip: !canRunDbIntegrationTests() },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `noprior-${Date.now()}`;
+    const ids: { user?: string; supplier?: string; products?: string[]; draft?: string } = {};
+    t.after(() => cleanupCommitFixture(ids));
+
+    const user = await prisma.user.create({
+      data: {
+        name: `Manager ${stamp}`,
+        email: `${stamp}@example.com`,
+        position: 'Receiver',
+        role: 'STORE_MANAGER',
+      },
+    });
+    ids.user = user.id;
+    const supplier = await prisma.supplier.create({ data: { name: `Empty Cost ${stamp}` } });
+    ids.supplier = supplier.id;
+    const nullCost = await prisma.product.create({
+      data: {
+        name: `Null cost ${stamp}`,
+        department: 'PRODUCE',
+        standardCost: 4,
+        receiveCaseCost: null,
+        retailPrice: 8,
+        shelfLifeDays: 4,
+      },
+    });
+    const zeroCost = await prisma.product.create({
+      data: {
+        name: `Zero cost ${stamp}`,
+        department: 'PRODUCE',
+        standardCost: 4,
+        receiveCaseCost: 0,
+        retailPrice: 8,
+        shelfLifeDays: 4,
+      },
+    });
+    ids.products = [nullCost.id, zeroCost.id];
+    const draft = await saveInvoiceOcrDraft(user.id, {
+      vendorName: supplier.name,
+      invoiceNumber: `INV-${stamp}`,
+      invoiceDate: '2026-11-21',
+      totalAmount: 24,
+      printedSubtotal: 24,
+      departmentBreakdown: { PRODUCE: 24 },
+      lines: [
+        {
+          product_id: nullCost.id,
+          quantity: 1,
+          quantity_kind: 'units',
+          unit_cost: 12,
+          case_pack_size: 1,
+          line_name: nullCost.name,
+          department: 'PRODUCE',
+          line_confidence: 0.99,
+          requires_approval: false,
+        },
+        {
+          product_id: zeroCost.id,
+          quantity: 1,
+          quantity_kind: 'units',
+          unit_cost: 12,
+          case_pack_size: 1,
+          line_name: zeroCost.name,
+          department: 'PRODUCE',
+          line_confidence: 0.99,
+          requires_approval: false,
+        },
+      ],
+    });
+    ids.draft = draft.id;
+
+    setReceivingStaffTestAuth(async () => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: 'STORE_MANAGER',
+      position: user.position,
+      hourlyRate: null,
+    }));
+
+    const committed = await readJsonResponse(
+      await postInvoiceOcr(
+        request({
+          confirmCommit: true,
+          draftId: draft.id,
+          supplierId: supplier.id,
+        })
+      )
+    );
+    assert.equal(committed.status, 200, String(committed.body.error ?? committed.body));
+    assert.equal(committed.body.committed, true);
+    assert.equal(committed.body.transactionsCreated, 2);
+    assert.equal(await getCurrentStock(nullCost.id, InventoryLocation.Retail_Floor), 1);
+    assert.equal(await getCurrentStock(zeroCost.id, InventoryLocation.Retail_Floor), 1);
+  }
+);

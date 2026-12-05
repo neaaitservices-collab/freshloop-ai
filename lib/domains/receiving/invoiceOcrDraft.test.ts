@@ -92,6 +92,19 @@ test('manager approval clears cost_guardrail, including a stale scan list, and a
   assert.equal(unchecked.includes('Line 8 is unresolved (cost_guardrail).'), true);
 });
 
+test('a subtotal mismatch and a line total gap do not require a price override', () => {
+  const draft = draftFrom([
+    source({ line_total_mismatch: true, line_confidence: 0.99, requires_approval: false }),
+  ]);
+  draft.pageScanReviewFlags = ['Invoice subtotal 1945.55 does not match the line sum 1232.55.'];
+  const blockers = draftPostingBlockers(draft, { actorIsManager: true, manualReviewOverride: false });
+  assert.equal(blockers.some((row) => /subtotal|line_total_mismatch|cost_guardrail/.test(row)), false);
+  assert.equal(
+    draft.lines[0]?.review_reasons?.includes('line_total_mismatch'),
+    true
+  );
+});
+
 test('header total uses the printed subtotal, otherwise the line sum', () => {
   assert.equal(selectInvoiceHeaderTotal({ printedSubtotal: 1536.08, lineAmounts: [1500.75] }), 1536.08);
   assert.equal(selectInvoiceHeaderTotal({ printedSubtotal: 0, lineAmounts: [10, 5.5] }), 15.5);

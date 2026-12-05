@@ -104,6 +104,26 @@ export function clerkManagerReviewCopy(input: {
 }
 
 /**
+ * manualReviewOverride is the price-override flag. Send it only when a cost guardrail
+ * or low-confidence line needs a manager, that manager opted in, and the note is 3-500
+ * characters after trim. A subtotal mismatch and a line whose printed total does not
+ * add up are warnings. Checking those does not send the flag.
+ */
+export function invoicePriceOverrideCommitFields(input: {
+  manager: boolean;
+  optedIn: boolean;
+  lines: readonly { requiresApproval?: boolean }[];
+  blockers: readonly string[];
+  auditNote: string;
+}): { manualReviewOverride: true; priceOverrideAuditNote: string } | null {
+  if (!input.manager || !input.optedIn) return null;
+  if (!needsManagerSignoff({ lines: input.lines, blockers: input.blockers })) return null;
+  const note = input.auditNote.trim();
+  if (note.length < 3 || note.length > 500) return null;
+  return { manualReviewOverride: true, priceOverrideAuditNote: note };
+}
+
+/**
  * Old invoice-modal approval sentence.
  * The page scan does not return the store's live guardrail percent, so this uses the same 20% fallback.
  * With no price-jump lines, the sheet has only a subtotal flag or a Check line.

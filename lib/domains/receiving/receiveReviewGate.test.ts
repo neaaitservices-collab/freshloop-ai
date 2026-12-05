@@ -9,6 +9,7 @@ import {
   CLERK_MANAGER_REASON,
   clerkCannotConfirm,
   clerkManagerReviewCopy,
+  invoicePriceOverrideCommitFields,
   invoiceRequestErrorMessage,
   lineBlockerNeedsManager,
   managerApprovalLabel,
@@ -102,6 +103,48 @@ test('a checked manager approval clears cost_guardrail and leaves every other bl
   assert.deepEqual(reviewBlockersAfterApproval({ manager: false, approved: true, blockers }), blockers);
 });
 
+test('warnings do not send a price override, and a real jump sends the trimmed note', () => {
+  const subtotal = 'Invoice subtotal 1945.55 does not match the line sum 1232.55.';
+  const warnings = invoicePriceOverrideCommitFields({
+    manager: true,
+    optedIn: true,
+    lines: [{ requiresApproval: false }],
+    blockers: [subtotal],
+    auditNote: 'Checked the printed subtotal.',
+  });
+  assert.equal(warnings, null);
+
+  const shortNote = invoicePriceOverrideCommitFields({
+    manager: true,
+    optedIn: true,
+    lines: [priceJump],
+    blockers: [],
+    auditNote: '  no ',
+  });
+  assert.equal(shortNote, null);
+
+  const declined = invoicePriceOverrideCommitFields({
+    manager: true,
+    optedIn: false,
+    lines: [priceJump],
+    blockers: [],
+    auditNote: 'Manager confirmed the scanned case cost.',
+  });
+  assert.equal(declined, null);
+
+  const sent = invoicePriceOverrideCommitFields({
+    manager: true,
+    optedIn: true,
+    lines: [priceJump],
+    blockers: ['Line 1 is unresolved (cost_guardrail).'],
+    auditNote: '  Manager confirmed the scanned case cost.  ',
+  });
+  assert.deepEqual(sent, {
+    manualReviewOverride: true,
+    priceOverrideAuditNote: 'Manager confirmed the scanned case cost.',
+  });
+});
+
 test('a receiver with only a subtotal flag can confirm', () => {
   const reviewFlags = [subtotalFlag];
   assert.equal(showManagerOverride({ manager: true, reviewFlags, lines: [] }), true);
@@ -169,7 +212,11 @@ test('the receive sheet wires the override checkbox and the new-supplier button'
   assert.match(sheet, /lineBlockerNeedsManager\(blocker\)/);
   assert.match(sheet, /reviewBlockersAfterApproval\(/);
   assert.match(sheet, /invoiceRequestErrorMessage\(response\.status, json\)/);
+  assert.match(sheet, /invoicePriceOverrideCommitFields\(/);
   assert.match(sheet, /manualReviewOverride: true/);
+  assert.match(sheet, /priceOverrideAuditNote: priceOverride.priceOverrideAuditNote/);
+  assert.match(sheet, /Price override audit note/);
+  assert.match(sheet, /aria-label="Price override audit note"/);
   assert.match(sheet, /<OcrSupplierCreateButton/);
   assert.match(sheet, /JSON\.stringify\(\{ name: printedSupplierName\(view\.vendorName\) \}\)/);
   assert.match(sheet, /setSupplierId\(json\.supplier\.id\)/);

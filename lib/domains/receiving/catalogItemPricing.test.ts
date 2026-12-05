@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   applyPresetMarginToUnitPrice,
   displayedCustomFloorAfterRefresh,
+  enforcePriceGuardForCommitLine,
   formatUnitPriceFromCase,
   grossMarginPercent,
   parseCatalogPriceInput,
+  priceJumpGuardApplies,
   saveCatalogPricing,
   syncCustomPriceSurfaces,
   UnitCostConfirmRequiredError,
@@ -107,4 +109,17 @@ test('declining the unit-cost confirm does not send a second save', async () => 
     (error: unknown) => error instanceof UnitCostConfirmRequiredError
   );
   assert.equal(calls, 1);
+});
+
+test('the price-jump guard ignores a missing, zero, or new-item prior cost', () => {
+  assert.equal(priceJumpGuardApplies(null), false);
+  assert.equal(priceJumpGuardApplies(undefined), false);
+  assert.equal(priceJumpGuardApplies(0), false);
+  assert.equal(priceJumpGuardApplies(Number.NaN), false);
+  assert.equal(priceJumpGuardApplies(-1), false);
+  assert.equal(priceJumpGuardApplies(5), true);
+  assert.equal(enforcePriceGuardForCommitLine({ createNew: true, priorReceiveCaseCost: 5 }), false);
+  assert.equal(enforcePriceGuardForCommitLine({ createNew: false, priorReceiveCaseCost: null }), false);
+  assert.equal(enforcePriceGuardForCommitLine({ createNew: false, priorReceiveCaseCost: 0 }), false);
+  assert.equal(enforcePriceGuardForCommitLine({ createNew: false, priorReceiveCaseCost: 5 }), true);
 });
