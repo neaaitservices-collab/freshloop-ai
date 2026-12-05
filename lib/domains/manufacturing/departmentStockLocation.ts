@@ -26,6 +26,7 @@ export function inventoryLocationForDepartment(department: Department): Inventor
     case Department.BAKERY:
     case Department.PANTRY:
     case Department.GROCERY:
+    case Department.BEER_ALCOHOL:
       return InventoryLocation.Main_Storage;
   }
 }
