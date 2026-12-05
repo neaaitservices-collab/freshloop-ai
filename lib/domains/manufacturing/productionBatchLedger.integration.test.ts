@@ -126,11 +126,7 @@ async function teardown(
   await prisma.inventoryLot.deleteMany({ where: { productId: { in: productIds } } });
   await prisma.inventoryTransaction.deleteMany({
     where: {
-      OR: [
-        { productId: { in: productIds } },
-        { referenceId: { in: referenceIds } },
-        { referenceId: { startsWith: 'MFG-' } },
-      ],
+      OR: [{ productId: { in: productIds } }, { referenceId: { in: referenceIds } }],
     },
   });
   await prisma.recipeBOM.deleteMany({ where: { recipeId: seeded.recipe.id } });
