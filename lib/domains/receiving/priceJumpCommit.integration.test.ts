@@ -6,7 +6,7 @@ import { POST as postInvoiceOcr } from '@/app/api/invoice-ocr/route';
 import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
 import { saveInvoiceOcrDraft } from '@/lib/domains/receiving/invoiceOcrCommit';
-import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
+import { canRunDbIntegrationTests, isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
 
 const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
@@ -72,7 +72,7 @@ test('a manager override commits a price-jump draft with matching totals', { ski
       name: `Manager ${stamp}`,
       email: `${stamp}@example.com`,
       position: 'Receiver',
-      role: 'RECEIVING_CLERK',
+      role: 'STORE_MANAGER',
     },
   });
   ids.user = user.id;
@@ -150,6 +150,7 @@ test('a manager override commits a price-jump draft with matching totals', { ski
         draftId: draft.id,
         supplierId: supplier.id,
         manualReviewOverride: true,
+        priceOverrideAuditNote: 'Clerk note cannot approve this cost.',
       })
     )
   );
@@ -165,6 +166,7 @@ test('a manager override commits a price-jump draft with matching totals', { ski
         draftId: draft.id,
         supplierId: supplier.id,
         manualReviewOverride: true,
+        priceOverrideAuditNote: 'Manager confirmed the scanned case cost.',
       })
     )
   );
@@ -177,4 +179,154 @@ test('a manager override commits a price-jump draft with matching totals', { ski
     select: { consumedAt: true },
   });
   assert.ok(stored?.consumedAt);
+});
+
+test('a case-cost jump from 5 to 6 needs a manager note', { skip: !canRunDbIntegrationTests() }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+
+  const stamp = `jump6-${Date.now()}`;
+  const note = 'Approved the six dollar case.';
+  const ids: { user?: string; supplier?: string; product?: string; draft?: string } = {};
+  t.after(async () => {
+    setReceivingStaffTestAuth(null);
+    const productId = ids.product;
+    if (productId) {
+      const deliveries = await prisma.receivingDelivery.findMany({
+        where: { catalogProductId: productId },
+        select: { id: true },
+      });
+      const deliveryIds = deliveries.map((row) => row.id);
+      await prisma.ledgerIdempotencyKey.deleteMany({
+        where: { key: { in: deliveryIds.map((id) => `recv:${id}`) } },
+      });
+      await prisma.receivingDelivery.deleteMany({ where: { id: { in: deliveryIds } } });
+      await prisma.inventoryLot.deleteMany({ where: { productId } });
+      await prisma.inventoryTransaction.deleteMany({ where: { productId } });
+    }
+    if (ids.supplier) {
+      await prisma.invoiceLineItem.deleteMany({ where: { invoice: { supplierId: ids.supplier } } });
+      await prisma.vendorInvoice.deleteMany({ where: { supplierId: ids.supplier } });
+      await prisma.supplierInvoiceDocument.deleteMany({ where: { supplierId: ids.supplier } });
+      await prisma.supplier.deleteMany({ where: { id: ids.supplier } });
+    }
+    if (ids.draft) await prisma.invoiceOcrDraft.deleteMany({ where: { id: ids.draft } });
+    if (ids.user) {
+      await prisma.invoiceOcrDraft.deleteMany({ where: { staffId: ids.user } });
+      await prisma.user.deleteMany({ where: { id: ids.user } });
+    }
+    if (productId) await prisma.product.deleteMany({ where: { id: productId } });
+  });
+
+  const user = await prisma.user.create({
+    data: {
+      name: `Manager ${stamp}`,
+      email: `${stamp}@example.com`,
+      position: 'Receiver',
+      role: 'STORE_MANAGER',
+    },
+  });
+  ids.user = user.id;
+  const supplier = await prisma.supplier.create({ data: { name: `Jump Supplier ${stamp}` } });
+  ids.supplier = supplier.id;
+  const product = await prisma.product.create({
+    data: {
+      name: `Bananas ${stamp}`,
+      department: 'PRODUCE',
+      standardCost: 5,
+      receiveCaseCost: 5,
+      retailPrice: 8,
+      shelfLifeDays: 4,
+    },
+  });
+  ids.product = product.id;
+  const invoiceNumber = `INV-${stamp}`;
+  const draft = await saveInvoiceOcrDraft(user.id, {
+    vendorName: `Jump Supplier ${stamp}`,
+    invoiceNumber,
+    invoiceDate: '2026-11-14',
+    totalAmount: 6,
+    printedSubtotal: 6,
+    departmentBreakdown: { PRODUCE: 6 },
+    lines: [
+      {
+        product_id: product.id,
+        quantity: 1,
+        quantity_kind: 'units',
+        unit_cost: 6,
+        case_pack_size: 1,
+        line_name: `Bananas ${stamp}`,
+        department: 'PRODUCE',
+        line_confidence: 0.99,
+        requires_approval: false,
+      },
+    ],
+  });
+  ids.draft = draft.id;
+
+  const asRole = (role: 'RECEIVING_CLERK' | 'STORE_MANAGER') => {
+    setReceivingStaffTestAuth(async () => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role,
+      position: user.position,
+      hourlyRate: null,
+    }));
+  };
+
+  asRole('STORE_MANAGER');
+  const missingNote = await readJsonResponse(
+    await postInvoiceOcr(
+      request({
+        confirmCommit: true,
+        draftId: draft.id,
+        supplierId: supplier.id,
+        manualReviewOverride: true,
+      })
+    )
+  );
+  assert.equal(missingNote.status, 400);
+  assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 0);
+
+  asRole('RECEIVING_CLERK');
+  const clerk = await readJsonResponse(
+    await postInvoiceOcr(
+      request({
+        confirmCommit: true,
+        draftId: draft.id,
+        supplierId: supplier.id,
+        manualReviewOverride: true,
+        priceOverrideAuditNote: note,
+      })
+    )
+  );
+  assert.equal(clerk.status, 409);
+  assert.equal(clerk.body.code, 'PRICE_CHANGE_GUARD');
+  assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 0);
+
+  asRole('STORE_MANAGER');
+  const committed = await readJsonResponse(
+    await postInvoiceOcr(
+      request({
+        confirmCommit: true,
+        draftId: draft.id,
+        supplierId: supplier.id,
+        manualReviewOverride: true,
+        priceOverrideAuditNote: note,
+      })
+    )
+  );
+  assert.equal(committed.status, 200);
+  assert.equal(committed.body.committed, true);
+  assert.equal(committed.body.transactionsCreated, 1);
+  const receipt = await prisma.inventoryTransaction.findFirst({
+    where: { productId: product.id, transactionType: 'Receive' },
+    select: { notes: true },
+  });
+  assert.match(receipt?.notes ?? '', new RegExp(note));
 });
