@@ -19,14 +19,13 @@ CREATE INDEX "catalog_units_archived_name_idx" ON "catalog_units"("archived", "n
 
 ALTER TABLE "products"
   ADD COLUMN "pack_unit_id" TEXT,
-  ADD COLUMN "yield_unit_id" TEXT,
-  ADD COLUMN "yield_multiplier" DOUBLE PRECISION DEFAULT 1;
+  ADD COLUMN "yield_unit_id" TEXT;
 
 ALTER TABLE "products"
   ADD CONSTRAINT "products_pack_unit_id_fkey"
-    FOREIGN KEY ("pack_unit_id") REFERENCES "catalog_units"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    FOREIGN KEY ("pack_unit_id") REFERENCES "catalog_units"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   ADD CONSTRAINT "products_yield_unit_id_fkey"
-    FOREIGN KEY ("yield_unit_id") REFERENCES "catalog_units"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    FOREIGN KEY ("yield_unit_id") REFERENCES "catalog_units"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 ALTER TABLE "receiving_deliveries"
   ADD COLUMN "pack_unit_abbrev" TEXT,

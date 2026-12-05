@@ -12,7 +12,10 @@ import {
 } from '@/lib/domains/inventory/stock';
 import { LotAllocationError, consumeLotsFifo, createLotOnReceive } from '@/lib/domains/inventory/lots';
 import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
-import { inventoryLocationForDepartment } from '@/lib/domains/manufacturing/departmentStockLocation';
+import {
+  assertDeliKitchenOutputProduct,
+  inventoryLocationForDepartment,
+} from '@/lib/domains/manufacturing/departmentStockLocation';
 import { resolveExecutionLaborRate } from '@/lib/auth/staffHourlyRate';
 import { computeScaledBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import {
@@ -53,6 +56,16 @@ export class ManufacturingRequestError extends Error {
     this.name = 'ManufacturingRequestError';
     this.code = code;
     this.statusCode = statusCode;
+  }
+}
+
+class ManufacturingEarlyReplay extends Error {
+  readonly result: ManufacturingExecutionResult;
+
+  constructor(result: ManufacturingExecutionResult) {
+    super('MANUFACTURING_EARLY_REPLAY');
+    this.name = 'ManufacturingEarlyReplay';
+    this.result = result;
   }
 }
 
@@ -227,6 +240,16 @@ export async function executeManufacturingBatch(
 
   if (!dbRecipe) {
     throw new ManufacturingRequestError('Recipe not found', 'RECIPE_NOT_FOUND', 404);
+  }
+
+  try {
+    assertDeliKitchenOutputProduct(dbRecipe.outputProduct.department);
+  } catch {
+    throw new ManufacturingRequestError(
+      'Production output must be a DELI_KITCHEN product.',
+      'OUTPUT_NOT_DELI_KITCHEN',
+      422
+    );
   }
 
   const recipeLaborHours = Number(dbRecipe.laborHours ?? 0);
@@ -408,35 +431,55 @@ export async function executeManufacturingBatch(
   const recipeForBatch = resolvedRecipe;
   const staffId = input.staffId;
 
-  const existingOp = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
-  if (existingOp) {
-    if (existingOp.status === ManufacturingOperationStatus.posted) {
-      return replayCompletedOperation(operationId, payloadHash, staffId);
-    }
-    if (existingOp.status === ManufacturingOperationStatus.void) {
-      throw new ProductionBatchStateError('This batch was voided.', 'BATCH_VOID', 409);
-    }
-    if (existingOp.status === ManufacturingOperationStatus.draft) {
-      throw new ProductionBatchStateError(
-        'Confirm ingredient quantities before posting this batch.',
-        'BATCH_NOT_CONFIRMED',
-        409
-      );
-    }
-    if (existingOp.payloadHash && existingOp.payloadHash !== payloadHash) {
-      throw new ManufacturingOperationConflictError();
-    }
-    if (existingOp.staffId && existingOp.staffId !== staffId.trim()) {
-      throw new ManufacturingOperationConflictError();
-    }
-  }
-
   // Replay is reached only after the recipe and BOM checks above succeed, and only
   // for the staff id stored on the original batch. A later recipe edit that fails
   // those checks does not return the stored result. Override order is part of the
   // payload hash, so a reordered override list is a different payload.
   try {
     const stored = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{
+          status: ManufacturingOperationStatus;
+          payload_hash: string;
+          staff_id: string | null;
+          response: unknown;
+        }>
+      >`
+        SELECT status, payload_hash, staff_id, response
+        FROM manufacturing_operations
+        WHERE id = ${operationId}
+        FOR UPDATE
+      `;
+      const lockedOp = locked[0];
+      if (lockedOp?.status === ManufacturingOperationStatus.posted) {
+        if (lockedOp.payload_hash !== payloadHash) {
+          throw new ManufacturingOperationConflictError();
+        }
+        if (!isExecutionResult(lockedOp.response)) {
+          throw new InventoryLedgerError(
+            'Manufacturing batch could not be written to the ledger.',
+            'MFG_LEDGER_FAILED',
+            500
+          );
+        }
+        if (
+          !storedStaffId(lockedOp.response) ||
+          storedStaffId(lockedOp.response) !== staffId.trim()
+        ) {
+          throw new ManufacturingOperationConflictError();
+        }
+        throw new ManufacturingEarlyReplay(lockedOp.response);
+      }
+      if (lockedOp?.status === ManufacturingOperationStatus.void) {
+        throw new ProductionBatchStateError('This batch was voided.', 'BATCH_VOID', 409);
+      }
+      if (lockedOp?.status === ManufacturingOperationStatus.draft) {
+        throw new ProductionBatchStateError(
+          'Confirm ingredient quantities before posting this batch.',
+          'BATCH_NOT_CONFIRMED',
+          409
+        );
+      }
       const operationWrite = {
         payloadHash,
         batchReferenceId,
@@ -447,11 +490,27 @@ export async function executeManufacturingBatch(
         status: ManufacturingOperationStatus.confirmed,
         response: { pending: true } as Prisma.InputJsonValue,
       };
-      if (existingOp) {
-        await tx.manufacturingOperation.update({
-          where: { id: operationId },
+      if (lockedOp) {
+        if (lockedOp.payload_hash && lockedOp.payload_hash !== payloadHash) {
+          throw new ManufacturingOperationConflictError();
+        }
+        if (lockedOp.staff_id && lockedOp.staff_id !== staffId.trim()) {
+          throw new ManufacturingOperationConflictError();
+        }
+        const claimed = await tx.manufacturingOperation.updateMany({
+          where: {
+            id: operationId,
+            status: ManufacturingOperationStatus.confirmed,
+          },
           data: operationWrite,
         });
+        if (claimed.count !== 1) {
+          throw new ProductionBatchStateError(
+            'Confirm ingredient quantities before posting this batch.',
+            'BATCH_NOT_CONFIRMED',
+            409
+          );
+        }
       } else {
         await tx.manufacturingOperation.create({
           data: { id: operationId, ...operationWrite },
@@ -608,8 +667,11 @@ export async function executeManufacturingBatch(
         timestamp: new Date().toISOString(),
       };
       const plain = JSON.parse(JSON.stringify(result)) as ManufacturingExecutionResult;
-      await tx.manufacturingOperation.update({
-        where: { id: operationId },
+      const posted = await tx.manufacturingOperation.updateMany({
+        where: {
+          id: operationId,
+          status: ManufacturingOperationStatus.confirmed,
+        },
         data: {
           status: ManufacturingOperationStatus.posted,
           totalCost: ingredientBatchCost,
@@ -617,12 +679,18 @@ export async function executeManufacturingBatch(
           response: plain as unknown as Prisma.InputJsonValue,
         },
       });
+      if (posted.count !== 1) {
+        throw new ManufacturingOperationConflictError();
+      }
       return plain;
     });
 
     invalidateInventoryCaches();
     return { idempotent: false, result: stored };
   } catch (error) {
+    if (error instanceof ManufacturingEarlyReplay) {
+      return { idempotent: true, result: error.result };
+    }
     if (isUniqueViolation(error)) {
       return replayCompletedOperation(operationId, payloadHash, staffId);
     }

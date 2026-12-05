@@ -227,3 +227,102 @@ test('void reverses consume and output ledger rows', { skip: !hasDb }, async (t)
   const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
   assert.equal(op?.status, 'void');
 });
+
+test('repeat void is a no-op', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `void-noop-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId, `${referenceId}-VOID`]));
+
+  await executeManufacturingBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    staffRole: 'DELI_CHEF',
+    recipeId: seeded.recipe.id,
+    batchOutput: 2,
+    enforceStockCheck: true,
+  });
+  await voidProductionBatch(operationId, 'fifo-staff');
+  await voidProductionBatch(operationId, 'fifo-staff');
+
+  assert.equal(
+    await prisma.inventoryTransaction.count({ where: { referenceId: `${referenceId}-VOID` } }),
+    2
+  );
+});
+
+test('concurrent manufacturing posts write one batch', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `mfg-conc-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+
+  const results = await Promise.all([
+    executeManufacturingBatch({
+      operationId,
+      staffId: 'fifo-staff',
+      staffRole: 'DELI_CHEF',
+      recipeId: seeded.recipe.id,
+      batchOutput: 2,
+      enforceStockCheck: true,
+    }),
+    executeManufacturingBatch({
+      operationId,
+      staffId: 'fifo-staff',
+      staffRole: 'DELI_CHEF',
+      recipeId: seeded.recipe.id,
+      batchOutput: 2,
+      enforceStockCheck: true,
+    }),
+  ]);
+
+  const posted = results.filter((row) => !row.idempotent);
+  const replayed = results.filter((row) => row.idempotent);
+  assert.equal(posted.length, 1);
+  assert.equal(replayed.length, 1);
+  assert.equal(
+    await prisma.inventoryTransaction.count({ where: { referenceId } }),
+    2
+  );
+});
+
+test('concurrent void calls apply one reversal set', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `void-conc-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  const voidRef = `${referenceId}-VOID`;
+  t.after(() => teardown(seeded, [operationId], [referenceId, voidRef]));
+
+  await executeManufacturingBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    staffRole: 'DELI_CHEF',
+    recipeId: seeded.recipe.id,
+    batchOutput: 2,
+    enforceStockCheck: true,
+  });
+
+  await Promise.all([
+    voidProductionBatch(operationId, 'fifo-staff'),
+    voidProductionBatch(operationId, 'fifo-staff'),
+  ]);
+
+  assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId: voidRef } }), 2);
+});

@@ -192,6 +192,10 @@ export interface ReceivingLogPostInput {
   externalLogId?: string;
   /** When true, always create a new catalog SKU; skip supplier-code and fuzzy name matching. */
   catalogCreateNew?: boolean;
+  /** Manager acknowledged a large unit-cost move on human-confirmed OCR commit. */
+  managerPriceOverride?: boolean;
+  /** Required when managerPriceOverride is true (stored on the receipt audit trail). */
+  priceOverrideAuditNote?: string;
 }
 
 export interface ReceivingLogPostResult {
@@ -481,13 +485,13 @@ export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Pro
     if (benchmark > 0 && sellable > 0) {
       const scannedUnit = input.caseCost / sellable;
       const threshold = await getPriceChangeThresholdPct();
-      if (
-        unitCostExceedsPriceChangeThreshold({
-          newUnitCost: scannedUnit,
-          benchmarkUnitCost: benchmark,
-          thresholdPct: threshold,
-        })
-      ) {
+      const exceeds = unitCostExceedsPriceChangeThreshold({
+        newUnitCost: scannedUnit,
+        benchmarkUnitCost: benchmark,
+        thresholdPct: threshold,
+      });
+      const overrideNote = input.priceOverrideAuditNote?.trim() ?? '';
+      if (exceeds && !(input.managerPriceOverride === true && overrideNote.length > 0)) {
         throw new InventoryLedgerError(
           `Unit cost moved more than ${threshold}% from the catalog baseline. Manager review is required before posting.`,
           'PRICE_CHANGE_GUARD',

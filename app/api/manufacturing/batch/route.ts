@@ -4,7 +4,7 @@ import { ManufacturingOperationStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireRoles } from '@/lib/auth/session';
-import { MANUFACTURING_ROLES } from '@/lib/auth/permissions';
+import { MANAGER_ROLES, MANUFACTURING_ROLES } from '@/lib/auth/permissions';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
@@ -128,7 +128,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, batch: confirmed });
     }
     if (body.action === 'void') {
-      await voidProductionBatch(body.operation_id, actor.id);
+      const manager = await requireRoles(MANAGER_ROLES);
+      await voidProductionBatch(body.operation_id, manager.id);
       return NextResponse.json({ success: true });
     }
 
