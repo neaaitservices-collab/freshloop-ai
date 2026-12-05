@@ -1,15 +1,6 @@
-export type OcrReceiveQuantityKind = 'units' | 'cases';
+import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceOcrCommit';
 
-/** Preview lines say `unit: "cases"`. Posting must not treat that quantity as units. */
-export function quantityKindForInvoiceUnit(
-  unit: string | undefined,
-  explicit?: OcrReceiveQuantityKind
-): OcrReceiveQuantityKind {
-  if (explicit === 'cases' || explicit === 'units') return explicit;
-  const value = (unit ?? '').trim().toLowerCase();
-  if (value.includes('case') || value === 'cs' || value === 'ctn') return 'cases';
-  return 'units';
-}
+export type OcrReceiveQuantityKind = 'units' | 'cases';
 
 export type DraftLineForReceiving = {
   product_id?: string;
@@ -41,7 +32,8 @@ export function draftLineReceivingFields(line: DraftLineForReceiving): {
   const catalogCreateNew = line.create_new === true;
   const productId = line.product_id?.trim() || undefined;
   const unresolved = !catalogCreateNew && !productId;
-  const kind = line.quantity_kind ?? quantityKindForInvoiceUnit(line.unit);
+  const kind =
+    line.quantity_kind ?? quantityKindForInvoiceUnit(line.unit, undefined, line.case_pack_size);
   return {
     productId: catalogCreateNew ? undefined : productId,
     catalogCreateNew,

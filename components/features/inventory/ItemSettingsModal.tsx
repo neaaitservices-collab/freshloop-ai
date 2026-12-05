@@ -479,6 +479,10 @@ export function ItemSettingsModal({
   if (!open || !row) return null;
 
   const ledgerUnitsPerCase = row.casePackSize > 0 ? row.casePackSize : 1;
+  const savedReceivePack =
+    row.receivePackSize > 0 ? row.receivePackSize : ledgerUnitsPerCase;
+  const packChangedWhileStocked =
+    row.onHand > 0 && pack > 0 && Math.abs(pack - savedReceivePack) > 0.0001;
   const sellUnit = retailUnitForUnitType(row.unitType);
   const systemUnits = row.onHand;
   const systemCases = row.onHandCases;
@@ -905,6 +909,12 @@ export function ItemSettingsModal({
               onRetailFloorPrice={onFloorPriceChange}
               idPrefix="catalog"
             >
+              {packChangedWhileStocked ? (
+                <p className="text-sm text-amber-200">
+                  Pack size changed while {formatUnits(row.onHand)} are on hand. The ledger is not
+                  rescaled; do a physical count.
+                </p>
+              ) : null}
               <button
                 type="button"
                 disabled={

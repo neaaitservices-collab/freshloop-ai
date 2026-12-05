@@ -141,6 +141,35 @@ test('case unit selects case quantity kind and an omitted unit stays units', () 
   assert.equal(quantityKindForInvoiceUnit('lbs'), 'units');
 });
 
+test('container units are cases and weight or volume stays units', () => {
+  for (const unit of [
+    'BAG',
+    'bg',
+    'sack',
+    'SK',
+    'box',
+    'bx',
+    'crate',
+    'carton',
+    'pkg',
+    'package',
+    'tote',
+    'bundle',
+    'ctn',
+  ]) {
+    assert.equal(quantityKindForInvoiceUnit(unit), 'cases', unit);
+  }
+  assert.equal(quantityKindForInvoiceUnit('BAG', undefined, 10), 'cases');
+  assert.equal(quantityKindForInvoiceUnit('each', undefined, 10), 'cases');
+  assert.equal(quantityKindForInvoiceUnit('each'), 'units');
+  assert.equal(quantityKindForInvoiceUnit('each', undefined, 1), 'units');
+  assert.equal(quantityKindForInvoiceUnit(undefined, undefined, 10), 'units');
+  assert.equal(quantityKindForInvoiceUnit('BAG', 'units', 10), 'units');
+  for (const unit of ['lb', 'lbs', 'kg', 'g', 'oz', 'l', 'ml']) {
+    assert.equal(quantityKindForInvoiceUnit(unit, undefined, 50), 'units', unit);
+  }
+});
+
 test('a blank vendor or invoice number cannot commit', () => {
   const blockers = draftPostingBlockers(
     {

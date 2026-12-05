@@ -10,7 +10,6 @@ import {
   quantityKindForInvoiceUnit,
   type OcrDraftLine,
   type OcrDraftPayload,
-  type OcrQuantityKind,
   type OcrReviewReasonCode,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { productResolutionBlockers } from '@/lib/domains/receiving/invoiceLineReview';
@@ -181,7 +180,7 @@ export function buildAuthoritativeOcrDraft(input: {
     return {
       product_id: line.product_id?.trim() ?? '',
       quantity: quantityUnreadable ? 0 : line.quantity,
-      quantity_kind: quantityKindForInvoiceUnit(line.unit) as OcrQuantityKind,
+      quantity_kind: quantityKindForInvoiceUnit(line.unit, undefined, line.case_pack_size),
       unit_cost: line.unit_cost,
       line_name: line.item_name,
       ...(printedName && normalizeLineNameKey(printedName) ? { printed_name: printedName } : {}),

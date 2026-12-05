@@ -94,14 +94,82 @@ export async function settleCommitPosts(
 
 export type OcrQuantityKind = 'units' | 'cases';
 
-/** Preview lines say `unit: "cases"`. Commit must not treat that quantity as units. */
+const WEIGHT_OR_VOLUME_INVOICE_UNITS = new Set([
+  'lb',
+  'lbs',
+  'pound',
+  'pounds',
+  'kg',
+  'kgs',
+  'kilogram',
+  'kilograms',
+  'g',
+  'gram',
+  'grams',
+  'oz',
+  'ounce',
+  'ounces',
+  'l',
+  'liter',
+  'litre',
+  'liters',
+  'litres',
+  'ml',
+  'milliliter',
+  'millilitre',
+  'milliliters',
+  'millilitres',
+]);
+
+/** A printed container is one case. Weight and volume stay sellable units. */
+const CONTAINER_INVOICE_UNITS = new Set([
+  'bag',
+  'bags',
+  'bg',
+  'sack',
+  'sacks',
+  'sk',
+  'box',
+  'boxes',
+  'bx',
+  'crate',
+  'crates',
+  'carton',
+  'cartons',
+  'ctn',
+  'pkg',
+  'pkgs',
+  'package',
+  'packages',
+  'tote',
+  'totes',
+  'bundle',
+  'bundles',
+  'case',
+  'cases',
+  'cs',
+]);
+
+function normalizeInvoiceUnit(unit: string | undefined): string {
+  return (unit ?? '').trim().toLowerCase().replace(/\.+$/g, '');
+}
+
+/**
+ * Preview lines say `unit: "cases"`. A bag, box, or other container is one case.
+ * Weight and volume (lb, kg, g, oz, l, ml) stay units even when a pack is printed.
+ * Any other unit with a printed pack greater than 1 is a case. An omitted unit stays units.
+ */
 export function quantityKindForInvoiceUnit(
   unit: string | undefined,
-  explicit?: OcrQuantityKind
+  explicit?: OcrQuantityKind,
+  casePackSize?: number | null
 ): OcrQuantityKind {
   if (explicit === 'cases' || explicit === 'units') return explicit;
-  const value = (unit ?? '').trim().toLowerCase();
-  if (value.includes('case') || value === 'cs' || value === 'ctn') return 'cases';
+  const value = normalizeInvoiceUnit(unit);
+  if (!value) return 'units';
+  if (WEIGHT_OR_VOLUME_INVOICE_UNITS.has(value)) return 'units';
+  if (CONTAINER_INVOICE_UNITS.has(value) || value.includes('case')) return 'cases';
+  if (casePackSize != null && casePackSize > 1) return 'cases';
   return 'units';
 }
 
