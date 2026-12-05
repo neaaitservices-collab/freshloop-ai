@@ -11,6 +11,7 @@ import { supplierAnalyticsQuerySchema } from '@/lib/security/schemas/supplierAna
 import { createStaffBodySchema } from '@/lib/security/schemas/staff';
 import { recipeCreateBodySchema } from '@/lib/security/schemas/recipes';
 import { signupBodySchema } from '@/lib/security/schemas/auth';
+import { invoiceOcrCommitBodySchema } from '@/lib/security/schemas/invoiceOcr';
 import { posWebhookBodySchema } from '@/lib/security/schemas/posWebhook';
 import {
   manualActivityBodySchema,
@@ -350,5 +351,27 @@ describe('security schemas', () => {
       parseManualActivity({ type: 'CREDIT', amount: 12, invoiceRef: 'INV-1', reason: 4 }),
       { ok: false, error: 'Credit reason is invalid.' }
     );
+  });
+
+  it('requires an audit note only when the commit sends a price override', () => {
+    const base = { confirmCommit: true as const, draftId: 'draft-1', supplierId: 'sup-1' };
+    assert.equal(invoiceOcrCommitBodySchema.safeParse(base).success, true);
+    const missing = invoiceOcrCommitBodySchema.safeParse({ ...base, manualReviewOverride: true });
+    assert.equal(missing.success, false);
+    if (!missing.success) {
+      assert.equal(
+        missing.error.issues.some((issue) => issue.message === 'A price override requires an audit note.'),
+        true
+      );
+    }
+    const noted = invoiceOcrCommitBodySchema.safeParse({
+      ...base,
+      manualReviewOverride: true,
+      priceOverrideAuditNote: '  Manager confirmed the scanned case cost.  ',
+    });
+    assert.equal(noted.success, true);
+    if (noted.success) {
+      assert.equal(noted.data.priceOverrideAuditNote, 'Manager confirmed the scanned case cost.');
+    }
   });
 });

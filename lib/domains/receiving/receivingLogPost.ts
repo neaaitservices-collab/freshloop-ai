@@ -30,6 +30,7 @@ import {
 import type { RetailUnit } from '@/lib/domains/receiving/units';
 import { normalizeRetailUnitAbbrev } from '@/lib/domains/receiving/units';
 import { loadReceivingUnitCatalog } from '@/lib/domains/receiving/unitCatalogServer';
+import { priceJumpGuardApplies } from '@/lib/domains/receiving/catalogItemPricing';
 import {
   ReceiveUnitMismatchError,
   sellableUnitsPerCaseFromCatalog,
@@ -520,8 +521,12 @@ export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Pro
       where: { id: input.productId.trim() },
       select: { receiveCaseCost: true },
     });
-    const benchmark = product?.receiveCaseCost ?? 0;
-    if (input.enforcePriceGuard === true && benchmark > 0) {
+    const benchmark = product?.receiveCaseCost ?? null;
+    if (
+      input.enforcePriceGuard === true &&
+      typeof benchmark === 'number' &&
+      priceJumpGuardApplies(benchmark)
+    ) {
       const threshold = await getPriceChangeThresholdPct();
       const exceeds = unitCostExceedsPriceChangeThreshold({
         newUnitCost: input.caseCost,
