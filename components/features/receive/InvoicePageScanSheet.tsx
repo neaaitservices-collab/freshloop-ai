@@ -67,7 +67,10 @@ import {
 import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
 import {
   isInvoiceLevelBlocker,
+  isNonStockCreditLine,
+  isZeroCostMisread,
   lineNeedsCheck,
+  lineSkipsCatalogResolution,
   receiveLinePill,
   reviewCounts,
   type ReceiveLineFacts,
@@ -117,6 +120,9 @@ interface ReviewLine {
   requiresApproval?: boolean;
   fuzzyAmbiguous?: boolean;
   createNew?: boolean;
+  /** Unit cost was $0 or less while the printed total was above zero. */
+  suspectedPrice?: boolean;
+  printedTotal?: number;
 }
 
 interface ScanView {
@@ -643,7 +649,12 @@ export function InvoicePageScanSheet({
 
   const confirm = async () => {
     if (!view?.draftId || !supplierId) return;
-    if (view.lines.some((line, index) => lineUnresolvedForReceive(line.productId, lineEdits[index]))) {
+    if (
+      view.lines.some((line, index) => {
+        if (lineSkipsCatalogResolution(factsForLine(line, lineEdits[index]))) return false;
+        return lineUnresolvedForReceive(line.productId, lineEdits[index]);
+      })
+    ) {
       setError(
         'Some lines are not matched to the catalog. Search for an existing product or choose Create new item on each line before confirming.'
       );
@@ -674,11 +685,18 @@ export function InvoicePageScanSheet({
         blockers: view.blockers,
         auditNote: priceOverrideAuditNote,
       });
+      if (resolutions) {
+        await postJson({
+          resolveDraft: true,
+          draftId: view.draftId,
+          resolutions,
+          ...(priceOverride ? { manualReviewOverride: true } : {}),
+        });
+      }
       const json = await postJson({
         confirmCommit: true,
         draftId: view.draftId,
         supplierId,
-        ...(resolutions ? { resolutions } : {}),
         ...(priceOverride
           ? { manualReviewOverride: true, priceOverrideAuditNote: priceOverride.priceOverrideAuditNote }
           : {}),
@@ -776,14 +794,17 @@ export function InvoicePageScanSheet({
       })
     : false;
   const unresolvedCatalog =
-    view?.lines.some((line, index) => lineUnresolvedForReceive(line.productId, lineEdits[index])) ?? false;
+    view?.lines.some((line, index) => lineStillNeedsCatalog(line, lineEdits[index])) ?? false;
+  const priceBlocked =
+    view?.lines.some((line, index) => isZeroCostMisread(factsForLine(line, lineEdits[index]))) ?? false;
   const auditNote = priceOverrideAuditNote.trim();
   const auditNoteReady = auditNote.length >= 3 && auditNote.length <= 500;
   const confirmBlocked =
     clerkBlocked ||
     (showOverride && signoff && !managerApproved) ||
     (signoff && manager && !auditNoteReady) ||
-    unresolvedCatalog;
+    unresolvedCatalog ||
+    priceBlocked;
   const reviewWarnings = (view?.reviewFlags ?? []).filter(
     (flag) => flag.trim().length > 0 && !shownBlockers.includes(flag)
   );
@@ -1115,7 +1136,7 @@ export function InvoicePageScanSheet({
                       >
                         <div className="flex items-baseline justify-between gap-3">
                           <span className="min-w-0 truncate font-medium">{line.name}</span>
-                          <span className="font-mono text-sm tabular-nums">{money(line.totalCost)}</span>
+                          <span className="font-mono text-sm tabular-nums">{money(shownLineTotal(line))}</span>
                         </div>
                         <p className="text-xs text-slate-400">
                           {line.page ? `p${line.page}` : 'p?'}
@@ -1233,7 +1254,91 @@ export function InvoicePageScanSheet({
                             }))
                           }
                         />
-                        {newSupplier && choice?.createNew === true ? (
+                        {line.suspectedPrice && choice?.notStocked !== true ? (
+                          <label className="mt-2 block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                            Unit price
+                            <input
+                              inputMode="decimal"
+                              aria-label={`Unit price for ${line.name}`}
+                              value={choice?.unitCost ?? line.unitCost ?? ''}
+                              onChange={(event) => {
+                                const cost = Number(event.target.value);
+                                const priced = Number.isFinite(cost) && cost > 0 ? cost : undefined;
+                                rememberView(
+                                  view
+                                    ? {
+                                        ...view,
+                                        lines: view.lines.map((row, rowIndex) =>
+                                          rowIndex === index
+                                            ? {
+                                                ...row,
+                                                unitCost: priced ?? row.unitCost,
+                                                lineTotalMismatch: priced != null ? false : row.lineTotalMismatch,
+                                              }
+                                            : row
+                                        ),
+                                      }
+                                    : view
+                                );
+                                setLineEdits((current) => ({
+                                  ...current,
+                                  [index]: {
+                                    ...(current[index] ?? {}),
+                                    unitCost: priced,
+                                    notStocked: priced != null ? false : current[index]?.notStocked,
+                                  },
+                                }));
+                              }}
+                              className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+                            />
+                          </label>
+                        ) : null}
+                        {manager && line.suspectedPrice ? (
+                          <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-slate-100">
+                              <input
+                                type="checkbox"
+                                checked={choice?.notStocked === true}
+                                onChange={(event) => {
+                                  const checked = event.target.checked;
+                                  setLineEdits((current) => ({
+                                    ...current,
+                                    [index]: {
+                                      ...(current[index] ?? {}),
+                                      notStocked: checked,
+                                      createNew: checked ? false : current[index]?.createNew,
+                                      productPicked: checked ? false : current[index]?.productPicked,
+                                    },
+                                  }));
+                                }}
+                              />
+                              Not stocked
+                            </label>
+                            {choice?.notStocked === true ? (
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                Reason
+                                <textarea
+                                  aria-label={`Not stocked reason for ${line.name}`}
+                                  value={choice.notStockedReason ?? ''}
+                                  maxLength={500}
+                                  rows={2}
+                                  onChange={(event) => {
+                                    const notStockedReason = event.target.value;
+                                    setLineEdits((current) => ({
+                                      ...current,
+                                      [index]: { ...(current[index] ?? {}), notStocked: true, notStockedReason },
+                                    }));
+                                  }}
+                                  className="mt-1 min-h-16 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-100"
+                                />
+                                <span className="mt-1 block font-normal normal-case tracking-normal text-slate-500">
+                                  3-500 characters
+                                </span>
+                              </label>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {newSupplier && choice?.createNew === true && choice?.notStocked !== true ? (
                           <NewSupplierLineFields
                             line={line}
                             onChange={(next) => {
@@ -1349,7 +1454,11 @@ export function InvoicePageScanSheet({
             ) : null}
             {step === 'review' ? (
               <>
-                {unresolvedCatalog ? (
+                {priceBlocked ? (
+                  <p className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
+                    Enter a unit price on each Check line. A manager can mark a line not stocked with a reason.
+                  </p>
+                ) : unresolvedCatalog ? (
                   <p className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
                     Some lines are not matched to the catalog. Search for an existing product or choose Create new
                     item on each line before confirming.
@@ -1364,9 +1473,11 @@ export function InvoicePageScanSheet({
                   title={
                     clerkBlocked
                       ? CLERK_MANAGER_REASON
-                      : unresolvedCatalog
-                        ? 'Match catalog items or choose Create new item on every line'
-                        : undefined
+                      : priceBlocked
+                        ? 'Enter a unit price on each Check line'
+                        : unresolvedCatalog
+                          ? 'Match catalog items or choose Create new item on every line'
+                          : undefined
                   }
                   onClick={() => void confirm()}
                 >
@@ -1473,16 +1584,20 @@ function flag(value: unknown): boolean {
 }
 
 function factsForLine(line: ReviewLine, choice: InvoiceMatchChoice | undefined): ReceiveLineFacts {
-  const createNew = choice?.createNew === true;
+  const createNew = choice?.createNew === true && choice?.notStocked !== true;
   const picked = choice?.productPicked === true && Boolean(choice.productId?.trim());
   const productId = createNew ? '' : picked ? choice?.productId : line.productId;
+  const unitCost = typeof choice?.unitCost === 'number' ? choice.unitCost : line.unitCost;
   return {
     name: line.name,
+    quantity: line.quantity,
+    unitCost,
+    printedTotal: line.printedTotal,
     quantityUnreadable: line.quantityUnreadable,
     costUnreadable: line.costUnreadable,
     nameUnreadable: line.nameUnreadable,
     unitInvalid: line.unitInvalid,
-    lineTotalMismatch: line.lineTotalMismatch,
+    lineTotalMismatch: unitCost != null && unitCost > 0 ? false : line.lineTotalMismatch,
     departmentAssumed: line.departmentAssumed,
     requiresApproval: line.requiresApproval,
     fuzzyAmbiguous: picked || createNew ? false : line.fuzzyAmbiguous,
@@ -1490,7 +1605,14 @@ function factsForLine(line: ReviewLine, choice: InvoiceMatchChoice | undefined):
     matchPrintedValue: picked || createNew ? null : line.matchPrintedValue,
     productId,
     createNew,
+    notStocked: choice?.notStocked === true,
+    notStockedReason: choice?.notStockedReason,
   };
+}
+
+function lineStillNeedsCatalog(line: ReviewLine, choice: InvoiceMatchChoice | undefined): boolean {
+  if (lineSkipsCatalogResolution(factsForLine(line, choice))) return false;
+  return lineUnresolvedForReceive(line.productId, choice);
 }
 
 function reviewCheckIndexes(lines: ReviewLine[], edits: Record<number, InvoiceMatchChoice>): number[] {
@@ -1519,6 +1641,7 @@ function ReviewSummary({
       ) : (
         checkLabel
       )}
+      {counts.notStocked > 0 ? ` · Not stocked ${counts.notStocked}` : ''}
     </p>
   );
 }
@@ -1554,7 +1677,10 @@ function presetToReview(line: ReviewLine, preset: NewSupplierPresetLine): Review
 
 function newSupplierLineResolutions(lines: ReviewLine[], edits: Record<number, InvoiceMatchChoice>) {
   return lines.flatMap((line, index) => {
-    if (edits[index]?.createNew !== true) return [];
+    const choice = edits[index];
+    if (choice?.notStocked === true) return [];
+    if (isNonStockCreditLine(factsForLine(line, choice))) return [];
+    if (choice?.createNew !== true) return [];
     const department = receivingDepartment(line.department);
     return [
       {
@@ -1653,8 +1779,21 @@ function money(value: number | undefined): string {
   return formatCad(value);
 }
 
+function shownLineTotal(line: ReviewLine): number | undefined {
+  if (
+    line.lineTotalMismatch !== true &&
+    typeof line.quantity === 'number' &&
+    typeof line.unitCost === 'number' &&
+    Number.isFinite(line.quantity) &&
+    Number.isFinite(line.unitCost)
+  ) {
+    return Number((line.quantity * line.unitCost).toFixed(2));
+  }
+  return line.totalCost;
+}
+
 function invoiceTotal(view: ScanView): number | undefined {
-  const lineAmounts = view.lines.map((line) => line.totalCost);
+  const lineAmounts = view.lines.map((line) => shownLineTotal(line));
   const hasLine = lineAmounts.some((amount) => typeof amount === 'number' && Number.isFinite(amount));
   const hasPrinted = typeof view.printedSubtotal === 'number' && view.printedSubtotal > 0;
   if (!hasPrinted && !hasLine) return undefined;
@@ -1668,7 +1807,7 @@ function asLines(value: unknown): ReviewLine[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     if (!item || typeof item !== 'object') return [];
-    const line = item as InvoiceLineItemExtract;
+    const line = item as InvoiceLineItemExtract & { printedTotal?: unknown };
     const name = typeof line.name === 'string' ? line.name : '';
     if (!name) return [];
     return [
@@ -1698,6 +1837,14 @@ function asLines(value: unknown): ReviewLine[] {
         requiresApproval: flag(line.requires_approval),
         fuzzyAmbiguous: flag(line.fuzzyAmbiguous),
         createNew: flag(line.createNew),
+        printedTotal: typeof line.printedTotal === 'number' ? line.printedTotal : undefined,
+        suspectedPrice: isZeroCostMisread({
+          quantity: typeof line.quantity === 'number' ? line.quantity : undefined,
+          unitCost: typeof line.unitCost === 'number' ? line.unitCost : undefined,
+          printedTotal: typeof line.printedTotal === 'number' ? line.printedTotal : undefined,
+          lineTotalMismatch: flag(line.lineTotalMismatch),
+          costUnreadable: flag(line.costUnreadable),
+        }),
       },
     ];
   });

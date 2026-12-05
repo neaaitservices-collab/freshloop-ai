@@ -1,4 +1,5 @@
 import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
+import { isNonStockCreditLine } from '@/lib/domains/receiving/invoiceLineReview';
 
 export interface NewSupplierPresetLine {
   product_id?: string | null;
@@ -73,6 +74,9 @@ export function applyNewSupplierPreset<T extends NewSupplierPresetLine>(
     return (baseline ?? lines).map((line) => ({ ...line }));
   }
   return lines.map((line, index) => {
+    if (isNonStockCreditLine(line)) {
+      return { ...line, create_new: false, catalog_pick: false };
+    }
     const productId = line.product_id?.trim() ?? '';
     const check = matchCheckAt(strongByLine, index);
     if (productId || check !== 'none') {

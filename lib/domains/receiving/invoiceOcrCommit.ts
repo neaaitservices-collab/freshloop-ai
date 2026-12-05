@@ -16,6 +16,7 @@ import {
 import { sampleInvoiceCommitRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import { canonicalInvoiceDate, pageInvoiceDuplicateKeys } from '@/lib/domains/receiving/invoiceDeliveryId';
 import {
+  assertManagerNotStocked,
   assertReceivingDepartmentsChosen,
   isNonStockInvoiceLine,
   isSkippedInvoiceReceipt,
@@ -41,8 +42,13 @@ import {
 import {
   assertCommitLinesProductResolved,
   INVOICE_PRODUCT_RESOLUTION_HINT,
+  isMarkedNotStocked,
+  isZeroCostMisread,
+  lineSkipsStockPost,
   ocrLinePostsAsNewCatalogItem,
+  printedLineTotal,
 } from '@/lib/domains/receiving/invoiceLineReview';
+import { formatCad, roundCad } from '@/lib/utils/money';
 import { enforcePriceGuardForCommitLine } from '@/lib/domains/receiving/catalogItemPricing';
 import {
   invoiceLinePostInput,
@@ -262,6 +268,13 @@ export interface OcrDraftLine {
   unit_invalid?: boolean;
   line_total_mismatch?: boolean;
   line_total_note?: string;
+  /** Printed line total. Kept so a $0 misread is not treated as a credit. */
+  printed_line_total?: number;
+  /** Manager accepted a misread as not stocked. The reason is required. */
+  not_stocked?: boolean;
+  not_stocked_reason?: string;
+  /** A clerk tried to mark the line not stocked. Confirm stays blocked. */
+  not_stocked_rejected?: boolean;
   review_reasons?: OcrReviewReasonCode[];
   /** Source page on a multi-page scan. Single-page drafts omit it. */
   page?: number;
@@ -409,13 +422,23 @@ export function planOcrCommitEffects(input: {
   if (input.confirmCommit !== true) {
     return { writesLedger: false, createsSku: false, blocked: null };
   }
+  const misread = input.lines.findIndex((line) => isZeroCostMisread(line));
+  if (input.confirmCommit === true && misread >= 0) {
+    const line = input.lines[misread];
+    const printed = line ? printedLineTotal(line) : null;
+    const blocked =
+      printed != null
+        ? `Line ${misread + 1} needs a unit price. The printed total is ${formatCad(printed)}.`
+        : `Line ${misread + 1} needs a unit price before it can be received.`;
+    return { writesLedger: false, createsSku: false, blocked };
+  }
   try {
     assertCommitLinesProductResolved(input.lines);
   } catch (error) {
     const message = error instanceof Error ? error.message : INVOICE_PRODUCT_RESOLUTION_HINT;
     return { writesLedger: false, createsSku: false, blocked: message };
   }
-  const stockLines = input.lines.filter((line) => !(typeof line.unit_cost === 'number' && line.unit_cost === 0));
+  const stockLines = input.lines.filter((line) => !lineSkipsStockPost(line));
   return {
     writesLedger: stockLines.length > 0,
     createsSku: stockLines.some((line) => ocrLinePostsAsNewCatalogItem(line)),
@@ -541,7 +564,7 @@ export async function bulkCreateConfirmedNewItems(
     .map((line, index) => ({ line, index }))
     .filter(
       ({ line }) =>
-        ocrLinePostsAsNewCatalogItem(line) && !(typeof line.unit_cost === 'number' && line.unit_cost === 0)
+        ocrLinePostsAsNewCatalogItem(line) && !lineSkipsStockPost(line)
     );
   if (targets.length === 0) return emptyBulkCreate(input.lines.length);
 
@@ -667,6 +690,142 @@ export async function bulkCreateConfirmedNewItems(
   );
 }
 
+const DEPARTMENT_CODES = new Set<string>([
+  'PRODUCE',
+  'DAIRY',
+  'BAKERY',
+  'PANTRY',
+  'DELI_KITCHEN',
+  'GROCERY',
+  'BEER_ALCOHOL',
+]);
+
+interface StoredDraftLine {
+  quantity?: number;
+  unit_cost?: number;
+  line_name?: string;
+  department?: Department;
+  unit?: string;
+  case_pack_size?: number;
+  line_total_mismatch?: boolean;
+  line_total_note?: string;
+  printed_line_total?: number;
+  cost_unreadable?: boolean;
+  not_stocked?: boolean;
+  not_stocked_reason?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function departmentCode(value: unknown): Department | undefined {
+  if (typeof value !== 'string' || !DEPARTMENT_CODES.has(value)) return undefined;
+  return value as Department;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function optionalText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/** Lines saved on the scan. Confirm reads these, not the browser copy of the price. */
+export function readStoredDraftLines(payload: unknown): StoredDraftLine[] {
+  if (!isRecord(payload) || !Array.isArray(payload.lines)) return [];
+  return payload.lines.map((entry) => {
+    if (!isRecord(entry)) return {};
+    return {
+      quantity: optionalNumber(entry.quantity),
+      unit_cost: optionalNumber(entry.unit_cost),
+      line_name: optionalText(entry.line_name),
+      department: departmentCode(entry.department),
+      unit: optionalText(entry.unit),
+      case_pack_size: optionalNumber(entry.case_pack_size),
+      line_total_mismatch: entry.line_total_mismatch === true,
+      line_total_note: optionalText(entry.line_total_note),
+      printed_line_total: optionalNumber(entry.printed_line_total),
+      cost_unreadable: entry.cost_unreadable === true,
+      not_stocked: entry.not_stocked === true,
+      not_stocked_reason: optionalText(entry.not_stocked_reason),
+    };
+  });
+}
+
+function priceRequiredMessage(index: number, line: StoredDraftLine): string {
+  const printed = printedLineTotal(line);
+  if (printed != null) {
+    return `Line ${index + 1} needs a unit price. The printed total is ${formatCad(printed)}.`;
+  }
+  return `Line ${index + 1} needs a unit price before it can be received.`;
+}
+
+export function assertStoredDraftPrices(lines: readonly StoredDraftLine[]): void {
+  lines.forEach((line, index) => {
+    if (!isZeroCostMisread(line)) return;
+    throw new InventoryLedgerError(priceRequiredMessage(index, line), 'PRICE_REQUIRED', 409, {
+      committed: false,
+    });
+  });
+}
+
+export interface NotStockedLineRecord {
+  index: number;
+  name: string;
+  reason: string;
+}
+
+export function notStockedLineRecords(lines: readonly StoredDraftLine[]): NotStockedLineRecord[] {
+  return lines.flatMap((line, index) => {
+    if (!isMarkedNotStocked(line)) return [];
+    return [
+      {
+        index,
+        name: line.line_name?.trim() || `Line ${index + 1}`,
+        reason: line.not_stocked_reason?.trim() ?? '',
+      },
+    ];
+  });
+}
+
+function rawOcrWithNotStocked(
+  existing: unknown,
+  records: readonly NotStockedLineRecord[]
+): Prisma.InputJsonValue | undefined {
+  if (records.length === 0) {
+    if (existing == null) return undefined;
+    return existing as Prisma.InputJsonValue;
+  }
+  const base = isRecord(existing) ? { ...existing } : {};
+  return { ...base, notStockedLines: [...records] } as unknown as Prisma.InputJsonValue;
+}
+
+function signedInvoiceAmounts(
+  item: OcrCommitLine,
+  draft: StoredDraftLine | undefined
+): { quantity: number; unitCost: number; totalCost: number } {
+  const quantity =
+    draft?.quantity != null ? draft.quantity : Number.isFinite(item.quantity) ? item.quantity : 0;
+  const unitCost = draft?.unit_cost != null ? draft.unit_cost : item.unit_cost;
+  const printed = printedLineTotal({
+    quantity,
+    unit_cost: unitCost,
+    line_total_mismatch: draft?.line_total_mismatch,
+    line_total_note: draft?.line_total_note,
+    printed_line_total: draft?.printed_line_total,
+    cost_unreadable: draft?.cost_unreadable,
+    not_stocked: draft?.not_stocked,
+    not_stocked_reason: draft?.not_stocked_reason,
+  });
+  return {
+    quantity,
+    unitCost,
+    totalCost: printed != null ? printed : roundCad(quantity * unitCost),
+  };
+}
+
 export async function commitInvoiceOcrReceipts(input: {
   staffId: string;
   referenceId: string;
@@ -691,14 +850,7 @@ export async function commitInvoiceOcrReceipts(input: {
     : input.confirmedItems;
   const confirmedItems = relinked;
   try {
-    assertCommitLinesProductResolved(
-      confirmedItems.map((item) => ({
-        product_id: item.product_id,
-        create_new: item.create_new,
-        line_name: item.line_name,
-        unit_cost: item.unit_cost,
-      }))
-    );
+    assertCommitLinesProductResolved(confirmedItems);
   } catch (error) {
     const message = error instanceof Error ? error.message : INVOICE_PRODUCT_RESOLUTION_HINT;
     throw new InventoryLedgerError(message, 'PRODUCT_UNRESOLVED', 400, { committed: false });
@@ -725,7 +877,7 @@ export async function commitInvoiceOcrReceipts(input: {
     : [];
   const productNames = new Map(prefetchedNames.map((row) => [row.id, row.name]));
   assertInvoiceOcrCommitAllowed({
-    confirmedItems,
+    confirmedItems: confirmedItems.filter((item) => !lineSkipsStockPost(item)),
     productNames,
     manualReviewOverride: input.manualReviewOverride,
     actorIsManager: Boolean(input.actorIsManager),
@@ -820,9 +972,12 @@ export async function commitInvoiceOcrReceipts(input: {
   try {
     result = await prisma.$transaction(
       async (tx) => {
+        let storedLines: StoredDraftLine[] = [];
         if (input.draftId) {
-          const locked = await tx.$queryRaw<Array<{ consumed_at: Date | null; result: unknown }>>`
-            SELECT consumed_at, result FROM invoice_ocr_drafts WHERE id = ${input.draftId} FOR UPDATE
+          const locked = await tx.$queryRaw<
+            Array<{ consumed_at: Date | null; result: unknown; payload: unknown }>
+          >`
+            SELECT consumed_at, result, payload FROM invoice_ocr_drafts WHERE id = ${input.draftId} FOR UPDATE
           `;
           const held = locked[0];
           if (held?.consumed_at) {
@@ -845,6 +1000,12 @@ export async function commitInvoiceOcrReceipts(input: {
               { committed: false }
             );
           }
+          storedLines = readStoredDraftLines(held?.payload);
+          assertStoredDraftPrices(storedLines);
+          await assertManagerNotStocked(
+            input.staffId,
+            storedLines.some((line) => isMarkedNotStocked(line))
+          );
         }
         await tx.$queryRaw`SELECT id FROM "supplier_invoice_documents" WHERE id = ${resolved.documentId} FOR UPDATE`;
         const createdNew = await bulkCreateConfirmedNewItems(
@@ -917,7 +1078,7 @@ export async function commitInvoiceOcrReceipts(input: {
                 invoiceDate: headerAt,
                 totalAmount: meta.totalAmount,
                 departmentBreakdown: meta.departmentBreakdown,
-                rawOcrJson: meta.rawOcrJson ?? undefined,
+                rawOcrJson: rawOcrWithNotStocked(meta.rawOcrJson, notStockedLineRecords(storedLines)),
                 status: 'RECEIVED',
               },
             });
@@ -930,8 +1091,27 @@ export async function commitInvoiceOcrReceipts(input: {
           const departmentIds = await loadDepartmentCodeMap(tx);
           const lineRows = [];
           for (const [index, item] of confirmedItems.entries()) {
-            if (isZeroDollarReceivingLine({ caseCost: item.unit_cost })) continue;
+            const draftLine = storedLines[index];
+            const lineFacts = draftLine?.unit_cost != null ? draftLine : item;
             if (isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })) continue;
+            if (lineSkipsStockPost(lineFacts) || isMarkedNotStocked(lineFacts)) {
+              const amounts = signedInvoiceAmounts(item, draftLine);
+              const lineDepartment = draftLine?.department || item.department || 'PRODUCE';
+              lineRows.push({
+                invoiceId,
+                name: draftLine?.line_name || item.line_name || `Line ${index + 1}`,
+                department: lineDepartment,
+                ...departmentIdColumns(lineDepartment, departmentIds),
+                quantity: amounts.quantity,
+                unit: draftLine?.unit || 'units',
+                unitCost: amounts.unitCost,
+                totalCost: amounts.totalCost,
+                ...(draftLine?.case_pack_size != null ? { casePackSize: draftLine.case_pack_size } : {}),
+                ocrLineConfidence: computeCommitLineConfidence(item, draftLine?.line_name),
+              });
+              continue;
+            }
+            if (isZeroDollarReceivingLine({ caseCost: item.unit_cost })) continue;
             const slot = settled.slots[index];
             if (!slot?.posted || !slot.productId) continue;
             const lineDepartment = item.department_assumed
@@ -972,7 +1152,7 @@ export async function commitInvoiceOcrReceipts(input: {
           planSupplierMatchWrites(
             confirmedItems.filter(
               (item) =>
-                !isZeroDollarReceivingLine({ caseCost: item.unit_cost }) &&
+                !lineSkipsStockPost(item) &&
                 !isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })
             ),
             supplierId
