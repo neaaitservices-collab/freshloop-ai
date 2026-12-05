@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { buildStockLevel, getStockLevel } from '@/lib/domains/inventory/stock';
@@ -20,11 +21,16 @@ test('a confirmed bag line posts the printed pack as sellable pounds', { skip: !
     return;
   }
 
-  const stamp = `bag-${Date.now()}`;
-  const name = `10LB CANDY CANE BEETS ${stamp}`;
-  const supplier = await prisma.supplier.create({ data: { name: `Dock ${stamp}` } });
-  const staffId = `staff-${stamp}`;
-  const invoiceNumber = `BAG-${stamp}`;
+  // Digits are stripped by catalog name normalization, so a Date.now() suffix
+  // collapses every bag line onto one shared product row. Letters stay unique.
+  let token = '';
+  while (token.length < 12) token += randomUUID().replace(/[0-9]/g, '');
+  token = token.slice(0, 12);
+  const name = `${token} 10LB CANDY CANE BEETS`;
+  const supplierCode = `BP${token.slice(0, 8).toUpperCase()}`;
+  const supplier = await prisma.supplier.create({ data: { name: `Dock ${token}` } });
+  const staffId = `staff-${token}`;
+  const invoiceNumber = `BAG-${token}`;
   const source: AuditedDraftSourceLine = {
     item_name: name,
     product_id: '',
@@ -92,6 +98,7 @@ test('a confirmed bag line posts the printed pack as sellable pounds', { skip: !
         department: 'PRODUCE',
         case_pack_size: line.case_pack_size,
         line_confidence: line.line_confidence,
+        supplier_code: supplierCode,
       },
     ],
     invoiceMeta: {
