@@ -515,22 +515,13 @@ export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Pro
   if (input.productId?.trim() && input.caseCost >= 0) {
     const product = await prisma.product.findUnique({
       where: { id: input.productId.trim() },
-      select: { standardCost: true },
+      select: { receiveCaseCost: true },
     });
-    const benchmark = product?.standardCost ?? 0;
-    const sellable = sellableUnitsPerCaseFromCatalog({
-      packSize: input.packSize,
-      packUnitAbbrev: packAbbrev,
-      yieldUnitAbbrev: yieldAbbrev,
-      yieldMultiplier: multiplier,
-      splitFactor: input.splitFactor,
-      units,
-    });
-    if (benchmark > 0 && sellable > 0) {
-      const scannedUnit = input.caseCost / sellable;
+    const benchmark = product?.receiveCaseCost ?? 0;
+    if (benchmark > 0) {
       const threshold = await getPriceChangeThresholdPct();
       const exceeds = unitCostExceedsPriceChangeThreshold({
-        newUnitCost: scannedUnit,
+        newUnitCost: input.caseCost,
         benchmarkUnitCost: benchmark,
         thresholdPct: threshold,
       });
