@@ -173,6 +173,13 @@ model InventoryLot {
   product              Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
   location             InventoryLocation
   qtyRemaining         Float             @map("qty_remaining")
+  /// Case balance for this lot (receive units). Legacy lots use qty_remaining in sellable units only.
+  qtyCases             Decimal?          @map("qty_cases") @db.Decimal(18, 6)
+  snapshotPackSize     Decimal?          @map("snapshot_pack_size") @db.Decimal(18, 6)
+  snapshotPackUnit     String?           @map("snapshot_pack_unit")
+  snapshotYieldMultiplier Decimal?       @map("snapshot_yield_multiplier") @db.Decimal(18, 6)
+  snapshotSplitFactor  Decimal?          @map("snapshot_split_factor") @db.Decimal(18, 6)
+  snapshotSellablePerCase Decimal?       @map("snapshot_sellable_per_case") @db.Decimal(18, 6)
   unitCostAtTime       Float             @map("unit_cost_at_time")
   receivedAt           DateTime          @default(now()) @map("received_at")
   expirationDate       DateTime?         @map("expiration_date")
@@ -255,6 +262,13 @@ model InventoryTransaction {
   product         Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
   staffId         String            @map("Staff_ID")
   qtyChange       Float             @map("Qty_Change")
+  /// Signed case delta (receive units). Source of truth for on-hand cases when set.
+  qtyCases        Decimal?          @map("qty_cases") @db.Decimal(18, 6)
+  snapshotPackSize Decimal?         @map("snapshot_pack_size") @db.Decimal(18, 6)
+  snapshotPackUnit String?           @map("snapshot_pack_unit")
+  snapshotYieldMultiplier Decimal?  @map("snapshot_yield_multiplier") @db.Decimal(18, 6)
+  snapshotSplitFactor Decimal?      @map("snapshot_split_factor") @db.Decimal(18, 6)
+  snapshotSellablePerCase Decimal? @map("snapshot_sellable_per_case") @db.Decimal(18, 6)
   transactionType TransactionType   @map("Transaction_Type")
   fromLocation    InventoryLocation @map("From_Location")
   toLocation      InventoryLocation @map("To_Location")

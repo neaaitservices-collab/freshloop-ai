@@ -10,8 +10,10 @@ import {
   selectInvoiceCatalogProduct,
 } from '@/lib/domains/inventory/productMatching';
 import {
+  ledgerQtyCasesFields,
   packFieldsPreservingMultiplier,
   productPackWriteData,
+  productYieldSnapshot,
   type ProductPackFields,
 } from '@/lib/domains/inventory/stock';
 import {
@@ -442,10 +444,17 @@ export async function postInvoiceReceiptBatch(
   const transactionRows = work.map((line) => {
     const product = productFor(line.index);
     const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
+    const snapshot = productYieldSnapshot({
+      receivePackSize: line.pack.receivePackSize,
+      splitFactor: line.pack.splitFactor,
+      packUnit: line.post.retailUnit,
+    });
+    const casesReceived = Number(line.post.casesReceived.toFixed(6));
     return {
       productId: product.id,
       staffId,
       qtyChange: line.unitsAdded,
+      ...ledgerQtyCasesFields(casesReceived, snapshot),
       transactionType: TransactionType.Receive,
       fromLocation: InventoryLocation.External_Vendor,
       toLocation: InventoryLocation.Retail_Floor,
@@ -476,10 +485,17 @@ export async function postInvoiceReceiptBatch(
         throw new InventoryLedgerError('A receipt was not recorded.', 'DELIVERY_CONFLICT', 409, { committed: false });
       }
       const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
+      const snapshot = productYieldSnapshot({
+        receivePackSize: line.pack.receivePackSize,
+        splitFactor: line.pack.splitFactor,
+        packUnit: line.post.retailUnit,
+      });
+      const casesReceived = Number(line.post.casesReceived.toFixed(6));
       return {
         productId: product.id,
         location: InventoryLocation.Retail_Floor,
         qtyRemaining: line.unitsAdded,
+        ...ledgerQtyCasesFields(casesReceived, snapshot),
         unitCostAtTime: Number(line.unitCost.toFixed(4)),
         expirationDate: new Date(now + shelfDays * 24 * 60 * 60 * 1000),
         receiveReferenceId: referenceId,
