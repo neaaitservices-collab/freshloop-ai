@@ -596,6 +596,10 @@ model InvoiceLineItem {
   subUnit             String?
   ocrLineConfidence   Float?   @map("ocr_line_confidence")
   costVariancePct     Float?   @map("cost_variance_pct")
+  /// Qty the receiver counted, before conversion into the stock unit. Null on older rows.
+  receivedQtyOriginal Decimal? @map("received_qty_original") @db.Decimal(14, 4)
+  /// Unit the receiver picked (bag, kg, each, …). Null on older rows.
+  receivedUnitOriginal String? @map("received_unit_original") @db.VarChar(16)
   createdAt           DateTime @default(now())
 
   @@index([invoiceId])

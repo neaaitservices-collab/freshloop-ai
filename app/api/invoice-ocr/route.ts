@@ -923,6 +923,7 @@ export async function POST(req: NextRequest) {
             product_id: line.product_id,
             quantity: line.quantity,
             quantity_kind: line.quantity_kind,
+            received_unit: line.received_unit,
             unit_cost: line.unit_cost,
             line_name: line.line_name,
             department: line.department,
@@ -947,6 +948,7 @@ export async function POST(req: NextRequest) {
             departmentBreakdown: payload.departmentBreakdown,
           },
           manualReviewOverride: commitBody.manualReviewOverride,
+          confirmPriceChange: commitBody.confirmPriceChange,
           actorIsManager,
           draftId: draft.id,
         });

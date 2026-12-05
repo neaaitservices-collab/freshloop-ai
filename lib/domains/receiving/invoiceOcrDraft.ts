@@ -11,7 +11,12 @@ import {
   type OcrDraftPayload,
   type OcrReviewReasonCode,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
-import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
+import {
+  isReceiveContainer,
+  isReceivePickerUnit,
+  quantityKindForInvoiceUnit,
+  receiveUnitFromInvoiceUnit,
+} from '@/lib/domains/receiving/invoiceUnitKind';
 import { productResolutionBlockers } from '@/lib/domains/receiving/invoiceLineReview';
 import {
   normalizeLineNameKey,
@@ -76,6 +81,8 @@ export interface OcrDraftResolution {
     create_new?: boolean;
     unit_cost?: number;
     case_pack_size?: number;
+    received_unit?: string;
+    received_unit_confirmed?: boolean;
   }>;
 }
 
@@ -185,6 +192,8 @@ export function buildAuthoritativeOcrDraft(input: {
         undefined,
         quantityUnreadable ? 0 : line.quantity
       ),
+      received_unit: receiveUnitFromInvoiceUnit(line.unit, quantityUnreadable ? 0 : line.quantity),
+      received_unit_confirmed: !quantityUnreadable && !lineNeedsManualReview(line.line_confidence),
       unit_cost: line.unit_cost,
       line_name: line.item_name,
       ...(printedName && normalizeLineNameKey(printedName) ? { printed_name: printedName } : {}),
@@ -319,8 +328,12 @@ export function draftPostingBlockers(
         `Line ${index + 1} pack is ${pack} and split is ${split}. A manager must confirm a pack change.`
       );
     }
-    if (reasons.length === 0) return;
-    blockers.push(`Line ${index + 1} is unresolved (${reasons.join(', ')}).`);
+    if (reasons.length > 0) {
+      blockers.push(`Line ${index + 1} is unresolved (${reasons.join(', ')}).`);
+    }
+    if (lineNeedsManualReview(line.line_confidence) && line.received_unit_confirmed !== true) {
+      blockers.push(`Line ${index + 1} received unit needs confirmation.`);
+    }
   });
   if (payload.lines.length === 0) blockers.push('The scan has no invoice lines.');
   return [...new Set(blockers)];
@@ -429,6 +442,14 @@ export function applyOcrDraftResolutions(
       line.quantity = edit.quantity;
       line.quantity_unreadable = false;
       line.review_reasons = withoutReason(line.review_reasons, 'quantity_unreadable');
+    }
+    if (isReceivePickerUnit(edit.received_unit)) {
+      const changed = line.received_unit !== edit.received_unit;
+      line.received_unit = edit.received_unit;
+      line.quantity_kind = isReceiveContainer(edit.received_unit) ? 'cases' : 'units';
+      if (changed || edit.received_unit_confirmed === true) line.received_unit_confirmed = true;
+    } else if (edit.received_unit_confirmed === true) {
+      line.received_unit_confirmed = true;
     }
     const createsNew =
       edit.create_new === true && !edit.product_id?.trim() && !line.product_id?.trim();

@@ -8,6 +8,10 @@ export interface InvoiceMatchChoice {
   unlink?: boolean;
   createNew?: boolean;
   pickerOpen?: boolean;
+  /** Unit the receiver counted. */
+  receivedUnit?: string;
+  /** Person confirmed a low-confidence OCR unit. */
+  receivedUnitConfirmed?: boolean;
 }
 
 export interface InvoiceMatchResolutionLine {

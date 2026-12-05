@@ -70,6 +70,8 @@ interface PreparedLine {
   unitsAdded: number;
   unitCost: number;
   hash: string;
+  keptUnitType?: UnitType;
+  keptReceiveCaseCost?: number | null;
 }
 
 interface CatalogProduct {
@@ -82,6 +84,8 @@ interface CatalogProduct {
   receivePackSize: number;
   splitFactor: number;
   yieldMultiplier: number;
+  unitType?: UnitType;
+  receiveCaseCost?: number | null;
 }
 
 const productSelect = {
@@ -94,6 +98,8 @@ const productSelect = {
   receivePackSize: true,
   splitFactor: true,
   yieldMultiplier: true,
+  unitType: true,
+  receiveCaseCost: true,
 } as const;
 
 function unitTypeFor(retailUnit: string): UnitType {
@@ -428,6 +434,24 @@ export async function postInvoiceReceiptBatch(
     line.unitCost = pack.casePackSize > 0 ? line.post.caseCost / pack.casePackSize : line.post.caseCost;
   }
 
+  for (const line of work) {
+    if (!(line.post.stockUnits != null && line.post.stockUnits > 0)) continue;
+    line.unitsAdded = Number(line.post.stockUnits.toFixed(4));
+    if (line.post.stockUnitCost != null && Number.isFinite(line.post.stockUnitCost) && line.post.stockUnitCost >= 0) {
+      line.unitCost = line.post.stockUnitCost;
+    }
+    if (line.post.preserveCatalogPack !== true) continue;
+    const existing = existingById.get(productFor(line.index).id);
+    if (!existing) continue;
+    line.pack = {
+      casePackSize: existing.casePackSize,
+      receivePackSize: existing.receivePackSize,
+      splitFactor: existing.splitFactor,
+    };
+    line.keptUnitType = existing.unitType;
+    if (line.post.keepReceiveCaseCost) line.keptReceiveCaseCost = existing.receiveCaseCost;
+  }
+
   const products = new Map<string, CatalogProduct>();
   for (const line of work) {
     const product = productFor(line.index);
@@ -588,6 +612,8 @@ function normalizeProduct(row: {
   receivePackSize: number | null;
   splitFactor: number | null;
   yieldMultiplier?: Prisma.Decimal | number | null;
+  unitType?: UnitType;
+  receiveCaseCost?: number | null;
 }): CatalogProduct {
   return {
     id: row.id,
@@ -600,6 +626,8 @@ function normalizeProduct(row: {
     splitFactor: row.splitFactor && row.splitFactor > 0 ? row.splitFactor : 1,
     yieldMultiplier:
       row.yieldMultiplier != null && Number(row.yieldMultiplier) > 0 ? Number(row.yieldMultiplier) : 1,
+    unitType: row.unitType,
+    receiveCaseCost: row.receiveCaseCost,
   };
 }
 
@@ -689,11 +717,14 @@ function catalogRowsFor(
     byId.set(product.id, {
       id: product.id,
       standardCost: Number(line.unitCost.toFixed(4)),
-      receiveCaseCost: Number(line.post.caseCost.toFixed(4)),
+      receiveCaseCost:
+        line.keptReceiveCaseCost != null
+          ? line.keptReceiveCaseCost
+          : Number(line.post.caseCost.toFixed(4)),
       casePackSize: line.pack.casePackSize,
       receivePackSize: line.pack.receivePackSize,
       splitFactor: line.pack.splitFactor,
-      unitType: unitTypeFor(line.post.retailUnit),
+      unitType: line.keptUnitType ?? unitTypeFor(line.post.retailUnit),
       supplier: label,
       targetMargin: resolveTargetMargin(line.post.marginMode, line.post.customMarginPercent ?? 0),
       retailPrice: line.post.currentRetailPrice > 0 ? line.post.currentRetailPrice : null,

@@ -25,6 +25,8 @@ export const invoiceOcrResolutionsSchema = z
             department: z.nativeEnum(Department).optional(),
             unit_cost: z.number().finite().nonnegative().max(1_000_000).optional(),
             case_pack_size: z.number().finite().positive().max(1_000_000).optional(),
+            received_unit: z.string().trim().min(1).max(16).optional(),
+            received_unit_confirmed: z.boolean().optional(),
             product_id: z.preprocess(blankToUndefined, z.string().min(1).max(128).optional()),
             remember: z.boolean().optional(),
             unlink: z.boolean().optional(),
@@ -56,6 +58,8 @@ export const invoiceOcrCommitBodySchema = z
       .trim()
       .min(1, 'Select a saved supplier before this invoice can be received.'),
     manualReviewOverride: z.boolean().optional(),
+    /** Set only after the clerk confirms a converted unit cost past the store threshold. */
+    confirmPriceChange: z.boolean().optional(),
     /** Fills stored gaps. A clerk cannot clear an assumed department with this. */
     resolutions: invoiceOcrResolutionsSchema.optional(),
   })

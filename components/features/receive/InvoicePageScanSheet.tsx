@@ -51,6 +51,8 @@ import {
   lineUnresolvedForReceive,
   type InvoiceMatchChoice,
 } from '@/lib/domains/receiving/invoiceMatchChoice';
+import { lineNeedsManualReview } from '@/lib/domains/receiving/invoiceOcrConfidence';
+import { isReceivePickerUnit, receiveUnitFromInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
 import { ReceiveLineProductMatch } from '@/components/features/receive/ReceiveLineProductMatch';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import {
@@ -112,6 +114,7 @@ interface ReviewLine {
   departmentAssumed?: boolean;
   department?: string;
   casePackSize?: number;
+  lineConfidence?: number;
   requiresApproval?: boolean;
   fuzzyAmbiguous?: boolean;
   createNew?: boolean;
@@ -182,6 +185,8 @@ export function InvoicePageScanSheet({
   const [dateConfirmed, setDateConfirmed] = useState(false);
   const [showAllLines, setShowAllLines] = useState(false);
   const [managerApproved, setManagerApproved] = useState(false);
+  const [priceWarning, setPriceWarning] = useState<string | null>(null);
+  const [priceChangeConfirmed, setPriceChangeConfirmed] = useState(false);
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
@@ -447,7 +452,7 @@ export function InvoicePageScanSheet({
     setStep(scanStepAfterClientFailure({ hasDraft: Boolean(current?.draftId), continuableIndexes: continuable }));
   };
 
-  const postJson = async (body: unknown) => {
+  const postJson = async (body: unknown, options?: { returnPriceConfirm?: boolean }) => {
     const send = async () => {
       const response = await fetch('/api/invoice-ocr', {
         method: 'POST',
@@ -476,6 +481,7 @@ export function InvoicePageScanSheet({
       }
     }
     if (!response.ok || json.success === false) {
+      if (options?.returnPriceConfirm && json.confirmRequired === true) return json;
       throw new Error(invoiceRequestErrorMessage(response.status, json));
     }
     setContinueAt(null);
@@ -654,7 +660,11 @@ export function InvoicePageScanSheet({
         Boolean(supplierId)
       );
       const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits);
-      const mergedLines = mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions);
+      const unitResolutions = receiveUnitResolutions(view.lines, lineEdits);
+      const mergedLines = mergeLineResolutions(
+        mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions),
+        unitResolutions
+      );
       const resolutions =
         dateResolution || mergedLines.length > 0
           ? {
@@ -662,13 +672,24 @@ export function InvoicePageScanSheet({
               ...(mergedLines.length > 0 ? { lines: mergedLines } : {}),
             }
           : undefined;
-      const json = await postJson({
-        confirmCommit: true,
-        draftId: view.draftId,
-        supplierId,
-        ...(resolutions ? { resolutions } : {}),
-        ...(managerApproved && manager ? { manualReviewOverride: true } : {}),
-      });
+      const json = await postJson(
+        {
+          confirmCommit: true,
+          draftId: view.draftId,
+          supplierId,
+          ...(resolutions ? { resolutions } : {}),
+          ...(managerApproved && manager ? { manualReviewOverride: true } : {}),
+          ...(priceChangeConfirmed ? { confirmPriceChange: true } : {}),
+        },
+        { returnPriceConfirm: true }
+      );
+      if (json.confirmRequired === true) {
+        const message =
+          typeof json.error === 'string' ? json.error : 'Confirm this price before receiving.';
+        setPriceWarning(message);
+        setError(message);
+        return;
+      }
       if (json.committed !== true && json.success !== true) {
         throw new Error(typeof json.error === 'string' ? json.error : 'The invoice was not received.');
       }
@@ -763,8 +784,14 @@ export function InvoicePageScanSheet({
     : false;
   const unresolvedCatalog =
     view?.lines.some((line, index) => lineUnresolvedForReceive(line.productId, lineEdits[index])) ?? false;
+  const unitUnconfirmed =
+    view?.lines.some((line, index) => lineUnitNeedsConfirm(line, lineEdits[index])) ?? false;
   const confirmBlocked =
-    clerkBlocked || (showOverride && signoff && !managerApproved) || unresolvedCatalog;
+    clerkBlocked ||
+    (showOverride && signoff && !managerApproved) ||
+    unresolvedCatalog ||
+    unitUnconfirmed ||
+    (priceWarning != null && !priceChangeConfirmed);
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/80 md:items-center" role="presentation">
@@ -1193,6 +1220,29 @@ export function InvoicePageScanSheet({
                           }
                           watchCatalog={newSupplier}
                           onMatchCheck={(status) => noteMatchCheck(index, status)}
+                          receiveUnit={chosenReceiveUnit(line, choice)}
+                          receiveUnitLowConfidence={lineNeedsManualReview(line.lineConfidence ?? 1)}
+                          receiveUnitConfirmed={choice?.receivedUnitConfirmed === true}
+                          onReceiveUnit={(unit) =>
+                            setLineEdits((current) => ({
+                              ...current,
+                              [index]: {
+                                ...(current[index] ?? {}),
+                                receivedUnit: unit,
+                                receivedUnitConfirmed: true,
+                              },
+                            }))
+                          }
+                          onConfirmReceiveUnit={(confirmed) =>
+                            setLineEdits((current) => ({
+                              ...current,
+                              [index]: {
+                                ...(current[index] ?? {}),
+                                receivedUnit: chosenReceiveUnit(line, current[index]),
+                                receivedUnitConfirmed: confirmed,
+                              },
+                            }))
+                          }
                         />
                         {newSupplier && choice?.createNew === true ? (
                           <NewSupplierLineFields
@@ -1230,6 +1280,17 @@ export function InvoicePageScanSheet({
                   <span className="font-mono tabular-nums">{money(invoiceTotal(view))}</span>
                 </div>
               </div>
+              {priceWarning ? (
+                <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4 text-xs text-amber-100">
+                  <input
+                    type="checkbox"
+                    checked={priceChangeConfirmed}
+                    onChange={(event) => setPriceChangeConfirmed(event.target.checked)}
+                    className="mt-1 h-5 w-5 rounded border-amber-400"
+                  />
+                  <span>{priceWarning}</span>
+                </label>
+              ) : null}
               {showOverride ? (
                 <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4 text-xs text-amber-100">
                   <input
@@ -1416,6 +1477,31 @@ function TotalRow({ label, value }: { label: string; value: number | undefined }
 
 function flag(value: unknown): boolean {
   return value === true;
+}
+
+function chosenReceiveUnit(line: ReviewLine, choice: InvoiceMatchChoice | undefined): string {
+  if (isReceivePickerUnit(choice?.receivedUnit)) return choice.receivedUnit;
+  return receiveUnitFromInvoiceUnit(line.unit, line.quantity);
+}
+
+function lineUnitNeedsConfirm(line: ReviewLine, choice: InvoiceMatchChoice | undefined): boolean {
+  if (!lineNeedsManualReview(line.lineConfidence ?? 1)) return false;
+  return choice?.receivedUnitConfirmed !== true;
+}
+
+function receiveUnitResolutions(lines: ReviewLine[], edits: Record<number, InvoiceMatchChoice>) {
+  return lines.flatMap((line, index) => {
+    const choice = edits[index];
+    const receivedUnit = chosenReceiveUnit(line, choice);
+    if (!isReceivePickerUnit(receivedUnit)) return [];
+    return [
+      {
+        index,
+        received_unit: receivedUnit,
+        ...(choice?.receivedUnitConfirmed === true ? { received_unit_confirmed: true } : {}),
+      },
+    ];
+  });
 }
 
 function factsForLine(line: ReviewLine, choice: InvoiceMatchChoice | undefined): ReceiveLineFacts {
@@ -1641,6 +1727,7 @@ function asLines(value: unknown): ReviewLine[] {
         departmentAssumed: flag(line.departmentAssumed),
         department: typeof line.department === 'string' ? line.department : undefined,
         casePackSize: typeof line.casePackSize === 'number' ? line.casePackSize : undefined,
+        lineConfidence: typeof line.lineConfidence === 'number' ? line.lineConfidence : undefined,
         requiresApproval: flag(line.requires_approval),
         fuzzyAmbiguous: flag(line.fuzzyAmbiguous),
         createNew: flag(line.createNew),

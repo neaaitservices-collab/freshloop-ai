@@ -181,6 +181,14 @@ export interface ReceivingLogPostInput {
   externalLogId?: string;
   /** When true, always create a new catalog SKU; skip supplier-code and fuzzy name matching. */
   catalogCreateNew?: boolean;
+  /** Converted stock quantity. The ledger posts this instead of cases × pack. */
+  stockUnits?: number;
+  /** Cost of one stock unit after conversion. */
+  stockUnitCost?: number;
+  /** Leave the catalog pack and unit type as stored. */
+  preserveCatalogPack?: boolean;
+  /** Leave the stored case cost in place. Weight and count conversions set this. */
+  keepReceiveCaseCost?: boolean;
 }
 
 export interface ReceivingLogPostResult {

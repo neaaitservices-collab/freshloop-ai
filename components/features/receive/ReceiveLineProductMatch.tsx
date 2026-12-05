@@ -4,6 +4,11 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ModalShell } from '@/components/ui/layout/ModalShell';
 import { catalogSearchSeedFromInvoiceName } from '@/lib/domains/receiving/invoiceMatchChoice';
 import {
+  isReceivePickerUnit,
+  RECEIVE_PICKER_UNITS,
+  type ReceivePickerUnit,
+} from '@/lib/domains/receiving/invoiceUnitKind';
+import {
   invoiceLineStrongCatalogMatch,
   rankCatalogCandidatesForInvoiceLine,
   shouldHideCreateNewSkuButton,
@@ -52,6 +57,11 @@ export function ReceiveLineProductMatch({
   checkStep,
   onMatchCheck,
   watchCatalog = false,
+  receiveUnit,
+  receiveUnitLowConfidence = false,
+  receiveUnitConfirmed = false,
+  onReceiveUnit,
+  onConfirmReceiveUnit,
 }: {
   productName: string | null;
   /** Printed invoice line name — used to seed catalog search when unmatched. */
@@ -79,6 +89,13 @@ export function ReceiveLineProductMatch({
   onMatchCheck?: (check: 'pending' | 'none' | 'strong' | 'failed') => void;
   /** Keep searching after create-new is set, so a late strong hit can be undone. */
   watchCatalog?: boolean;
+  /** Unit actually received. Shown when the line can change it. */
+  receiveUnit?: string;
+  /** OCR confidence is under the review threshold. */
+  receiveUnitLowConfidence?: boolean;
+  receiveUnitConfirmed?: boolean;
+  onReceiveUnit?: (unit: ReceivePickerUnit) => void;
+  onConfirmReceiveUnit?: (confirmed: boolean) => void;
 }) {
   const onMatchCheckRef = useRef(onMatchCheck);
   onMatchCheckRef.current = onMatchCheck;
@@ -187,6 +204,17 @@ export function ReceiveLineProductMatch({
     };
   }, [pickerOpen, query, lineLabel]);
 
+  const unitPicker =
+    onReceiveUnit && receiveUnit ? (
+      <ReceiveUnitPicker
+        value={receiveUnit}
+        lowConfidence={receiveUnitLowConfidence}
+        confirmed={receiveUnitConfirmed}
+        onChange={onReceiveUnit}
+        onConfirm={onConfirmReceiveUnit}
+      />
+    ) : null;
+
   const picker = (
     <div className={presentation === 'sheet' ? '' : 'rounded-2xl border border-slate-700 bg-slate-950/70 p-3'}>
       {unmatched ? (
@@ -286,6 +314,7 @@ export function ReceiveLineProductMatch({
   if (presentation === 'sheet') {
     return (
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+        {unitPicker}
         {pill ? (
           <p className="rounded-full border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-200">{pill}</p>
         ) : null}
@@ -360,6 +389,7 @@ export function ReceiveLineProductMatch({
 
   return (
     <div className="space-y-3 px-4 pb-3 sm:px-5">
+      {unitPicker}
       {lineLabel ? (
         <p className="text-sm text-slate-200">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Invoice </span>
@@ -408,6 +438,55 @@ export function ReceiveLineProductMatch({
       ) : null}
       {pickerOpen ? picker : null}
       {showRemember && supplierSaved ? rememberBox : null}
+    </div>
+  );
+}
+
+function ReceiveUnitPicker({
+  value,
+  lowConfidence,
+  confirmed,
+  onChange,
+  onConfirm,
+}: {
+  value: string;
+  lowConfidence: boolean;
+  confirmed: boolean;
+  onChange: (unit: ReceivePickerUnit) => void;
+  onConfirm?: (confirmed: boolean) => void;
+}) {
+  const selectId = useId();
+  return (
+    <div className="mt-2 w-full">
+      <label htmlFor={selectId} className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Unit received
+      </label>
+      <select
+        id={selectId}
+        value={isReceivePickerUnit(value) ? value : 'each'}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (isReceivePickerUnit(next)) onChange(next);
+        }}
+        className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold text-slate-100"
+      >
+        {RECEIVE_PICKER_UNITS.map((unit) => (
+          <option key={unit} value={unit}>
+            {unit}
+          </option>
+        ))}
+      </select>
+      {lowConfidence ? (
+        <label className="mt-2 flex min-h-11 items-start gap-2 text-xs font-semibold text-amber-100">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-5 w-5"
+            checked={confirmed}
+            onChange={(event) => onConfirm?.(event.target.checked)}
+          />
+          <span>OCR unit is uncertain. Confirm the unit received before this line can post.</span>
+        </label>
+      ) : null}
     </div>
   );
 }

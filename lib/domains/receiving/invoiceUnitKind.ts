@@ -86,6 +86,100 @@ function normalizeInvoiceUnit(unit: string | undefined): string {
   return (unit ?? '').trim().toLowerCase().replace(/\.+$/g, '');
 }
 
+/** Units the receiver can pick on an invoice line. OCR text is mapped onto this list. */
+export const RECEIVE_PICKER_UNITS = [
+  'case',
+  'each',
+  'lb',
+  'kg',
+  'g',
+  'L',
+  'ml',
+  'bag',
+  'box',
+  'flat',
+  'tray',
+  'pail',
+] as const;
+
+export type ReceivePickerUnit = (typeof RECEIVE_PICKER_UNITS)[number];
+
+const RECEIVE_UNIT_ALIASES: Record<string, ReceivePickerUnit> = {
+  case: 'case',
+  cases: 'case',
+  cs: 'case',
+  each: 'each',
+  ea: 'each',
+  pc: 'each',
+  pcs: 'each',
+  piece: 'each',
+  pieces: 'each',
+  unit: 'each',
+  units: 'each',
+  ct: 'each',
+  count: 'each',
+  lb: 'lb',
+  lbs: 'lb',
+  pound: 'lb',
+  pounds: 'lb',
+  kg: 'kg',
+  kgs: 'kg',
+  kilogram: 'kg',
+  kilograms: 'kg',
+  g: 'g',
+  gram: 'g',
+  grams: 'g',
+  l: 'L',
+  liter: 'L',
+  litre: 'L',
+  liters: 'L',
+  litres: 'L',
+  ml: 'ml',
+  milliliter: 'ml',
+  millilitre: 'ml',
+  milliliters: 'ml',
+  millilitres: 'ml',
+  bag: 'bag',
+  bags: 'bag',
+  bg: 'bag',
+  box: 'box',
+  boxes: 'box',
+  bx: 'box',
+  flat: 'flat',
+  flats: 'flat',
+  tray: 'tray',
+  trays: 'tray',
+  pail: 'pail',
+  pails: 'pail',
+};
+
+const RECEIVE_CONTAINERS = new Set<ReceivePickerUnit>(['case', 'bag', 'box', 'flat', 'tray', 'pail']);
+
+export function isReceivePickerUnit(value: string | null | undefined): value is ReceivePickerUnit {
+  return RECEIVE_PICKER_UNITS.some((unit) => unit === value);
+}
+
+export function isReceiveContainer(unit: ReceivePickerUnit): boolean {
+  return RECEIVE_CONTAINERS.has(unit);
+}
+
+/**
+ * Prefill for the receive-unit picker.
+ * A known alias wins. Any other container becomes case. Anything else becomes each.
+ * A fractional container stays each, matching quantity kind.
+ */
+export function receiveUnitFromInvoiceUnit(
+  unit: string | undefined,
+  quantity?: number | null
+): ReceivePickerUnit {
+  const mapped = RECEIVE_UNIT_ALIASES[normalizeInvoiceUnit(unit)];
+  if (mapped) {
+    if (isReceiveContainer(mapped) && !quantityIsWhole(quantity)) return 'each';
+    return mapped;
+  }
+  return quantityKindForInvoiceUnit(unit, undefined, quantity) === 'cases' ? 'case' : 'each';
+}
+
 /** A missing quantity does not block a container. A fraction stays sellable units. */
 function quantityIsWhole(quantity: number | null | undefined): boolean {
   if (quantity == null) return true;

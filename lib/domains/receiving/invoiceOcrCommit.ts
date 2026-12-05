@@ -3,7 +3,7 @@ import { Department, InventoryLocation, Prisma } from '@prisma/client';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentity';
 import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
-import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
+import { findOrCreatePurchaseProduct, normalizeProductPackFields, postReceipt } from '@/lib/domains/inventory/stock';
 import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
@@ -26,7 +26,14 @@ import {
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
-import { type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
+import { isReceiveContainer, isReceivePickerUnit, type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
+import {
+  convertReceivedToStock,
+  itemStockUnit,
+  receivedCostMoveWarning,
+  type ReceivedStockPlan,
+} from '@/lib/domains/receiving/receivedUnit';
+import { isMissingPriceChangeColumn, resolvePriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { loadProductCatalog } from '@/lib/domains/catalog/productCatalog';
@@ -109,6 +116,8 @@ export interface OcrCommitLine {
   product_id: string;
   quantity: number;
   quantity_kind?: OcrQuantityKind;
+  /** Unit the receiver picked. Absent keeps the older quantity_kind path. */
+  received_unit?: string;
   unit_cost: number;
   to_location?: InventoryLocation;
   line_name?: string;
@@ -170,6 +179,44 @@ export interface OcrInvoiceMeta {
   totalAmount: number;
   departmentBreakdown: Record<string, number>;
   rawOcrJson?: unknown;
+}
+
+/** Figures for a brand-new SKU so the first receipt and the batch hash describe the same post. */
+function newItemReceiptFigures(
+  line: OcrCommitLine,
+  pack: number
+): { casesReceived: number; caseCost: number; packSize: number } {
+  const receivedUnit = isReceivePickerUnit(line.received_unit) ? line.received_unit : null;
+  if (!receivedUnit || isReceiveContainer(receivedUnit)) {
+    return { casesReceived: line.quantity, caseCost: line.unit_cost, packSize: pack };
+  }
+  const plan = convertReceivedToStock({
+    receivedQty: line.quantity,
+    receivedUnit,
+    unitCost: line.unit_cost,
+    packSize: pack,
+    yieldMultiplier: 1,
+    splitFactor: 1,
+    stockUnit: receivedUnit === 'each' ? 'units' : receivedUnit,
+  });
+  if (!plan.ok) {
+    throw new InventoryLedgerError(plan.error, 'UNIT_CONVERSION', 400, { committed: false });
+  }
+  return { casesReceived: plan.plan.stockQty, caseCost: plan.plan.unitCost, packSize: 1 };
+}
+
+/** Store percent, or null when that column is not on this database (the 50% guard then applies). */
+async function readReceivePriceThresholdPct(): Promise<number | null> {
+  try {
+    const row = await prisma.storeSetting.findFirst({
+      orderBy: { updatedAt: 'desc' },
+      select: { priceChangeThresholdPct: true },
+    });
+    return resolvePriceChangeThresholdPct(row?.priceChangeThresholdPct);
+  } catch (error) {
+    if (isMissingPriceChangeColumn(error)) return null;
+    throw error;
+  }
 }
 
 /** Case invoices quote a cost per case; inventory stores a per-unit cost and retail units. */
@@ -263,8 +310,12 @@ export interface OcrDraftLine {
   page?: number;
   /** Printed item code, used to spot a line repeated on the next page. */
   code?: string;
-  /** Printed unit, kept for the review screen. Commit uses quantity_kind. */
+  /** Printed unit, kept for the review screen. Commit prefers received_unit. */
   unit?: string;
+  /** Picker unit. Absent on drafts saved before the picker. */
+  received_unit?: string;
+  /** True after a person confirms a low-confidence OCR unit. */
+  received_unit_confirmed?: boolean;
   /** Printed supplier item code. Blank is omitted and never matched. */
   supplier_code?: string;
   /** Original OCR name. A clerk rename changes line_name and leaves this. */
@@ -581,6 +632,7 @@ export async function bulkCreateConfirmedNewItems(
         }
         const name = commitLineItemName(line);
         const pack = newCatalogPack(line);
+        const figures = newItemReceiptFigures(line, pack);
         const department = departmentForConfirmedNewItem(line, supplierName);
         if (!department) {
           throw new InventoryLedgerError(
@@ -623,9 +675,9 @@ export async function bulkCreateConfirmedNewItems(
           {
             itemName: name,
             productId,
-            casesReceived: line.quantity,
-            caseCost: line.unit_cost,
-            packSize: pack,
+            casesReceived: figures.casesReceived,
+            caseCost: figures.caseCost,
+            packSize: figures.packSize,
             splitFactor: 1,
             retailPrice: 0,
             staffId: input.staffId,
@@ -637,9 +689,9 @@ export async function bulkCreateConfirmedNewItems(
               payloadHash: receivingDeliveryPayloadHash({
                 itemName: name,
                 productId,
-                casesReceived: line.quantity,
-                caseCost: line.unit_cost,
-                packSize: pack,
+                casesReceived: figures.casesReceived,
+                caseCost: figures.caseCost,
+                packSize: figures.packSize,
                 splitFactor: 1,
               }),
               productId,
@@ -669,6 +721,8 @@ export async function commitInvoiceOcrReceipts(input: {
   confirmedItems: OcrCommitLine[];
   invoiceMeta?: OcrInvoiceMeta | null;
   manualReviewOverride?: boolean;
+  /** Explicit confirm when the converted unit cost moves past the store threshold. */
+  confirmPriceChange?: boolean;
   actorIsManager?: boolean;
   idempotencyKey?: string;
   draftId?: string;
@@ -713,10 +767,22 @@ export async function commitInvoiceOcrReceipts(input: {
   const prefetchedNames = explicitProductIds.length
     ? await prisma.product.findMany({
         where: { id: { in: explicitProductIds } },
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          standardCost: true,
+          receivePackSize: true,
+          casePackSize: true,
+          splitFactor: true,
+          yieldMultiplier: true,
+          packMeasureUnit: true,
+          yieldMeasureUnit: true,
+          unitType: true,
+        },
       })
     : [];
   const productNames = new Map(prefetchedNames.map((row) => [row.id, row.name]));
+  const productById = new Map(prefetchedNames.map((row) => [row.id, row]));
   assertInvoiceOcrCommitAllowed({
     confirmedItems,
     productNames,
@@ -746,19 +812,62 @@ export async function commitInvoiceOcrReceipts(input: {
     throw new InventoryLedgerError(resolved.error, resolved.code, 409, { committed: false, ...resolved.details });
   }
   const posts: Awaited<ReturnType<typeof invoiceLinePostInput>>[] = [];
+  const plans: Array<ReceivedStockPlan | null> = [];
   for (const [index, item] of confirmedItems.entries()) {
     const identity = resolved.lines[index];
     if (!identity) {
       throw new InventoryLedgerError('A saved invoice line was missing.', 'LINE_MISMATCH', 409, { committed: false });
     }
     const creating = ocrLinePostsAsNewCatalogItem(item);
+    const receivedUnit = isReceivePickerUnit(item.received_unit) ? item.received_unit : null;
+    const product = creating ? undefined : productById.get(item.product_id);
+    const pack = product
+      ? normalizeProductPackFields({
+          receivePackSize: product.receivePackSize,
+          splitFactor: product.splitFactor,
+          casePackSize: product.casePackSize,
+          multiplier: product.yieldMultiplier == null ? 1 : Number(product.yieldMultiplier),
+        })
+      : null;
+    const multiplier =
+      product?.yieldMultiplier == null || !(Number(product.yieldMultiplier) > 0)
+        ? 1
+        : Number(product.yieldMultiplier);
+    const plan = receivedUnit
+      ? convertReceivedToStock({
+          receivedQty: item.quantity,
+          receivedUnit,
+          unitCost: item.unit_cost,
+          packSize: pack?.receivePackSize ?? (item.case_pack_size && item.case_pack_size > 0 ? item.case_pack_size : 1),
+          yieldMultiplier: multiplier,
+          splitFactor: pack?.splitFactor ?? 1,
+          stockUnit: product
+            ? itemStockUnit({
+                yieldMeasureUnit: product.yieldMeasureUnit,
+                packMeasureUnit: product.packMeasureUnit,
+                unitType: product.unitType,
+              })
+            : itemStockUnit({ yieldMeasureUnit: receivedUnit === 'each' ? 'units' : receivedUnit }),
+          packUnit: product?.packMeasureUnit,
+        })
+      : null;
+    if (plan && !plan.ok) {
+      throw new InventoryLedgerError(plan.error, 'UNIT_CONVERSION', 400, { committed: false });
+    }
+    const quantityKind = receivedUnit
+      ? isReceiveContainer(receivedUnit)
+        ? 'cases'
+        : 'units'
+      : item.quantity_kind === 'cases'
+        ? 'cases'
+        : 'units';
     const post = await invoiceLinePostInput(
       {
         printedName: commitLineItemName(item),
         productId: creating ? undefined : item.product_id,
         quantity: item.quantity,
         unitCost: item.unit_cost,
-        quantityKind: item.quantity_kind === 'cases' ? 'cases' : 'units',
+        quantityKind,
         casePackSize: creating ? newCatalogPack(item) : item.case_pack_size,
         department: item.department_assumed ? undefined : item.department,
         departmentAssumed: item.department_assumed === true,
@@ -769,7 +878,41 @@ export async function commitInvoiceOcrReceipts(input: {
       supplierId
     );
     if (creating) post.packSize = newCatalogPack(item);
+    if (plan?.ok && receivedUnit && !creating) {
+      post.stockUnits = plan.plan.stockQty;
+      post.stockUnitCost = plan.plan.unitCost;
+      post.preserveCatalogPack = true;
+      if (!isReceiveContainer(receivedUnit)) {
+        post.keepReceiveCaseCost = true;
+        post.caseCost = plan.plan.unitCost;
+        post.packSize = 1;
+        post.splitFactor = 1;
+      }
+    }
+    if (plan?.ok && receivedUnit && creating && !isReceiveContainer(receivedUnit)) {
+      post.casesReceived = plan.plan.stockQty;
+      post.caseCost = plan.plan.unitCost;
+      post.packSize = 1;
+      post.splitFactor = 1;
+    }
+    plans.push(plan?.ok ? plan.plan : null);
     posts.push(post);
+  }
+
+  const costWarnings: string[] = [];
+  const thresholdPct = await readReceivePriceThresholdPct();
+  for (const [index, item] of confirmedItems.entries()) {
+    const plan = plans[index];
+    const product = productById.get(item.product_id);
+    if (!plan || !product || product.standardCost == null) continue;
+    const warning = receivedCostMoveWarning(product.standardCost, plan.unitCost, thresholdPct);
+    if (warning) costWarnings.push(warning);
+  }
+  if (costWarnings.length > 0 && input.confirmPriceChange !== true) {
+    throw new InventoryLedgerError(costWarnings[0] ?? 'Confirm this price before receiving.', 'PRICE_CHANGE_CONFIRM', 409, {
+      committed: false,
+      confirmRequired: true,
+    });
   }
 
   const supplierName = await getSupplierNameById(supplierId);
@@ -826,7 +969,9 @@ export async function commitInvoiceOcrReceipts(input: {
           const post = posts[index];
           if (!post || !productId || !ocrLinePostsAsNewCatalogItem(item)) continue;
           post.productId = productId;
-          post.packSize = newCatalogPack(item);
+          if (!(isReceivePickerUnit(item.received_unit) && !isReceiveContainer(item.received_unit))) {
+            post.packSize = newCatalogPack(item);
+          }
         }
         const settled = await postInvoiceReceiptBatch(tx, posts, {
           staffId: input.staffId,
@@ -892,19 +1037,29 @@ export async function commitInvoiceOcrReceipts(input: {
                 { committed: false }
               );
             }
-            const { units, unitCost } = resolveInvoiceReceipt(item, slot.casePackSize);
-            const quantity = units > 0 ? units : item.quantity;
+            const planned = plans[index];
+            const priced = planned
+              ? { units: planned.stockQty, unitCost: planned.unitCost, unit: planned.stockUnit }
+              : { ...resolveInvoiceReceipt(item, slot.casePackSize), unit: 'units' };
+            const quantity = priced.units > 0 ? priced.units : item.quantity;
+            const receivedUnit = isReceivePickerUnit(item.received_unit) ? item.received_unit : null;
             lineRows.push({
               invoiceId,
               name: item.line_name ?? slot.productName ?? 'Invoice line',
               department: lineDepartment,
               ...departmentIdColumns(lineDepartment, departmentIds),
               quantity,
-              unit: 'units',
-              unitCost,
-              totalCost: Number((unitCost * quantity).toFixed(2)),
+              unit: priced.unit,
+              unitCost: priced.unitCost,
+              totalCost: Number((priced.unitCost * quantity).toFixed(2)),
               casePackSize: slot.receivePackSize,
               ocrLineConfidence: computeCommitLineConfidence(item, slot.productName),
+              ...(receivedUnit
+                ? {
+                    receivedQtyOriginal: new Prisma.Decimal(item.quantity.toFixed(4)),
+                    receivedUnitOriginal: receivedUnit,
+                  }
+                : {}),
             });
           }
           if (lineRows.length > 0) {
