@@ -9,6 +9,7 @@ import {
   shouldHideCreateNewSkuButton,
   type CatalogSuggestion,
 } from '@/lib/domains/receiving/invoiceLineReview';
+import type { UnitPickerOption } from '@/lib/domains/receiving/units';
 
 type MatchSource = 'code' | 'learned_name' | 'name';
 
@@ -52,6 +53,10 @@ export function ReceiveLineProductMatch({
   checkStep,
   onMatchCheck,
   watchCatalog = false,
+  lineQuantityUnit,
+  lineQuantityUnitLowConfidence,
+  unitOptions = [],
+  onLineQuantityUnit,
 }: {
   productName: string | null;
   /** Printed invoice line name — used to seed catalog search when unmatched. */
@@ -79,6 +84,10 @@ export function ReceiveLineProductMatch({
   onMatchCheck?: (check: 'pending' | 'none' | 'strong' | 'failed') => void;
   /** Keep searching after create-new is set, so a late strong hit can be undone. */
   watchCatalog?: boolean;
+  lineQuantityUnit?: string;
+  lineQuantityUnitLowConfidence?: boolean;
+  unitOptions?: UnitPickerOption[];
+  onLineQuantityUnit?: (abbrev: string) => void;
 }) {
   const onMatchCheckRef = useRef(onMatchCheck);
   onMatchCheckRef.current = onMatchCheck;
@@ -324,6 +333,29 @@ export function ReceiveLineProductMatch({
           overlayClassName="bg-slate-950/60 p-0 backdrop-blur-[1px] sm:items-end sm:p-0"
           panelClassName="max-h-[min(92dvh,40rem)] max-w-md !rounded-b-none !rounded-t-[28px] border-slate-800 bg-slate-900 shadow-[0_-16px_40px_rgba(0,0,0,0.45)]"
         >
+          {unitOptions.length > 0 && onLineQuantityUnit ? (
+            <label className="mb-3 block px-4 pt-3">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Invoice qty unit
+              </span>
+              <select
+                value={lineQuantityUnit ?? 'each'}
+                onChange={(event) => onLineQuantityUnit(event.target.value)}
+                className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-bold text-slate-100"
+              >
+                {unitOptions.map((unit) => (
+                  <option key={unit.value} value={unit.value}>
+                    {unit.label}
+                  </option>
+                ))}
+              </select>
+              {lineQuantityUnitLowConfidence ? (
+                <p className="mt-1 text-xs font-semibold text-amber-200">
+                  Low-confidence unit read — confirm before posting.
+                </p>
+              ) : null}
+            </label>
+          ) : null}
           <div className="min-h-0 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
             <div className="mx-auto mb-2.5 mt-1 h-1.5 w-11 rounded-full bg-slate-700" />
             {checkStep ? (

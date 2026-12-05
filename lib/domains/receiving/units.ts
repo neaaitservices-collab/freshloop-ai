@@ -1,4 +1,22 @@
 import { roundCad, formatCad } from '@/lib/utils/money';
+import {
+  assertUnitPickersAligned,
+  invoiceLineUnitPickerOptions,
+  pricingYieldUnitPickerOptions,
+  receiveScreenUnitPickerOptions,
+  type UnitPickerOption,
+} from '@/lib/domains/receiving/unitPickers';
+
+export type { UnitPickerOption };
+export {
+  assertUnitPickersAligned,
+  invoiceLineUnitPickerOptions,
+  pricingYieldUnitPickerOptions,
+  receiveScreenUnitPickerOptions,
+};
+
+/** Yield and pack pickers share catalog abbreviations. */
+export type RetailUnit = string;
 
 /** Catalog units for pack size and split-into. `each` and `units` are the same count. */
 export const YIELD_MEASURE_UNITS = [
@@ -292,4 +310,47 @@ export function formatConversionFactor(factor: number): string {
   if (!Number.isFinite(factor) || !(factor > 0)) return '1';
   if (Number.isInteger(factor)) return String(factor);
   return factor.toFixed(10).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+const LEGACY_RETAIL_ALIASES: Record<string, string> = {
+  units: 'each',
+  unit: 'each',
+  lbs: 'lb',
+  lb: 'lb',
+  quarts: 'L',
+  quart: 'L',
+  ct: 'each',
+  count: 'each',
+};
+
+type CatalogAbbrev = { abbreviation: string };
+
+export function normalizeRetailUnitAbbrev(
+  value: string | undefined | null,
+  units: readonly CatalogAbbrev[]
+): string {
+  const allowed = new Set(units.map((row) => row.abbreviation.toLowerCase()));
+  const raw = (value ?? '').trim().toLowerCase();
+  if (!raw) return 'each';
+  if (allowed.has(raw)) return raw;
+  const legacy = LEGACY_RETAIL_ALIASES[raw];
+  if (legacy && allowed.has(legacy)) return legacy;
+  return 'each';
+}
+
+export function sellableUnitShortLabelFromCatalog(
+  abbrev: string,
+  units: readonly CatalogAbbrev[]
+): string {
+  const row = units.find((unit) => unit.abbreviation.toLowerCase() === abbrev.toLowerCase());
+  return row?.abbreviation ?? abbrev;
+}
+
+export function retailUnitForUnitType(
+  unitType: string,
+  units: readonly CatalogAbbrev[]
+): RetailUnit {
+  if (unitType === 'LBS' || unitType === 'KG') return normalizeRetailUnitAbbrev('lb', units);
+  if (unitType === 'LITER' || unitType === 'ML') return normalizeRetailUnitAbbrev('L', units);
+  return normalizeRetailUnitAbbrev('each', units);
 }

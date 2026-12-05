@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import type { UnitPickerOption } from '@/lib/domains/receiving/units';
 import { CurrencyField, NumberField, UnitSelect } from '@/components/ui/YieldFields';
 
 /** Catalog: Pack | Unit | Case price on row 1; Split | Into (+ unit price) below. */
@@ -40,8 +41,10 @@ export function YieldPackInputs<U extends string>({
   caseFloorReadOnly = false,
   unitFloorReadOnly = false,
   showCaseFloor = true,
+  unitOptions,
   ids = DEFAULT_IDS,
 }: {
+  unitOptions?: UnitPickerOption[];
   packSize: string;
   splitFactor: string;
   multiplier?: string;
@@ -105,6 +108,7 @@ export function YieldPackInputs<U extends string>({
           value={packUnit}
           onChange={onPackUnit}
           groups={unitGroups}
+          options={unitOptions}
         />
         {multiplierField}
         <NumberField
@@ -122,6 +126,7 @@ export function YieldPackInputs<U extends string>({
           value={yieldUnit}
           onChange={onYieldUnit}
           groups={unitGroups}
+          options={unitOptions}
         />
       </div>
     );
@@ -143,6 +148,7 @@ export function YieldPackInputs<U extends string>({
         value={packUnit}
         onChange={onPackUnit}
         groups={unitGroups}
+        options={unitOptions}
       />
       {showCaseFloor ? (
         <CurrencyField
@@ -170,6 +176,7 @@ export function YieldPackInputs<U extends string>({
         value={yieldUnit}
         onChange={onYieldUnit}
         groups={unitGroups}
+        options={unitOptions}
       />
       {dualPrice ? (
         <CurrencyField

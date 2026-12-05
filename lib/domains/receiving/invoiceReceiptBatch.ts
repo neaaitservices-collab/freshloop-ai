@@ -10,8 +10,10 @@ import {
   selectInvoiceCatalogProduct,
 } from '@/lib/domains/inventory/productMatching';
 import {
+  ledgerQtyCasesFields,
   packFieldsPreservingMultiplier,
   productPackWriteData,
+  productYieldSnapshot,
   type ProductPackFields,
 } from '@/lib/domains/inventory/stock';
 import {
@@ -27,6 +29,7 @@ import {
 import { isMissingSupplierProductMatches, normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import {
+  assertReceivingLogUnits,
   isSkippedInvoiceReceipt,
   RECEIPT_COLLISION_REASON,
   type ReceivingLogPostInput,
@@ -97,7 +100,12 @@ const productSelect = {
 } as const;
 
 function unitTypeFor(retailUnit: string): UnitType {
-  return retailUnit === 'lbs' ? UnitType.LBS : UnitType.UNIT;
+  const unit = retailUnit.trim().toLowerCase();
+  if (unit === 'lb' || unit === 'lbs' || unit === 'kg' || unit === 'g' || unit === 'oz') {
+    return UnitType.LBS;
+  }
+  if (unit === 'l' || unit === 'ml') return UnitType.LITER;
+  return UnitType.UNIT;
 }
 
 /** Lock every id in one statement. Prisma.join bound this list as jsonb. */
@@ -437,15 +445,26 @@ export async function postInvoiceReceiptBatch(
   await lockRows(tx, 'products', 'id', productIds);
   await lockRows(tx, 'inventory_lots', 'product_id', productIds);
 
+  for (const line of work) {
+    await assertReceivingLogUnits(line.post);
+  }
+
   const staffId = actor.staffId.trim() || 'staff-receiver-01';
   const now = Date.now();
   const transactionRows = work.map((line) => {
     const product = productFor(line.index);
     const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
+    const snapshot = productYieldSnapshot({
+      receivePackSize: line.pack.receivePackSize,
+      splitFactor: line.pack.splitFactor,
+      packUnit: line.post.retailUnit,
+    });
+    const casesReceived = Number(line.post.casesReceived.toFixed(6));
     return {
       productId: product.id,
       staffId,
       qtyChange: line.unitsAdded,
+      ...ledgerQtyCasesFields(casesReceived, snapshot),
       transactionType: TransactionType.Receive,
       fromLocation: InventoryLocation.External_Vendor,
       toLocation: InventoryLocation.Retail_Floor,
@@ -476,10 +495,17 @@ export async function postInvoiceReceiptBatch(
         throw new InventoryLedgerError('A receipt was not recorded.', 'DELIVERY_CONFLICT', 409, { committed: false });
       }
       const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
+      const snapshot = productYieldSnapshot({
+        receivePackSize: line.pack.receivePackSize,
+        splitFactor: line.pack.splitFactor,
+        packUnit: line.post.retailUnit,
+      });
+      const casesReceived = Number(line.post.casesReceived.toFixed(6));
       return {
         productId: product.id,
         location: InventoryLocation.Retail_Floor,
         qtyRemaining: line.unitsAdded,
+        ...ledgerQtyCasesFields(casesReceived, snapshot),
         unitCostAtTime: Number(line.unitCost.toFixed(4)),
         expirationDate: new Date(now + shelfDays * 24 * 60 * 60 * 1000),
         receiveReferenceId: referenceId,
@@ -503,6 +529,14 @@ export async function postInvoiceReceiptBatch(
             caseCost: line.post.caseCost,
             packSize: line.post.packSize,
             splitFactor: line.post.splitFactor,
+            packUnitAbbrev: line.post.packUnitAbbrev ?? line.post.retailUnit,
+            yieldUnitAbbrev: line.post.yieldUnitAbbrev ?? line.post.retailUnit,
+            yieldMultiplier:
+              line.post.yieldMultiplier !== undefined && line.post.yieldMultiplier > 0
+                ? line.post.yieldMultiplier
+                : 1,
+            originalQuantity: line.post.originalQuantity ?? null,
+            originalUnitAbbrev: line.post.originalUnitAbbrev ?? null,
             unitsAdded: line.unitsAdded,
             transactionId: transactionByRef.get(referenceId) ?? null,
             catalogProductId: product.id,

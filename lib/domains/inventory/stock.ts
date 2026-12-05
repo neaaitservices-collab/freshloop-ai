@@ -68,6 +68,74 @@ export const PAR_CASES = DEFAULT_PAR_CASES;
 /** Lot alignment + FIFO can exceed Prisma's default 5s interactive tx timeout on remote DBs. */
 const LEDGER_WRITE_TX = { maxWait: 15_000, timeout: 30_000 } as const;
 
+/** Immutable yield row on ledger posts (never re-read for on-hand; display uses current product pack). */
+export type ProductYieldSnapshot = {
+  snapshotPackSize: number;
+  snapshotPackUnit: string;
+  snapshotYieldMultiplier: number;
+  snapshotSplitFactor: number;
+  snapshotSellablePerCase: number;
+};
+
+function caseDecimal(value: number): Prisma.Decimal {
+  return new Prisma.Decimal(Number(value.toFixed(6)));
+}
+
+export function productYieldSnapshot(input: {
+  receivePackSize: number;
+  splitFactor: number;
+  packUnit?: string;
+}): ProductYieldSnapshot {
+  const snapshotPackSize = positiveOrOne(input.receivePackSize);
+  const snapshotSplitFactor = positiveOrOne(input.splitFactor);
+  const snapshotSellablePerCase = sellableUnitsPerCase(snapshotPackSize, snapshotSplitFactor);
+  const snapshotYieldMultiplier =
+    snapshotPackSize > 0
+      ? Number((snapshotSellablePerCase / snapshotPackSize).toFixed(6))
+      : 1;
+  return {
+    snapshotPackSize,
+    snapshotPackUnit: input.packUnit?.trim() || 'units',
+    snapshotYieldMultiplier,
+    snapshotSplitFactor,
+    snapshotSellablePerCase,
+  };
+}
+
+export function snapshotPrismaFields(snapshot: ProductYieldSnapshot) {
+  return {
+    snapshotPackSize: caseDecimal(snapshot.snapshotPackSize),
+    snapshotPackUnit: snapshot.snapshotPackUnit,
+    snapshotYieldMultiplier: caseDecimal(snapshot.snapshotYieldMultiplier),
+    snapshotSplitFactor: caseDecimal(snapshot.snapshotSplitFactor),
+    snapshotSellablePerCase: caseDecimal(snapshot.snapshotSellablePerCase),
+  };
+}
+
+export function ledgerQtyCasesFields(qtyCases: number, snapshot: ProductYieldSnapshot) {
+  return {
+    qtyCases: caseDecimal(qtyCases),
+    ...snapshotPrismaFields(snapshot),
+  };
+}
+
+/** Outbound / shrink: convert signed sellable qty to signed case delta at post time. */
+export function signedCaseDeltaFromSellableQty(
+  signedSellableQty: number,
+  pack: ProductPackFields,
+  packUnit?: string
+): { qtyCases: number; snapshot: ProductYieldSnapshot } {
+  const snapshot = productYieldSnapshot({
+    receivePackSize: pack.receivePackSize,
+    splitFactor: pack.splitFactor,
+    packUnit,
+  });
+  const perCase = snapshot.snapshotSellablePerCase;
+  const qtyCases =
+    perCase > 0 ? Number((signedSellableQty / perCase).toFixed(6)) : 0;
+  return { qtyCases, snapshot };
+}
+
 export interface StockLevel {
   productId: string;
   name: string;
@@ -372,6 +440,8 @@ export function buildStockLevel(input: {
   yieldMeasureUnit?: string | null;
   unitCost: number | null;
   onHand: number;
+  /** Ledger case balance when available (source of truth for cases on-hand). */
+  onHandCases?: number | null;
   kitchenPrepQty?: number;
   parCases?: number | null;
   receiveCaseCost?: number | null;
@@ -391,8 +461,17 @@ export function buildStockLevel(input: {
   });
   const { casePackSize, receivePackSize, splitFactor } = packFields;
   const unitCost = input.unitCost && input.unitCost > 0 ? input.unitCost : 0;
-  const onHand = Number(input.onHand.toFixed(2));
   const kitchenPrepQty = Number((input.kitchenPrepQty ?? 0).toFixed(2));
+  const ledgerCases =
+    input.onHandCases !== null && input.onHandCases !== undefined
+      ? Number(input.onHandCases)
+      : null;
+  const onHandCasesExact =
+    ledgerCases !== null && Number.isFinite(ledgerCases)
+      ? ledgerCases
+      : input.onHand / casePackSize;
+  const onHand = Number((onHandCasesExact * casePackSize).toFixed(2));
+  const onHandCases = Number(onHandCasesExact.toFixed(2));
   const rated = stockFromPar({
     onHand,
     casePackSize,
@@ -438,9 +517,8 @@ export function buildStockLevel(input: {
     packMeasureUnit: input.packMeasureUnit ?? null,
     yieldMeasureUnit: input.yieldMeasureUnit ?? null,
     unitCost,
-    onHand,
     kitchenPrepQty,
-    ...rated,
+    onHand,
     receiveCaseCost:
       input.receiveCaseCost !== null &&
       input.receiveCaseCost !== undefined &&
@@ -463,6 +541,9 @@ export function buildStockLevel(input: {
   };
   return {
     ...base,
+    ...rated,
+    onHandCases,
+    onHand,
     category: departmentLabel(department),
   };
 }
@@ -576,6 +657,7 @@ interface StockLevelRow {
   pullSensitivityDays: number | null;
   expirationDate: Date | null;
   onHand: number;
+  onHandCases: number;
   kitchenPrepQty: number;
   hasStockHistory: boolean;
   posSoldInWindow?: number | null;
@@ -605,6 +687,7 @@ function stockLevelFromRow(
       yieldMeasureUnit: row.yieldMeasureUnit,
       unitCost: row.standardCost,
       onHand: Number(row.onHand) || 0,
+      onHandCases: Number(row.onHandCases) || 0,
       kitchenPrepQty: Number(row.kitchenPrepQty) || 0,
       parCases: resolveParCases(row.parCases, storeDefaultParCases),
       receiveCaseCost: row.receiveCaseCost,
@@ -718,6 +801,13 @@ async function queryStockLevelRows(
         ), 0)::float8 AS "onHand",
         COALESCE(SUM(
           CASE
+            WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+            WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+            ELSE 0
+          END
+        ), 0)::float8 AS "onHandCases",
+        COALESCE(SUM(
+          CASE
             WHEN t."To_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
             WHEN t."From_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
             ELSE 0
@@ -774,6 +864,13 @@ async function queryStockLevelRows(
           ELSE 0
         END
       ), 0)::float8 AS "onHand",
+      COALESCE(SUM(
+        CASE
+          WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+          WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+          ELSE 0
+        END
+      ), 0)::float8 AS "onHandCases",
       COALESCE(SUM(
         CASE
           WHEN t."To_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
@@ -934,10 +1031,17 @@ async function applyAdminShelfLocationDelta(
     location: InventoryLocation;
     delta: number;
     shelfLabel: 'floor' | 'deli';
+    pack: ProductPackFields;
+    packUnit: string;
   }
 ): Promise<void> {
   const delta = Number(input.delta.toFixed(4));
   if (Math.abs(delta) < 0.0001) return;
+  const { qtyCases, snapshot } = signedCaseDeltaFromSellableQty(
+    delta,
+    input.pack,
+    input.packUnit
+  );
 
   if (delta > 0) {
     const created = await tx.inventoryTransaction.create({
@@ -945,6 +1049,7 @@ async function applyAdminShelfLocationDelta(
         productId: input.productId,
         staffId: input.staffId,
         qtyChange: delta,
+        ...ledgerQtyCasesFields(qtyCases, snapshot),
         transactionType: TransactionType.Receive,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation: input.location,
@@ -976,6 +1081,7 @@ async function applyAdminShelfLocationDelta(
       productId: input.productId,
       staffId: input.staffId,
       qtyChange: delta,
+      ...ledgerQtyCasesFields(qtyCases, snapshot),
       transactionType: TransactionType.Adjustment,
       fromLocation: input.location,
       toLocation: InventoryLocation.Waste_Bin,
@@ -984,6 +1090,18 @@ async function applyAdminShelfLocationDelta(
       notes: `Admin stock override: shrink (${input.shelfLabel})`,
     },
   });
+}
+
+async function retailShelfSellableOnHand(productId: string): Promise<number> {
+  const rows = await queryStockLevelRows(productId);
+  const row = rows[0];
+  if (!row) return 0;
+  const pack = normalizeProductPackFields({
+    receivePackSize: row.receivePackSize,
+    splitFactor: row.splitFactor,
+    casePackSize: row.casePackSize,
+  });
+  return Number((Number(row.onHandCases) * pack.casePackSize).toFixed(2));
 }
 
 export interface SetStockCasesResult {
@@ -1015,13 +1133,30 @@ export async function setStockCases(
     loadStoreStockDefaults(),
   ]);
   if (!product) throw new Error('Item was not found.');
-  const pack = product.casePackSize && product.casePackSize > 0 ? product.casePackSize : 1;
-  const targetUnits = Number((cases * pack).toFixed(4));
+  const packFields = normalizeProductPackFields({
+    receivePackSize: product.receivePackSize,
+    splitFactor: product.splitFactor,
+    casePackSize: product.casePackSize,
+  });
+  const sellable = packFields.casePackSize;
+  const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
+  const stockRows = await queryStockLevelRows(productId);
+  const currentCases = Number(stockRows[0]?.onHandCases ?? 0);
+  const targetUnits = Number((cases * sellable).toFixed(4));
   const { floorDelta, deliDelta } = planShelfAdjustment({
     targetUnits,
     floorOnHand: shelf.floor,
     deliOnHand: shelf.deli,
   });
+  if (Math.abs(cases - currentCases) < 0.0001 && Math.abs(floorDelta) < 0.0001 && Math.abs(deliDelta) < 0.0001) {
+    const storeDefaults = await loadStoreStockDefaults();
+    const row = stockRows[0];
+    if (!row) throw new Error('Item was not found.');
+    return {
+      level: stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases),
+      audit: await getLastStockOverrideAudit(productId),
+    };
+  }
 
   let audit: StockOverrideAudit | null = null;
   const wroteOverride =
@@ -1042,6 +1177,8 @@ export async function setStockCases(
         location: InventoryLocation.Retail_Floor,
         delta: floorDelta,
         shelfLabel: 'floor',
+        pack: packFields,
+        packUnit,
       });
       await applyAdminShelfLocationDelta(tx, {
         productId,
@@ -1051,6 +1188,8 @@ export async function setStockCases(
         location: InventoryLocation.Deli_Grab_N_Go,
         delta: deliDelta,
         shelfLabel: 'deli',
+        pack: packFields,
+        packUnit,
       });
     }, LEDGER_WRITE_TX);
     audit = {
@@ -1269,6 +1408,8 @@ export async function postReceipt(input: {
   /** Persisted delivery UUID. A repeat of the same payload returns the original receipt. */
   externalLogId?: string;
   catalogCreateNew?: boolean;
+  /** Appended to the receipt note when a manager confirmed a price override. */
+  priceOverrideAuditNote?: string;
   delivery?: {
     payloadHash: string;
     productId?: string | null;
@@ -1385,18 +1526,29 @@ export async function postReceipt(input: {
     });
     const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
     const expirationDate = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
+    const receiptSnapshot = productYieldSnapshot({
+      receivePackSize: input.packSize,
+      splitFactor: input.splitFactor,
+      packUnit: input.retailUnit,
+    });
+    const casesReceived = Number(input.casesReceived.toFixed(6));
+    const overrideNote = input.priceOverrideAuditNote?.trim() ?? '';
+    const receiptNotes = overrideNote
+      ? `Received ${input.casesReceived} cases of ${input.itemName} Manager price override: ${overrideNote}`
+      : `Received ${input.casesReceived} cases of ${input.itemName}`;
     const created = await tx.inventoryTransaction.create({
       data: {
         productId: product.id,
         staffId: input.staffId?.trim() || 'staff-receiver-01',
         qtyChange: lineUnits,
+        ...ledgerQtyCasesFields(casesReceived, receiptSnapshot),
         transactionType: TransactionType.Receive,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation: InventoryLocation.Retail_Floor,
         unitCostAtTime: Number(lineUnitCost.toFixed(4)),
         referenceId,
         expirationDate,
-        notes: `Received ${input.casesReceived} cases of ${input.itemName}`,
+        notes: receiptNotes,
       },
     });
     await createLotOnReceive(tx, {
@@ -1459,7 +1611,7 @@ export async function postReceipt(input: {
         productId,
         productName: existing.productName,
         unitsAdded: existing.unitsAdded,
-        onHand: productId ? await getCurrentStock(productId) : 0,
+        onHand: productId ? await retailShelfSellableOnHand(productId) : 0,
         transactionId: existing.transactionId ?? '',
       };
     }
@@ -1474,13 +1626,13 @@ export async function postReceipt(input: {
       productId,
       productName: posted.replay.productName,
       unitsAdded: posted.replay.unitsAdded,
-      onHand: productId ? await getCurrentStock(productId) : 0,
+      onHand: productId ? await retailShelfSellableOnHand(productId) : 0,
       transactionId: posted.replay.transactionId ?? '',
     };
   }
 
   if (!db) invalidateInventoryCaches();
-  const onHand = await getCurrentStock(posted.product.id);
+  const onHand = await retailShelfSellableOnHand(posted.product.id);
   return {
     posted: true,
     productId: posted.product.id,
@@ -1521,6 +1673,21 @@ export async function postProductReceipt(
   const expirationDate = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
   const referenceId = input.referenceId?.trim() || `RCV-PROD-${Date.now()}`;
 
+  const packFields = normalizeProductPackFields({
+    receivePackSize: product.receivePackSize,
+    splitFactor: product.splitFactor,
+    casePackSize: product.casePackSize,
+  });
+  const receiptSnapshot = productYieldSnapshot({
+    receivePackSize: packFields.receivePackSize,
+    splitFactor: packFields.splitFactor,
+    packUnit: product.unitType === UnitType.LBS ? 'lbs' : 'units',
+  });
+  const casesReceived =
+    packFields.casePackSize > 0
+      ? Number((unitsAdded / packFields.casePackSize).toFixed(6))
+      : 0;
+
   const write = async (tx: LotTx) => {
     await tx.product.update({
       where: { id: productId },
@@ -1536,6 +1703,7 @@ export async function postProductReceipt(
         productId,
         staffId: actor,
         qtyChange: unitsAdded,
+        ...ledgerQtyCasesFields(casesReceived, receiptSnapshot),
         transactionType: TransactionType.Receive,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation,
@@ -1644,6 +1812,12 @@ export async function moveRetailStock(
   const product = await prisma.product.findUnique({ where: { id: productId } });
   if (!product) throw new Error('Item was not found.');
   const cost = product.standardCost && product.standardCost > 0 ? product.standardCost : 0;
+  const packFields = normalizeProductPackFields({
+    receivePackSize: product.receivePackSize,
+    splitFactor: product.splitFactor,
+    casePackSize: product.casePackSize,
+  });
+  const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
   const actor = staffId.trim() || 'staff-floor';
   const referenceId = clientMutationId?.trim()
     ? offlineReferenceId(clientMutationId)
@@ -1677,10 +1851,12 @@ export async function moveRetailStock(
         qty,
         unitCost: cost,
       });
+      const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
           ...shared,
           qtyChange: -qty,
+          ...ledgerQtyCasesFields(caseDelta.qtyCases, caseDelta.snapshot),
           transactionType: TransactionType.Waste,
           toLocation: InventoryLocation.Waste_Bin,
           notes: 'Discarded from inventory to waste',
@@ -1697,10 +1873,13 @@ export async function moveRetailStock(
       receiveReferenceId: referenceId,
       unitCost: cost,
     });
+    const outCase = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
+  const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
     await tx.inventoryTransaction.create({
       data: {
         ...shared,
         qtyChange: -qty,
+        ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
         transactionType: TransactionType.Rescue,
         toLocation: InventoryLocation.Kitchen_Prep,
         notes: 'Transferred from the retail floor to kitchen rescue',
@@ -1710,6 +1889,7 @@ export async function moveRetailStock(
       data: {
         ...shared,
         qtyChange: qty,
+        ...ledgerQtyCasesFields(inCase.qtyCases, inCase.snapshot),
         transactionType: TransactionType.Rescue,
         toLocation: InventoryLocation.Kitchen_Prep,
         notes: 'Received in kitchen rescue from the retail floor',
@@ -1743,6 +1923,12 @@ export async function moveKitchenPrepToWaste(
   const product = await prisma.product.findUnique({ where: { id: productId } });
   if (!product) throw new Error('Item was not found.');
   const cost = product.standardCost && product.standardCost > 0 ? product.standardCost : 0;
+  const packFields = normalizeProductPackFields({
+    receivePackSize: product.receivePackSize,
+    splitFactor: product.splitFactor,
+    casePackSize: product.casePackSize,
+  });
+  const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
   let qty = 0;
   await prisma.$transaction(async (tx) => {
     qty = await readLockedMoveQuantity(
@@ -1759,11 +1945,13 @@ export async function moveKitchenPrepToWaste(
       qty,
       unitCost: cost,
     });
+    const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
     await tx.inventoryTransaction.create({
       data: {
         productId,
         staffId: staffId.trim() || 'staff-kitchen',
         qtyChange: -qty,
+        ...ledgerQtyCasesFields(caseDelta.qtyCases, caseDelta.snapshot),
         transactionType: TransactionType.Waste,
         fromLocation: InventoryLocation.Kitchen_Prep,
         toLocation: InventoryLocation.Waste_Bin,

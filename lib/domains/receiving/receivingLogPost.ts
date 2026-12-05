@@ -19,16 +19,23 @@ import {
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import { normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
-import { Prisma } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { z, ZodError } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import {
   calculateYieldQuote,
   resolveTargetMargin,
   type MarginMode,
-  type RetailUnit,
-  RETAIL_UNITS,
 } from '@/lib/domains/receiving/yieldPricing';
+import type { RetailUnit } from '@/lib/domains/receiving/units';
+import { normalizeRetailUnitAbbrev } from '@/lib/domains/receiving/units';
+import { loadReceivingUnitCatalog } from '@/lib/domains/receiving/unitCatalogServer';
+import {
+  ReceiveUnitMismatchError,
+  sellableUnitsPerCaseFromCatalog,
+  unitCostExceedsPriceChangeThreshold,
+} from '@/lib/domains/receiving/receiveUnitMath';
+import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import {
   receivingDepartment,
   receivingDepartmentFieldErrors,
@@ -164,6 +171,11 @@ export interface ReceivingLogPostInput {
   packSize: number;
   splitFactor: number;
   retailUnit: RetailUnit;
+  packUnitAbbrev?: string;
+  yieldUnitAbbrev?: string;
+  yieldMultiplier?: number;
+  originalQuantity?: number;
+  originalUnitAbbrev?: string;
   marginMode: MarginMode;
   customMarginPercent?: number;
   currentRetailPrice: number;
@@ -181,12 +193,60 @@ export interface ReceivingLogPostInput {
   externalLogId?: string;
   /** When true, always create a new catalog SKU; skip supplier-code and fuzzy name matching. */
   catalogCreateNew?: boolean;
+  /** Set on the human-confirmed OCR commit path. Other posts keep the existing cost. */
+  enforcePriceGuard?: boolean;
+  /** Manager acknowledged a large unit-cost move on human-confirmed OCR commit. */
+  managerPriceOverride?: boolean;
+  /** Required when managerPriceOverride is true (stored on the receipt audit trail). */
+  priceOverrideAuditNote?: string;
 }
 
 export interface ReceivingLogPostResult {
   externalLogId?: string;
   itemName: string;
   stock: PostedReceipt | SkippedReceipt | ConflictReceipt;
+}
+
+export async function assertManagerPriceOverride(
+  actorId: string,
+  input: Pick<ReceivingLogPostInput, 'managerPriceOverride' | 'priceOverrideAuditNote'>
+): Promise<void> {
+  if (input.managerPriceOverride !== true) return;
+  const note = input.priceOverrideAuditNote?.trim() ?? '';
+  if (!note) {
+    throw new InventoryLedgerError(
+      'A manager price override requires an audit note.',
+      'PRICE_OVERRIDE_FORBIDDEN',
+      403
+    );
+  }
+  const staff = await prisma.user.findUnique({
+    where: { id: actorId },
+    select: { role: true, deactivatedAt: true },
+  });
+  const manager =
+    staff != null &&
+    staff.deactivatedAt == null &&
+    (staff.role === Role.ADMIN || staff.role === Role.STORE_MANAGER);
+  if (!manager) {
+    throw new InventoryLedgerError(
+      'Only a manager can override a price change.',
+      'PRICE_OVERRIDE_FORBIDDEN',
+      403
+    );
+  }
+}
+
+function managerPriceOverrideFields(body: {
+  managerPriceOverride?: boolean;
+  priceOverrideAuditNote?: string;
+}): Pick<ReceivingLogPostInput, 'managerPriceOverride' | 'priceOverrideAuditNote'> {
+  if (body.managerPriceOverride !== true) return {};
+  const note = body.priceOverrideAuditNote?.trim() ?? '';
+  return {
+    managerPriceOverride: true,
+    ...(note ? { priceOverrideAuditNote: note } : {}),
+  };
 }
 
 export function receivingValidationHttpStatus(error: string): 400 | 409 {
@@ -321,15 +381,27 @@ export function validateReceivingLogPostInput(
   const packSize = Number(body.packSize);
   const splitFactor = Number(body.splitFactor);
   const currentRetailPrice = currentRetailPriceSchema.parse(body.currentRetailPrice);
-  const retailUnit = body.retailUnit as RetailUnit;
+  const retailUnit = typeof body.retailUnit === 'string' ? body.retailUnit : 'each';
+  const packUnitAbbrev =
+    typeof body.packUnitAbbrev === 'string' ? body.packUnitAbbrev.trim().toLowerCase() : undefined;
+  const yieldUnitAbbrev =
+    typeof body.yieldUnitAbbrev === 'string' ? body.yieldUnitAbbrev.trim().toLowerCase() : undefined;
+  const yieldMultiplier =
+    body.yieldMultiplier !== undefined ? Number(body.yieldMultiplier) : undefined;
+  const originalQuantity =
+    body.originalQuantity !== undefined ? Number(body.originalQuantity) : undefined;
+  const originalUnitAbbrev =
+    typeof body.originalUnitAbbrev === 'string'
+      ? body.originalUnitAbbrev.trim().toLowerCase()
+      : undefined;
   const marginMode: MarginMode =
     body.marginMode === '35' || body.marginMode === '40' || body.marginMode === 'custom'
       ? body.marginMode
       : '40';
 
   if (!itemName) return { ok: false, error: 'itemName is required.' };
-  if (!RETAIL_UNITS.includes(retailUnit)) {
-    return { ok: false, error: 'retailUnit must be units, quarts, or lbs.' };
+  if (!retailUnit.trim()) {
+    return { ok: false, error: 'retailUnit is required.' };
   }
   if (![casesReceived, packSize, splitFactor].every(Number.isFinite)) {
     return { ok: false, error: 'Receiving and pricing numbers must be finite.' };
@@ -360,6 +432,15 @@ export function validateReceivingLogPostInput(
         packSize,
         splitFactor,
         retailUnit,
+        ...(packUnitAbbrev ? { packUnitAbbrev } : {}),
+        ...(yieldUnitAbbrev ? { yieldUnitAbbrev } : {}),
+        ...(yieldMultiplier !== undefined && Number.isFinite(yieldMultiplier)
+          ? { yieldMultiplier }
+          : {}),
+        ...(originalQuantity !== undefined && Number.isFinite(originalQuantity)
+          ? { originalQuantity }
+          : {}),
+        ...(originalUnitAbbrev ? { originalUnitAbbrev } : {}),
         marginMode,
         customMarginPercent: Number(body.customMarginPercent) || 0,
         currentRetailPrice,
@@ -367,6 +448,7 @@ export function validateReceivingLogPostInput(
         supplierId: body.supplierId?.trim() || undefined,
         externalLogId: rawDeliveryId,
         ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
+        ...managerPriceOverrideFields(body),
       },
     };
   }
@@ -394,6 +476,15 @@ export function validateReceivingLogPostInput(
       packSize,
       splitFactor,
       retailUnit,
+      ...(packUnitAbbrev ? { packUnitAbbrev } : {}),
+      ...(yieldUnitAbbrev ? { yieldUnitAbbrev } : {}),
+      ...(yieldMultiplier !== undefined && Number.isFinite(yieldMultiplier)
+        ? { yieldMultiplier }
+        : {}),
+      ...(originalQuantity !== undefined && Number.isFinite(originalQuantity)
+        ? { originalQuantity }
+        : {}),
+      ...(originalUnitAbbrev ? { originalUnitAbbrev } : {}),
       marginMode,
       customMarginPercent: Number(body.customMarginPercent) || 0,
       currentRetailPrice,
@@ -405,8 +496,48 @@ export function validateReceivingLogPostInput(
       ...(screenDepartment.value ? { screenDepartment: screenDepartment.value } : {}),
       externalLogId: deliveryId,
       ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
+      ...managerPriceOverrideFields(body),
     },
   };
+}
+
+export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Promise<void> {
+  const units = await loadReceivingUnitCatalog();
+  const yieldAbbrev = normalizeRetailUnitAbbrev(input.yieldUnitAbbrev ?? input.retailUnit, units);
+  const packAbbrev = normalizeRetailUnitAbbrev(input.packUnitAbbrev ?? input.retailUnit, units);
+  const multiplier =
+    input.yieldMultiplier !== undefined && input.yieldMultiplier > 0 ? input.yieldMultiplier : 1;
+  sellableUnitsPerCaseFromCatalog({
+    packSize: input.packSize,
+    packUnitAbbrev: packAbbrev,
+    yieldUnitAbbrev: yieldAbbrev,
+    yieldMultiplier: multiplier,
+    splitFactor: input.splitFactor,
+    units,
+  });
+  if (input.productId?.trim() && input.caseCost >= 0) {
+    const product = await prisma.product.findUnique({
+      where: { id: input.productId.trim() },
+      select: { receiveCaseCost: true },
+    });
+    const benchmark = product?.receiveCaseCost ?? 0;
+    if (input.enforcePriceGuard === true && benchmark > 0) {
+      const threshold = await getPriceChangeThresholdPct();
+      const exceeds = unitCostExceedsPriceChangeThreshold({
+        newUnitCost: input.caseCost,
+        benchmarkUnitCost: benchmark,
+        thresholdPct: threshold,
+      });
+      const overrideNote = input.priceOverrideAuditNote?.trim() ?? '';
+      if (exceeds && !(input.managerPriceOverride === true && overrideNote.length > 0)) {
+        throw new InventoryLedgerError(
+          `Unit cost moved more than ${threshold}% from the catalog baseline. Manager review is required before posting.`,
+          'PRICE_CHANGE_GUARD',
+          409
+        );
+      }
+    }
+  }
 }
 
 export async function postReceivingLogToInventory(
@@ -436,6 +567,15 @@ export async function postReceivingLogToInventory(
   }
   if (!departmentChecked) {
     await assertReceivingDepartmentsChosen([input], supplierName);
+  }
+  try {
+    await assertManagerPriceOverride(actorId, input);
+    await assertReceivingLogUnits(input);
+  } catch (error) {
+    if (error instanceof ReceiveUnitMismatchError) {
+      throw new InventoryLedgerError(error.message, 'UNIT_MISMATCH', 400);
+    }
+    throw error;
   }
 
   const targetMargin = resolveTargetMargin(input.marginMode, input.customMarginPercent ?? 0);
@@ -487,6 +627,9 @@ export async function postReceivingLogToInventory(
         screenDepartment: input.screenDepartment,
         externalLogId: input.externalLogId,
         catalogCreateNew: input.catalogCreateNew,
+        ...(input.managerPriceOverride === true && input.priceOverrideAuditNote?.trim()
+          ? { priceOverrideAuditNote: input.priceOverrideAuditNote.trim() }
+          : {}),
         delivery: input.externalLogId
           ? {
               payloadHash: receivingDeliveryPayloadHash({

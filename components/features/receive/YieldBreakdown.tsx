@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import { formatUnits, type RetailUnit } from '@/lib/domains/receiving/yieldPricing';
 import { SectionCard } from '@/components/ui/YieldFields';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
+import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
 
 function toPositiveNumber(raw: string): number {
   const n = Number(raw);
@@ -35,6 +36,7 @@ export function YieldBreakdown({
   onCaseFloorPrice?: (value: string) => void;
   compact?: boolean;
 }) {
+  const unitOptions = useReceivingUnitPickerOptions();
   const showCaseFloor = onCaseFloorPrice != null || caseFloorPrice != null;
   const sellablePerCase = useMemo(() => {
     const pack = toPositiveNumber(packSize);
@@ -67,6 +69,7 @@ export function YieldBreakdown({
         onCaseFloorPrice={onCaseFloorPrice}
         caseFloorReadOnly={!onCaseFloorPrice}
         showCaseFloor={showCaseFloor}
+        unitOptions={unitOptions}
       />
       {!compact && showCaseFloor ? (
         <p className="text-[11px] text-slate-500">

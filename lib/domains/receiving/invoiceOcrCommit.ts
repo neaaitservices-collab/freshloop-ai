@@ -19,12 +19,14 @@ import {
   assertReceivingDepartmentsChosen,
   isNonStockInvoiceLine,
   isSkippedInvoiceReceipt,
+  assertManagerPriceOverride,
   isZeroDollarReceivingLine,
   RECEIPT_COLLISION_REASON,
   RECEIPT_TIMEOUT_REASON,
   type ReceivingLogPostInput,
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
+import { productYieldSnapshot } from '@/lib/domains/inventory/stock';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import { type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
@@ -47,6 +49,7 @@ import {
   SUPPLIER_REQUIRED_ERROR,
 } from '@/lib/domains/receiving/supplierInvoiceIdentity';
 
+export { productYieldSnapshot };
 export { quantityKindForInvoiceUnit, type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
 
 export interface CommitReceiptSlot {
@@ -659,7 +662,7 @@ export async function bulkCreateConfirmedNewItems(
       }
       return { skusCreated, receiptsPosted, productIds, lineProductIds };
     },
-    { timeout: 20_000 }
+    { timeout: 45_000 }
   );
 }
 
@@ -670,6 +673,9 @@ export async function commitInvoiceOcrReceipts(input: {
   invoiceMeta?: OcrInvoiceMeta | null;
   manualReviewOverride?: boolean;
   actorIsManager?: boolean;
+  /** Human-confirmed OCR commit. Only a manager may set this, with an audit note. */
+  managerPriceOverride?: boolean;
+  priceOverrideAuditNote?: string;
   idempotencyKey?: string;
   draftId?: string;
   /** Runs after stock is committed. A failure is logged and does not undo the receipt. */
@@ -745,6 +751,11 @@ export async function commitInvoiceOcrReceipts(input: {
   if (!resolved.ok) {
     throw new InventoryLedgerError(resolved.error, resolved.code, 409, { committed: false, ...resolved.details });
   }
+  const priceOverrideNote = input.priceOverrideAuditNote?.trim() ?? '';
+  await assertManagerPriceOverride(input.staffId, {
+    managerPriceOverride: input.managerPriceOverride,
+    priceOverrideAuditNote: priceOverrideNote,
+  });
   const posts: Awaited<ReturnType<typeof invoiceLinePostInput>>[] = [];
   for (const [index, item] of confirmedItems.entries()) {
     const identity = resolved.lines[index];
@@ -769,6 +780,11 @@ export async function commitInvoiceOcrReceipts(input: {
       supplierId
     );
     if (creating) post.packSize = newCatalogPack(item);
+    post.enforcePriceGuard = true;
+    if (input.managerPriceOverride === true) {
+      post.managerPriceOverride = true;
+      post.priceOverrideAuditNote = priceOverrideNote;
+    }
     posts.push(post);
   }
 
@@ -835,6 +851,22 @@ export async function commitInvoiceOcrReceipts(input: {
         });
         const postedRows = settled.postedRows;
         const receipts = settled.receipts;
+        if (input.managerPriceOverride === true && priceOverrideNote) {
+          const suffix = `Manager price override: ${priceOverrideNote}`;
+          for (const receipt of receipts) {
+            if (!receipt.transactionId) continue;
+            const existing = await tx.inventoryTransaction.findUnique({
+              where: { id: receipt.transactionId },
+              select: { notes: true },
+            });
+            const base = existing?.notes?.trim() ?? '';
+            if (base.includes(suffix)) continue;
+            await tx.inventoryTransaction.update({
+              where: { id: receipt.transactionId },
+              data: { notes: base ? `${base} ${suffix}` : suffix },
+            });
+          }
+        }
 
         const meta = input.invoiceMeta;
         let invoiceId: string | null = null;
@@ -941,7 +973,7 @@ export async function commitInvoiceOcrReceipts(input: {
         }
         return committed;
       },
-      { timeout: 20_000 }
+      { timeout: 45_000 }
     );
   } catch (error) {
     if (error instanceof InventoryLedgerError) throw error;

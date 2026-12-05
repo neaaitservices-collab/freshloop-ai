@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { CatalogUnitRecord } from '@/lib/domains/catalog/unitCatalog';
 import { formatCad, roundCad } from '@/lib/utils/money';
+import {
+  assertUnitPickersAligned,
+  invoiceLineUnitPickerOptions,
+  pricingYieldUnitPickerOptions,
+  receiveScreenUnitPickerOptions,
+} from '@/lib/domains/receiving/unitPickers';
 import {
   KG_PER_LB,
   conversionFactor,
@@ -134,4 +141,32 @@ test('unit cost warning when the new cost moves more than 50%', () => {
   assert.match(warning ?? '', /Confirm to save/);
   assert.equal(unitCostChangeWarning(0, 9), null);
   assert.equal(unitCostChangeWarning(Number.NaN, 9), null);
+});
+
+const sampleCatalog: CatalogUnitRecord[] = [
+  {
+    id: '1',
+    name: 'Each',
+    abbreviation: 'each',
+    dimension: 'count',
+    factorToBase: 1,
+    archived: false,
+  },
+  {
+    id: '2',
+    name: 'Pound',
+    abbreviation: 'lb',
+    dimension: 'weight',
+    factorToBase: 453.592,
+    archived: false,
+  },
+];
+
+test('pricing, receive, and invoice unit pickers stay identical', () => {
+  assert.equal(assertUnitPickersAligned(sampleCatalog), true);
+  const pricing = pricingYieldUnitPickerOptions(sampleCatalog).map((row) => row.value);
+  const receive = receiveScreenUnitPickerOptions(sampleCatalog).map((row) => row.value);
+  const invoice = invoiceLineUnitPickerOptions(sampleCatalog).map((row) => row.value);
+  assert.deepEqual(pricing, receive);
+  assert.deepEqual(receive, invoice);
 });
