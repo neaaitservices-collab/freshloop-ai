@@ -30,12 +30,10 @@ import {
 import { readReceivingPrefs, writeReceivingPrefs } from '@/lib/domains/receiving/receivingPreferences';
 import type { ReceivingDispositionRow } from '@/lib/domains/receiving/receivingDisposition';
 import { interpretReceivingBatchResponse } from '@/lib/domains/receiving/receivingBatchResult';
-import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import {
   receivingDepartment,
   receivingDepartmentRequiredMessage,
   receivingLineNeedsDepartmentPick,
-  resolveReceivingDepartment,
   type ReceivingDepartment,
 } from '@/lib/domains/inventory/receivingDepartment';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
@@ -640,18 +638,8 @@ export function YieldPricingDashboard({
       screenDepartment,
     });
 
-  const departmentForLog = (log: ReceivingLog): ReceivingDepartment | null =>
-    resolveReceivingDepartment({
-      itemName: log.itemName,
-      explicitDepartment: lineDepartment[log.id] ?? log.department,
-      departmentAssumed: lineDepartment[log.id] ? false : log.departmentAssumed,
-      supplier: supplierName,
-      category: log.category,
-      screenDepartment,
-    });
-
   const withDepartmentPick = (log: ReceivingLog): ReceivingLog => {
-    const picked = departmentForLog(log);
+    const picked = lineDepartment[log.id];
     if (!picked) return log;
     return { ...log, department: picked, departmentAssumed: false };
   };
@@ -1422,28 +1410,16 @@ export function YieldPricingDashboard({
             }}
           />
 
-          {!selected.productId || lineNeedsPick(selected) ? (
-            <div
-              className={
-                lineNeedsPick(selected)
-                  ? 'rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4'
-                  : 'rounded-2xl border border-slate-700 bg-slate-950/50 p-4'
-              }
-            >
-              {lineNeedsPick(selected) ? (
-                <p className="text-sm font-semibold leading-snug text-amber-50">
-                  {receivingDepartmentRequiredMessage(selected.itemName)}
-                </p>
-              ) : (
-                <p className="text-sm font-semibold leading-snug text-slate-200">
-                  Department is {departmentLabel(departmentForLog(selected) ?? '')}. Change it if this line belongs somewhere else.
-                </p>
-              )}
+          {lineNeedsPick(selected) ? (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4">
+              <p className="text-sm font-semibold leading-snug text-amber-50">
+                {receivingDepartmentRequiredMessage(selected.itemName)}
+              </p>
               <label className="mt-3 block text-sm font-semibold text-slate-100">
                 Department
                 <select
                   className="mt-1 min-h-11 w-full rounded-xl border border-slate-600 bg-slate-950 px-3 py-3 text-sm text-slate-100"
-                  value={departmentForLog(selected) ?? ''}
+                  value={lineDepartment[selected.id] ?? ''}
                   onChange={(event) => {
                     const value = receivingDepartment(event.target.value);
                     setLineDepartment((current) => {
@@ -1456,24 +1432,11 @@ export function YieldPricingDashboard({
                   }}
                 >
                   <option value="">Choose a department</option>
-                  {departmentOptions
-                    .concat(
-                      departmentForLog(selected) &&
-                        !departmentOptions.some((dept) => dept.code === departmentForLog(selected))
-                        ? [
-                            {
-                              code: departmentForLog(selected) ?? '',
-                              name: departmentLabel(departmentForLog(selected) ?? ''),
-                              sortOrder: 10_000,
-                            },
-                          ]
-                        : []
-                    )
-                    .map((dept) => (
-                      <option key={dept.code} value={dept.code}>
-                        {dept.name}
-                      </option>
-                    ))}
+                  {departmentOptions.map((dept) => (
+                    <option key={dept.code} value={dept.code}>
+                      {dept.name}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>

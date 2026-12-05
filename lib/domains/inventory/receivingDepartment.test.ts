@@ -4,7 +4,6 @@ import { CATALOG_DEPARTMENTS, departmentLabel } from '@/lib/domains/inventory/in
 import {
   RECEIVING_DEPARTMENTS,
   inferLineDepartment,
-  receivingDepartment,
   receivingDepartmentFieldErrors,
   receivingLineNeedsDepartmentPick,
   resolveReceivingDepartment,
@@ -124,34 +123,6 @@ test('beer, ale, lager, ipa, and stout lines are beer and alcohol', () => {
   assert.equal(departmentLabel('BEER_ALCOHOL'), 'Beer & Alcohol');
   assert.ok(CATALOG_DEPARTMENTS.includes('BEER_ALCOHOL'));
   assert.ok(RECEIVING_DEPARTMENTS.includes('BEER_ALCOHOL'));
-});
-
-test('a produce placeholder does not keep a beer or dairy name out of its department', () => {
-  assert.equal(
-    resolveReceivingDepartment({
-      itemName: 'Disco Blonde Ale',
-      explicitDepartment: 'PRODUCE',
-      supplier: 'Cold Springs Brewery',
-    }),
-    'BEER_ALCOHOL'
-  );
-  assert.equal(receivingDepartment('Beer & Alcohol'), 'BEER_ALCOHOL');
-  assert.equal(
-    resolveReceivingDepartment({ itemName: 'Whole Milk', explicitDepartment: 'PRODUCE' }),
-    'DAIRY'
-  );
-  assert.equal(
-    resolveReceivingDepartment({ itemName: 'Mystery Gadget', explicitDepartment: 'PRODUCE' }),
-    'PRODUCE'
-  );
-  assert.equal(
-    resolveReceivingDepartment({
-      itemName: 'Blueberry',
-      explicitDepartment: 'PRODUCE',
-      supplier: 'Cold Springs Brewery',
-    }),
-    'PRODUCE'
-  );
 });
 
 test('new-supplier inference does not use a receive-screen department', () => {

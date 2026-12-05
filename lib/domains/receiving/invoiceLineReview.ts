@@ -4,7 +4,6 @@ import {
   PRODUCT_MATCH_MIN_SCORE,
   scoreProductMatch,
 } from '@/lib/domains/inventory/productMatching';
-import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { roundCad } from '@/lib/utils/money';
 
 /** Top two fuzzy scores within this many points are too close to auto-pick. */
@@ -204,9 +203,7 @@ export function receiveLinePill(line: ReceiveLineFacts): string {
   if (line.requiresApproval === true) return 'Price jump';
   if (line.lineTotalMismatch === true) return "Total doesn't add up";
   if (line.unitInvalid === true) return 'Check unit';
-  if (line.departmentAssumed === true && inferLineDepartment(line.name ?? '') == null) {
-    return 'Pick department';
-  }
+  if (line.departmentAssumed === true) return 'Pick department';
   if (line.matchSource === 'code' && matched(line)) {
     const code = line.matchPrintedValue?.trim();
     return code ? `Matched by code · ${code}` : 'Matched by code';

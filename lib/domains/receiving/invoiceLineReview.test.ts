@@ -119,10 +119,6 @@ test('one pill, first reason wins, and raw codes stay off the line', () => {
   assert.equal(receiveLinePill({ ...base, lineTotalMismatch: true, unitInvalid: true }), "Total doesn't add up");
   assert.equal(receiveLinePill({ ...base, unitInvalid: true, departmentAssumed: true }), 'Check unit');
   assert.equal(receiveLinePill({ ...base, departmentAssumed: true }), 'Pick department');
-  assert.equal(
-    receiveLinePill({ name: 'Disco Blonde Ale', departmentAssumed: true, createNew: true }),
-    'Will create new SKU'
-  );
   assert.equal(receiveLinePill(base), 'Matched by code · ab-12');
   assert.equal(
     receiveLinePill({ productId: 'tomatoes', matchSource: 'learned_name', name: 'Tomatoes' }),

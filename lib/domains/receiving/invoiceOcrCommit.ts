@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Department, InventoryLocation, Prisma } from '@prisma/client';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentity';
-import { resolveReceivingDepartment } from '@/lib/domains/inventory/receivingDepartment';
+import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
 import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
@@ -473,12 +473,11 @@ function newCatalogPack(line: OcrCommitLine): number {
 }
 
 function departmentForConfirmedNewItem(line: OcrCommitLine, supplierName: string): Department | null {
-  return resolveReceivingDepartment({
-    itemName: commitLineItemName(line),
-    explicitDepartment: line.department,
-    departmentAssumed: line.department_assumed === true,
-    supplier: supplierName,
-  });
+  const name = commitLineItemName(line);
+  if (line.department_assumed === true || !line.department) {
+    return inferLineDepartment(name, supplierName);
+  }
+  return line.department;
 }
 
 /**
