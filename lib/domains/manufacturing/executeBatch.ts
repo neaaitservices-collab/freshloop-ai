@@ -131,6 +131,17 @@ export interface ManufacturingBatchOutcome {
 export { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
 export { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayload';
 
+function confirmedBatchMatchesPost(response: unknown, payload: ManufacturingPayloadInput): boolean {
+  if (!response || typeof response !== 'object') return false;
+  const stored = (response as { payload?: Partial<ManufacturingPayloadInput> }).payload;
+  if (!stored || typeof stored.recipe_id !== 'string' || typeof stored.batch_output !== 'number') {
+    return false;
+  }
+  return (
+    stored.recipe_id.trim() === payload.recipe_id.trim() && stored.batch_output === payload.batch_output
+  );
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -435,6 +446,8 @@ export async function executeManufacturingBatch(
   // for the staff id stored on the original batch. A later recipe edit that fails
   // those checks does not return the stored result. Override order is part of the
   // payload hash, so a reordered override list is a different payload.
+  let uniqueRetries = 0;
+  for (;;) {
   try {
     const stored = await prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<
@@ -491,20 +504,31 @@ export async function executeManufacturingBatch(
         response: { pending: true } as Prisma.InputJsonValue,
       };
       if (lockedOp) {
-        if (lockedOp.payload_hash && lockedOp.payload_hash !== payloadHash) {
+        if (
+          lockedOp.payload_hash &&
+          lockedOp.payload_hash !== payloadHash &&
+          !confirmedBatchMatchesPost(lockedOp.response, payload)
+        ) {
           throw new ManufacturingOperationConflictError();
         }
         if (lockedOp.staff_id && lockedOp.staff_id !== staffId.trim()) {
           throw new ManufacturingOperationConflictError();
         }
-        const claimed = await tx.manufacturingOperation.updateMany({
-          where: {
-            id: operationId,
-            status: ManufacturingOperationStatus.confirmed,
-          },
-          data: operationWrite,
-        });
-        if (claimed.count !== 1) {
+        const pendingResponse = JSON.stringify({ pending: true });
+        const claimed = await tx.$executeRaw`
+          UPDATE manufacturing_operations
+          SET payload_hash = ${payloadHash},
+              batch_reference_id = ${batchReferenceId},
+              recipe_id = ${recipeForBatch.id},
+              output_product_id = ${recipeForBatch.outputProductId},
+              output_qty_cases = ${outputQtyCases},
+              staff_id = ${staffId},
+              status = 'confirmed'::"ManufacturingOperationStatus",
+              response = ${pendingResponse}::jsonb
+          WHERE id = ${operationId}
+            AND status = 'confirmed'::"ManufacturingOperationStatus"
+        `;
+        if (claimed !== 1) {
           throw new ProductionBatchStateError(
             'Confirm ingredient quantities before posting this batch.',
             'BATCH_NOT_CONFIRMED',
@@ -691,6 +715,16 @@ export async function executeManufacturingBatch(
     if (error instanceof ManufacturingEarlyReplay) {
       return { idempotent: true, result: error.result };
     }
+    if (
+      error instanceof ManufacturingOperationConflictError ||
+      error instanceof ProductionBatchStateError
+    ) {
+      throw error;
+    }
+    if (isUniqueViolation(error) && uniqueRetries < 1) {
+      uniqueRetries += 1;
+      continue;
+    }
     if (isUniqueViolation(error)) {
       return replayCompletedOperation(operationId, payloadHash, staffId);
     }
@@ -704,5 +738,6 @@ export async function executeManufacturingBatch(
       'MFG_LEDGER_FAILED',
       500
     );
+  }
   }
 }
