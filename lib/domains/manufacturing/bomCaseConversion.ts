@@ -25,7 +25,7 @@ export function sellableQtyFromBomQty(input: {
     receivePackSize?: number | null;
     splitFactor?: number | null;
     casePackSize?: number | null;
-    yieldMultiplier?: number | null;
+    yieldMultiplier?: number | { toString(): string } | null;
     packUnit?: { abbreviation: string } | null;
     yieldUnit?: { abbreviation: string } | null;
   };
@@ -45,10 +45,14 @@ export function sellableQtyFromBomQty(input: {
       units: input.units,
     });
   }
-  const multiplier =
-    input.product.yieldMultiplier != null && input.product.yieldMultiplier > 0
-      ? input.product.yieldMultiplier
-      : 1;
+  const rawMultiplier = input.product.yieldMultiplier;
+  const numericMultiplier =
+    rawMultiplier == null
+      ? 1
+      : typeof rawMultiplier === 'number'
+        ? rawMultiplier
+        : Number(rawMultiplier.toString());
+  const multiplier = numericMultiplier > 0 ? numericMultiplier : 1;
   return Number((inYield * multiplier).toFixed(6));
 }
 
