@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export interface ManufacturingPayloadInput {
   recipe_id: string;
   batch_output: number;
@@ -39,4 +41,8 @@ export function canonicalManufacturingPayload(
 
 export function manufacturingPayloadKey(input: ManufacturingPayloadInput): string {
   return JSON.stringify(canonicalManufacturingPayload(input));
+}
+
+export function manufacturingPayloadHash(input: ManufacturingPayloadInput): string {
+  return createHash('sha256').update(manufacturingPayloadKey(input)).digest('hex');
 }

@@ -21,3 +21,5 @@ export const manufacturingPostBodySchema = z
     notes: optionalSafeText(2000),
   })
   .strict();
+
+export type ManufacturingPostBody = z.infer<typeof manufacturingPostBodySchema>;

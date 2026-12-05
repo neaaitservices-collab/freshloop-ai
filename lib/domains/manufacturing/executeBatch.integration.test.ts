@@ -164,6 +164,11 @@ test('same manufacturing operation replays one batch', { skip: !hasDb }, async (
   assert.equal(first.result.batch_reference_id, manufacturingBatchReferenceId(operationId));
   assert.equal(first.result.unit_output_cost, 1);
   assert.equal(first.result.total_batch_cost, 4);
+  const ledger = await prisma.inventoryTransaction.findMany({
+    where: { referenceId: first.result.batch_reference_id },
+  });
+  assert.equal(ledger.some((row) => row.transactionType === 'Production_Consume'), true);
+  assert.equal(ledger.some((row) => row.transactionType === 'Production_Output'), true);
   assert.equal(
     await prisma.inventoryTransaction.count({
       where: { referenceId: first.result.batch_reference_id },
