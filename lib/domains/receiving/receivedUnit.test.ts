@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
-import { receiveUnitFromInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
+import { CONTAINER_UNITS } from '@/lib/domains/receiving/invoiceUnitKind';
 import { convertReceivedToStock, receivedCostMoveWarning } from '@/lib/domains/receiving/receivedUnit';
+import {
+  pricingUnitGroups,
+  receiveUnitFromInvoiceUnit,
+  receiveUnitOptions,
+  unitCatalog,
+  type UnitDefinition,
+} from '@/lib/domains/receiving/units';
 
 test('BAG 1 of a 10 lb item is 1.00 cs / 10 lb', () => {
   assert.equal(receiveUnitFromInvoiceUnit('BAG', 1), 'bag');
@@ -91,6 +99,42 @@ test('2 L on a lb item is blocked', () => {
   if (converted.ok) return;
   assert.match(converted.error, /Cannot convert L to lb/);
   assert.match(converted.error, /volume and weight/);
+});
+
+test('receive picker options are the pricing units plus case and containers', () => {
+  const pricing = pricingUnitGroups().flatMap((group) => group.options.map((option) => option.value));
+  const catalogPricing = unitCatalog()
+    .filter((unit) => unit.dimension !== 'container')
+    .map((unit) => unit.code);
+  assert.deepEqual(pricing, catalogPricing);
+  const expected = [...new Set([...pricing, 'case', ...CONTAINER_UNITS])];
+  assert.deepEqual([...receiveUnitOptions()], expected);
+  for (const unit of unitCatalog()) {
+    const row: UnitDefinition = unit;
+    assert.equal(typeof row.code, 'string');
+    assert.equal(typeof row.label, 'string');
+    assert.equal(typeof row.abbreviation, 'string');
+    assert.ok(row.dimension === 'weight' || row.dimension === 'volume' || row.dimension === 'count' || row.dimension === 'container');
+    assert.equal(typeof row.factorToBase, 'number');
+  }
+});
+
+test('pricing pickers and the receive picker read the shared unit catalog', () => {
+  const pricingFiles = [
+    'components/ui/YieldFields.tsx',
+    'components/ui/YieldPackInputs.tsx',
+    'components/ui/PricingYieldCard.tsx',
+  ];
+  for (const file of pricingFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.match(source, /pricingUnitGroups/);
+    assert.match(source, /from '@\/lib\/domains\/receiving\/units'/);
+    assert.doesNotMatch(source, /RETAIL_UNITS|RECEIVE_PICKER_UNITS|\['g',\s*'kg'/);
+  }
+  const picker = fs.readFileSync('components/features/receive/ReceiveLineProductMatch.tsx', 'utf8');
+  assert.match(picker, /receiveUnitOptions/);
+  assert.match(picker, /from '@\/lib\/domains\/receiving\/units'/);
+  assert.doesNotMatch(picker, /RECEIVE_PICKER_UNITS|\['case',\s*'each'/);
 });
 
 test('price movement uses the store threshold and falls back to 50% when it is absent', () => {

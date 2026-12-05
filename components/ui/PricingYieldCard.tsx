@@ -7,7 +7,7 @@ import {
   formatUnits,
   sellableUnitsPerCase,
 } from '@/lib/domains/receiving/yieldPricing';
-import { pricePerMeasure, validateYieldInputs } from '@/lib/domains/receiving/units';
+import { pricePerMeasure, pricingUnitGroups, validateYieldInputs } from '@/lib/domains/receiving/units';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
@@ -292,7 +292,9 @@ export function PricingYieldCard<U extends string>({
             multiplier={multiplier}
             packUnit={packUnit}
             yieldUnit={yieldUnit}
-            unitGroups={unitGroups}
+            unitGroups={
+              (unitGroups ?? pricingUnitGroups()) as NonNullable<PricingYieldCardProps<U>['unitGroups']>
+            }
             onPackSize={onPackSize}
             onSplitFactor={onSplitFactor}
             onMultiplier={onMultiplier}

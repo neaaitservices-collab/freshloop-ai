@@ -52,7 +52,7 @@ import {
   type InvoiceMatchChoice,
 } from '@/lib/domains/receiving/invoiceMatchChoice';
 import { lineNeedsManualReview } from '@/lib/domains/receiving/invoiceOcrConfidence';
-import { isReceivePickerUnit, receiveUnitFromInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
+import { isReceivePickerUnit, receiveUnitFromInvoiceUnit } from '@/lib/domains/receiving/units';
 import { ReceiveLineProductMatch } from '@/components/features/receive/ReceiveLineProductMatch';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import {

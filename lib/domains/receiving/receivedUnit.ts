@@ -1,21 +1,18 @@
 import {
-  isReceiveContainer,
-  isReceivePickerUnit,
-  type ReceivePickerUnit,
-} from '@/lib/domains/receiving/invoiceUnitKind';
-import {
   catalogUnitFromLegacy,
   conversionFactor,
+  isReceiveContainer,
   isYieldMeasureUnit,
   measureKindOf,
   sellableUnitCount,
   unitCostChangeWarning,
   type MeasureKind,
+  type ReceiveUnitOption,
   type YieldMeasureUnit,
 } from '@/lib/domains/receiving/units';
 import { formatCad } from '@/lib/utils/money';
 
-export { isReceiveContainer, isReceivePickerUnit, type ReceivePickerUnit };
+export type { ReceiveUnitOption };
 
 export interface ReceivedStockPlan {
   stockQty: number;
@@ -28,7 +25,7 @@ export interface ReceivedStockPlan {
 
 export interface ReceivedStockInput {
   receivedQty: number;
-  receivedUnit: ReceivePickerUnit;
+  receivedUnit: ReceiveUnitOption;
   /** Cost of one received unit (one bag, one kilogram, one each). */
   unitCost: number;
   packSize: number;
@@ -61,23 +58,9 @@ function measureForLabel(label: string): YieldMeasureUnit | null {
   return isYieldMeasureUnit(label) ? label : null;
 }
 
-function receiveMeasure(unit: ReceivePickerUnit): YieldMeasureUnit | null {
-  switch (unit) {
-    case 'each':
-      return 'each';
-    case 'lb':
-      return 'lb';
-    case 'kg':
-      return 'kg';
-    case 'g':
-      return 'g';
-    case 'L':
-      return 'L';
-    case 'ml':
-      return 'ml';
-    default:
-      return null;
-  }
+function receiveMeasure(unit: ReceiveUnitOption): YieldMeasureUnit | null {
+  if (isReceiveContainer(unit) || !isYieldMeasureUnit(unit)) return null;
+  return unit;
 }
 
 function roundQty(value: number, kind: MeasureKind | 'container'): number {

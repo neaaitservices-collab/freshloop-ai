@@ -35,7 +35,7 @@ import {
   formatConversionFactor,
   isYieldMeasureUnit,
   validateYieldInputs,
-  YIELD_UNIT_GROUPS,
+  pricingUnitGroups,
   type YieldMeasureUnit,
 } from '@/lib/domains/receiving/units';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
@@ -886,7 +886,7 @@ export function ItemSettingsModal({
               multiplier={multiplier}
               packUnit={packUnit}
               yieldUnit={yieldUnit}
-              unitGroups={YIELD_UNIT_GROUPS}
+              unitGroups={pricingUnitGroups()}
               caseShelfPrice={currentCaseFloor}
               currentRetailPrice={currentRetailPrice}
               marginMode={marginMode}

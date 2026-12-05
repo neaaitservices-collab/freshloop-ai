@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { CurrencyField, NumberField, UnitSelect } from '@/components/ui/YieldFields';
+import { pricingUnitGroups } from '@/lib/domains/receiving/units';
 
 /** Catalog: Pack | Unit | Case price on row 1; Split | Into (+ unit price) below. */
 export const YIELD_PACK_GRID_CLASS =
@@ -63,6 +64,9 @@ export function YieldPackInputs<U extends string>({
   ids?: Partial<Record<keyof typeof DEFAULT_IDS, string>>;
 }) {
   const fieldIds = { ...DEFAULT_IDS, ...ids };
+  const groups =
+    unitGroups ??
+    (pricingUnitGroups() as NonNullable<typeof unitGroups>);
   const caseValue = caseFloorPrice ?? '';
   const unitValue = unitFloorPrice ?? '';
   const dualPrice = onUnitFloorPrice != null;
@@ -104,7 +108,7 @@ export function YieldPackInputs<U extends string>({
           aria-label="Pack size unit"
           value={packUnit}
           onChange={onPackUnit}
-          groups={unitGroups}
+          groups={groups}
         />
         {multiplierField}
         <NumberField
@@ -121,7 +125,7 @@ export function YieldPackInputs<U extends string>({
           aria-label="Split INTO"
           value={yieldUnit}
           onChange={onYieldUnit}
-          groups={unitGroups}
+          groups={groups}
         />
       </div>
     );
@@ -142,7 +146,7 @@ export function YieldPackInputs<U extends string>({
         aria-label="Pack size unit"
         value={packUnit}
         onChange={onPackUnit}
-        groups={unitGroups}
+        groups={groups}
       />
       {showCaseFloor ? (
         <CurrencyField
@@ -169,7 +173,7 @@ export function YieldPackInputs<U extends string>({
         aria-label="Split INTO"
         value={yieldUnit}
         onChange={onYieldUnit}
-        groups={unitGroups}
+        groups={groups}
       />
       {dualPrice ? (
         <CurrencyField

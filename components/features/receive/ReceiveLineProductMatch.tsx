@@ -5,9 +5,9 @@ import { ModalShell } from '@/components/ui/layout/ModalShell';
 import { catalogSearchSeedFromInvoiceName } from '@/lib/domains/receiving/invoiceMatchChoice';
 import {
   isReceivePickerUnit,
-  RECEIVE_PICKER_UNITS,
-  type ReceivePickerUnit,
-} from '@/lib/domains/receiving/invoiceUnitKind';
+  receiveUnitOptions,
+  type ReceiveUnitOption,
+} from '@/lib/domains/receiving/units';
 import {
   invoiceLineStrongCatalogMatch,
   rankCatalogCandidatesForInvoiceLine,
@@ -94,7 +94,7 @@ export function ReceiveLineProductMatch({
   /** OCR confidence is under the review threshold. */
   receiveUnitLowConfidence?: boolean;
   receiveUnitConfirmed?: boolean;
-  onReceiveUnit?: (unit: ReceivePickerUnit) => void;
+  onReceiveUnit?: (unit: ReceiveUnitOption) => void;
   onConfirmReceiveUnit?: (confirmed: boolean) => void;
 }) {
   const onMatchCheckRef = useRef(onMatchCheck);
@@ -452,7 +452,7 @@ function ReceiveUnitPicker({
   value: string;
   lowConfidence: boolean;
   confirmed: boolean;
-  onChange: (unit: ReceivePickerUnit) => void;
+  onChange: (unit: ReceiveUnitOption) => void;
   onConfirm?: (confirmed: boolean) => void;
 }) {
   const selectId = useId();
@@ -470,7 +470,7 @@ function ReceiveUnitPicker({
         }}
         className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold text-slate-100"
       >
-        {RECEIVE_PICKER_UNITS.map((unit) => (
+        {receiveUnitOptions().map((unit) => (
           <option key={unit} value={unit}>
             {unit}
           </option>

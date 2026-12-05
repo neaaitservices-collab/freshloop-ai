@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { RETAIL_UNITS } from '@/lib/domains/receiving/yieldPricing';
+import { pricingUnitGroups } from '@/lib/domains/receiving/units';
 
 export function SectionCard({
   step,
@@ -77,21 +77,15 @@ export function UnitSelect<U extends string>({
         onChange={(event) => onChange(event.target.value as U)}
         className={UNIT_SELECT_CLASS}
       >
-        {groups
-          ? groups.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))
-          : RETAIL_UNITS.map((unit) => (
-              <option key={unit} value={unit}>
-                {unit}
+        {(groups ?? pricingUnitGroups()).map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
               </option>
             ))}
+          </optgroup>
+        ))}
       </select>
     </label>
   );

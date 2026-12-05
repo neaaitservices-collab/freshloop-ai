@@ -26,7 +26,8 @@ import {
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
-import { isReceiveContainer, isReceivePickerUnit, type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
+import { type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
+import { isReceiveContainer, isReceivePickerUnit } from '@/lib/domains/receiving/units';
 import {
   convertReceivedToStock,
   itemStockUnit,

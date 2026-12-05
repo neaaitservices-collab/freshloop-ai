@@ -11,12 +11,12 @@ import {
   type OcrDraftPayload,
   type OcrReviewReasonCode,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
 import {
   isReceiveContainer,
   isReceivePickerUnit,
-  quantityKindForInvoiceUnit,
   receiveUnitFromInvoiceUnit,
-} from '@/lib/domains/receiving/invoiceUnitKind';
+} from '@/lib/domains/receiving/units';
 import { productResolutionBlockers } from '@/lib/domains/receiving/invoiceLineReview';
 import {
   normalizeLineNameKey,

@@ -1,23 +1,17 @@
 import { roundCad, formatCad } from '@/lib/utils/money';
+import { CONTAINER_UNITS, quantityKindForInvoiceUnit, type ContainerUnit } from '@/lib/domains/receiving/invoiceUnitKind';
 
-/** Catalog units for pack size and split-into. `each` and `units` are the same count. */
-export const YIELD_MEASURE_UNITS = [
-  'g',
-  'kg',
-  'lb',
-  'oz',
-  'ml',
-  'L',
-  'quart',
-  'pint',
-  'each',
-  'units',
-  'dozen',
-  'bunch',
-  'case',
-] as const;
+export type UnitDimension = 'weight' | 'volume' | 'count' | 'container';
 
-export type YieldMeasureUnit = (typeof YIELD_MEASURE_UNITS)[number];
+/** One catalog row. A later store can replace `unitCatalog` without changing the pickers. */
+export type UnitDefinition = {
+  code: string;
+  label: string;
+  abbreviation: string;
+  dimension: UnitDimension;
+  /** Multiply a quantity in this unit to reach the dimension base (g, ml, or each). NaN means no standard factor. */
+  factorToBase: number;
+};
 
 export type MeasureKind = 'weight' | 'volume' | 'count';
 
@@ -27,63 +21,192 @@ export const KG_PER_LB = 0.45359237;
 const ML_PER_QUART = 946.352946;
 const ML_PER_PINT = 473.176473;
 
-type UnitSpec = {
-  kind: MeasureKind;
-  label: string;
-  /** Grams, milliliters, or eaches. NaN means same kind but no standard conversion. */
-  toBase: number;
-};
+function defineUnit<C extends string>(
+  code: C,
+  dimension: UnitDimension,
+  factorToBase: number,
+  label = code,
+  abbreviation = code
+): UnitDefinition & { code: C } {
+  return { code, label, abbreviation, dimension, factorToBase };
+}
 
-const UNIT_SPEC: Record<YieldMeasureUnit, UnitSpec> = {
-  g: { kind: 'weight', label: 'g', toBase: 1 },
-  kg: { kind: 'weight', label: 'kg', toBase: 1000 },
-  lb: { kind: 'weight', label: 'lb', toBase: KG_PER_LB * 1000 },
-  oz: { kind: 'weight', label: 'oz', toBase: (KG_PER_LB * 1000) / 16 },
-  ml: { kind: 'volume', label: 'ml', toBase: 1 },
-  L: { kind: 'volume', label: 'L', toBase: 1000 },
-  quart: { kind: 'volume', label: 'quart', toBase: ML_PER_QUART },
-  pint: { kind: 'volume', label: 'pint', toBase: ML_PER_PINT },
-  each: { kind: 'count', label: 'each', toBase: 1 },
-  units: { kind: 'count', label: 'units', toBase: 1 },
-  dozen: { kind: 'count', label: 'dozen', toBase: 12 },
-  bunch: { kind: 'count', label: 'bunch', toBase: Number.NaN },
-  case: { kind: 'count', label: 'case', toBase: Number.NaN },
-};
+/** Pricing tab units. Case stays a count here; the receive picker adds it again with the containers. */
+const PRICING_UNIT_CATALOG = [
+  defineUnit('g', 'weight', 1),
+  defineUnit('kg', 'weight', 1000),
+  defineUnit('lb', 'weight', KG_PER_LB * 1000),
+  defineUnit('oz', 'weight', (KG_PER_LB * 1000) / 16),
+  defineUnit('ml', 'volume', 1),
+  defineUnit('L', 'volume', 1000),
+  defineUnit('quart', 'volume', ML_PER_QUART),
+  defineUnit('pint', 'volume', ML_PER_PINT),
+  defineUnit('each', 'count', 1),
+  defineUnit('units', 'count', 1),
+  defineUnit('dozen', 'count', 12),
+  defineUnit('bunch', 'count', Number.NaN),
+  defineUnit('case', 'count', Number.NaN),
+] as const;
 
-export const YIELD_UNIT_GROUPS: ReadonlyArray<{
+type PricingCode = (typeof PRICING_UNIT_CATALOG)[number]['code'];
+
+/** Catalog units for pack size and split-into. `each` and `units` are the same count. */
+export const YIELD_MEASURE_UNITS = PRICING_UNIT_CATALOG.map((unit) => unit.code) as [
+  PricingCode,
+  ...PricingCode[],
+];
+
+export type YieldMeasureUnit = PricingCode;
+
+export type ReceiveUnitOption = YieldMeasureUnit | ContainerUnit;
+
+/**
+ * The only unit catalog. Pricing groups and the receive picker both read this.
+ * Swap the body when units move into the database.
+ */
+export function unitCatalog(): readonly UnitDefinition[] {
+  return [
+    ...PRICING_UNIT_CATALOG,
+    ...CONTAINER_UNITS.map((code) => defineUnit(code, 'container', Number.NaN)),
+  ];
+}
+
+const PRICING_GROUP_LABEL = { weight: 'Weight', volume: 'Volume', count: 'Count' } as const;
+
+/** Unit and Split INTO options. Call this from the picker; do not copy the codes. */
+export function pricingUnitGroups(): ReadonlyArray<{
   label: string;
   options: ReadonlyArray<{ value: YieldMeasureUnit; label: string }>;
-}> = [
-  {
-    label: 'Weight',
-    options: ['g', 'kg', 'lb', 'oz'].map((value) => ({
-      value: value as YieldMeasureUnit,
-      label: UNIT_SPEC[value as YieldMeasureUnit].label,
-    })),
-  },
-  {
-    label: 'Volume',
-    options: ['ml', 'L', 'quart', 'pint'].map((value) => ({
-      value: value as YieldMeasureUnit,
-      label: UNIT_SPEC[value as YieldMeasureUnit].label,
-    })),
-  },
-  {
-    label: 'Count',
-    options: ['each', 'units', 'dozen', 'bunch', 'case'].map((value) => ({
-      value: value as YieldMeasureUnit,
-      label: UNIT_SPEC[value as YieldMeasureUnit].label,
-    })),
-  },
-];
+}> {
+  return (['weight', 'volume', 'count'] as const).map((dimension) => ({
+    label: PRICING_GROUP_LABEL[dimension],
+    options: unitCatalog()
+      .filter((unit) => unit.dimension === dimension)
+      .map((unit) => ({ value: unit.code as YieldMeasureUnit, label: unit.label })),
+  }));
+}
+
+/** Receive line options: pricing units, plus case, plus container kinds. */
+export function receiveUnitOptions(): readonly ReceiveUnitOption[] {
+  const seen = new Set<string>();
+  const options: ReceiveUnitOption[] = [];
+  const add = (code: string) => {
+    if (seen.has(code)) return;
+    seen.add(code);
+    options.push(code as ReceiveUnitOption);
+  };
+  for (const unit of unitCatalog()) {
+    if (unit.dimension !== 'container') add(unit.code);
+  }
+  add('case');
+  for (const code of CONTAINER_UNITS) add(code);
+  return options;
+}
+
+export function isReceivePickerUnit(value: string | null | undefined): value is ReceiveUnitOption {
+  return receiveUnitOptions().some((unit) => unit === value);
+}
+
+export function isReceiveContainer(unit: string): unit is 'case' | ContainerUnit {
+  return unit === 'case' || (CONTAINER_UNITS as readonly string[]).includes(unit);
+}
+
+/** Printed words that are not catalog codes. */
+const OCR_UNIT_SPELLINGS: Record<string, ReceiveUnitOption> = {
+  cases: 'case',
+  cs: 'case',
+  ea: 'each',
+  pc: 'each',
+  pcs: 'each',
+  piece: 'each',
+  pieces: 'each',
+  unit: 'units',
+  ct: 'each',
+  count: 'each',
+  lbs: 'lb',
+  pound: 'lb',
+  pounds: 'lb',
+  kgs: 'kg',
+  kilogram: 'kg',
+  kilograms: 'kg',
+  gram: 'g',
+  grams: 'g',
+  liter: 'L',
+  litre: 'L',
+  liters: 'L',
+  litres: 'L',
+  milliliter: 'ml',
+  millilitre: 'ml',
+  milliliters: 'ml',
+  millilitres: 'ml',
+  bags: 'bag',
+  bg: 'bag',
+  boxes: 'box',
+  bx: 'box',
+  flats: 'flat',
+  trays: 'tray',
+  pails: 'pail',
+  sack: 'case',
+  sacks: 'case',
+  sk: 'case',
+  crate: 'case',
+  crates: 'case',
+  carton: 'case',
+  cartons: 'case',
+  ctn: 'case',
+  pkg: 'case',
+  pkgs: 'case',
+  package: 'case',
+  packages: 'case',
+  tote: 'case',
+  totes: 'case',
+  bundle: 'case',
+  bundles: 'case',
+};
+
+function normalizePrintedUnit(unit: string | undefined): string {
+  return (unit ?? '').trim().toLowerCase().replace(/\.+$/g, '');
+}
+
+function quantityIsWhole(quantity: number | null | undefined): boolean {
+  if (quantity == null) return true;
+  return Number.isFinite(quantity) && Number.isInteger(quantity);
+}
+
+/**
+ * Prefill for the receive-unit picker.
+ * A catalog code or spelling wins. Any other container becomes case. Anything else becomes each.
+ * A fractional container stays each, matching quantity kind.
+ */
+export function receiveUnitFromInvoiceUnit(
+  unit: string | undefined,
+  quantity?: number | null
+): ReceiveUnitOption {
+  const printed = normalizePrintedUnit(unit);
+  const fromCatalog = unitCatalog().find(
+    (entry) => entry.code.toLowerCase() === printed || entry.abbreviation.toLowerCase() === printed
+  );
+  const mapped = (fromCatalog?.code as ReceiveUnitOption | undefined) ?? OCR_UNIT_SPELLINGS[printed];
+  if (mapped) {
+    if (isReceiveContainer(mapped) && !quantityIsWhole(quantity)) return 'each';
+    return mapped;
+  }
+  return quantityKindForInvoiceUnit(unit, undefined, quantity) === 'cases' ? 'case' : 'each';
+}
+
+function catalogEntry(code: string): UnitDefinition | undefined {
+  return unitCatalog().find((unit) => unit.code === code);
+}
 
 export function isYieldMeasureUnit(value: string | null | undefined): value is YieldMeasureUnit {
   return YIELD_MEASURE_UNITS.some((unit) => unit === value);
 }
 
 export function measureKindOf(unit: string | null | undefined): MeasureKind | null {
-  if (!isYieldMeasureUnit(unit)) return null;
-  return UNIT_SPEC[unit].kind;
+  if (!unit) return null;
+  const found = catalogEntry(unit);
+  if (!found || found.dimension === 'container') return null;
+  return found.dimension;
 }
 
 /**
@@ -91,12 +214,14 @@ export function measureKindOf(unit: string | null | undefined): MeasureKind | nu
  * Null when the units are different measure types, or the same type with no standard factor (bunch, case).
  */
 export function conversionFactor(from: string, to: string): number | null {
-  if (!isYieldMeasureUnit(from) || !isYieldMeasureUnit(to)) return null;
-  const left = UNIT_SPEC[from];
-  const right = UNIT_SPEC[to];
-  if (left.kind !== right.kind) return null;
-  if (!Number.isFinite(left.toBase) || !Number.isFinite(right.toBase) || right.toBase === 0) return null;
-  return left.toBase / right.toBase;
+  const left = catalogEntry(from);
+  const right = catalogEntry(to);
+  if (!left || !right || left.dimension === 'container' || right.dimension === 'container') return null;
+  if (left.dimension !== right.dimension) return null;
+  if (!Number.isFinite(left.factorToBase) || !Number.isFinite(right.factorToBase) || right.factorToBase === 0) {
+    return null;
+  }
+  return left.factorToBase / right.factorToBase;
 }
 
 export function crossTypeConversionMessage(packUnit: string, yieldUnit: string): string | null {
@@ -174,8 +299,9 @@ function measurePrices(unitCost: number): MeasurePrices {
 }
 
 function quantityInKg(quantity: number, unit: YieldMeasureUnit): number | null {
-  if (UNIT_SPEC[unit].kind !== 'weight' || !Number.isFinite(UNIT_SPEC[unit].toBase)) return null;
-  return (quantity * UNIT_SPEC[unit].toBase) / 1000;
+  const found = catalogEntry(unit);
+  if (!found || found.dimension !== 'weight' || !Number.isFinite(found.factorToBase)) return null;
+  return (quantity * found.factorToBase) / 1000;
 }
 
 /**
