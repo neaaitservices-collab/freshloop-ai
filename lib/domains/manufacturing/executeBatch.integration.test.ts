@@ -71,7 +71,7 @@ async function seedKitchenBatch(stamp: string, onHand: number) {
   await prisma.inventoryTransaction.create({
     data: {
       productId: ingredient.id,
-      staffId: 'test-staff',
+      staffId: `mfg-staff-${stamp}`,
       qtyChange: onHand,
       transactionType: 'Receive',
       fromLocation: InventoryLocation.External_Vendor,
@@ -306,19 +306,21 @@ test('distinct manufacturing ids post separate identical batches', { skip: !hasD
   const secondId = randomUUID();
   t.after(() => removeKitchenBatch(seeded, [firstId, secondId]));
 
-  const first = await runBatch(seeded.recipe.id, firstId, 4);
-  const second = await runBatch(seeded.recipe.id, secondId, 4);
+  const staffId = `mfg-staff-${stamp}`;
+  const first = await runBatch(seeded.recipe.id, firstId, 4, staffId);
+  const second = await runBatch(seeded.recipe.id, secondId, 4, staffId);
   assert.equal(first.idempotent, false);
   assert.equal(second.idempotent, false);
   assert.notEqual(first.result.batch_reference_id, second.result.batch_reference_id);
-  assert.equal(
-    await prisma.inventoryTransaction.count({
-      where: {
-        referenceId: { in: [first.result.batch_reference_id, second.result.batch_reference_id] },
-      },
-    }),
-    4
-  );
+  const ledger = await prisma.inventoryTransaction.findMany({
+    where: {
+      productId: { in: [seeded.ingredient.id, seeded.output.id] },
+      referenceId: { in: [first.result.batch_reference_id, second.result.batch_reference_id] },
+    },
+    orderBy: [{ referenceId: 'asc' }, { transactionType: 'asc' }, { id: 'asc' }],
+    select: { id: true, referenceId: true, transactionType: true, productId: true },
+  });
+  assert.equal(ledger.length, 4);
   assert.equal(
     await getCurrentStock(seeded.ingredient.id, InventoryLocation.Kitchen_Prep),
     6
