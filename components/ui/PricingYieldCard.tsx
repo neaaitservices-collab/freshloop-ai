@@ -7,12 +7,16 @@ import {
   formatUnits,
   sellableUnitsPerCase,
 } from '@/lib/domains/receiving/yieldPricing';
-import { pricePerMeasure, validateYieldInputs } from '@/lib/domains/receiving/units';
+import {
+  catalogRecordsFromPickerOptions,
+  pricingUnitsIssue,
+} from '@/lib/domains/receiving/pricingUnits';
+import { pricePerMeasure } from '@/lib/domains/receiving/units';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
 import { cn } from '@/lib/utils/cn';
-import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
+import { useReceivingUnitCatalog } from '@/components/hooks/useReceivingUnitPickerOptions';
 
 function toPositiveNumber(raw: string): number {
   const n = Number(raw);
@@ -145,15 +149,21 @@ export function PricingYieldCard<U extends string>({
         : yieldUnit === 'units' || yieldUnit === 'each'
           ? 'unit'
           : yieldUnit;
+  const unitCatalog = useReceivingUnitCatalog();
+  const catalogRecords = useMemo(
+    () => catalogRecordsFromPickerOptions(unitCatalog.options),
+    [unitCatalog.options]
+  );
   const yieldIssue =
-    multiplier == null
+    multiplier == null || !unitCatalog.ready
       ? null
-      : validateYieldInputs({
+      : pricingUnitsIssue({
           packSize: Number(packSize),
           multiplier: Number(multiplier),
           splitFactor: Number(splitFactor),
           packUnit,
           yieldUnit,
+          catalog: catalogRecords,
         });
   const measures =
     unitGroups && !yieldIssue
@@ -166,7 +176,7 @@ export function PricingYieldCard<U extends string>({
           yieldUnit,
         })
       : null;
-  const unitOptions = useReceivingUnitPickerOptions();
+  const unitOptions = unitCatalog.options;
   const unitCost = quote.unitCost;
 
   const statCount = 2 + middleStats.length;

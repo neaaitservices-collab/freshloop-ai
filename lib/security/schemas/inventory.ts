@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import { optionalSafeText, productIdSchema, safeText } from '@/lib/security/schemas/common';
 import {
-  YIELD_MEASURE_UNITS,
   crossTypeConversionMessage,
+  isYieldMeasureUnit,
   yieldFactorMessage,
 } from '@/lib/domains/receiving/units';
 
@@ -11,7 +11,8 @@ const clientMutationIdSchema = z.string().trim().min(8).max(128).optional();
 
 const moveQuantity = numericInput(z.number().finite().positive().max(1_000_000));
 
-const yieldMeasureUnitSchema = z.enum(YIELD_MEASURE_UNITS);
+/** Catalog abbreviation, name, legacy code, or catalog id. The save route resolves it. */
+const pricingUnitSchema = z.string().trim().min(1).max(64);
 
 function yieldFactorSchema(label: string) {
   return z.unknown().transform((value, ctx): number => {
@@ -67,8 +68,8 @@ export const inventoryLevelsPatchSchema = z
     packSize: yieldFactorSchema('Pack size').optional(),
     splitFactor: yieldFactorSchema('Split factor').optional(),
     yieldMultiplier: yieldFactorSchema('Multiplier').optional(),
-    packMeasureUnit: yieldMeasureUnitSchema.optional(),
-    yieldMeasureUnit: yieldMeasureUnitSchema.optional(),
+    packMeasureUnit: pricingUnitSchema.optional(),
+    yieldMeasureUnit: pricingUnitSchema.optional(),
     confirmUnitCostChange: z.boolean().optional(),
     retailUnit: optionalSafeText(32),
     retailPrice: z.number().finite().min(0).max(1_000_000).optional(),
@@ -85,6 +86,7 @@ export const inventoryLevelsPatchSchema = z
   .strict()
   .superRefine((body, ctx) => {
     if (!body.packMeasureUnit || !body.yieldMeasureUnit) return;
+    if (!isYieldMeasureUnit(body.packMeasureUnit) || !isYieldMeasureUnit(body.yieldMeasureUnit)) return;
     const message = crossTypeConversionMessage(body.packMeasureUnit, body.yieldMeasureUnit);
     if (!message) return;
     ctx.addIssue({ code: 'custom', message, path: ['yieldMeasureUnit'] });

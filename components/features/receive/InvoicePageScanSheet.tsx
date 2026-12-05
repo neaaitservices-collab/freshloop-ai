@@ -57,6 +57,7 @@ import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import {
   RECEIVING_DEPARTMENTS,
   receivingDepartment,
+  resolveReceivingDepartment,
 } from '@/lib/domains/inventory/receivingDepartment';
 import {
   applyNewSupplierPreset,
@@ -1681,13 +1682,17 @@ function newSupplierLineResolutions(lines: ReviewLine[], edits: Record<number, I
     if (choice?.notStocked === true) return [];
     if (isNonStockCreditLine(factsForLine(line, choice))) return [];
     if (choice?.createNew !== true) return [];
-    const department = receivingDepartment(line.department);
+    const department = resolveReceivingDepartment({
+      itemName: line.name,
+      explicitDepartment: line.department,
+      departmentAssumed: line.departmentAssumed,
+    });
     return [
       {
         index,
         line_name: line.name,
         create_new: true as const,
-        ...(department && line.departmentAssumed !== true ? { department } : {}),
+        ...(department ? { department } : {}),
         ...(typeof line.unitCost === 'number' ? { unit_cost: line.unitCost } : {}),
         ...(typeof line.casePackSize === 'number' && line.casePackSize > 0
           ? { case_pack_size: line.casePackSize }
@@ -1751,7 +1756,13 @@ function NewSupplierLineFields({
       <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
         Department
         <select
-          value={line.departmentAssumed ? '' : (line.department ?? '')}
+          value={
+            resolveReceivingDepartment({
+              itemName: line.name,
+              explicitDepartment: line.department,
+              departmentAssumed: line.departmentAssumed,
+            }) ?? ''
+          }
           onChange={(event) => {
             const department = receivingDepartment(event.target.value);
             onChange({

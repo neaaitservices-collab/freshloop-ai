@@ -58,12 +58,32 @@ const RULES: { department: ReceivingDepartment; pattern: RegExp }[] = [
   },
 ];
 
+const DEPARTMENT_LABELS: Record<string, ReceivingDepartment> = {
+  produce: 'PRODUCE',
+  dairy: 'DAIRY',
+  bakery: 'BAKERY',
+  pantry: 'PANTRY',
+  'deli / production': 'DELI_KITCHEN',
+  'deli/production': 'DELI_KITCHEN',
+  grocery: 'GROCERY',
+  'beer & alcohol': 'BEER_ALCOHOL',
+  'beer and alcohol': 'BEER_ALCOHOL',
+};
+
 export function receivingDepartment(value: unknown): ReceivingDepartment | null {
   if (typeof value !== 'string') return null;
-  const upper = value.trim().toUpperCase();
-  return (RECEIVING_DEPARTMENTS as readonly string[]).includes(upper)
-    ? (upper as ReceivingDepartment)
-    : null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const compact = trimmed
+    .toUpperCase()
+    .replace(/&/g, 'AND')
+    .replace(/[\s/]+/g, '_')
+    .replace(/_+/g, '_');
+  if (compact === 'BEER_AND_ALCOHOL') return 'BEER_ALCOHOL';
+  if ((RECEIVING_DEPARTMENTS as readonly string[]).includes(compact)) {
+    return compact as ReceivingDepartment;
+  }
+  return DEPARTMENT_LABELS[trimmed.toLowerCase()] ?? null;
 }
 
 function fromText(
@@ -94,18 +114,19 @@ export function resolveReceivingDepartment(input: {
   category?: string | null;
   screenDepartment?: string | null;
 }): ReceivingDepartment | null {
-  if (input.departmentAssumed !== true) {
-    const explicit = receivingDepartment(input.explicitDepartment);
-    if (explicit) return explicit;
-  }
-  // Beer words on the item name win before supplier text and category.
-  // "Dairy Brewing" must not pull a beer line into dairy.
+  const explicit =
+    input.departmentAssumed === true ? null : receivingDepartment(input.explicitDepartment);
+  // A real pick wins. PRODUCE is the unread-line placeholder, so a name or
+  // supplier signal can replace it. "Dairy Brewing" still does not pull a
+  // non-beer line into beer, because supplier rules omit beer words.
+  if (explicit && explicit !== 'PRODUCE') return explicit;
   const fromBeerName = fromText(input.itemName, RULES.filter((rule) => rule.department === 'BEER_ALCOHOL'));
   if (fromBeerName) return fromBeerName;
   const fromSupplier = fromText(input.supplier, SUPPLIER_CATEGORY_RULES) ?? fromText(input.category, SUPPLIER_CATEGORY_RULES);
   if (fromSupplier) return fromSupplier;
   const fromName = fromText(input.itemName, SUPPLIER_CATEGORY_RULES);
   if (fromName) return fromName;
+  if (explicit) return explicit;
   return receivingDepartment(input.screenDepartment);
 }
 

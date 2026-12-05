@@ -553,12 +553,21 @@ export function AdminInventoryWorkspace({
               caseCost: payload.caseCost,
             }),
           });
-          const json = (await res.json()) as {
+          let json: {
             success?: boolean;
             error?: string;
             confirmRequired?: boolean;
             level?: StockLevel;
-          };
+          } = {};
+          try {
+            json = (await res.json()) as typeof json;
+          } catch {
+            throw new Error(
+              res.ok
+                ? 'Pricing save returned an unreadable response.'
+                : `Could not save pricing (${res.status}).`
+            );
+          }
           if (res.status === 409 && json.confirmRequired) {
             throw new UnitCostConfirmRequiredError(
               json.error || 'Unit cost changes by more than 50%. Confirm to save this price.'

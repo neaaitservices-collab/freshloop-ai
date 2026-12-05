@@ -188,6 +188,14 @@ describe('security schemas', () => {
     });
     assert.equal(ok.yieldMultiplier, 1000);
     assert.equal(ok.packMeasureUnit, 'kg');
+    const catalogPair = inventoryLevelsPatchSchema.parse({
+      ...base,
+      yieldMultiplier: 1,
+      packMeasureUnit: 'case',
+      yieldMeasureUnit: 'pc',
+    });
+    assert.equal(catalogPair.packMeasureUnit, 'case');
+    assert.equal(catalogPair.yieldMeasureUnit, 'pc');
   });
 
   it('rejects a blank casesOnHand on inventory levels', () => {
