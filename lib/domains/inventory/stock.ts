@@ -131,12 +131,9 @@ export function signedCaseDeltaFromSellableQty(
 
 /** SQL expr: signed case delta with legacy Qty_Change fallback (current catalog sellable). */
 function ledgerCaseDeltaSql(): Prisma.Sql {
-  return Prisma.sql`(
-    CASE
-      WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8
-      ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0)
-    END
-  )`;
+  return Prisma.raw(
+    `(CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)`
+  );
 }
 
 export interface StockLevel {
@@ -439,11 +436,12 @@ export function buildStockLevel(input: {
     input.onHandCases !== null && input.onHandCases !== undefined
       ? Number(input.onHandCases)
       : null;
-  const onHandCases =
+  const onHandCasesExact =
     ledgerCases !== null && Number.isFinite(ledgerCases)
-      ? Number(ledgerCases.toFixed(2))
-      : Number((input.onHand / casePackSize).toFixed(2));
-  const onHand = Number((onHandCases * casePackSize).toFixed(2));
+      ? ledgerCases
+      : input.onHand / casePackSize;
+  const onHand = Number((onHandCasesExact * casePackSize).toFixed(2));
+  const onHandCases = Number(onHandCasesExact.toFixed(2));
   const rated = stockFromPar({
     onHand,
     casePackSize,
@@ -1298,7 +1296,11 @@ export async function lookupOnHand(itemName: string): Promise<OnHandLookup> {
 }
 
 function unitTypeFor(retailUnit: string): UnitType {
-  if (retailUnit === 'lbs') return UnitType.LBS;
+  const unit = retailUnit.trim().toLowerCase();
+  if (unit === 'lb' || unit === 'lbs' || unit === 'kg' || unit === 'g' || unit === 'oz') {
+    return UnitType.LBS;
+  }
+  if (unit === 'l' || unit === 'ml') return UnitType.LITER;
   return UnitType.UNIT;
 }
 
