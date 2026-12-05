@@ -23,6 +23,17 @@ enum TransactionType {
   POS_Sale
   /// Count correction. Excluded from the waste KPI.
   Adjustment
+  /// Manufacturing BOM consumption (negative qty / cases).
+  Production_Consume
+  /// Manufactured output into deli grab-n-go (positive qty / cases).
+  Production_Output
+}
+
+enum ManufacturingOperationStatus {
+  draft
+  confirmed
+  posted
+  void
 }
 
 enum InventoryLocation {
@@ -182,6 +193,7 @@ model Product {
   priceVarianceLogs  PriceVarianceLog[]
   supplierActivities SupplierActivity[]
   productMatches     SupplierProductMatch[]
+  outputManufacturingOperations ManufacturingOperation[] @relation("ManufacturingOutputProduct")
 
   @@index([department])
   @@index([departmentId])
@@ -436,7 +448,8 @@ model Recipe {
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
 
-  bomLines      RecipeBOM[]
+  bomLines               RecipeBOM[]
+  manufacturingOperations ManufacturingOperation[]
 
   @@index([outputProductId])
   @@index([status])
@@ -981,11 +994,21 @@ model ReceivingDelivery {
 /// One production run. Inserted in the same transaction as that run's ledger rows.
 /// `id` is the client operation id. A rolled-back batch deletes this row with the stock writes.
 model ManufacturingOperation {
-  id               String   @id
-  payloadHash      String   @map("payload_hash")
-  batchReferenceId String   @unique @map("batch_reference_id")
+  id               String                        @id
+  payloadHash      String                        @map("payload_hash")
+  batchReferenceId String                        @unique @map("batch_reference_id")
   response         Json
-  createdAt        DateTime @default(now()) @map("created_at")
+  recipeId         String?                       @map("recipe_id")
+  recipe           Recipe?                       @relation(fields: [recipeId], references: [id], onDelete: SetNull)
+  outputProductId  String?                       @map("output_product_id")
+  outputProduct    Product?                      @relation("ManufacturingOutputProduct", fields: [outputProductId], references: [id], onDelete: SetNull)
+  outputQtyCases   Decimal?                      @map("output_qty_cases") @db.Decimal(18, 6)
+  totalCost        Float?                        @map("total_cost")
+  status           ManufacturingOperationStatus  @default(draft)
+  staffId          String?                       @map("staff_id")
+  createdAt        DateTime                      @default(now()) @map("created_at")
 
+  @@index([recipeId, status, createdAt])
+  @@index([outputProductId, status])
   @@map("manufacturing_operations")
 }

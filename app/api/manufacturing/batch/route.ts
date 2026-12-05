@@ -1,0 +1,167 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { ManufacturingOperationStatus } from '@prisma/client';
+import { prisma } from '@/lib/db/prisma';
+import { authErrorResponse } from '@/lib/auth/http';
+import { requireRoles } from '@/lib/auth/session';
+import { MANUFACTURING_ROLES } from '@/lib/auth/permissions';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
+import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import {
+  ManufacturingOperationConflictError,
+  ManufacturingRequestError,
+  executeManufacturingBatch,
+} from '@/lib/domains/manufacturing/executeBatch';
+import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import {
+  ProductionBatchStateError,
+  confirmProductionBatch,
+  startProductionBatch,
+  voidProductionBatch,
+} from '@/lib/domains/manufacturing/productionBatchLifecycle';
+import {
+  manufacturingPostBodySchema,
+  type ManufacturingPostBody,
+} from '@/lib/security/schemas/manufacturing';
+import { optionalSafeText, productIdSchema } from '@/lib/security/schemas/common';
+
+const lifecycleBodySchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('start'),
+      operation_id: z.string().uuid(),
+      recipe_id: z.string().trim().min(1).max(128),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('confirm'),
+      operation_id: z.string().uuid(),
+      recipe_id: z.string().trim().min(1).max(128),
+      batch_output: z.number().finite().positive().max(100_000),
+      ingredient_overrides: z
+        .array(
+          z
+            .object({
+              ingredient_product_id: productIdSchema,
+              actual_qty_used: z.number().finite().min(0).max(1_000_000),
+            })
+            .strict()
+        )
+        .max(200)
+        .optional(),
+      notes: optionalSafeText(2000),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('void'),
+      operation_id: z.string().uuid(),
+    })
+    .strict(),
+  manufacturingPostBodySchema.extend({ action: z.literal('post') }),
+]);
+
+export async function GET() {
+  try {
+    await requireRoles(MANUFACTURING_ROLES);
+    const rows = await prisma.manufacturingOperation.findMany({
+      where: {
+        status: {
+          in: [
+            ManufacturingOperationStatus.draft,
+            ManufacturingOperationStatus.confirmed,
+            ManufacturingOperationStatus.posted,
+          ],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+      select: {
+        id: true,
+        batchReferenceId: true,
+        status: true,
+        recipeId: true,
+        outputProductId: true,
+        outputQtyCases: true,
+        totalCost: true,
+        createdAt: true,
+        recipe: { select: { name: true } },
+        outputProduct: { select: { name: true } },
+      },
+    });
+    return NextResponse.json({ success: true, batches: rows });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Production batches could not be loaded.');
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const actor = await requireRoles(MANUFACTURING_ROLES);
+    const limited = assertMutationRateLimit(actor.id, 'manufacturing-batch-lifecycle', 25);
+    if (limited) return limited;
+
+    const body = await parseJsonBody(req, lifecycleBodySchema);
+    if (body.action === 'start') {
+      const started = await startProductionBatch({
+        operationId: body.operation_id,
+        recipeId: body.recipe_id,
+        staffId: actor.id,
+      });
+      return NextResponse.json({ success: true, batch: started });
+    }
+    if (body.action === 'confirm') {
+      const confirmed = await confirmProductionBatch({
+        operationId: body.operation_id,
+        staffId: actor.id,
+        payload: {
+          recipe_id: body.recipe_id,
+          batch_output: body.batch_output,
+          ingredient_overrides: body.ingredient_overrides,
+          notes: body.notes,
+        },
+      });
+      return NextResponse.json({ success: true, batch: confirmed });
+    }
+    if (body.action === 'void') {
+      await voidProductionBatch(body.operation_id, actor.id);
+      return NextResponse.json({ success: true });
+    }
+
+    const postBody = body as ManufacturingPostBody & { action: 'post' };
+    const outcome = await executeManufacturingBatch({
+      operationId: postBody.operation_id,
+      staffId: actor.id,
+      staffRole: actor.role,
+      recipeId: postBody.recipe_id,
+      batchOutput: postBody.batch_output,
+      ingredientOverrides: postBody.ingredient_overrides,
+      enforceStockCheck: postBody.enforce_stock_check,
+      notes: postBody.notes,
+    });
+    return NextResponse.json({ ...outcome.result, idempotent: outcome.idempotent });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    if (
+      error instanceof ManufacturingOperationConflictError ||
+      error instanceof ProductionBatchStateError
+    ) {
+      return NextResponse.json(
+        { success: false, code: error.code, error: error.message },
+        { status: error.statusCode }
+      );
+    }
+    if (error instanceof ManufacturingRequestError || error instanceof InventoryLedgerError) {
+      return NextResponse.json(
+        { success: false, code: error.code, error: error.message },
+        { status: error.statusCode }
+      );
+    }
+    return apiErrorFromUnknown(error, 'Production batch action failed.');
+  }
+}

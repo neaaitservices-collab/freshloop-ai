@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/executeBatch';
+import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayload';
 import { manufacturingPayloadKey } from '@/lib/domains/manufacturing/manufacturingPayload';
 
 const base = {

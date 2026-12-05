@@ -1,9 +1,18 @@
-import { createHash } from 'node:crypto';
-import type { InventoryLocation, InventoryTransaction, Prisma, TransactionType, UnitType } from '@prisma/client';
+import type { InventoryTransaction, Prisma, TransactionType, UnitType } from '@prisma/client';
+import { InventoryLocation, ManufacturingOperationStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
 import { InventoryLedgerError, getMovingAverageCost } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
+import {
+  ledgerQtyCasesFields,
+  normalizeProductPackFields,
+  productYieldSnapshot,
+  signedCaseDeltaFromSellableQty,
+} from '@/lib/domains/inventory/stock';
 import { LotAllocationError, consumeLotsFifo, createLotOnReceive } from '@/lib/domains/inventory/lots';
+import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
+import { inventoryLocationForDepartment } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { resolveExecutionLaborRate } from '@/lib/auth/staffHourlyRate';
 import { computeScaledBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import {
@@ -11,14 +20,26 @@ import {
   type FallbackRecipeCatalogEntry,
 } from '@/lib/domains/manufacturing/fallbackRecipes';
 import {
-  manufacturingPayloadKey,
+  manufacturingPayloadHash,
   type ManufacturingPayloadInput,
 } from '@/lib/domains/manufacturing/manufacturingPayload';
+import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
+import { ProductionBatchStateError } from '@/lib/domains/manufacturing/productionBatchLifecycle';
 
-const LOC_KITCHEN_PREP = 'Kitchen_Prep' as InventoryLocation;
 const LOC_DELI = 'Deli_Grab_N_Go' as InventoryLocation;
-const TX_RESCUE = 'Rescue' as TransactionType;
-const TX_RECEIVE = 'Receive' as TransactionType;
+const TX_PRODUCTION_CONSUME = 'Production_Consume' as TransactionType;
+const TX_PRODUCTION_OUTPUT = 'Production_Output' as TransactionType;
+
+function weightedFifoUnitCost(
+  allocations: Array<{ qty: number; unitCost: number }>,
+  fallback: number
+): number {
+  if (allocations.length === 0) return fallback;
+  const totalQty = allocations.reduce((sum, row) => sum + row.qty, 0);
+  if (!(totalQty > 0)) return fallback;
+  const totalCost = allocations.reduce((sum, row) => sum + row.qty * row.unitCost, 0);
+  return Number((totalCost / totalQty).toFixed(4));
+}
 
 const OPERATION_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -94,13 +115,8 @@ export interface ManufacturingBatchOutcome {
   result: ManufacturingExecutionResult;
 }
 
-export function manufacturingPayloadHash(input: ManufacturingPayloadInput): string {
-  return createHash('sha256').update(manufacturingPayloadKey(input)).digest('hex');
-}
-
-export function manufacturingBatchReferenceId(operationId: string): string {
-  return `MFG-${operationId}`;
-}
+export { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
+export { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayload';
 
 function isUniqueViolation(error: unknown): boolean {
   return (
@@ -191,13 +207,19 @@ export async function executeManufacturingBatch(
     throw new ManufacturingRequestError('Recipe not found', 'RECIPE_NOT_FOUND', 404);
   }
 
+  const unitCatalog = await listCatalogUnits(false);
+
   const dbRecipe = await prisma.recipe.findUnique({
     where: { id: recipeId },
     include: {
-      outputProduct: true,
+      outputProduct: {
+        include: { packUnit: true, yieldUnit: true },
+      },
       bomLines: {
         include: {
-          ingredientProduct: true,
+          ingredientProduct: {
+            include: { packUnit: true, yieldUnit: true },
+          },
         },
       },
     },
@@ -270,15 +292,24 @@ export async function executeManufacturingBatch(
   const consumptionPlan: Array<{
     ingredientProductId: string;
     ingredientName: string;
-    unit: UnitType;
+  unit: UnitType;
+    department: import('@prisma/client').Department;
     bomStandardQty: number;
     actualQtyToDeduct: number;
+    actualSellableQty: number;
+    actualQtyCases: number;
     varianceQty: number;
     unitMovingAvgCost: number;
     lineCost: number;
+    fromLocation: InventoryLocation;
   }> = [];
 
+  const ingredientById = new Map(
+    dbRecipe.bomLines.map((row) => [row.ingredientProductId, row.ingredientProduct])
+  );
+
   for (const bomItem of resolvedRecipe.bomItems) {
+    const ingredientRow = ingredientById.get(bomItem.ingredientProductId);
     const scaledStandardQty = Number((bomItem.requiredQty * batchScaleRatio).toFixed(4));
     const hasOverride = overrideMap.has(bomItem.ingredientProductId);
     if (hasOverride && !bomItem.allowVariance) {
@@ -301,18 +332,39 @@ export async function executeManufacturingBatch(
       // Keep seeded default MAC cost
     }
 
+    const sellableQty = ingredientRow
+      ? sellableQtyFromBomQty({
+          bomQty: actualQtyToDeduct,
+          bomUnit: bomItem.unit,
+          product: ingredientRow,
+          units: unitCatalog,
+        })
+      : actualQtyToDeduct;
+    const pack = ingredientRow
+      ? normalizeProductPackFields({
+          receivePackSize: ingredientRow.receivePackSize,
+          splitFactor: ingredientRow.splitFactor,
+          casePackSize: ingredientRow.casePackSize,
+        })
+      : { casePackSize: 1, receivePackSize: 1, splitFactor: 1 };
+    const actualQtyCases = casesFromSellableQty(sellableQty, pack.casePackSize);
     const lineCost = Number((actualQtyToDeduct * unitMovingAvgCost).toFixed(4));
     const varianceQty = Number((actualQtyToDeduct - scaledStandardQty).toFixed(4));
+    const department = ingredientRow?.department ?? 'PRODUCE';
 
     consumptionPlan.push({
       ingredientProductId: bomItem.ingredientProductId,
       ingredientName: bomItem.ingredientName,
       unit: bomItem.unit,
+      department,
       bomStandardQty: scaledStandardQty,
       actualQtyToDeduct,
+      actualSellableQty: sellableQty,
+      actualQtyCases,
       varianceQty,
       unitMovingAvgCost,
       lineCost,
+      fromLocation: inventoryLocationForDepartment(department),
     });
   }
 
@@ -325,7 +377,7 @@ export async function executeManufacturingBatch(
     );
   }
 
-  const ingredientBatchCost = Number(
+  let ingredientBatchCost = Number(
     consumptionPlan.reduce((sum, item) => sum + item.lineCost, 0).toFixed(4)
   );
   const laborFromFallback = resolvedRecipe.laborHours ?? recipeLaborHours;
@@ -342,8 +394,13 @@ export async function executeManufacturingBatch(
     standardYield,
     actualBatchOutput: batchOutput,
   });
-  const totalBatchCost = costBreakdown.totalBatchCost;
-  const unitOutputCost = costBreakdown.unitCost;
+  const outputPack = normalizeProductPackFields({
+    receivePackSize: dbRecipe.outputProduct.receivePackSize,
+    splitFactor: dbRecipe.outputProduct.splitFactor,
+    casePackSize: dbRecipe.outputProduct.casePackSize,
+  });
+  const outputSellableQty = Number(batchOutput.toFixed(4));
+  const outputQtyCases = casesFromSellableQty(outputSellableQty, outputPack.casePackSize);
   const batchReferenceId = manufacturingBatchReferenceId(operationId);
   const expirationDate = new Date(
     Date.now() + (resolvedRecipe.outputShelfLifeDays || 3) * 24 * 60 * 60 * 1000
@@ -351,51 +408,106 @@ export async function executeManufacturingBatch(
   const recipeForBatch = resolvedRecipe;
   const staffId = input.staffId;
 
+  const existingOp = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  if (existingOp) {
+    if (existingOp.status === ManufacturingOperationStatus.posted) {
+      return replayCompletedOperation(operationId, payloadHash, staffId);
+    }
+    if (existingOp.status === ManufacturingOperationStatus.void) {
+      throw new ProductionBatchStateError('This batch was voided.', 'BATCH_VOID', 409);
+    }
+    if (existingOp.status === ManufacturingOperationStatus.draft) {
+      throw new ProductionBatchStateError(
+        'Confirm ingredient quantities before posting this batch.',
+        'BATCH_NOT_CONFIRMED',
+        409
+      );
+    }
+    if (existingOp.payloadHash && existingOp.payloadHash !== payloadHash) {
+      throw new ManufacturingOperationConflictError();
+    }
+    if (existingOp.staffId && existingOp.staffId !== staffId.trim()) {
+      throw new ManufacturingOperationConflictError();
+    }
+  }
+
   // Replay is reached only after the recipe and BOM checks above succeed, and only
   // for the staff id stored on the original batch. A later recipe edit that fails
   // those checks does not return the stored result. Override order is part of the
   // payload hash, so a reordered override list is a different payload.
   try {
     const stored = await prisma.$transaction(async (tx) => {
-      await tx.manufacturingOperation.create({
-        data: {
-          id: operationId,
-          payloadHash,
-          batchReferenceId,
-          response: { pending: true },
-        },
-      });
+      const operationWrite = {
+        payloadHash,
+        batchReferenceId,
+        recipeId: recipeForBatch.id,
+        outputProductId: recipeForBatch.outputProductId,
+        outputQtyCases,
+        staffId,
+        status: ManufacturingOperationStatus.confirmed,
+        response: { pending: true } as Prisma.InputJsonValue,
+      };
+      if (existingOp) {
+        await tx.manufacturingOperation.update({
+          where: { id: operationId },
+          data: operationWrite,
+        });
+      } else {
+        await tx.manufacturingOperation.create({
+          data: { id: operationId, ...operationWrite },
+        });
+      }
 
       const ingredientRows: InventoryTransaction[] = [];
       const orderedPlan = [...consumptionPlan].sort((a, b) =>
         a.ingredientProductId.localeCompare(b.ingredientProductId)
       );
+      let fifoIngredientCost = 0;
       for (const item of orderedPlan) {
-        const qty = Number(Math.abs(item.actualQtyToDeduct).toFixed(4));
-        if (qty > 0) {
-          await consumeLotsFifo(tx, {
+        const sellableQty = Number(Math.abs(item.actualSellableQty).toFixed(4));
+        let fifoUnit = item.unitMovingAvgCost;
+        if (sellableQty > 0) {
+          const allocations = await consumeLotsFifo(tx, {
             productId: item.ingredientProductId,
-            location: LOC_KITCHEN_PREP,
-            qty,
+            location: item.fromLocation,
+            qty: sellableQty,
             allowShort: false,
           });
+          fifoUnit = weightedFifoUnitCost(allocations, item.unitMovingAvgCost);
         }
+        const lineCost = Number((sellableQty * fifoUnit).toFixed(4));
+        fifoIngredientCost += lineCost;
+        const ingredientProduct = ingredientById.get(item.ingredientProductId);
+        const packFields = normalizeProductPackFields({
+          receivePackSize: ingredientProduct?.receivePackSize,
+          splitFactor: ingredientProduct?.splitFactor,
+          casePackSize: ingredientProduct?.casePackSize,
+        });
+        const packAbbrev = bomUnitToAbbrev(item.unit);
+        const snapshot = productYieldSnapshot({
+          receivePackSize: packFields.receivePackSize,
+          splitFactor: packFields.splitFactor,
+          packUnit: packAbbrev,
+        });
+        const caseDelta = signedCaseDeltaFromSellableQty(-sellableQty, packFields, packAbbrev);
         ingredientRows.push(
           await tx.inventoryTransaction.create({
             data: {
               productId: item.ingredientProductId,
               staffId,
-              qtyChange: -Math.abs(item.actualQtyToDeduct),
-              transactionType: TX_RESCUE,
-              fromLocation: LOC_KITCHEN_PREP,
-              toLocation: LOC_KITCHEN_PREP,
-              unitCostAtTime: item.unitMovingAvgCost,
+              qtyChange: -sellableQty,
+              ...ledgerQtyCasesFields(caseDelta.qtyCases, snapshot),
+              transactionType: TX_PRODUCTION_CONSUME,
+              fromLocation: item.fromLocation,
+              toLocation: item.fromLocation,
+              unitCostAtTime: fifoUnit,
               referenceId: batchReferenceId,
-              notes: `BOM Consumption for "${recipeForBatch.name}" (${item.actualQtyToDeduct} ${item.unit})`,
+              notes: `Production consume for "${recipeForBatch.name}" (${item.actualQtyToDeduct} ${item.unit})`,
             },
           })
         );
       }
+      ingredientBatchCost = Number(fifoIngredientCost.toFixed(4));
       const rowByProduct = new Map(ingredientRows.map((row) => [row.productId, row]));
       const orderedRows = consumptionPlan.map((item) => {
         const row = rowByProduct.get(item.ingredientProductId);
@@ -405,29 +517,39 @@ export async function executeManufacturingBatch(
         return row;
       });
 
+      const postedUnitOutputCost =
+        outputSellableQty > 0
+          ? Number((ingredientBatchCost / outputSellableQty).toFixed(4))
+          : 0;
+      const outputSnapshot = productYieldSnapshot({
+        receivePackSize: outputPack.receivePackSize,
+        splitFactor: outputPack.splitFactor,
+        packUnit: dbRecipe.outputProduct.yieldUnit?.abbreviation ?? 'each',
+      });
       const outputRow = await tx.inventoryTransaction.create({
         data: {
           productId: recipeForBatch.outputProductId,
           staffId,
-          qtyChange: Math.abs(batchOutput),
-          transactionType: TX_RECEIVE,
-          fromLocation: LOC_KITCHEN_PREP,
+          qtyChange: outputSellableQty,
+          ...ledgerQtyCasesFields(outputQtyCases, outputSnapshot),
+          transactionType: TX_PRODUCTION_OUTPUT,
+          fromLocation: InventoryLocation.Kitchen_Prep,
           toLocation: LOC_DELI,
-          unitCostAtTime: unitOutputCost,
+          unitCostAtTime: postedUnitOutputCost,
           referenceId: batchReferenceId,
           expirationDate,
           notes:
             input.notes ||
-            `Manufactured ${batchOutput} units of "${recipeForBatch.outputProductName}" → Deli Grab-n-Go (Batch: $${totalBatchCost.toFixed(
+            `Production output ${batchOutput} "${recipeForBatch.outputProductName}" → Deli (consumed $${ingredientBatchCost.toFixed(
               2
-            )}, labor $${costBreakdown.laborCost.toFixed(2)}, packaging $${costBreakdown.packagingCost.toFixed(2)})`,
+            )}; labor $${costBreakdown.laborCost.toFixed(2)} noted separately)`,
         },
       });
       await createLotOnReceive(tx, {
         productId: recipeForBatch.outputProductId,
         location: LOC_DELI,
-        qty: Math.abs(batchOutput),
-        unitCostAtTime: unitOutputCost,
+        qty: outputSellableQty,
+        unitCostAtTime: postedUnitOutputCost,
         expirationDate,
         receiveReferenceId: batchReferenceId,
         receiveTransactionId: outputRow.id,
@@ -437,7 +559,7 @@ export async function executeManufacturingBatch(
         data: {
           isManufactured: true,
           department: 'DELI_KITCHEN',
-          standardCost: unitOutputCost,
+          standardCost: postedUnitOutputCost,
           ...(recipeForBatch.targetRetailPrice > 0
             ? { retailPrice: recipeForBatch.targetRetailPrice }
             : {}),
@@ -448,7 +570,7 @@ export async function executeManufacturingBatch(
         recipeForBatch.targetRetailPrice > 0
           ? Number(
               (
-                ((recipeForBatch.targetRetailPrice - unitOutputCost) /
+                ((recipeForBatch.targetRetailPrice - postedUnitOutputCost) /
                   recipeForBatch.targetRetailPrice) *
                 100
               ).toFixed(2)
@@ -465,8 +587,8 @@ export async function executeManufacturingBatch(
         location: LOC_DELI,
         standard_batch_yield: recipeForBatch.batchYieldQty,
         actual_batch_output: batchOutput,
-        total_batch_cost: Number(totalBatchCost.toFixed(2)),
-        unit_output_cost: Number(unitOutputCost.toFixed(2)),
+        total_batch_cost: Number(ingredientBatchCost.toFixed(2)),
+        unit_output_cost: Number(postedUnitOutputCost.toFixed(2)),
         target_retail_price: recipeForBatch.targetRetailPrice,
         projected_gross_margin_pct: projectedGrossMarginPct,
         ingredients_consumed: consumptionPlan.map((item, idx) => ({
@@ -477,7 +599,7 @@ export async function executeManufacturingBatch(
           actual_qty_deducted: item.actualQtyToDeduct,
           variance_qty: item.varianceQty,
           moving_average_unit_cost: item.unitMovingAvgCost,
-          ingredient_line_cost: Number(item.lineCost.toFixed(2)),
+          ingredient_line_cost: Number((item.actualSellableQty * item.unitMovingAvgCost).toFixed(2)),
           ledger_transaction_id: orderedRows[idx]!.id,
         })),
         output_transaction: outputRow,
@@ -488,7 +610,12 @@ export async function executeManufacturingBatch(
       const plain = JSON.parse(JSON.stringify(result)) as ManufacturingExecutionResult;
       await tx.manufacturingOperation.update({
         where: { id: operationId },
-        data: { response: plain as unknown as Prisma.InputJsonValue },
+        data: {
+          status: ManufacturingOperationStatus.posted,
+          totalCost: ingredientBatchCost,
+          outputQtyCases,
+          response: plain as unknown as Prisma.InputJsonValue,
+        },
       });
       return plain;
     });

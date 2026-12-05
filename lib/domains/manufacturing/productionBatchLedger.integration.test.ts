@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { InventoryLocation, TransactionType } from '@prisma/client';
+import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
+import {
+  executeManufacturingBatch,
+  manufacturingBatchReferenceId,
+} from '@/lib/domains/manufacturing/executeBatch';
+import {
+  confirmProductionBatch,
+  startProductionBatch,
+  voidProductionBatch,
+} from '@/lib/domains/manufacturing/productionBatchLifecycle';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+
+const hasDb = canRunDbIntegrationTests();
+const TX_CONSUME = 'Production_Consume' as TransactionType;
+const TX_OUTPUT = 'Production_Output' as TransactionType;
+
+async function connectOrSkip(t: { skip: (message?: string) => void }): Promise<boolean> {
+  if (!hasDb) {
+    t.skip('Database unreachable.');
+    return false;
+  }
+  try {
+    await prisma.$connect();
+    return true;
+  } catch {
+    t.skip('Database unreachable.');
+    return false;
+  }
+}
+
+async function seedFifoBatch(stamp: string) {
+  const ingredient = await prisma.product.create({
+    data: {
+      name: `Fifo Ing ${stamp}`,
+      department: 'PRODUCE',
+      standardCost: 1,
+      retailPrice: 4,
+      shelfLifeDays: 5,
+      unitType: 'UNIT',
+    },
+  });
+  const output = await prisma.product.create({
+    data: {
+      name: `Fifo Out ${stamp}`,
+      department: 'DELI_KITCHEN',
+      standardCost: 1,
+      retailPrice: 10,
+      shelfLifeDays: 3,
+      unitType: 'UNIT',
+      isManufactured: true,
+    },
+  });
+  const recipe = await prisma.recipe.create({
+    data: {
+      name: `Fifo Recipe ${stamp}`,
+      outputProductId: output.id,
+      yieldPortions: 2,
+      targetRetailPrice: 10,
+      laborHours: 0,
+      packagingCostPerUnit: 0,
+      instructions: '',
+      bomLines: {
+        create: {
+          ingredientProductId: ingredient.id,
+          quantityRequired: 2,
+          unit: 'UNIT',
+          allowVariance: true,
+        },
+      },
+    },
+  });
+  await prisma.inventoryLot.createMany({
+    data: [
+      {
+        productId: ingredient.id,
+        location: InventoryLocation.Kitchen_Prep,
+        qtyRemaining: 1,
+        unitCostAtTime: 2,
+      },
+      {
+        productId: ingredient.id,
+        location: InventoryLocation.Kitchen_Prep,
+        qtyRemaining: 1,
+        unitCostAtTime: 4,
+      },
+    ],
+  });
+  await prisma.inventoryTransaction.createMany({
+    data: [
+      {
+        productId: ingredient.id,
+        staffId: 'fifo-staff',
+        qtyChange: 1,
+        transactionType: 'Receive',
+        fromLocation: InventoryLocation.External_Vendor,
+        toLocation: InventoryLocation.Kitchen_Prep,
+        unitCostAtTime: 2,
+        referenceId: `FIFO-A-${stamp}`,
+      },
+      {
+        productId: ingredient.id,
+        staffId: 'fifo-staff',
+        qtyChange: 1,
+        transactionType: 'Receive',
+        fromLocation: InventoryLocation.External_Vendor,
+        toLocation: InventoryLocation.Kitchen_Prep,
+        unitCostAtTime: 4,
+        referenceId: `FIFO-B-${stamp}`,
+      },
+    ],
+  });
+  return { ingredient, output, recipe };
+}
+
+async function teardown(
+  seeded: Awaited<ReturnType<typeof seedFifoBatch>>,
+  operationIds: string[],
+  referenceIds: string[]
+) {
+  const productIds = [seeded.ingredient.id, seeded.output.id];
+  await prisma.manufacturingOperation.deleteMany({ where: { id: { in: operationIds } } });
+  await prisma.inventoryLot.deleteMany({ where: { productId: { in: productIds } } });
+  await prisma.inventoryTransaction.deleteMany({
+    where: {
+      OR: [
+        { productId: { in: productIds } },
+        { referenceId: { in: referenceIds } },
+        { referenceId: { startsWith: 'MFG-' } },
+      ],
+    },
+  });
+  await prisma.recipeBOM.deleteMany({ where: { recipeId: seeded.recipe.id } });
+  await prisma.recipe.delete({ where: { id: seeded.recipe.id } });
+  await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+}
+
+function ledgerCostSum(
+  rows: Array<{ qtyChange: number; unitCostAtTime: number }>
+): number {
+  return Number(
+    rows.reduce((sum, row) => sum + Math.abs(row.qtyChange) * row.unitCostAtTime, 0).toFixed(4)
+  );
+}
+
+test('posted batch uses Production_Consume and Production_Output with matching costs', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `fifo-cost-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId, `${referenceId}-VOID`]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+  const outcome = await executeManufacturingBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    staffRole: 'DELI_CHEF',
+    recipeId: seeded.recipe.id,
+    batchOutput: 2,
+    enforceStockCheck: true,
+  });
+
+  const rows = await prisma.inventoryTransaction.findMany({
+    where: { referenceId },
+  });
+  const consume = rows.filter((r) => r.transactionType === TX_CONSUME);
+  const output = rows.filter((r) => r.transactionType === TX_OUTPUT);
+  assert.equal(consume.length, 1);
+  assert.equal(output.length, 1);
+  assert.equal(consume[0]?.qtyChange, -2);
+  const consumeCost = ledgerCostSum(consume);
+  assert.equal(consumeCost, 6);
+  assert.equal(output[0]?.unitCostAtTime, 3);
+  assert.equal(outcome.result.total_batch_cost, 6);
+  assert.equal(outcome.result.unit_output_cost, 3);
+});
+
+test('void reverses consume and output ledger rows', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `void-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId, `${referenceId}-VOID`]));
+
+  const posted = await executeManufacturingBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    staffRole: 'DELI_CHEF',
+    recipeId: seeded.recipe.id,
+    batchOutput: 2,
+    enforceStockCheck: true,
+  });
+  assert.equal(posted.idempotent, false);
+
+  const prepBefore = await getCurrentStock(seeded.ingredient.id, InventoryLocation.Kitchen_Prep);
+  const deliBefore = await getCurrentStock(seeded.output.id, InventoryLocation.Deli_Grab_N_Go);
+  assert.equal(prepBefore, 0);
+  assert.equal(deliBefore, 2);
+
+  await voidProductionBatch(operationId, 'fifo-staff');
+
+  const voidRef = `${referenceId}-VOID`;
+  const voidRows = await prisma.inventoryTransaction.findMany({ where: { referenceId: voidRef } });
+  assert.equal(voidRows.length, 2);
+  assert.equal(
+    await getCurrentStock(seeded.ingredient.id, InventoryLocation.Kitchen_Prep),
+    2
+  );
+  assert.equal(await getCurrentStock(seeded.output.id, InventoryLocation.Deli_Grab_N_Go), 0);
+
+  const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  assert.equal(op?.status, 'void');
+});
