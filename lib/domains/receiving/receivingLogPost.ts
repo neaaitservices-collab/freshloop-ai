@@ -58,9 +58,23 @@ export const RECEIVING_VALIDATION_REASON = 'A receiving field failed validation.
 export const ZERO_DOLLAR_REVIEW_REASON =
   'This $0 line is for review only and was not posted to stock.';
 
-/** Explicit numeric zero. A blank cost stays a validation error. */
+/**
+ * A read cost of $0 or a credit (cost below zero). A blank cost stays a validation error.
+ * Negative quantity is handled by {@link isNonPostingReceivingLine}.
+ */
 export function isZeroDollarReceivingLine(line: { caseCost?: unknown }): boolean {
-  return typeof line.caseCost === 'number' && Number.isFinite(line.caseCost) && line.caseCost === 0;
+  return typeof line.caseCost === 'number' && Number.isFinite(line.caseCost) && line.caseCost <= 0;
+}
+
+/** Credits, $0 lines, and negative quantities never become a stock receipt. */
+export function isNonPostingReceivingLine(line: {
+  caseCost?: unknown;
+  casesReceived?: unknown;
+}): boolean {
+  if (typeof line.casesReceived === 'number' && Number.isFinite(line.casesReceived) && line.casesReceived < 0) {
+    return true;
+  }
+  return isZeroDollarReceivingLine(line);
 }
 
 const NON_STOCK_SUPPLIER_CODES = new Set(['FUEL', 'XCALL']);
@@ -76,13 +90,14 @@ export function isNonStockInvoiceLine(line: {
   return name === 'fuel surcharge' || name === 'see comment line';
 }
 
-/** $0 rows and non-stock charges stay off the ledger. */
+/** Credits, $0 rows, negative quantities, and non-stock charges stay off the ledger. */
 export function isSkippedInvoiceReceipt(line: {
   caseCost?: unknown;
+  casesReceived?: unknown;
   supplierCode?: string | null;
   itemName?: string | null;
 }): boolean {
-  return isZeroDollarReceivingLine(line) || isNonStockInvoiceLine(line);
+  return isNonPostingReceivingLine(line) || isNonStockInvoiceLine(line);
 }
 
 function looksLikeInternalDetail(message: string): boolean {
@@ -238,6 +253,26 @@ export async function assertManagerPriceOverride(
   }
 }
 
+/** Same role check as a price override. A clerk who marks a line not stocked gets 409. */
+export async function assertManagerNotStocked(actorId: string, required: boolean): Promise<void> {
+  if (!required) return;
+  const staff = await prisma.user.findUnique({
+    where: { id: actorId },
+    select: { role: true, deactivatedAt: true },
+  });
+  const manager =
+    staff != null &&
+    staff.deactivatedAt == null &&
+    (staff.role === Role.ADMIN || staff.role === Role.STORE_MANAGER);
+  if (!manager) {
+    throw new InventoryLedgerError(
+      'Only a manager can mark a line not stocked.',
+      'NOT_STOCKED_FORBIDDEN',
+      409
+    );
+  }
+}
+
 function managerPriceOverrideFields(body: {
   managerPriceOverride?: boolean;
   priceOverrideAuditNote?: string;
@@ -290,7 +325,7 @@ export async function receivingDepartmentGaps(
   supplierName: string | null
 ): Promise<ReceivingDepartmentFieldError[]> {
   const postable = lines.filter(
-    (line) => !sampleReceivingRejection(line) && !isZeroDollarReceivingLine(line)
+    (line) => !sampleReceivingRejection(line) && !isNonPostingReceivingLine(line)
   );
   if (postable.length === 0) return [];
   const needsCatalog = postable.some(
@@ -559,7 +594,7 @@ export async function postReceivingLogToInventory(
       stock: { posted: false, reason: sampleReason },
     };
   }
-  if (isZeroDollarReceivingLine(input)) {
+  if (isNonPostingReceivingLine(input)) {
     return {
       externalLogId: input.externalLogId,
       itemName: input.itemName,
@@ -685,7 +720,7 @@ export function splitUnreadReceivingLines<
   const unread: ReceivingBatchSlot[] = [];
   const rest: T[] = [];
   for (const row of rows) {
-    if (isZeroDollarReceivingLine(row)) {
+    if (isNonPostingReceivingLine(row)) {
       unread.push({
         externalLogId: row.externalLogId,
         itemName: row.itemName?.trim() || 'Line',

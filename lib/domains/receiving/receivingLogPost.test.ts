@@ -95,11 +95,16 @@ test('a validation failure keeps a safe field message and drops a stack', () => 
 
 test('a $0 line is review-only and is not posted to stock', async () => {
   assert.equal(isZeroDollarReceivingLine({ caseCost: 0 }), true);
+  assert.equal(isZeroDollarReceivingLine({ caseCost: -2 }), true);
   assert.equal(isZeroDollarReceivingLine({ caseCost: undefined }), false);
   assert.equal(isZeroDollarReceivingLine({}), false);
 
   const posted = await postReceivingLogToInventory(line(), 'staff-1', null);
   assert.equal(posted.stock.posted, false);
+  const credit = await postReceivingLogToInventory(line({ caseCost: -3, casesReceived: 1 }), 'staff-1', null);
+  assert.equal(credit.stock.posted, false);
+  const returned = await postReceivingLogToInventory(line({ caseCost: 4, casesReceived: -2 }), 'staff-1', null);
+  assert.equal(returned.stock.posted, false);
   if (!posted.stock.posted) assert.equal(posted.stock.reason, ZERO_DOLLAR_REVIEW_REASON);
 
   const split = splitUnreadReceivingLines([

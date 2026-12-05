@@ -202,6 +202,17 @@ test('a clerk cannot clear an assumed department', () => {
 test('a $0 line stays on the draft for review and does not block the other lines', () => {
   assert.equal(isZeroDollarDraftLine({ unit_cost: 0 }), true);
   assert.equal(isZeroDollarDraftLine({ unit_cost: 0, cost_unreadable: true }), false);
+  assert.equal(isZeroDollarDraftLine({ unit_cost: -4, quantity: 2 }), true);
+  assert.equal(isZeroDollarDraftLine({ quantity: -1, unit_cost: 6 }), true);
+  assert.equal(
+    isZeroDollarDraftLine({
+      unit_cost: 0,
+      quantity: 2,
+      line_total_mismatch: true,
+      line_total_note: 'Line 5 unit cost 0.00 × 2 = 0.00; printed total 148.20 (gap 148.20).',
+    }),
+    false
+  );
   const draft = draftFrom([
     source(),
     source({
@@ -217,4 +228,66 @@ test('a $0 line stays on the draft for review and does not block the other lines
   assert.deepEqual(draft.lines[1]?.review_reasons, []);
   const blockers = draftPostingBlockers(draft, { actorIsManager: false, manualReviewOverride: false });
   assert.equal(blockers.length, 0);
+});
+
+test('a credit skips catalog, a $0 misread blocks, and a manager can mark it not stocked', () => {
+  const credit = draftFrom([
+    source(),
+    source({
+      item_name: 'Credit bananas',
+      product_id: null,
+      quantity: 1,
+      unit_cost: -3,
+    }),
+  ]);
+  assert.equal(
+    draftPostingBlockers(credit, { actorIsManager: false, manualReviewOverride: false }).length,
+    0
+  );
+  assert.equal(credit.totalAmount, 17);
+  const kept = applyOcrDraftResolutions(credit, {
+    lines: [{ index: 1, create_new: true, unit_cost: 0 }],
+  });
+  assert.equal(kept.lines[1]?.create_new, false);
+  assert.equal(kept.lines[1]?.unit_cost, -3);
+
+  const misread = draftFrom([
+    source({ product_id: 'chips', item_name: 'Corn chips', quantity: 2, unit_cost: 0 }),
+  ]);
+  const line = misread.lines[0];
+  assert.ok(line);
+  line.line_total_mismatch = true;
+  line.printed_line_total = 148.2;
+  line.line_total_note = 'Line 5 unit cost 0.00 × 2 = 0.00; printed total 148.20 (gap 148.20).';
+  const blocked = draftPostingBlockers(misread, { actorIsManager: false, manualReviewOverride: false });
+  assert.match(blocked.join(' '), /148\.20/);
+  const clerk = applyOcrDraftResolutions(
+    misread,
+    { lines: [{ index: 0, not_stocked: true, not_stocked_reason: 'OCR read the price as zero' }] },
+    { actorIsManager: false, manualReviewOverride: false }
+  );
+  assert.match(
+    draftPostingBlockers(clerk, { actorIsManager: false, manualReviewOverride: false }).join(' '),
+    /manager/
+  );
+  const manager = applyOcrDraftResolutions(
+    misread,
+    { lines: [{ index: 0, not_stocked: true, not_stocked_reason: '  OCR read the price as zero  ' }] },
+    { actorIsManager: true, manualReviewOverride: true }
+  );
+  assert.equal(manager.lines[0]?.not_stocked_reason, 'OCR read the price as zero');
+  assert.equal(
+    draftPostingBlockers(manager, { actorIsManager: true, manualReviewOverride: true }).length,
+    0
+  );
+  const priced = applyOcrDraftResolutions(misread, {
+    lines: [{ index: 0, unit_cost: 74.1 }],
+  });
+  assert.equal(priced.lines[0]?.unit_cost, 74.1);
+  assert.equal(
+    draftPostingBlockers(priced, { actorIsManager: false, manualReviewOverride: false }).some((row) =>
+      /unit price/i.test(row)
+    ),
+    false
+  );
 });

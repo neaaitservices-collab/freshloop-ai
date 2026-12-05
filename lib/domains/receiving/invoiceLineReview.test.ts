@@ -130,6 +130,12 @@ test('one pill, first reason wins, and raw codes stay off the line', () => {
     receiveLinePill({ name: 'Dragonfruit', createNew: true } as ReceiveLineFacts),
     'Will create new SKU'
   );
+  assert.equal(receiveLinePill({ name: 'Credit', quantity: 1, unitCost: -2 }), 'Not stocked');
+  assert.equal(receiveLinePill({ name: 'Return', quantity: -1, unitCost: 4 }), 'Not stocked');
+  assert.equal(
+    receiveLinePill({ name: 'Corn chips', quantity: 2, unitCost: 0, lineTotalMismatch: true }),
+    'Check'
+  );
   assert.equal(receiveLinePill({ matchSource: 'code', productId: 'apples', name: 'Apples' }), 'Matched by code');
 });
 

@@ -29,6 +29,9 @@ export const invoiceOcrResolutionsSchema = z
             remember: z.boolean().optional(),
             unlink: z.boolean().optional(),
             create_new: z.boolean().optional(),
+            /** Manager-only. A clerk who sends this is rejected with 409, not a schema error. */
+            not_stocked: z.boolean().optional(),
+            not_stocked_reason: z.string().trim().max(500).optional(),
           })
           .strict()
       )

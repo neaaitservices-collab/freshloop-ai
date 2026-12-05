@@ -122,13 +122,19 @@ test('a $0 review line does not roll back paid lines, and the invoice is consume
   assert.equal(await prisma.inventoryTransaction.count({ where: { productId: free.id } }), 0);
   const costs = await prisma.invoiceLineItem.findMany({
     where: { invoice: { supplierId: supplier.id, invoiceNumber } },
-    select: { name: true, unitCost: true },
+    select: { name: true, unitCost: true, totalCost: true, quantity: true },
+    orderBy: { name: 'asc' },
   });
   assert.deepEqual(
     costs.map((row) => row.name),
-    [`Paid apples ${stamp}`]
+    [`Free greens ${stamp}`, `Paid apples ${stamp}`]
   );
-  assert.equal(costs[0]?.unitCost, 4);
+  const freeLine = costs.find((row) => row.name.startsWith('Free greens'));
+  const paidLine = costs.find((row) => row.name.startsWith('Paid apples'));
+  assert.equal(paidLine?.unitCost, 4);
+  assert.equal(freeLine?.unitCost, 0);
+  assert.equal(freeLine?.quantity, 1);
+  assert.equal(freeLine?.totalCost, 0);
   const stored = await prisma.invoiceOcrDraft.findUnique({
     where: { id: draft.id },
     select: { consumedAt: true },

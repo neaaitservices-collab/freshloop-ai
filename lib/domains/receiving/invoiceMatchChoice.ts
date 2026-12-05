@@ -11,6 +11,11 @@ export interface InvoiceMatchChoice {
   /** Clerk-confirmed invoice quantity unit (catalog abbreviation). */
   lineQuantityUnit?: string;
   lineQuantityUnitLowConfidence?: boolean;
+  /** Entered unit price for a $0 misread. */
+  unitCost?: number;
+  /** Manager marks a misread line not stocked. */
+  notStocked?: boolean;
+  notStockedReason?: string;
 }
 
 export interface InvoiceMatchResolutionLine {
@@ -19,6 +24,9 @@ export interface InvoiceMatchResolutionLine {
   remember?: boolean;
   unlink?: boolean;
   create_new?: boolean;
+  unit_cost?: number;
+  not_stocked?: boolean;
+  not_stocked_reason?: string;
 }
 
 /** Clerk picks sent with a receive save. Blank product ids are left off. */
@@ -35,14 +43,19 @@ export function invoiceMatchResolutions(
     const productId = choice.productId?.trim() ?? '';
     const picked = choice.productPicked === true && Boolean(productId);
     const unlink = choice.unlink === true;
-    const createNew = choice.createNew === true && !picked;
-    if (!picked && !unlink && !createNew) continue;
+    const notStocked = choice.notStocked === true;
+    const createNew = choice.createNew === true && !picked && !notStocked;
+    const reason = choice.notStockedReason?.trim() ?? '';
+    const priced = typeof choice.unitCost === 'number' && Number.isFinite(choice.unitCost) && choice.unitCost > 0;
+    if (!picked && !unlink && !createNew && !notStocked && !priced) continue;
     lines.push({
       index: log.draftLineIndex,
       ...(picked ? { product_id: productId } : {}),
       ...(picked ? { remember: supplierSaved && choice.remember !== false } : {}),
       ...(unlink ? { unlink: true } : {}),
       ...(createNew ? { create_new: true } : {}),
+      ...(priced ? { unit_cost: choice.unitCost } : {}),
+      ...(notStocked ? { not_stocked: true, ...(reason ? { not_stocked_reason: reason } : {}) } : {}),
     });
   }
   return lines.length > 0 ? { lines } : undefined;

@@ -12,7 +12,15 @@ import {
   type OcrReviewReasonCode,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
-import { productResolutionBlockers } from '@/lib/domains/receiving/invoiceLineReview';
+import {
+  isNonStockCreditLine,
+  isZeroCostMisread,
+  lineSkipsCatalogResolution,
+  notStockedReasonAccepted,
+  printedLineTotal,
+  productResolutionBlockers,
+} from '@/lib/domains/receiving/invoiceLineReview';
+import { formatCad } from '@/lib/utils/money';
 import {
   normalizeLineNameKey,
   normalizeSupplierCode,
@@ -52,6 +60,8 @@ export interface AuditedDraftSourceLine {
   unit_invalid?: boolean;
   line_total_mismatch?: boolean;
   line_total_note?: string;
+  /** Printed line total when the scan kept the number. */
+  printed_line_total?: number;
   supplier_code?: string | null;
   printed_name?: string | null;
   match_source?: 'code' | 'learned_name' | 'name' | null;
@@ -76,6 +86,9 @@ export interface OcrDraftResolution {
     create_new?: boolean;
     unit_cost?: number;
     case_pack_size?: number;
+    /** Manager marks a $0 misread as not stocked. A clerk's attempt is ignored. */
+    not_stocked?: boolean;
+    not_stocked_reason?: string;
   }>;
 }
 
@@ -85,21 +98,50 @@ export function lineHasMatchedProduct(line: { product_id?: string | null }): boo
 }
 
 /**
- * A cost that was read as $0. An unreadable cost is a different gap and stays blocked.
- * These lines stay on the draft for review and are not stock receipts.
+ * A true credit or a $0 line. An unreadable cost is a different gap and stays blocked.
+ * A $0 unit cost with a positive printed total is a misread, not one of these lines.
  */
 export function isZeroDollarDraftLine(line: {
+  quantity?: number;
   unit_cost?: number;
   cost_unreadable?: boolean;
+  line_total_mismatch?: boolean;
+  line_total_note?: string;
+  printed_line_total?: number;
+  not_stocked?: boolean;
+  not_stocked_reason?: string;
 }): boolean {
-  if (line.cost_unreadable === true) return false;
-  return typeof line.unit_cost === 'number' && Number.isFinite(line.unit_cost) && line.unit_cost === 0;
+  return isNonStockCreditLine(line);
 }
 
-function lineExtendedAmount(line: { quantity: number; unit_cost: number }): number {
-  const quantity = line.quantity > 0 ? line.quantity : 0;
+function lineExtendedAmount(line: {
+  quantity: number;
+  unit_cost: number;
+  cost_unreadable?: boolean;
+  line_total_mismatch?: boolean;
+  line_total_note?: string;
+  printed_line_total?: number;
+  not_stocked?: boolean;
+  not_stocked_reason?: string;
+}): number {
+  if (isNonStockCreditLine(line) || isZeroCostMisread(line)) {
+    const printed = printedLineTotal(line);
+    if (printed != null) return printed;
+  }
+  const quantity = Number.isFinite(line.quantity) ? line.quantity : 0;
   const cost = Number.isFinite(line.unit_cost) ? line.unit_cost : 0;
   return Number((quantity * cost).toFixed(2));
+}
+
+function priceRequiredBlocker(
+  index: number,
+  line: { printed_line_total?: number; line_total_note?: string; line_total_mismatch?: boolean; quantity: number; unit_cost: number }
+): string {
+  const printed = printedLineTotal(line);
+  if (printed != null) {
+    return `Line ${index + 1} needs a unit price. The printed total is ${formatCad(printed)}.`;
+  }
+  return `Line ${index + 1} needs a unit price before it can be received.`;
 }
 
 function isUnreadName(name: string | undefined): boolean {
@@ -122,8 +164,8 @@ export function reviewReasonsForLine(line: {
   unit_cost?: number;
   review_reasons?: OcrReviewReason[];
 }): OcrReviewReason[] {
+  if (isNonStockCreditLine(line)) return [];
   if (line.review_reasons) return [...line.review_reasons];
-  if (isZeroDollarDraftLine(line)) return [];
   const reasons: OcrReviewReason[] = [];
   const name = line.line_name ?? line.item_name;
   if (line.name_unreadable || isUnreadName(name)) reasons.push('name_unreadable');
@@ -152,14 +194,29 @@ export function buildAuthoritativeOcrDraft(input: {
 }): OcrDraftPayload {
   const lines: OcrDraftLine[] = input.lines.map((line) => {
     const nameUnreadable = isUnreadName(line.item_name);
-    const quantityUnreadable = line.quantity_unreadable === true || !(line.quantity > 0);
+    const negativeQty = line.quantity < 0;
+    const quantityUnreadable =
+      line.quantity_unreadable === true || (!negativeQty && !(line.quantity > 0));
     const departmentAssumed = line.department_assumed === true;
     const costUnreadable = line.cost_unreadable === true;
     const unitInvalid = line.unit_invalid === true;
     const lineTotalMismatch = line.line_total_mismatch === true;
-    const zeroDollar = isZeroDollarDraftLine({
+    const quantity = quantityUnreadable ? 0 : line.quantity;
+    const printed = printedLineTotal({
+      quantity,
       unit_cost: line.unit_cost,
       cost_unreadable: costUnreadable,
+      line_total_mismatch: lineTotalMismatch,
+      line_total_note: line.line_total_note,
+      printed_line_total: line.printed_line_total,
+    });
+    const zeroDollar = isNonStockCreditLine({
+      quantity,
+      unit_cost: line.unit_cost,
+      cost_unreadable: costUnreadable,
+      line_total_mismatch: lineTotalMismatch,
+      line_total_note: line.line_total_note,
+      printed_line_total: printed ?? undefined,
     });
     const review_reasons = reviewReasonsForLine({
       line_name: line.item_name,
@@ -179,7 +236,7 @@ export function buildAuthoritativeOcrDraft(input: {
     const supplierCode = printedMatchValue(line.supplier_code);
     return {
       product_id: line.product_id?.trim() ?? '',
-      quantity: quantityUnreadable ? 0 : line.quantity,
+      quantity,
       quantity_kind: quantityKindForInvoiceUnit(
         line.unit,
         undefined,
@@ -207,6 +264,7 @@ export function buildAuthoritativeOcrDraft(input: {
       cost_unreadable: costUnreadable,
       unit_invalid: unitInvalid,
       line_total_mismatch: lineTotalMismatch,
+      ...(printed != null ? { printed_line_total: printed } : {}),
       ...(line.line_total_note
         ? { line_total_note: line.line_total_note }
         : zeroDollar
@@ -304,12 +362,19 @@ export function draftPostingBlockers(
   }
   const managerMayResolve = options.manualReviewOverride && options.actorIsManager;
   for (const blocker of productResolutionBlockers(
-    payload.lines.filter((line) => !isZeroDollarDraftLine(line))
+    payload.lines.filter((line) => !lineSkipsCatalogResolution(line))
   )) {
     blockers.push(blocker);
   }
   payload.lines.forEach((line, index) => {
-    if (isZeroDollarDraftLine(line)) return;
+    if (line.not_stocked_rejected === true) {
+      blockers.push(`Line ${index + 1} can be marked not stocked only by a manager.`);
+    }
+    if (isZeroCostMisread(line)) {
+      blockers.push(priceRequiredBlocker(index, line));
+      return;
+    }
+    if (isNonStockCreditLine(line)) return;
     const reasons = unresolvedLineReasons(line, managerMayResolve);
     if (line.pack_needs_manager && !line.pack_edited_by && !options.actorIsManager) {
       const pack = line.case_pack_size ?? 1;
@@ -431,22 +496,53 @@ export function applyOcrDraftResolutions(
     }
     const createsNew =
       edit.create_new === true && !edit.product_id?.trim() && !line.product_id?.trim();
-    if (createsNew && typeof edit.unit_cost === 'number') {
-      if (!Number.isFinite(edit.unit_cost) || edit.unit_cost <= 0) {
+    const enteredCost = edit.unit_cost;
+    if (typeof enteredCost === 'number' && Number.isFinite(enteredCost) && enteredCost > 0) {
+      if (createsNew || isZeroCostMisread(line)) {
+        line.unit_cost = enteredCost;
+        line.cost_unreadable = false;
+        line.not_stocked = false;
+        line.not_stocked_rejected = false;
+        delete line.not_stocked_reason;
+        line.review_reasons = withoutReason(line.review_reasons, 'cost_unreadable');
+      }
+    } else if (typeof enteredCost === 'number' && createsNew) {
+      const credit = isNonStockCreditLine(line);
+      const misread = isZeroCostMisread(line);
+      if (!credit && !misread) {
         throw new Error('A new catalog item needs a unit cost greater than zero.');
       }
-      line.unit_cost = edit.unit_cost;
-      line.cost_unreadable = false;
-      line.review_reasons = withoutReason(line.review_reasons, 'cost_unreadable');
+    }
+    if (edit.not_stocked === true && !(line.unit_cost > 0)) {
+      const reason = edit.not_stocked_reason?.trim() ?? '';
+      if (!actor.actorIsManager) {
+        line.not_stocked = false;
+        line.not_stocked_rejected = true;
+        delete line.not_stocked_reason;
+      } else if (notStockedReasonAccepted(reason)) {
+        line.not_stocked = true;
+        line.not_stocked_reason = reason;
+        line.not_stocked_rejected = false;
+        line.create_new = false;
+        line.product_picked = false;
+        line.remember = false;
+      } else {
+        line.not_stocked = false;
+        line.not_stocked_rejected = false;
+        delete line.not_stocked_reason;
+      }
     }
     if (createsNew && typeof edit.case_pack_size === 'number' && edit.case_pack_size > 0) {
       line.case_pack_size = edit.case_pack_size;
     }
     if (edit.unlink === true) line.unlink_match = true;
-    if (edit.create_new === true) {
+    if (edit.create_new === true && !isNonStockCreditLine(line)) {
       line.create_new = true;
       line.product_id = '';
       line.product_picked = false;
+      line.remember = false;
+    } else if (edit.create_new === true && isNonStockCreditLine(line)) {
+      line.create_new = false;
       line.remember = false;
     }
     const productId = edit.product_id?.trim();
