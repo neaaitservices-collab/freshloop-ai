@@ -516,17 +516,13 @@ export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Pro
     splitFactor: input.splitFactor,
     units,
   });
-  if (input.productId?.trim() && input.caseCost >= 0) {
+  if (input.enforcePriceGuard === true && input.productId?.trim() && input.caseCost >= 0) {
     const product = await prisma.product.findUnique({
       where: { id: input.productId.trim() },
       select: { receiveCaseCost: true },
     });
     const benchmark = product?.receiveCaseCost ?? null;
-    if (
-      input.enforcePriceGuard === true &&
-      typeof benchmark === 'number' &&
-      priceJumpGuardApplies(benchmark)
-    ) {
+    if (typeof benchmark === 'number' && priceJumpGuardApplies(benchmark)) {
       const threshold = await getPriceChangeThresholdPct();
       const exceeds = unitCostExceedsPriceChangeThreshold({
         newUnitCost: input.caseCost,
