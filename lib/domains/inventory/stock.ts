@@ -136,13 +136,6 @@ export function signedCaseDeltaFromSellableQty(
   return { qtyCases, snapshot };
 }
 
-/** SQL expr: signed case delta with legacy Qty_Change fallback (current catalog sellable). */
-function ledgerCaseDeltaSql(): Prisma.Sql {
-  return Prisma.raw(
-    `(CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)`
-  );
-}
-
 export interface StockLevel {
   productId: string;
   name: string;
@@ -761,7 +754,6 @@ async function queryStockLevelRows(
   await ensureProductMarkdownColumn();
   const departmentState = await loadDepartmentRefState();
   const departmentColumns = departmentSelectSql(departmentState.ready);
-  const caseDelta = ledgerCaseDeltaSql();
   let rows: StockLevelRow[];
   if (productId) {
     rows = await prisma.$queryRaw<StockLevelRow[]>`
@@ -809,8 +801,8 @@ async function queryStockLevelRows(
         ), 0)::float8 AS "onHand",
         COALESCE(SUM(
           CASE
-            WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND ${caseDelta} > 0 THEN ${caseDelta}
-            WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND ${caseDelta} < 0 THEN ${caseDelta}
+            WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+            WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
             ELSE 0
           END
         ), 0)::float8 AS "onHandCases",
@@ -874,8 +866,8 @@ async function queryStockLevelRows(
       ), 0)::float8 AS "onHand",
       COALESCE(SUM(
         CASE
-          WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND ${caseDelta} > 0 THEN ${caseDelta}
-          WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND ${caseDelta} < 0 THEN ${caseDelta}
+          WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+          WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
           ELSE 0
         END
       ), 0)::float8 AS "onHandCases",
@@ -1416,6 +1408,8 @@ export async function postReceipt(input: {
   /** Persisted delivery UUID. A repeat of the same payload returns the original receipt. */
   externalLogId?: string;
   catalogCreateNew?: boolean;
+  /** Appended to the receipt note when a manager confirmed a price override. */
+  priceOverrideAuditNote?: string;
   delivery?: {
     payloadHash: string;
     productId?: string | null;
@@ -1538,6 +1532,10 @@ export async function postReceipt(input: {
       packUnit: input.retailUnit,
     });
     const casesReceived = Number(input.casesReceived.toFixed(6));
+    const overrideNote = input.priceOverrideAuditNote?.trim() ?? '';
+    const receiptNotes = overrideNote
+      ? `Received ${input.casesReceived} cases of ${input.itemName} Manager price override: ${overrideNote}`
+      : `Received ${input.casesReceived} cases of ${input.itemName}`;
     const created = await tx.inventoryTransaction.create({
       data: {
         productId: product.id,
@@ -1550,7 +1548,7 @@ export async function postReceipt(input: {
         unitCostAtTime: Number(lineUnitCost.toFixed(4)),
         referenceId,
         expirationDate,
-        notes: `Received ${input.casesReceived} cases of ${input.itemName}`,
+        notes: receiptNotes,
       },
     });
     await createLotOnReceive(tx, {
