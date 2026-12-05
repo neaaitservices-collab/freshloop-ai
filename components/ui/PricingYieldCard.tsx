@@ -102,7 +102,7 @@ export function PricingYieldCard({
   const pack = toPositiveNumber(packSize);
   const split = toPositiveNumber(splitFactor);
   const sellable = useMemo(() => sellableUnitsPerCase(pack, split), [pack, split]);
-  const sellLabel = sellableUnitShortLabel(yieldUnit);
+  const sellableUnitLabel = sellableUnitShortLabel(yieldUnit);
   const unitCost = quote.unitCost;
 
   const statCount = 2 + middleStats.length;
@@ -244,10 +244,11 @@ export function PricingYieldCard({
               : 'border-amber-900/40 bg-amber-950/25'
           )}
         >
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Unit cost (baseline)</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            Unit cost (baseline)
+          </p>
           <p className="mt-1 font-mono text-2xl font-black tabular-nums text-emerald-300">
             {unitCost !== null && unitCost > 0 ? formatCurrency(unitCost) : '—'}
-            <span className="ml-1 text-sm font-bold text-slate-400">/ {sellLabel}</span>
           </p>
           <p className="mt-2 text-[11px] leading-snug text-slate-500">
             Case cost ÷ sellable units = {formatCurrency(caseCost)} ÷ (
@@ -280,7 +281,7 @@ export function PricingYieldCard({
             currentRetailPrice={currentRetailPrice}
             floorPriceFromMargin
             highlightActiveMargin
-            floorPriceUnitLabel={sellLabel}
+            floorPriceUnitLabel={sellableUnitLabel}
             onMarginMode={onMarginMode}
             onCustomMargin={onCustomMargin}
             onCurrentRetailPrice={onRetailFloorPrice}

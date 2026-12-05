@@ -20,7 +20,10 @@ import {
   type ReceivingLogPostInput,
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
+import { productYieldSnapshot } from '@/lib/domains/inventory/stock';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
+
+export { productYieldSnapshot };
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { loadProductCatalog } from '@/lib/domains/catalog/productCatalog';
