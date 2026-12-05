@@ -56,6 +56,13 @@ enum UnitType {
   CASE
 }
 
+enum UnitDimension {
+  weight
+  volume
+  count
+  container
+}
+
 enum InventoryStatus {
   FRESH
   WARNING
@@ -102,6 +109,24 @@ model DepartmentRef {
   @@map("department_refs")
 }
 
+/// Store unit catalog (g / ml / each bases). Factor edits do not rewrite ledger history.
+model CatalogUnit {
+  id            String        @id @default(uuid())
+  name          String
+  abbreviation  String        @unique
+  dimension     UnitDimension
+  factorToBase  Decimal       @map("factor_to_base") @db.Decimal(18, 6)
+  archived      Boolean       @default(false)
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  packProducts  Product[]     @relation("ProductPackUnit")
+  yieldProducts Product[]     @relation("ProductYieldUnit")
+
+  @@index([archived, name])
+  @@map("catalog_units")
+}
+
 model Product {
   id                 String                 @id @default(uuid())
   barcode            String?                @unique
@@ -118,6 +143,13 @@ model Product {
   receivePackSize    Float?
   /// Split factor at receive (e.g. 2 when half the case pack is sellable per unit).
   splitFactor        Float?                 @default(1)
+  /// Optional catalog unit for receive pack (abbreviation resolved at read).
+  packUnitId         String?                @map("pack_unit_id")
+  packUnit           CatalogUnit?           @relation("ProductPackUnit", fields: [packUnitId], references: [id], onDelete: SetNull)
+  yieldUnitId        String?                @map("yield_unit_id")
+  yieldUnit          CatalogUnit?           @relation("ProductYieldUnit", fields: [yieldUnitId], references: [id], onDelete: SetNull)
+  /// Yield multiplier applied to pack size before split (defaults to 1).
+  yieldMultiplier    Float?                 @default(1) @map("yield_multiplier")
   parCases           Int                    @default(2)
   yieldPct           Float?                 @default(100)
   shelfLifeDays      Int                    @default(7)
@@ -932,6 +964,11 @@ model ReceivingDelivery {
   caseCost         Float    @map("case_cost")
   packSize         Float    @map("pack_size")
   splitFactor      Float    @map("split_factor")
+  packUnitAbbrev   String?  @map("pack_unit_abbrev")
+  yieldUnitAbbrev  String?  @map("yield_unit_abbrev")
+  yieldMultiplier  Float?   @map("yield_multiplier")
+  originalQuantity Float?   @map("original_quantity")
+  originalUnitAbbrev String? @map("original_unit_abbrev")
   unitsAdded       Float    @map("units_added")
   transactionId    String?  @map("transaction_id")
   catalogProductId String?  @map("catalog_product_id")

@@ -8,6 +8,9 @@ export interface InvoiceMatchChoice {
   unlink?: boolean;
   createNew?: boolean;
   pickerOpen?: boolean;
+  /** Clerk-confirmed invoice quantity unit (catalog abbreviation). */
+  lineQuantityUnit?: string;
+  lineQuantityUnitLowConfidence?: boolean;
 }
 
 export interface InvoiceMatchResolutionLine {

@@ -1298,7 +1298,11 @@ export async function lookupOnHand(itemName: string): Promise<OnHandLookup> {
 }
 
 function unitTypeFor(retailUnit: string): UnitType {
-  if (retailUnit === 'lbs') return UnitType.LBS;
+  const unit = retailUnit.trim().toLowerCase();
+  if (unit === 'lb' || unit === 'lbs' || unit === 'kg' || unit === 'g' || unit === 'oz') {
+    return UnitType.LBS;
+  }
+  if (unit === 'l' || unit === 'ml') return UnitType.LITER;
   return UnitType.UNIT;
 }
 

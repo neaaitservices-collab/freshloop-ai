@@ -26,9 +26,15 @@ import {
   calculateYieldQuote,
   resolveTargetMargin,
   type MarginMode,
-  type RetailUnit,
-  RETAIL_UNITS,
 } from '@/lib/domains/receiving/yieldPricing';
+import type { RetailUnit } from '@/lib/domains/receiving/units';
+import { loadReceivingUnitCatalog, normalizeRetailUnitAbbrev } from '@/lib/domains/receiving/units';
+import {
+  ReceiveUnitMismatchError,
+  sellableUnitsPerCaseFromCatalog,
+  unitCostExceedsPriceChangeThreshold,
+} from '@/lib/domains/receiving/receiveUnitMath';
+import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import {
   receivingDepartment,
   receivingDepartmentFieldErrors,
@@ -164,6 +170,11 @@ export interface ReceivingLogPostInput {
   packSize: number;
   splitFactor: number;
   retailUnit: RetailUnit;
+  packUnitAbbrev?: string;
+  yieldUnitAbbrev?: string;
+  yieldMultiplier?: number;
+  originalQuantity?: number;
+  originalUnitAbbrev?: string;
   marginMode: MarginMode;
   customMarginPercent?: number;
   currentRetailPrice: number;
@@ -321,15 +332,27 @@ export function validateReceivingLogPostInput(
   const packSize = Number(body.packSize);
   const splitFactor = Number(body.splitFactor);
   const currentRetailPrice = currentRetailPriceSchema.parse(body.currentRetailPrice);
-  const retailUnit = body.retailUnit as RetailUnit;
+  const retailUnit = typeof body.retailUnit === 'string' ? body.retailUnit : 'each';
+  const packUnitAbbrev =
+    typeof body.packUnitAbbrev === 'string' ? body.packUnitAbbrev.trim().toLowerCase() : undefined;
+  const yieldUnitAbbrev =
+    typeof body.yieldUnitAbbrev === 'string' ? body.yieldUnitAbbrev.trim().toLowerCase() : undefined;
+  const yieldMultiplier =
+    body.yieldMultiplier !== undefined ? Number(body.yieldMultiplier) : undefined;
+  const originalQuantity =
+    body.originalQuantity !== undefined ? Number(body.originalQuantity) : undefined;
+  const originalUnitAbbrev =
+    typeof body.originalUnitAbbrev === 'string'
+      ? body.originalUnitAbbrev.trim().toLowerCase()
+      : undefined;
   const marginMode: MarginMode =
     body.marginMode === '35' || body.marginMode === '40' || body.marginMode === 'custom'
       ? body.marginMode
       : '40';
 
   if (!itemName) return { ok: false, error: 'itemName is required.' };
-  if (!RETAIL_UNITS.includes(retailUnit)) {
-    return { ok: false, error: 'retailUnit must be units, quarts, or lbs.' };
+  if (!retailUnit.trim()) {
+    return { ok: false, error: 'retailUnit is required.' };
   }
   if (![casesReceived, packSize, splitFactor].every(Number.isFinite)) {
     return { ok: false, error: 'Receiving and pricing numbers must be finite.' };
@@ -360,6 +383,15 @@ export function validateReceivingLogPostInput(
         packSize,
         splitFactor,
         retailUnit,
+        ...(packUnitAbbrev ? { packUnitAbbrev } : {}),
+        ...(yieldUnitAbbrev ? { yieldUnitAbbrev } : {}),
+        ...(yieldMultiplier !== undefined && Number.isFinite(yieldMultiplier)
+          ? { yieldMultiplier }
+          : {}),
+        ...(originalQuantity !== undefined && Number.isFinite(originalQuantity)
+          ? { originalQuantity }
+          : {}),
+        ...(originalUnitAbbrev ? { originalUnitAbbrev } : {}),
         marginMode,
         customMarginPercent: Number(body.customMarginPercent) || 0,
         currentRetailPrice,
@@ -394,6 +426,15 @@ export function validateReceivingLogPostInput(
       packSize,
       splitFactor,
       retailUnit,
+      ...(packUnitAbbrev ? { packUnitAbbrev } : {}),
+      ...(yieldUnitAbbrev ? { yieldUnitAbbrev } : {}),
+      ...(yieldMultiplier !== undefined && Number.isFinite(yieldMultiplier)
+        ? { yieldMultiplier }
+        : {}),
+      ...(originalQuantity !== undefined && Number.isFinite(originalQuantity)
+        ? { originalQuantity }
+        : {}),
+      ...(originalUnitAbbrev ? { originalUnitAbbrev } : {}),
       marginMode,
       customMarginPercent: Number(body.customMarginPercent) || 0,
       currentRetailPrice,
@@ -407,6 +448,54 @@ export function validateReceivingLogPostInput(
       ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
     },
   };
+}
+
+export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Promise<void> {
+  const units = await loadReceivingUnitCatalog();
+  const yieldAbbrev = normalizeRetailUnitAbbrev(input.yieldUnitAbbrev ?? input.retailUnit, units);
+  const packAbbrev = normalizeRetailUnitAbbrev(input.packUnitAbbrev ?? input.retailUnit, units);
+  const multiplier =
+    input.yieldMultiplier !== undefined && input.yieldMultiplier > 0 ? input.yieldMultiplier : 1;
+  sellableUnitsPerCaseFromCatalog({
+    packSize: input.packSize,
+    packUnitAbbrev: packAbbrev,
+    yieldUnitAbbrev: yieldAbbrev,
+    yieldMultiplier: multiplier,
+    splitFactor: input.splitFactor,
+    units,
+  });
+  if (input.productId?.trim() && input.caseCost >= 0) {
+    const product = await prisma.product.findUnique({
+      where: { id: input.productId.trim() },
+      select: { standardCost: true },
+    });
+    const benchmark = product?.standardCost ?? 0;
+    const sellable = sellableUnitsPerCaseFromCatalog({
+      packSize: input.packSize,
+      packUnitAbbrev: packAbbrev,
+      yieldUnitAbbrev: yieldAbbrev,
+      yieldMultiplier: multiplier,
+      splitFactor: input.splitFactor,
+      units,
+    });
+    if (benchmark > 0 && sellable > 0) {
+      const scannedUnit = input.caseCost / sellable;
+      const threshold = await getPriceChangeThresholdPct();
+      if (
+        unitCostExceedsPriceChangeThreshold({
+          newUnitCost: scannedUnit,
+          benchmarkUnitCost: benchmark,
+          thresholdPct: threshold,
+        })
+      ) {
+        throw new InventoryLedgerError(
+          `Unit cost moved more than ${threshold}% from the catalog baseline. Manager review is required before posting.`,
+          'PRICE_CHANGE_GUARD',
+          409
+        );
+      }
+    }
+  }
 }
 
 export async function postReceivingLogToInventory(
@@ -436,6 +525,14 @@ export async function postReceivingLogToInventory(
   }
   if (!departmentChecked) {
     await assertReceivingDepartmentsChosen([input], supplierName);
+  }
+  try {
+    await assertReceivingLogUnits(input);
+  } catch (error) {
+    if (error instanceof ReceiveUnitMismatchError) {
+      throw new InventoryLedgerError(error.message, 'UNIT_MISMATCH', 400);
+    }
+    throw error;
   }
 
   const targetMargin = resolveTargetMargin(input.marginMode, input.customMarginPercent ?? 0);

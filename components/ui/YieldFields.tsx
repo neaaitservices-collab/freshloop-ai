@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { RETAIL_UNITS, type RetailUnit } from '@/lib/domains/receiving/yieldPricing';
+import type { RetailUnit, UnitPickerOption } from '@/lib/domains/receiving/units';
 
 export function SectionCard({
   step,
@@ -53,12 +53,14 @@ export function UnitSelect({
   label,
   value,
   onChange,
+  options,
   'aria-label': ariaLabel,
 }: {
   id: string;
   label: string;
   value: RetailUnit;
   onChange: (value: RetailUnit) => void;
+  options: UnitPickerOption[];
   'aria-label'?: string;
 }) {
   return (
@@ -75,9 +77,9 @@ export function UnitSelect({
         onChange={(event) => onChange(event.target.value as RetailUnit)}
         className={UNIT_SELECT_CLASS}
       >
-        {RETAIL_UNITS.map((unit) => (
-          <option key={unit} value={unit}>
-            {unit}
+        {options.map((unit) => (
+          <option key={unit.value} value={unit.value}>
+            {unit.label}
           </option>
         ))}
       </select>

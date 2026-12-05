@@ -1,8 +1,10 @@
 import { formatCad } from '@/lib/utils/money';
 
-export const RETAIL_UNITS = ['units', 'quarts', 'lbs'] as const;
+import type { RetailUnit } from '@/lib/domains/receiving/units';
 
-export type RetailUnit = (typeof RETAIL_UNITS)[number];
+/** @deprecated Use catalog abbreviations via `lib/domains/receiving/units.ts`. */
+export const RETAIL_UNITS = ['each', 'lb', 'L'] as const;
+export type { RetailUnit };
 
 export type MarginMode = '35' | '40' | 'custom';
 
@@ -83,9 +85,12 @@ export function unitFloorPriceForMarginPreset(
 
 /** Shelf floor price from unit cost and target margin: cost / (1 − margin). */
 export function sellableUnitShortLabel(unit: RetailUnit): string {
-  if (unit === 'lbs') return 'lb';
-  if (unit === 'quarts') return 'quart';
-  return 'unit';
+  const normalized = unit.trim().toLowerCase();
+  if (normalized === 'lb' || normalized === 'lbs') return 'lb';
+  if (normalized === 'l') return 'L';
+  if (normalized === 'each' || normalized === 'units' || normalized === 'unit') return 'each';
+  if (normalized === 'quarts' || normalized === 'quart') return 'L';
+  return unit;
 }
 
 export function sellableUnitsPerCase(packSize: number, splitFactor: number): number {
@@ -459,9 +464,9 @@ export function stockUnitLabel(unitType: string): string {
 
 /** Maps catalog `UnitType` to yield / pack unit selectors in receiving UI. */
 export function retailUnitForUnitType(unitType: string): RetailUnit {
-  if (unitType === 'LBS' || unitType === 'KG') return 'lbs';
-  if (unitType === 'LITER' || unitType === 'ML') return 'quarts';
-  return 'units';
+  if (unitType === 'LBS' || unitType === 'KG') return 'lb';
+  if (unitType === 'LITER' || unitType === 'ML') return 'L';
+  return 'each';
 }
 
 export function formatPercent(value: number | null | undefined): string {
@@ -481,19 +486,19 @@ export function suggestPackDefaults(itemName: string): {
 } {
   const name = itemName.toLowerCase();
   if (name.includes('avocado')) {
-    return { packSize: '36', splitFactor: '1', retailUnit: 'units' };
+    return { packSize: '36', splitFactor: '1', retailUnit: 'each' };
   }
   if (name.includes('tomato')) {
-    return { packSize: '16', splitFactor: '1', retailUnit: 'lbs' };
+    return { packSize: '16', splitFactor: '1', retailUnit: 'lb' };
   }
   if (name.includes('apple') || name.includes('honeycrisp')) {
-    return { packSize: '40', splitFactor: '1', retailUnit: 'lbs' };
+    return { packSize: '40', splitFactor: '1', retailUnit: 'lb' };
   }
   if (name.includes('strawberr')) {
-    return { packSize: '8', splitFactor: '1', retailUnit: 'quarts' };
+    return { packSize: '8', splitFactor: '1', retailUnit: 'L' };
   }
   if (name.includes('blueberr')) {
-    return { packSize: '12', splitFactor: '1', retailUnit: 'units' };
+    return { packSize: '12', splitFactor: '1', retailUnit: 'each' };
   }
-  return { packSize: '12', splitFactor: '1', retailUnit: 'units' };
+  return { packSize: '12', splitFactor: '1', retailUnit: 'each' };
 }

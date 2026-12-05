@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { SettingsForm } from '@/components/features/admin/AccountPage';
 import { FreshloopCostPanel } from '@/components/features/admin/FreshloopCostPanel';
 import { UserManagementTable } from '@/components/features/admin/UserManagementTable';
+import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -46,6 +47,10 @@ export default async function AdminStoreSettingsPage() {
           <FreshloopCostPanel />
         </section>
       ) : null}
+
+      <section className="mt-8">
+        <UnitsCatalogPanel />
+      </section>
 
       <section id="orders" className="mt-10 scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
         <h2 className="text-lg font-black text-white">Orders</h2>
