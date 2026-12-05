@@ -1,5 +1,10 @@
 import type { UnitDimension } from '@prisma/client';
-import type { CatalogUnitRecord } from '@/lib/domains/catalog/unitCatalog';
+
+type CatalogPickerUnit = {
+  name: string;
+  abbreviation: string;
+  dimension: UnitDimension;
+};
 
 export type UnitPickerOption = {
   value: string;
@@ -7,7 +12,7 @@ export type UnitPickerOption = {
   dimension: UnitDimension;
 };
 
-function toPickerOptions(units: CatalogUnitRecord[]): UnitPickerOption[] {
+function toPickerOptions(units: readonly CatalogPickerUnit[]): UnitPickerOption[] {
   return units.map((row) => ({
     value: row.abbreviation,
     label: `${row.name} (${row.abbreviation})`,
@@ -15,19 +20,19 @@ function toPickerOptions(units: CatalogUnitRecord[]): UnitPickerOption[] {
   }));
 }
 
-export function pricingYieldUnitPickerOptions(units: CatalogUnitRecord[]): UnitPickerOption[] {
+export function pricingYieldUnitPickerOptions(units: readonly CatalogPickerUnit[]): UnitPickerOption[] {
   return toPickerOptions(units);
 }
 
-export function receiveScreenUnitPickerOptions(units: CatalogUnitRecord[]): UnitPickerOption[] {
+export function receiveScreenUnitPickerOptions(units: readonly CatalogPickerUnit[]): UnitPickerOption[] {
   return toPickerOptions(units);
 }
 
-export function invoiceLineUnitPickerOptions(units: CatalogUnitRecord[]): UnitPickerOption[] {
+export function invoiceLineUnitPickerOptions(units: readonly CatalogPickerUnit[]): UnitPickerOption[] {
   return toPickerOptions(units);
 }
 
-export function assertUnitPickersAligned(units: CatalogUnitRecord[]): boolean {
+export function assertUnitPickersAligned(units: readonly CatalogPickerUnit[]): boolean {
   const a = pricingYieldUnitPickerOptions(units).map((row) => row.value).join('|');
   const b = receiveScreenUnitPickerOptions(units).map((row) => row.value).join('|');
   const c = invoiceLineUnitPickerOptions(units).map((row) => row.value).join('|');
