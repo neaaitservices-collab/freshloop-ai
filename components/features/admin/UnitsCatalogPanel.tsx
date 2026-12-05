@@ -1,0 +1,180 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { DashboardCard } from '@/components/features/admin/DashboardCard';
+import type { UnitDimension } from '@prisma/client';
+
+type UnitRow = {
+  id: string;
+  name: string;
+  abbreviation: string;
+  dimension: UnitDimension;
+  factorToBase: number;
+  archived: boolean;
+};
+
+const DIMENSIONS: UnitDimension[] = ['weight', 'volume', 'count', 'container'];
+
+export function UnitsCatalogPanel() {
+  const [units, setUnits] = useState<UnitRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [draft, setDraft] = useState({
+    name: '',
+    abbreviation: '',
+    dimension: 'count' as UnitDimension,
+    factorToBase: '1',
+  });
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/units', { cache: 'no-store' });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setError(json.error || 'Units could not be loaded.');
+        return;
+      }
+      setUnits(json.units as UnitRow[]);
+    } catch {
+      setError('Units could not be loaded.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const createUnit = async () => {
+    setMessage(null);
+    setError(null);
+    const factor = Number(draft.factorToBase);
+    const res = await fetch('/api/admin/units', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: draft.name,
+        abbreviation: draft.abbreviation,
+        dimension: draft.dimension,
+        factorToBase: factor,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setError(json.error || 'Unit could not be created.');
+      return;
+    }
+    setMessage(`Added ${draft.abbreviation}.`);
+    setDraft({ name: '', abbreviation: '', dimension: 'count', factorToBase: '1' });
+    await load();
+  };
+
+  const archiveUnit = async (unitId: string) => {
+    setMessage(null);
+    setError(null);
+    const res = await fetch('/api/admin/units', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unitId, archive: true }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setError(json.error || 'Unit could not be archived.');
+      return;
+    }
+    setMessage('Unit archived.');
+    await load();
+  };
+
+  const deleteUnit = async (unitId: string) => {
+    setMessage(null);
+    setError(null);
+    const res = await fetch(`/api/admin/units/${unitId}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setError(json.error || 'Unit could not be deleted.');
+      return;
+    }
+    setMessage('Unit deleted.');
+    await load();
+  };
+
+  return (
+    <DashboardCard className="p-4" aria-label="Unit catalog">
+      <h2 className="text-base font-black text-slate-50">Unit catalog</h2>
+      <p className="mt-1 text-xs text-slate-400">
+        Receiving, pricing, and invoice pickers share this list. Editing a factor does not change posted
+        ledger cases.
+      </p>
+      {error ? <p className="mt-3 text-sm text-rose-300">{error}</p> : null}
+      {message ? <p className="mt-3 text-sm text-emerald-300">{message}</p> : null}
+      <div className="mt-4 grid gap-2 sm:grid-cols-4">
+        <input
+          className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
+          placeholder="Name"
+          value={draft.name}
+          onChange={(event) => setDraft((row) => ({ ...row, name: event.target.value }))}
+        />
+        <input
+          className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
+          placeholder="Abbrev"
+          value={draft.abbreviation}
+          onChange={(event) => setDraft((row) => ({ ...row, abbreviation: event.target.value }))}
+        />
+        <select
+          className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
+          value={draft.dimension}
+          onChange={(event) =>
+            setDraft((row) => ({ ...row, dimension: event.target.value as UnitDimension }))
+          }
+        >
+          {DIMENSIONS.map((dimension) => (
+            <option key={dimension} value={dimension}>
+              {dimension}
+            </option>
+          ))}
+        </select>
+        <input
+          className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm font-mono"
+          placeholder="Factor to base"
+          value={draft.factorToBase}
+          onChange={(event) => setDraft((row) => ({ ...row, factorToBase: event.target.value }))}
+        />
+      </div>
+      <button
+        type="button"
+        className="mt-3 min-h-11 rounded-xl bg-emerald-500 px-4 text-sm font-black text-slate-950"
+        onClick={() => void createUnit()}
+      >
+        Add unit
+      </button>
+      <ul className="mt-4 divide-y divide-slate-800 text-sm">
+        {(units ?? []).map((unit) => (
+          <li key={unit.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className={unit.archived ? 'text-slate-500 line-through' : 'text-slate-100'}>
+              {unit.name} ({unit.abbreviation}) · {unit.dimension} · {unit.factorToBase}
+            </span>
+            <span className="flex gap-2">
+              {!unit.archived ? (
+                <button
+                  type="button"
+                  className="min-h-9 rounded-lg border border-slate-700 px-3 text-xs font-bold"
+                  onClick={() => void archiveUnit(unit.id)}
+                >
+                  Archive
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="min-h-9 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
+                onClick={() => void deleteUnit(unit.id)}
+              >
+                Delete
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </DashboardCard>
+  );
+}

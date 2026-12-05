@@ -63,6 +63,7 @@ import {
   type NewSupplierMatchCheck,
   type NewSupplierPresetLine,
 } from '@/lib/domains/receiving/newSupplierLines';
+import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
 import {
   isInvoiceLevelBlocker,
   lineNeedsCheck,
@@ -195,6 +196,7 @@ export function InvoicePageScanSheet({
   const lineRefs = useRef<Map<number, HTMLLIElement>>(new Map());
   const [continueAt, setContinueAt] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const unitOptions = useReceivingUnitPickerOptions();
 
   const rememberView = (next: ScanView | null) => {
     viewRef.current = next;
@@ -1193,6 +1195,21 @@ export function InvoicePageScanSheet({
                           }
                           watchCatalog={newSupplier}
                           onMatchCheck={(status) => noteMatchCheck(index, status)}
+                          lineQuantityUnit={choice?.lineQuantityUnit ?? line.unit}
+                          lineQuantityUnitLowConfidence={
+                            line.unitInvalid || choice?.lineQuantityUnitLowConfidence === true
+                          }
+                          unitOptions={unitOptions}
+                          onLineQuantityUnit={(abbrev) =>
+                            setLineEdits((current) => ({
+                              ...current,
+                              [index]: {
+                                ...(current[index] ?? {}),
+                                lineQuantityUnit: abbrev,
+                                lineQuantityUnitLowConfidence: false,
+                              },
+                            }))
+                          }
                         />
                         {newSupplier && choice?.createNew === true ? (
                           <NewSupplierLineFields
@@ -1622,7 +1639,7 @@ function asLines(value: unknown): ReviewLine[] {
         name,
         page: typeof line.page === 'number' ? line.page : undefined,
         quantity: typeof line.quantity === 'number' ? line.quantity : undefined,
-        unit: typeof line.unit === 'string' && line.unit ? line.unit : 'units',
+        unit: typeof line.unit === 'string' && line.unit ? line.unit : 'each',
         unitCost: typeof line.unitCost === 'number' ? line.unitCost : undefined,
         totalCost: typeof line.totalCost === 'number' ? line.totalCost : undefined,
         productId: typeof line.productId === 'string' ? line.productId : null,

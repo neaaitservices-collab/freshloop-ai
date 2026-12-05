@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { RETAIL_UNITS } from '@/lib/domains/receiving/yieldPricing';
+import type { UnitPickerOption } from '@/lib/domains/receiving/units';
 
 export function SectionCard({
   step,
@@ -54,6 +55,7 @@ export function UnitSelect<U extends string>({
   value,
   onChange,
   groups,
+  options,
   'aria-label': ariaLabel,
 }: {
   id: string;
@@ -61,6 +63,7 @@ export function UnitSelect<U extends string>({
   value: U;
   onChange: (value: U) => void;
   groups?: ReadonlyArray<{ label: string; options: ReadonlyArray<{ value: U; label: string }> }>;
+  options?: UnitPickerOption[];
   'aria-label'?: string;
 }) {
   return (
@@ -77,21 +80,27 @@ export function UnitSelect<U extends string>({
         onChange={(event) => onChange(event.target.value as U)}
         className={UNIT_SELECT_CLASS}
       >
-        {groups
-          ? groups.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))
-          : RETAIL_UNITS.map((unit) => (
-              <option key={unit} value={unit}>
-                {unit}
+        {options && options.length > 0
+          ? options.map((unit) => (
+              <option key={unit.value} value={unit.value}>
+                {unit.label}
               </option>
-            ))}
+            ))
+          : groups
+            ? groups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))
+            : RETAIL_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unit}
+                </option>
+              ))}
       </select>
     </label>
   );

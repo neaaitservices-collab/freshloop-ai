@@ -12,6 +12,7 @@ import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
 import { cn } from '@/lib/utils/cn';
+import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
 
 function toPositiveNumber(raw: string): number {
   const n = Number(raw);
@@ -165,6 +166,7 @@ export function PricingYieldCard<U extends string>({
           yieldUnit,
         })
       : null;
+  const unitOptions = useReceivingUnitPickerOptions();
   const unitCost = quote.unitCost;
 
   const statCount = 2 + middleStats.length;
@@ -299,6 +301,7 @@ export function PricingYieldCard<U extends string>({
             onPackUnit={onPackUnit}
             onYieldUnit={onYieldUnit}
             showCaseFloor={false}
+            unitOptions={unitOptions}
           />
         </div>
 

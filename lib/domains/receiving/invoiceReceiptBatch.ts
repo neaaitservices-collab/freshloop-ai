@@ -29,6 +29,7 @@ import {
 import { isMissingSupplierProductMatches, normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import {
+  assertReceivingLogUnits,
   isSkippedInvoiceReceipt,
   RECEIPT_COLLISION_REASON,
   type ReceivingLogPostInput,
@@ -99,7 +100,12 @@ const productSelect = {
 } as const;
 
 function unitTypeFor(retailUnit: string): UnitType {
-  return retailUnit === 'lbs' ? UnitType.LBS : UnitType.UNIT;
+  const unit = retailUnit.trim().toLowerCase();
+  if (unit === 'lb' || unit === 'lbs' || unit === 'kg' || unit === 'g' || unit === 'oz') {
+    return UnitType.LBS;
+  }
+  if (unit === 'l' || unit === 'ml') return UnitType.LITER;
+  return UnitType.UNIT;
 }
 
 /** Lock every id in one statement. Prisma.join bound this list as jsonb. */
@@ -439,6 +445,10 @@ export async function postInvoiceReceiptBatch(
   await lockRows(tx, 'products', 'id', productIds);
   await lockRows(tx, 'inventory_lots', 'product_id', productIds);
 
+  for (const line of work) {
+    await assertReceivingLogUnits(line.post);
+  }
+
   const staffId = actor.staffId.trim() || 'staff-receiver-01';
   const now = Date.now();
   const transactionRows = work.map((line) => {
@@ -519,6 +529,14 @@ export async function postInvoiceReceiptBatch(
             caseCost: line.post.caseCost,
             packSize: line.post.packSize,
             splitFactor: line.post.splitFactor,
+            packUnitAbbrev: line.post.packUnitAbbrev ?? line.post.retailUnit,
+            yieldUnitAbbrev: line.post.yieldUnitAbbrev ?? line.post.retailUnit,
+            yieldMultiplier:
+              line.post.yieldMultiplier !== undefined && line.post.yieldMultiplier > 0
+                ? line.post.yieldMultiplier
+                : 1,
+            originalQuantity: line.post.originalQuantity ?? null,
+            originalUnitAbbrev: line.post.originalUnitAbbrev ?? null,
             unitsAdded: line.unitsAdded,
             transactionId: transactionByRef.get(referenceId) ?? null,
             catalogProductId: product.id,
