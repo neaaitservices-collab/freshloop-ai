@@ -57,7 +57,7 @@ test('an empty or unavailable department table falls back to the enum labels', (
   );
   assert.deepEqual(
     fallback.map((row) => row.code),
-    ['PRODUCE', 'DAIRY', 'BAKERY', 'PANTRY', 'DELI_KITCHEN', 'GROCERY']
+    ['PRODUCE', 'DAIRY', 'BAKERY', 'PANTRY', 'DELI_KITCHEN', 'GROCERY', 'BEER_ALCOHOL']
   );
 });
 
@@ -195,8 +195,15 @@ test('migration and backfill script contain the idempotent seed and updates', ()
   const script = fs.readFileSync(path.join(process.cwd(), DEPARTMENT_REF_BACKFILL_SCRIPT), 'utf8');
   const seed = departmentRefSeedSql();
   const backfill = departmentBackfillSql();
-  assert.ok(migration.includes(seed));
+  const beerMigration = fs.readFileSync(
+    path.join(process.cwd(), 'prisma/migrations/20261204140000_department_beer_alcohol/migration.sql'),
+    'utf8'
+  );
   assert.ok(migration.includes(backfill));
+  assert.match(migration, /'GROCERY', 'Grocery', true, 60/);
+  assert.doesNotMatch(migration, /BEER_ALCOHOL/);
+  assert.match(beerMigration, /ADD VALUE IF NOT EXISTS 'BEER_ALCOHOL'/);
+  assert.match(beerMigration, /'BEER_ALCOHOL', 'Beer & Alcohol', true, 70/);
   assert.ok(script.includes(seed));
   assert.ok(script.includes(backfill));
   assert.match(seed, /ON CONFLICT \("code"\) DO NOTHING/);

@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import type { MarginMode, RetailUnit, YieldQuote } from '@/lib/domains/receiving/yieldPricing';
+import type { MarginMode, YieldQuote } from '@/lib/domains/receiving/yieldPricing';
 import {
   formatCurrency,
   formatUnits,
-  sellableUnitShortLabel,
   sellableUnitsPerCase,
 } from '@/lib/domains/receiving/yieldPricing';
+import { pricePerMeasure, validateYieldInputs } from '@/lib/domains/receiving/units';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
@@ -19,7 +19,7 @@ function toPositiveNumber(raw: string): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-export type PricingYieldCardProps = {
+export type PricingYieldCardProps<U extends string = string> = {
   /** e.g. "Pricing & yield" */
   sectionLabel?: string;
   itemName?: string;
@@ -30,8 +30,10 @@ export type PricingYieldCardProps = {
   middleStats?: Array<{ label: string; value: string }>;
   packSize: string;
   splitFactor: string;
-  packUnit: RetailUnit;
-  yieldUnit: RetailUnit;
+  multiplier?: string;
+  packUnit: U;
+  yieldUnit: U;
+  unitGroups?: ReadonlyArray<{ label: string; options: ReadonlyArray<{ value: U; label: string }> }>;
   caseShelfPrice: string;
   currentRetailPrice: string;
   marginMode: MarginMode;
@@ -40,8 +42,9 @@ export type PricingYieldCardProps = {
   savedPrefsHint?: string | null;
   onPackSize: (value: string) => void;
   onSplitFactor: (value: string) => void;
-  onPackUnit: (value: RetailUnit) => void;
-  onYieldUnit: (value: RetailUnit) => void;
+  onMultiplier?: (value: string) => void;
+  onPackUnit: (value: U) => void;
+  onYieldUnit: (value: U) => void;
   onCaseShelfPrice: (value: string) => void;
   onMarginMode: (mode: MarginMode) => void;
   onCustomMargin: (value: string) => void;
@@ -63,7 +66,31 @@ export type PricingYieldCardProps = {
 };
 
 /** Shared yield, unit cost, case shelf, and margin controls (receive + catalog). */
-export function PricingYieldCard({
+function MeasurePriceBlock({
+  title,
+  unitCost,
+  floor35,
+  floor40,
+}: {
+  title: string;
+  unitCost: number;
+  floor35: number | null;
+  floor40: number | null;
+}) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{title}</p>
+      <p className="mt-1 font-mono text-sm font-black tabular-nums text-slate-100">
+        {formatCurrency(unitCost)}
+      </p>
+      <p className="mt-1 text-[11px] text-slate-400">
+        35% {formatCurrency(floor35)} · 40% {formatCurrency(floor40)}
+      </p>
+    </div>
+  );
+}
+
+export function PricingYieldCard<U extends string>({
   sectionLabel = 'Pricing & yield',
   itemName,
   itemSubtitle,
@@ -72,8 +99,10 @@ export function PricingYieldCard({
   middleStats = [],
   packSize,
   splitFactor,
+  multiplier,
   packUnit,
   yieldUnit,
+  unitGroups,
   caseShelfPrice,
   currentRetailPrice,
   marginMode,
@@ -82,6 +111,7 @@ export function PricingYieldCard({
   savedPrefsHint,
   onPackSize,
   onSplitFactor,
+  onMultiplier,
   onPackUnit,
   onYieldUnit,
   onCaseShelfPrice,
@@ -99,12 +129,44 @@ export function PricingYieldCard({
   idPrefix = 'pricing-yield',
   className,
   children,
-}: PricingYieldCardProps) {
+}: PricingYieldCardProps<U>) {
   const pack = toPositiveNumber(packSize);
   const split = toPositiveNumber(splitFactor);
-  const sellable = useMemo(() => sellableUnitsPerCase(pack, split), [pack, split]);
+  const multiplierValue = multiplier == null ? 1 : toPositiveNumber(multiplier);
+  const sellable = useMemo(
+    () => sellableUnitsPerCase(pack, split, multiplier == null ? 1 : multiplierValue),
+    [pack, split, multiplier, multiplierValue]
+  );
+  const sellLabel =
+    yieldUnit === 'lbs' || yieldUnit === 'lb'
+      ? 'lb'
+      : yieldUnit === 'quarts' || yieldUnit === 'quart'
+        ? 'quart'
+        : yieldUnit === 'units' || yieldUnit === 'each'
+          ? 'unit'
+          : yieldUnit;
+  const yieldIssue =
+    multiplier == null
+      ? null
+      : validateYieldInputs({
+          packSize: Number(packSize),
+          multiplier: Number(multiplier),
+          splitFactor: Number(splitFactor),
+          packUnit,
+          yieldUnit,
+        });
+  const measures =
+    unitGroups && !yieldIssue
+      ? pricePerMeasure({
+          caseCost,
+          packSize: pack,
+          multiplier: multiplierValue,
+          splitFactor: split,
+          packUnit,
+          yieldUnit,
+        })
+      : null;
   const unitOptions = useReceivingUnitPickerOptions();
-  const sellableUnitLabel = sellableUnitShortLabel(yieldUnit);
   const unitCost = quote.unitCost;
 
   const statCount = 2 + middleStats.length;
@@ -223,15 +285,19 @@ export function PricingYieldCard({
             ids={{
               packSize: `${idPrefix}-pack-size`,
               packUnit: `${idPrefix}-pack-unit`,
+              multiplier: `${idPrefix}-multiplier`,
               splitFactor: `${idPrefix}-split-factor`,
               yieldInto: `${idPrefix}-yield-unit`,
             }}
             packSize={packSize}
             splitFactor={splitFactor}
+            multiplier={multiplier}
             packUnit={packUnit}
             yieldUnit={yieldUnit}
+            unitGroups={unitGroups}
             onPackSize={onPackSize}
             onSplitFactor={onSplitFactor}
+            onMultiplier={onMultiplier}
             onPackUnit={onPackUnit}
             onYieldUnit={onYieldUnit}
             showCaseFloor={false}
@@ -254,13 +320,55 @@ export function PricingYieldCard({
             {unitCost !== null && unitCost > 0 ? formatCurrency(unitCost) : '—'}
           </p>
           <p className="mt-2 text-[11px] leading-snug text-slate-500">
-            Case cost ÷ sellable units = {formatCurrency(caseCost)} ÷ (
-            {formatUnits(pack || 0)} ÷ {formatUnits(split || 0)}) = case cost ÷{' '}
+            {multiplier == null ? (
+              <>
+                Case cost ÷ sellable units = {formatCurrency(caseCost)} ÷ (
+                {formatUnits(pack || 0)} ÷ {formatUnits(split || 0)}) = case cost ÷{' '}
+              </>
+            ) : (
+              <>
+                Case cost ÷ sellable units = {formatCurrency(caseCost)} ÷ (
+                {formatUnits(pack || 0)} × {formatUnits(multiplierValue || 0)} ÷ {formatUnits(split || 0)}) =
+                case cost ÷{' '}
+              </>
+            )}
             <span className="font-mono tabular-nums text-slate-300">
               {sellable > 0 ? formatUnits(sellable) : '—'}
             </span>
           </p>
+          {yieldIssue ? (
+            <p className="mt-2 text-[11px] font-semibold leading-snug text-amber-200" role="alert">
+              {yieldIssue}
+            </p>
+          ) : null}
         </div>
+
+        {measures ? (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <MeasurePriceBlock
+              title={`Per ${sellLabel}`}
+              unitCost={measures.perSellable.unitCost}
+              floor35={measures.perSellable.floor35}
+              floor40={measures.perSellable.floor40}
+            />
+            {measures.perKg ? (
+              <MeasurePriceBlock
+                title="Per kg"
+                unitCost={measures.perKg.unitCost}
+                floor35={measures.perKg.floor35}
+                floor40={measures.perKg.floor40}
+              />
+            ) : null}
+            {measures.perLb ? (
+              <MeasurePriceBlock
+                title="Per lb"
+                unitCost={measures.perLb.unitCost}
+                floor35={measures.perLb.floor35}
+                floor40={measures.perLb.floor40}
+              />
+            ) : null}
+          </div>
+        ) : null}
 
         {showCaseShelf ? (
           <div className="space-y-1.5">
@@ -284,7 +392,7 @@ export function PricingYieldCard({
             currentRetailPrice={currentRetailPrice}
             floorPriceFromMargin
             highlightActiveMargin
-            floorPriceUnitLabel={sellableUnitLabel}
+            floorPriceUnitLabel={sellLabel}
             onMarginMode={onMarginMode}
             onCustomMargin={onCustomMargin}
             onCurrentRetailPrice={onRetailFloorPrice}

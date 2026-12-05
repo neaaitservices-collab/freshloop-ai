@@ -95,6 +95,7 @@ export interface InvoiceOcrResult {
     PANTRY: number;
     DELI_KITCHEN: number;
     GROCERY: number;
+    BEER_ALCOHOL?: number;
   };
   lineItems: InvoiceLineItemExtract[];
   rawSummary?: string;

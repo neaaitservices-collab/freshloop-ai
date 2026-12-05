@@ -256,10 +256,13 @@ export function selectInvoiceCatalogProduct<T extends { id: string; name: string
 export function claimPurchaseProduct(
   itemName: string,
   catalog: { id: string; name: string }[],
-  mintId: () => string
+  mintId: () => string,
+  options?: { exactName?: boolean }
 ): { id: string; name: string; created: boolean } {
   const name = itemName.trim();
-  const existing = selectPurchaseProductByName(name, catalog);
+  const existing = options?.exactName
+    ? matchNormalizedProductName(name, catalog)
+    : selectPurchaseProductByName(name, catalog);
   if (existing) return { id: existing.id, name: existing.name, created: false };
   const created = { id: mintId(), name };
   catalog.push(created);

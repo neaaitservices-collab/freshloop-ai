@@ -12,6 +12,7 @@ import {
   EMPTY_INVENTORY_FILTERS,
   groupInventoryRows,
   inventoryFiltersAreDefault,
+  replaceCatalogLevel,
   type InventoryFilters,
   type InventoryGroupBy,
   uniqueFilterOptions,
@@ -32,6 +33,7 @@ import {
 import { dispatchSettingsUpdated } from '@/lib/domains/stats/settingsEvents';
 import { isManager } from '@/lib/utils/roles';
 import { CatalogDuplicateMergePanel } from '@/components/features/inventory/CatalogDuplicateMergePanel';
+import { UnitCostConfirmRequiredError } from '@/lib/domains/receiving/catalogItemPricing';
 import { OFFLINE_MUTATION_KIND } from '@/lib/offline/types';
 import { patchJsonOrQueue } from '@/lib/offline/mutationClient';
 import { createClientMutationId } from '@/lib/offline/queue';
@@ -58,11 +60,7 @@ export function AdminInventoryWorkspace({
   const [catalogOffset, setCatalogOffset] = useState(0);
   const [catalogTotal, setCatalogTotal] = useState(() => initialLevels?.length ?? 0);
   const [catalogPageLoading, setCatalogPageLoading] = useState(false);
-  const [levels, setLevels] = useState<StockLevel[]>(() => {
-    if (!initialLevels) return [];
-    if (initialLevels.length <= pageSize) return initialLevels;
-    return initialLevels.slice(0, pageSize);
-  });
+  const [levels, setLevels] = useState<StockLevel[]>(() => initialLevels ?? []);
   const [filters, setFilters] = useState<InventoryFilters>(EMPTY_INVENTORY_FILTERS);
   const [groupBy, setGroupBy] = useState<InventoryGroupBy>('department');
   const [modalRow, setModalRow] = useState<StockLevel | null>(null);
@@ -141,12 +139,12 @@ export function AdminInventoryWorkspace({
     preferLocalSliceRef.current = initialLevels.length > pageSize;
     setCatalogOffset(0);
     setFullCatalog(initialLevels);
-    if (initialLevels.length <= pageSize) {
-      setLevels(initialLevels);
-    } else {
+    if (groupBy === 'none' && initialLevels.length > pageSize) {
       setLevels(initialLevels.slice(0, pageSize));
+    } else {
+      setLevels(initialLevels);
     }
-  }, [initialLevels, pageSize]);
+  }, [initialLevels, pageSize, groupBy]);
 
   const filtersActive = useMemo(() => !inventoryFiltersAreDefault(filters), [filters]);
 
@@ -202,6 +200,7 @@ export function AdminInventoryWorkspace({
   const prevFiltersActiveRef = useRef(filtersActive);
 
   useEffect(() => {
+    if (groupBy !== 'none') return;
     if (!filtersActive) {
       if (prevFiltersActiveRef.current) {
         setCatalogOffset(0);
@@ -226,7 +225,31 @@ export function AdminInventoryWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [filters, filtersActive, ensureFullCatalog, loadCatalogPage, pageSize]);
+  }, [filters, filtersActive, ensureFullCatalog, loadCatalogPage, pageSize, groupBy]);
+
+  useEffect(() => {
+    if (groupBy === 'none') return;
+    let cancelled = false;
+    void fetchInventoryLevelsAll()
+      .then((rows) => {
+        if (cancelled) return;
+        setFullCatalog(rows);
+        initialCatalogRef.current = rows;
+        preferLocalSliceRef.current = rows.length > pageSize;
+        setCatalogTotal(rows.length);
+        setLevels(rows);
+        setLevelsRefreshError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLevelsRefreshError(
+          err instanceof Error ? err.message : 'Network error — catalog may be out of date.'
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupBy, pageSize]);
 
   const handleCatalogPageChange = useCallback(
     (nextOffset: number) => {
@@ -249,6 +272,22 @@ export function AdminInventoryWorkspace({
 
   useEffect(() => {
     const refreshLevelsFromApi = () => {
+      if (groupBy !== 'none') {
+        void fetchInventoryLevelsAll()
+          .then((rows) => {
+            setFullCatalog(rows);
+            initialCatalogRef.current = rows;
+            setCatalogTotal(rows.length);
+            setLevels(rows);
+            setLevelsRefreshError(null);
+          })
+          .catch((err: unknown) => {
+            setLevelsRefreshError(
+              err instanceof Error ? err.message : 'Network error — catalog may be out of date.'
+            );
+          });
+        return;
+      }
       if (filtersActive) {
         void fetchInventoryLevelsAll()
           .then((rows) => {
@@ -278,15 +317,16 @@ export function AdminInventoryWorkspace({
 
     const refreshLevels = (detail?: InventoryUpdatedDetail) => {
       if (detail?.source === 'level-patch' && detail.level) {
-        setLevels((current) =>
-          current.map((row) => (row.productId === detail.level!.productId ? detail.level! : row))
+        setLevels((current) => replaceCatalogLevel(current, detail.level!));
+        setFullCatalog((current) =>
+          current ? replaceCatalogLevel(current, detail.level!) : current
         );
         return;
       }
       refreshLevelsFromApi();
     };
     return subscribeInventoryUpdated(refreshLevels);
-  }, [catalogOffset, filters, filtersActive, loadCatalogPage, pageSize]);
+  }, [catalogOffset, filters, filtersActive, groupBy, loadCatalogPage, pageSize]);
 
   const catalog = useMemo(
     () => [...levels].sort((a, b) => a.name.localeCompare(b.name)),
@@ -312,7 +352,11 @@ export function AdminInventoryWorkspace({
   const groups = useMemo(() => groupInventoryRows(filtered, groupBy), [filtered, groupBy]);
 
   const patchLevel = (level: StockLevel) => {
-    setLevels((current) => current.map((row) => (row.productId === level.productId ? level : row)));
+    setLevels((current) => replaceCatalogLevel(current, level));
+    setFullCatalog((current) => (current ? replaceCatalogLevel(current, level) : current));
+    if (initialCatalogRef.current) {
+      initialCatalogRef.current = replaceCatalogLevel(initialCatalogRef.current, level);
+    }
     setModalRow((current) => (current?.productId === level.productId ? level : current));
   };
 
@@ -386,7 +430,10 @@ export function AdminInventoryWorkspace({
               setFullCatalog(rows);
               initialCatalogRef.current = rows;
               setLevelsRefreshError(null);
-              if (filtersActive) {
+              if (groupBy !== 'none') {
+                setCatalogTotal(rows.length);
+                setLevels(rows);
+              } else if (filtersActive) {
                 const filtered = applyInventoryFilters(
                   [...rows].sort((a, b) => a.name.localeCompare(b.name)),
                   filters
@@ -418,13 +465,15 @@ export function AdminInventoryWorkspace({
         onReset={() => setGroupBy('department')}
       />
 
-      <InventoryCatalogPagination
-        offset={catalogOffset}
-        pageSize={pageSize}
-        total={catalogTotal}
-        loading={loading || catalogPageLoading}
-        onPageChange={handleCatalogPageChange}
-      />
+      {groupBy === 'none' ? (
+        <InventoryCatalogPagination
+          offset={catalogOffset}
+          pageSize={pageSize}
+          total={catalogTotal}
+          loading={loading || catalogPageLoading}
+          onPageChange={handleCatalogPageChange}
+        />
+      ) : null}
 
       <InventoryDataGrid
         groups={groups}
@@ -492,22 +541,39 @@ export function AdminInventoryWorkspace({
               productId: modalRow.productId,
               packSize: payload.packSize,
               splitFactor: payload.splitFactor,
+              yieldMultiplier: payload.multiplier,
+              packMeasureUnit: payload.packMeasureUnit,
+              yieldMeasureUnit: payload.yieldMeasureUnit,
               retailUnit: payload.retailUnit,
               retailPrice: payload.retailPrice,
+              ...(payload.confirmUnitCostChange ? { confirmUnitCostChange: true } : {}),
               ...(payload.caseRetailPrice !== undefined
                 ? { caseRetailPrice: payload.caseRetailPrice }
                 : {}),
               caseCost: payload.caseCost,
             }),
           });
-          const json = await res.json();
+          const json = (await res.json()) as {
+            success?: boolean;
+            error?: string;
+            confirmRequired?: boolean;
+            level?: StockLevel;
+          };
+          if (res.status === 409 && json.confirmRequired) {
+            throw new UnitCostConfirmRequiredError(
+              json.error || 'Unit cost changes by more than 50%. Confirm to save this price.'
+            );
+          }
           if (!res.ok || !json.success) throw new Error(json.error || 'Could not save case.');
-          patchLevel(json.level as StockLevel);
+          const level = json.level as StockLevel;
+          patchLevel(level);
           notifyInventoryUpdated({
-            level: json.level as StockLevel,
+            level,
             productId: modalRow.productId,
             source: 'level-patch',
           });
+          router.refresh();
+          return level;
         }}
         onUpdatePhysicalCount={async (cases) => {
           if (!modalRow) throw new Error('No item selected.');

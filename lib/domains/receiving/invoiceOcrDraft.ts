@@ -7,12 +7,11 @@ import {
   ZERO_DOLLAR_REVIEW_REASON,
 } from '@/lib/domains/receiving/receivingLogPost';
 import {
-  quantityKindForInvoiceUnit,
   type OcrDraftLine,
   type OcrDraftPayload,
-  type OcrQuantityKind,
   type OcrReviewReasonCode,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
 import { productResolutionBlockers } from '@/lib/domains/receiving/invoiceLineReview';
 import {
   normalizeLineNameKey,
@@ -75,6 +74,8 @@ export interface OcrDraftResolution {
     remember?: boolean;
     unlink?: boolean;
     create_new?: boolean;
+    unit_cost?: number;
+    case_pack_size?: number;
   }>;
 }
 
@@ -179,7 +180,11 @@ export function buildAuthoritativeOcrDraft(input: {
     return {
       product_id: line.product_id?.trim() ?? '',
       quantity: quantityUnreadable ? 0 : line.quantity,
-      quantity_kind: quantityKindForInvoiceUnit(line.unit) as OcrQuantityKind,
+      quantity_kind: quantityKindForInvoiceUnit(
+        line.unit,
+        undefined,
+        quantityUnreadable ? 0 : line.quantity
+      ),
       unit_cost: line.unit_cost,
       line_name: line.item_name,
       ...(printedName && normalizeLineNameKey(printedName) ? { printed_name: printedName } : {}),
@@ -424,6 +429,19 @@ export function applyOcrDraftResolutions(
       line.quantity = edit.quantity;
       line.quantity_unreadable = false;
       line.review_reasons = withoutReason(line.review_reasons, 'quantity_unreadable');
+    }
+    const createsNew =
+      edit.create_new === true && !edit.product_id?.trim() && !line.product_id?.trim();
+    if (createsNew && typeof edit.unit_cost === 'number') {
+      if (!Number.isFinite(edit.unit_cost) || edit.unit_cost <= 0) {
+        throw new Error('A new catalog item needs a unit cost greater than zero.');
+      }
+      line.unit_cost = edit.unit_cost;
+      line.cost_unreadable = false;
+      line.review_reasons = withoutReason(line.review_reasons, 'cost_unreadable');
+    }
+    if (createsNew && typeof edit.case_pack_size === 'number' && edit.case_pack_size > 0) {
+      line.case_pack_size = edit.case_pack_size;
     }
     if (edit.unlink === true) line.unlink_match = true;
     if (edit.create_new === true) {

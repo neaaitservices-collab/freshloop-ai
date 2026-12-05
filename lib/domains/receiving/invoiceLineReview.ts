@@ -165,39 +165,57 @@ export function productResolutionBlockers(
 export const INVOICE_PRODUCT_RESOLUTION_HINT =
   'Match this line to a catalog product or choose Create new item before receiving.';
 
-export function rankCatalogCandidatesForInvoiceLine<T extends { id: string; name: string }>(
+function supplierTie(supplier: string | null | undefined, productSupplier: string | null | undefined): number {
+  const wanted = supplier?.trim().toLowerCase() ?? '';
+  if (!wanted) return 0;
+  return productSupplier?.trim().toLowerCase() === wanted ? 1 : 0;
+}
+
+export function rankCatalogCandidatesForInvoiceLine<
+  T extends { id: string; name: string; supplier?: string | null },
+>(
   lineName: string,
   catalog: readonly T[],
-  limit = 3
+  limit = 3,
+  supplier?: string | null
 ): CatalogSuggestion[] {
   const trimmed = lineName.trim();
   if (!trimmed || catalog.length === 0) return [];
   const scored = catalog.map((product) => ({
     id: product.id,
     name: product.name,
+    supplier: product.supplier,
     score: Number(
       Math.max(scoreProductMatch(trimmed, product.name), catalogDuplicateScore(trimmed, product.name)).toFixed(1)
     ),
   }));
   return scored
     .filter((row) => row.score >= PRODUCT_MATCH_MIN_SCORE)
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-    .slice(0, limit);
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        supplierTie(supplier, b.supplier) - supplierTie(supplier, a.supplier) ||
+        a.name.localeCompare(b.name)
+    )
+    .slice(0, limit)
+    .map(({ id, name, score }) => ({ id, name, score }));
 }
 
 /** Clear winner among existing catalog names for an unmatched OCR line. */
-export function invoiceLineStrongCatalogMatch<T extends { id: string; name: string }>(
-  lineName: string,
-  catalog: readonly T[]
-): CatalogSuggestion | null {
+export function invoiceLineStrongCatalogMatch<
+  T extends { id: string; name: string; supplier?: string | null },
+>(lineName: string, catalog: readonly T[], supplier?: string | null): CatalogSuggestion | null {
   const exact = matchNormalizedProductName(lineName, catalog);
   if (exact) return { id: exact.id, name: exact.name, score: 100 };
-  const ranked = rankCatalogCandidatesForInvoiceLine(lineName, catalog, 2);
+  const ranked = rankCatalogCandidatesForInvoiceLine(lineName, catalog, 2, supplier);
   const top = ranked[0];
   if (!top || top.score < INVOICE_STRONG_MATCH_MIN_SCORE) return null;
   const runnerUp = ranked[1];
-  if (runnerUp && top.score - runnerUp.score <= FUZZY_CHECK_GAP) return null;
-  return top;
+  if (!runnerUp || top.score - runnerUp.score > FUZZY_CHECK_GAP) return top;
+  const topRow = catalog.find((row) => row.id === top.id);
+  const runnerRow = catalog.find((row) => row.id === runnerUp.id);
+  if (supplierTie(supplier, topRow?.supplier) > supplierTie(supplier, runnerRow?.supplier)) return top;
+  return null;
 }
 
 export function shouldHideCreateNewSkuButton(

@@ -84,6 +84,16 @@ const CONTAINER_INVOICE_UNITS = new Set([
   'pails',
 ]);
 
+function normalizeInvoiceUnit(unit: string | undefined): string {
+  return (unit ?? '').trim().toLowerCase().replace(/\.+$/g, '');
+}
+
+/** A missing quantity does not block a container. A fraction stays sellable units. */
+function quantityIsWhole(quantity: number | null | undefined): boolean {
+  if (quantity == null) return true;
+  return Number.isFinite(quantity) && Number.isInteger(quantity);
+}
+
 const OCR_UNIT_ALIASES: Record<string, string> = {
   cs: 'case',
   ctn: 'case',
@@ -132,19 +142,9 @@ export type InvoiceUnitInference = {
   unitInvalid: boolean;
 };
 
-function normalizeInvoiceUnit(unit: string | undefined): string {
-  return (unit ?? '').trim().toLowerCase().replace(/\.+$/g, '');
-}
-
-/** A missing quantity does not block a container. A fraction stays sellable units. */
-function quantityIsWhole(quantity: number | null | undefined): boolean {
-  if (quantity == null) return true;
-  return Number.isFinite(quantity) && Number.isInteger(quantity);
-}
-
 /**
  * A bag, box, flat, or other container is one case only when the quantity is whole.
- * Count units (pc, ea, each, ct) and weight or volume stay units.
+ * Count units (pc, ea, each, ct) and weight or volume stay units. Pack size is not a kind.
  */
 export function quantityKindForInvoiceUnit(
   unit: string | undefined,
@@ -167,7 +167,7 @@ function catalogAbbrevSet(units: CatalogUnitRecord[]): Set<string> {
 
 /**
  * Maps a printed invoice unit string onto a catalog abbreviation.
- * Low confidence when OCR confidence is weak or the token is ambiguous.
+ * `ct` and `count` alias to `each`. Low confidence when OCR confidence is weak.
  */
 export function inferInvoiceLineUnit(input: {
   rawUnit: string;

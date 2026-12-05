@@ -53,6 +53,7 @@ enum Department {
   PANTRY
   DELI_KITCHEN
   GROCERY
+  BEER_ALCOHOL
 }
 
 enum UnitType {
@@ -148,19 +149,23 @@ model Product {
   departmentRef      DepartmentRef?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   targetMargin       Float                  @default(0.4)
   unitType           UnitType               @default(UNIT)
-  /// Sellable catalog units per case (after split): receivePackSize ÷ splitFactor.
+  /// Sellable catalog units per case: receivePackSize × yieldMultiplier ÷ splitFactor.
   casePackSize       Float?                 @default(1)
   /// Invoice / receive pack size before split (e.g. lbs or units on the case).
   receivePackSize    Float?
   /// Split factor at receive (e.g. 2 when half the case pack is sellable per unit).
   splitFactor        Float?                 @default(1)
+  /// Pack size × this ÷ split factor. Default 1 keeps the previous pack ÷ split yield.
+  yieldMultiplier    Decimal                @default(1) @map("yield_multiplier") @db.Decimal(14, 6)
+  /// Pack size unit (kg, lb, each, …). Null keeps the legacy unitType mapping.
+  packMeasureUnit    String?                @map("pack_measure_unit") @db.VarChar(16)
+  /// Split-into unit. Null keeps the legacy unitType mapping.
+  yieldMeasureUnit   String?                @map("yield_measure_unit") @db.VarChar(16)
   /// Optional catalog unit for receive pack (abbreviation resolved at read).
   packUnitId         String?                @map("pack_unit_id")
-  packUnit           CatalogUnit?           @relation("ProductPackUnit", fields: [packUnitId], references: [id], onDelete: SetNull)
+  packUnit           CatalogUnit?           @relation("ProductPackUnit", fields: [packUnitId], references: [id], onDelete: Restrict)
   yieldUnitId        String?                @map("yield_unit_id")
-  yieldUnit          CatalogUnit?           @relation("ProductYieldUnit", fields: [yieldUnitId], references: [id], onDelete: SetNull)
-  /// Yield multiplier applied to pack size before split (defaults to 1).
-  yieldMultiplier    Float?                 @default(1) @map("yield_multiplier")
+  yieldUnit          CatalogUnit?           @relation("ProductYieldUnit", fields: [yieldUnitId], references: [id], onDelete: Restrict)
   parCases           Int                    @default(2)
   yieldPct           Float?                 @default(100)
   shelfLifeDays      Int                    @default(7)

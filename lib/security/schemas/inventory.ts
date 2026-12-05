@@ -1,10 +1,35 @@
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import { optionalSafeText, productIdSchema, safeText } from '@/lib/security/schemas/common';
+import {
+  YIELD_MEASURE_UNITS,
+  crossTypeConversionMessage,
+  yieldFactorMessage,
+} from '@/lib/domains/receiving/units';
 
 const clientMutationIdSchema = z.string().trim().min(8).max(128).optional();
 
 const moveQuantity = numericInput(z.number().finite().positive().max(1_000_000));
+
+const yieldMeasureUnitSchema = z.enum(YIELD_MEASURE_UNITS);
+
+function yieldFactorSchema(label: string) {
+  return z.unknown().transform((value, ctx): number => {
+    if (typeof value !== 'number') {
+      ctx.addIssue({
+        code: 'custom',
+        message: `${label} must be a finite number greater than 0.`,
+      });
+      return z.NEVER;
+    }
+    const message = yieldFactorMessage(label, value);
+    if (message) {
+      ctx.addIssue({ code: 'custom', message });
+      return z.NEVER;
+    }
+    return value;
+  });
+}
 
 const moveIdentity = {
   productId: productIdSchema,
@@ -39,8 +64,12 @@ export const inventoryLevelsPatchSchema = z
     action: z.enum(['rescue', 'waste', 'markdown']).optional(),
     parCases: numericInput(z.number().finite().min(0).max(100_000)).optional(),
     supplier: optionalSafeText(200),
-    packSize: z.number().finite().positive().max(1_000_000).optional(),
-    splitFactor: z.number().finite().positive().max(1_000_000).optional(),
+    packSize: yieldFactorSchema('Pack size').optional(),
+    splitFactor: yieldFactorSchema('Split factor').optional(),
+    yieldMultiplier: yieldFactorSchema('Multiplier').optional(),
+    packMeasureUnit: yieldMeasureUnitSchema.optional(),
+    yieldMeasureUnit: yieldMeasureUnitSchema.optional(),
+    confirmUnitCostChange: z.boolean().optional(),
     retailUnit: optionalSafeText(32),
     retailPrice: z.number().finite().min(0).max(1_000_000).optional(),
     caseRetailPrice: z.union([z.number().finite().min(0).max(1_000_000), z.null()]).optional(),
@@ -53,7 +82,13 @@ export const inventoryLevelsPatchSchema = z
     pullSensitivityDays: z.union([z.literal(2), z.literal(3), z.literal(4), z.null()]).optional(),
     clientMutationId: clientMutationIdSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    if (!body.packMeasureUnit || !body.yieldMeasureUnit) return;
+    const message = crossTypeConversionMessage(body.packMeasureUnit, body.yieldMeasureUnit);
+    if (!message) return;
+    ctx.addIssue({ code: 'custom', message, path: ['yieldMeasureUnit'] });
+  });
 
 export const inventoryLevelsQuerySchema = z.object({
   auditProductId: productIdSchema.optional(),

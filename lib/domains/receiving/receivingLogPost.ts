@@ -19,7 +19,7 @@ import {
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import { normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
-import { Prisma } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { z, ZodError } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import {
@@ -202,6 +202,48 @@ export interface ReceivingLogPostResult {
   externalLogId?: string;
   itemName: string;
   stock: PostedReceipt | SkippedReceipt | ConflictReceipt;
+}
+
+export async function assertManagerPriceOverride(
+  actorId: string,
+  input: Pick<ReceivingLogPostInput, 'managerPriceOverride' | 'priceOverrideAuditNote'>
+): Promise<void> {
+  if (input.managerPriceOverride !== true) return;
+  const note = input.priceOverrideAuditNote?.trim() ?? '';
+  if (!note) {
+    throw new InventoryLedgerError(
+      'A manager price override requires an audit note.',
+      'PRICE_OVERRIDE_FORBIDDEN',
+      403
+    );
+  }
+  const staff = await prisma.user.findUnique({
+    where: { id: actorId },
+    select: { role: true, deactivatedAt: true },
+  });
+  const manager =
+    staff != null &&
+    staff.deactivatedAt == null &&
+    (staff.role === Role.ADMIN || staff.role === Role.STORE_MANAGER);
+  if (!manager) {
+    throw new InventoryLedgerError(
+      'Only a manager can override a price change.',
+      'PRICE_OVERRIDE_FORBIDDEN',
+      403
+    );
+  }
+}
+
+function managerPriceOverrideFields(body: {
+  managerPriceOverride?: boolean;
+  priceOverrideAuditNote?: string;
+}): Pick<ReceivingLogPostInput, 'managerPriceOverride' | 'priceOverrideAuditNote'> {
+  if (body.managerPriceOverride !== true) return {};
+  const note = body.priceOverrideAuditNote?.trim() ?? '';
+  return {
+    managerPriceOverride: true,
+    ...(note ? { priceOverrideAuditNote: note } : {}),
+  };
 }
 
 export function receivingValidationHttpStatus(error: string): 400 | 409 {
@@ -403,6 +445,7 @@ export function validateReceivingLogPostInput(
         supplierId: body.supplierId?.trim() || undefined,
         externalLogId: rawDeliveryId,
         ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
+        ...managerPriceOverrideFields(body),
       },
     };
   }
@@ -450,6 +493,7 @@ export function validateReceivingLogPostInput(
       ...(screenDepartment.value ? { screenDepartment: screenDepartment.value } : {}),
       externalLogId: deliveryId,
       ...(body.catalogCreateNew === true ? { catalogCreateNew: true } : {}),
+      ...managerPriceOverrideFields(body),
     },
   };
 }
@@ -531,6 +575,7 @@ export async function postReceivingLogToInventory(
     await assertReceivingDepartmentsChosen([input], supplierName);
   }
   try {
+    await assertManagerPriceOverride(actorId, input);
     await assertReceivingLogUnits(input);
   } catch (error) {
     if (error instanceof ReceiveUnitMismatchError) {
@@ -588,6 +633,9 @@ export async function postReceivingLogToInventory(
         screenDepartment: input.screenDepartment,
         externalLogId: input.externalLogId,
         catalogCreateNew: input.catalogCreateNew,
+        ...(input.managerPriceOverride === true && input.priceOverrideAuditNote?.trim()
+          ? { priceOverrideAuditNote: input.priceOverrideAuditNote.trim() }
+          : {}),
         delivery: input.externalLogId
           ? {
               payloadHash: receivingDeliveryPayloadHash({

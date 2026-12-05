@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import type { RetailUnit, UnitPickerOption } from '@/lib/domains/receiving/units';
+import { RETAIL_UNITS } from '@/lib/domains/receiving/yieldPricing';
+import type { UnitPickerOption } from '@/lib/domains/receiving/units';
 
 export function SectionCard({
   step,
@@ -48,19 +49,21 @@ export function ReadOnlyStat({
 const UNIT_SELECT_CLASS =
   'min-h-11 w-full min-w-[5.5rem] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm font-bold text-slate-100 outline-none transition focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20';
 
-export function UnitSelect({
+export function UnitSelect<U extends string>({
   id,
   label,
   value,
   onChange,
+  groups,
   options,
   'aria-label': ariaLabel,
 }: {
   id: string;
   label: string;
-  value: RetailUnit;
-  onChange: (value: RetailUnit) => void;
-  options: UnitPickerOption[];
+  value: U;
+  onChange: (value: U) => void;
+  groups?: ReadonlyArray<{ label: string; options: ReadonlyArray<{ value: U; label: string }> }>;
+  options?: UnitPickerOption[];
   'aria-label'?: string;
 }) {
   return (
@@ -74,14 +77,30 @@ export function UnitSelect({
         id={id}
         aria-label={ariaLabel ?? label}
         value={value}
-        onChange={(event) => onChange(event.target.value as RetailUnit)}
+        onChange={(event) => onChange(event.target.value as U)}
         className={UNIT_SELECT_CLASS}
       >
-        {options.map((unit) => (
-          <option key={unit.value} value={unit.value}>
-            {unit.label}
-          </option>
-        ))}
+        {options && options.length > 0
+          ? options.map((unit) => (
+              <option key={unit.value} value={unit.value}>
+                {unit.label}
+              </option>
+            ))
+          : groups
+            ? groups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))
+            : RETAIL_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unit}
+                </option>
+              ))}
       </select>
     </label>
   );

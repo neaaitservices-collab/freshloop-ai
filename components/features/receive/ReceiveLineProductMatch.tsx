@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ModalShell } from '@/components/ui/layout/ModalShell';
 import { catalogSearchSeedFromInvoiceName } from '@/lib/domains/receiving/invoiceMatchChoice';
 import {
@@ -51,6 +51,8 @@ export function ReceiveLineProductMatch({
   pill,
   onClose,
   checkStep,
+  onMatchCheck,
+  watchCatalog = false,
   lineQuantityUnit,
   lineQuantityUnitLowConfidence,
   unitOptions = [],
@@ -78,11 +80,17 @@ export function ReceiveLineProductMatch({
   onClose?: () => void;
   /** Set only when the sheet was opened from the Check chip. */
   checkStep?: CheckStep | null;
+  /** Catalog check for this line. Pending until the search resolves or fails. */
+  onMatchCheck?: (check: 'pending' | 'none' | 'strong' | 'failed') => void;
+  /** Keep searching after create-new is set, so a late strong hit can be undone. */
+  watchCatalog?: boolean;
   lineQuantityUnit?: string;
   lineQuantityUnitLowConfidence?: boolean;
   unitOptions?: UnitPickerOption[];
   onLineQuantityUnit?: (abbrev: string) => void;
 }) {
+  const onMatchCheckRef = useRef(onMatchCheck);
+  onMatchCheckRef.current = onMatchCheck;
   const searchId = useId();
   const titleId = useId();
   const lineLabel = invoiceItemName?.trim() || '';
@@ -103,33 +111,41 @@ export function ReceiveLineProductMatch({
   const hideCreateNew = shouldHideCreateNewSkuButton(strongMatch, createNew);
 
   useEffect(() => {
-    if (presentation !== 'sheet' || !lineLabel.trim() || productName || createNew) {
+    if (!lineLabel.trim() || productName || (createNew && !watchCatalog)) {
       setInlineSuggestions([]);
       setStrongMatch(null);
       return;
     }
     const controller = new AbortController();
     const seed = catalogSearchSeedFromInvoiceName(lineLabel);
+    onMatchCheckRef.current?.('pending');
     const handle = window.setTimeout(() => {
       void fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(seed || lineLabel)}`, {
         cache: 'no-store',
         signal: controller.signal,
       })
         .then(async (response) => {
-          const json = (await response.json()) as { success?: boolean; products?: CatalogPick[] };
+          const json = (await response.json()) as {
+            success?: boolean;
+            products?: Array<CatalogPick & { supplier?: string | null }>;
+          };
           if (!response.ok || !json.success || !Array.isArray(json.products)) {
             setInlineSuggestions([]);
             setStrongMatch(null);
+            onMatchCheckRef.current?.('failed');
             return;
           }
           const catalog = json.products.filter((row) => row.id && row.name);
-          setInlineSuggestions(rankCatalogCandidatesForInvoiceLine(lineLabel, catalog));
-          setStrongMatch(invoiceLineStrongCatalogMatch(lineLabel, catalog));
+          const strong = invoiceLineStrongCatalogMatch(lineLabel, catalog, supplierName);
+          setInlineSuggestions(rankCatalogCandidatesForInvoiceLine(lineLabel, catalog, 3, supplierName));
+          setStrongMatch(strong);
+          onMatchCheckRef.current?.(strong ? 'strong' : 'none');
         })
         .catch(() => {
           if (!controller.signal.aborted) {
             setInlineSuggestions([]);
             setStrongMatch(null);
+            onMatchCheckRef.current?.('failed');
           }
         });
     }, 150);
@@ -137,7 +153,7 @@ export function ReceiveLineProductMatch({
       window.clearTimeout(handle);
       controller.abort();
     };
-  }, [presentation, lineLabel, productName, createNew]);
+  }, [lineLabel, productName, createNew, supplierName, watchCatalog]);
 
   useEffect(() => {
     if (!pickerOpen) return;

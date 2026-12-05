@@ -778,6 +778,7 @@ export async function invoiceLinePostInput(
   deliveryId: string,
   supplierId: string
 ): Promise<ReceivingLogPostInput> {
+  const printedPack = line.casePackSize != null && line.casePackSize > 0 ? line.casePackSize : 0;
   let pack = 1;
   if (line.quantityKind === 'cases') {
     const product = line.productId
@@ -786,11 +787,14 @@ export async function invoiceLinePostInput(
           select: { receivePackSize: true, splitFactor: true, casePackSize: true },
         })
       : null;
-    pack = product
-      ? normalizeProductPackFields(product).casePackSize
-      : line.casePackSize && line.casePackSize > 0
-        ? line.casePackSize
-        : 1;
+    const catalogPack = product ? normalizeProductPackFields(product).casePackSize : 0;
+    if (printedPack > 1 && catalogPack <= 1) {
+      pack = printedPack;
+    } else if (catalogPack > 0) {
+      pack = catalogPack;
+    } else if (printedPack > 0) {
+      pack = printedPack;
+    }
   }
   return {
     itemName: line.printedName.trim(),

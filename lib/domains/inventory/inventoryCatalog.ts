@@ -28,6 +28,11 @@ export const EMPTY_INVENTORY_FILTERS: InventoryFilters = {
   supplier: 'ALL',
 };
 
+/** Replace one catalog row in place so a saved price shows without a reload. */
+export function replaceCatalogLevel<T extends { productId: string }>(rows: T[], level: T): T[] {
+  return rows.map((row) => (row.productId === level.productId ? level : row));
+}
+
 export function inventoryFiltersAreDefault(filters: InventoryFilters): boolean {
   return (
     filters.query.trim() === '' &&
@@ -46,6 +51,7 @@ export const DEPARTMENT_LABELS = {
   PANTRY: 'Pantry',
   DELI_KITCHEN: 'Deli / Production',
   GROCERY: 'Grocery',
+  BEER_ALCOHOL: 'Beer & Alcohol',
 } satisfies Record<Department, string>;
 
 /** Every catalogue department, in label order. Prompts must use this list. */
@@ -143,6 +149,11 @@ export function applyInventoryFilters(
   });
 }
 
+function departmentGroupIndex(code: string): number {
+  const index = CATALOG_DEPARTMENTS.indexOf(code as DepartmentType);
+  return index === -1 ? CATALOG_DEPARTMENTS.length : index;
+}
+
 export function groupInventoryRows(
   rows: StockLevel[],
   groupBy: InventoryGroupBy
@@ -163,7 +174,13 @@ export function groupInventoryRows(
     map.set(key, bucket);
   }
   return Array.from(map.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => {
+      if (groupBy === 'department') {
+        const rank = departmentGroupIndex(a) - departmentGroupIndex(b);
+        if (rank !== 0) return rank;
+      }
+      return a.localeCompare(b);
+    })
     .map(([key, groupRows]) => ({
       key,
       label:

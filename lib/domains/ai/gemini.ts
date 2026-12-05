@@ -636,7 +636,8 @@ Analyze this invoice image and extract structured data in JSON format adhering s
     "BAKERY": number,
     "PANTRY": number,
     "DELI_KITCHEN": number,
-    "GROCERY": number
+    "GROCERY": number,
+    "BEER_ALCOHOL": number
   },
   "lineItems": [
     {
@@ -661,6 +662,7 @@ Classification rules:
 - Classify oils, spices, canned goods, sauces, grains as "PANTRY".
 - Classify household paper, soap, detergent, and packaged grocery as "GROCERY".
 - Classify prepared foods, deli, and rotisserie as "DELI_KITCHEN".
+- Classify beer, ale, lager, IPA, stout, cider, wine, and seltzer as "BEER_ALCOHOL".
 totalAmount is the printed subtotal before tax. subtotal, hst, pst, and gst are each copied exactly as printed, or null when not printed, and never computed. Never compute or adjust them to match the line items or the department totals. Return a code for every line. Include rows that shipped 0 at $0.00 and set their quantity to 0. Those rows are review-only. Format costs as float numbers.`;
 
     const cleanData = base64Image.includes(',') ? base64Image.split(',')[1] : base64Image;
@@ -686,10 +688,11 @@ totalAmount is the printed subtotal before tax. subtotal, hst, pst, and gst are 
       PANTRY: 0,
       DELI_KITCHEN: 0,
       GROCERY: 0,
+      BEER_ALCOHOL: 0,
     };
     for (const line of model.lineItems) {
       departmentBreakdown[line.department] = Number(
-        (departmentBreakdown[line.department] + line.totalCost).toFixed(2)
+        ((departmentBreakdown[line.department] ?? 0) + line.totalCost).toFixed(2)
       );
     }
     const totalAmount = selectInvoiceHeaderTotal({
