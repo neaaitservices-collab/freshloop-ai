@@ -1,9 +1,5 @@
 import { roundCad, formatCad } from '@/lib/utils/money';
 import {
-  listCatalogUnits,
-  type CatalogUnitRecord,
-} from '@/lib/domains/catalog/unitCatalog';
-import {
   assertUnitPickersAligned,
   invoiceLineUnitPickerOptions,
   pricingYieldUnitPickerOptions,
@@ -11,7 +7,6 @@ import {
   type UnitPickerOption,
 } from '@/lib/domains/receiving/unitPickers';
 
-export type { CatalogUnitRecord };
 export type { UnitPickerOption };
 export {
   assertUnitPickersAligned,
@@ -328,26 +323,11 @@ const LEGACY_RETAIL_ALIASES: Record<string, string> = {
   count: 'each',
 };
 
-let cachedActive: CatalogUnitRecord[] | null = null;
-let cachedAt = 0;
-const CACHE_MS = 60_000;
-
-export function clearReceivingUnitsCache(): void {
-  cachedActive = null;
-  cachedAt = 0;
-}
-
-export async function loadReceivingUnitCatalog(): Promise<CatalogUnitRecord[]> {
-  const now = Date.now();
-  if (cachedActive && now - cachedAt < CACHE_MS) return cachedActive;
-  cachedActive = await listCatalogUnits(false);
-  cachedAt = now;
-  return cachedActive;
-}
+type CatalogAbbrev = { abbreviation: string };
 
 export function normalizeRetailUnitAbbrev(
   value: string | undefined | null,
-  units: CatalogUnitRecord[]
+  units: readonly CatalogAbbrev[]
 ): string {
   const allowed = new Set(units.map((row) => row.abbreviation.toLowerCase()));
   const raw = (value ?? '').trim().toLowerCase();
@@ -360,7 +340,7 @@ export function normalizeRetailUnitAbbrev(
 
 export function sellableUnitShortLabelFromCatalog(
   abbrev: string,
-  units: CatalogUnitRecord[]
+  units: readonly CatalogAbbrev[]
 ): string {
   const row = units.find((unit) => unit.abbreviation.toLowerCase() === abbrev.toLowerCase());
   return row?.abbreviation ?? abbrev;
@@ -368,7 +348,7 @@ export function sellableUnitShortLabelFromCatalog(
 
 export function retailUnitForUnitType(
   unitType: string,
-  units: CatalogUnitRecord[]
+  units: readonly CatalogAbbrev[]
 ): RetailUnit {
   if (unitType === 'LBS' || unitType === 'KG') return normalizeRetailUnitAbbrev('lb', units);
   if (unitType === 'LITER' || unitType === 'ML') return normalizeRetailUnitAbbrev('L', units);

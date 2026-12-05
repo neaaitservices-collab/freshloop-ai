@@ -11,7 +11,7 @@ import {
   createCatalogUnit,
   listCatalogUnits,
 } from '@/lib/domains/catalog/unitCatalog';
-import { clearReceivingUnitsCache } from '@/lib/domains/receiving/units';
+import { clearReceivingUnitsCache } from '@/lib/domains/receiving/unitCatalogServer';
 
 const createBody = z.object({
   name: z.string().min(1).max(80),

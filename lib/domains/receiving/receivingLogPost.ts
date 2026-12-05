@@ -28,7 +28,8 @@ import {
   type MarginMode,
 } from '@/lib/domains/receiving/yieldPricing';
 import type { RetailUnit } from '@/lib/domains/receiving/units';
-import { loadReceivingUnitCatalog, normalizeRetailUnitAbbrev } from '@/lib/domains/receiving/units';
+import { normalizeRetailUnitAbbrev } from '@/lib/domains/receiving/units';
+import { loadReceivingUnitCatalog } from '@/lib/domains/receiving/unitCatalogServer';
 import {
   ReceiveUnitMismatchError,
   sellableUnitsPerCaseFromCatalog,

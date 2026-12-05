@@ -2,10 +2,8 @@ import { NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireAuthenticatedStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
-import {
-  invoiceLineUnitPickerOptions,
-  loadReceivingUnitCatalog,
-} from '@/lib/domains/receiving/units';
+import { invoiceLineUnitPickerOptions } from '@/lib/domains/receiving/units';
+import { loadReceivingUnitCatalog } from '@/lib/domains/receiving/unitCatalogServer';
 
 export const dynamic = 'force-dynamic';
 
