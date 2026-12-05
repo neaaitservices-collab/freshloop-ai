@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { CatalogUnitRecord } from '@/lib/domains/catalog/unitCatalog';
 import { formatCad, roundCad } from '@/lib/utils/money';
+import {
+  assertUnitPickersAligned,
+  invoiceLineUnitPickerOptions,
+  pricingYieldUnitPickerOptions,
+  receiveScreenUnitPickerOptions,
+} from '@/lib/domains/receiving/unitPickers';
 import {
   KG_PER_LB,
   conversionFactor,
@@ -135,16 +142,6 @@ test('unit cost warning when the new cost moves more than 50%', () => {
   assert.equal(unitCostChangeWarning(0, 9), null);
   assert.equal(unitCostChangeWarning(Number.NaN, 9), null);
 });
-
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import type { CatalogUnitRecord } from '@/lib/domains/catalog/unitCatalog';
-import {
-  assertUnitPickersAligned,
-  invoiceLineUnitPickerOptions,
-  pricingYieldUnitPickerOptions,
-  receiveScreenUnitPickerOptions,
-} from '@/lib/domains/receiving/unitPickers';
 
 const sampleCatalog: CatalogUnitRecord[] = [
   {
