@@ -1,4 +1,4 @@
-import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
 
 export type OcrReceiveQuantityKind = 'units' | 'cases';
 
@@ -32,8 +32,7 @@ export function draftLineReceivingFields(line: DraftLineForReceiving): {
   const catalogCreateNew = line.create_new === true;
   const productId = line.product_id?.trim() || undefined;
   const unresolved = !catalogCreateNew && !productId;
-  const kind =
-    line.quantity_kind ?? quantityKindForInvoiceUnit(line.unit, undefined, line.case_pack_size);
+  const kind = line.quantity_kind ?? quantityKindForInvoiceUnit(line.unit, undefined, line.quantity);
   return {
     productId: catalogCreateNew ? undefined : productId,
     catalogCreateNew,

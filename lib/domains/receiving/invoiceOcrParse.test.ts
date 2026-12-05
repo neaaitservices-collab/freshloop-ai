@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { draftLineReceivingFields } from '@/lib/domains/receiving/draftLineReceivingFields';
+import { quantityKindForInvoiceUnit } from '@/lib/domains/receiving/invoiceUnitKind';
 import { parseInvoiceIdentity, parseInvoiceLineFields, parseOcrInvoiceDate } from '@/lib/domains/receiving/invoiceOcrParse';
 import { draftPostingBlockers, buildAuthoritativeOcrDraft, applyOcrDraftResolutions } from '@/lib/domains/receiving/invoiceOcrDraft';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
@@ -156,18 +157,95 @@ test('container units are cases and weight or volume stays units', () => {
     'tote',
     'bundle',
     'ctn',
+    'flat',
+    'tray',
+    'pail',
   ]) {
     assert.equal(quantityKindForInvoiceUnit(unit), 'cases', unit);
   }
+  assert.equal(quantityKindForInvoiceUnit('BAG', undefined, 1), 'cases');
   assert.equal(quantityKindForInvoiceUnit('BAG', undefined, 10), 'cases');
-  assert.equal(quantityKindForInvoiceUnit('each', undefined, 10), 'cases');
+  assert.equal(quantityKindForInvoiceUnit('BAG', undefined, 1.5), 'units');
+  assert.equal(quantityKindForInvoiceUnit('each', undefined, 10), 'units');
   assert.equal(quantityKindForInvoiceUnit('each'), 'units');
-  assert.equal(quantityKindForInvoiceUnit('each', undefined, 1), 'units');
+  assert.equal(quantityKindForInvoiceUnit('PC', undefined, 4.775), 'units');
+  assert.equal(quantityKindForInvoiceUnit('EA', undefined, 12), 'units');
+  assert.equal(quantityKindForInvoiceUnit('FLAT', undefined, 3), 'cases');
+  assert.equal(quantityKindForInvoiceUnit('tray', undefined, 2), 'cases');
+  assert.equal(quantityKindForInvoiceUnit('pail', undefined, 4), 'cases');
+  assert.equal(quantityKindForInvoiceUnit('LB', undefined, 50), 'units');
   assert.equal(quantityKindForInvoiceUnit(undefined, undefined, 10), 'units');
   assert.equal(quantityKindForInvoiceUnit('BAG', 'units', 10), 'units');
   for (const unit of ['lb', 'lbs', 'kg', 'g', 'oz', 'l', 'ml']) {
     assert.equal(quantityKindForInvoiceUnit(unit, undefined, 50), 'units', unit);
   }
+});
+
+test('count lines post the printed quantity and a one-pack bag stays one', () => {
+  const pc = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    line_name: 'PC line',
+    quantity: 4.775,
+    unit: 'PC',
+    unit_cost: 2,
+    case_pack_size: 2,
+  });
+  assert.equal(quantityKindForInvoiceUnit('PC', undefined, pc.casesReceived), 'units');
+  assert.equal(pc.packSize, 1);
+  assert.equal(Number((pc.casesReceived * pc.packSize).toFixed(4)), 4.775);
+
+  const each = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    line_name: 'Each line',
+    quantity: 12,
+    unit: 'EA',
+    unit_cost: 1,
+    case_pack_size: 12,
+  });
+  assert.equal(quantityKindForInvoiceUnit('EA', undefined, each.casesReceived), 'units');
+  assert.equal(each.packSize, 1);
+  assert.equal(each.casesReceived * each.packSize, 12);
+
+  const flat = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    line_name: 'Flat line',
+    quantity: 3,
+    unit: 'FLAT',
+    unit_cost: 8,
+    case_pack_size: 8,
+  });
+  assert.equal(quantityKindForInvoiceUnit('FLAT', undefined, flat.casesReceived), 'cases');
+  assert.equal(flat.packSize, 8);
+  assert.equal(flat.casesReceived, 3);
+
+  const oneBag = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    line_name: 'Single bag',
+    quantity: 1,
+    unit: 'BAG',
+    unit_cost: 14,
+    case_pack_size: 1,
+  });
+  assert.equal(quantityKindForInvoiceUnit('BAG', undefined, oneBag.casesReceived), 'cases');
+  assert.equal(oneBag.packSize, 1);
+  assert.equal(oneBag.casesReceived * oneBag.packSize, 1);
+
+  const pounds = draftLineReceivingFields({
+    product_id: '',
+    create_new: true,
+    line_name: 'Onions',
+    quantity: 50,
+    unit: 'LB',
+    unit_cost: 0.8,
+    case_pack_size: 50,
+  });
+  assert.equal(quantityKindForInvoiceUnit('LB', undefined, pounds.casesReceived), 'units');
+  assert.equal(pounds.packSize, 1);
+  assert.equal(pounds.casesReceived, 50);
 });
 
 test('a blank vendor or invoice number cannot commit', () => {
