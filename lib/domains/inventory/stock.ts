@@ -22,11 +22,6 @@ import {
   offlineReferenceId,
 } from '@/lib/domains/inventory/offlineMutation';
 import {
-  ensureProductMarkdownColumn,
-  readProductRetailPrices,
-  writeProductMarkdownPrices,
-} from '@/lib/domains/inventory/productMarkdownColumn';
-import {
   consumeLotsFifo,
   createLotOnReceive,
   lockProductInventory,
@@ -753,7 +748,6 @@ async function queryStockLevelRows(
   productId?: string,
   posSalesFrom?: Date
 ): Promise<StockLevelRow[]> {
-  await ensureProductMarkdownColumn();
   const departmentState = await loadDepartmentRefState();
   const departmentColumns = departmentSelectSql(departmentState.ready);
   let rows: StockLevelRow[];
@@ -980,27 +974,26 @@ export async function applyRetailMarkdown(
   const margin = product.targetMargin > 0 ? product.targetMargin : 0.4;
   const cost = product.standardCost && product.standardCost > 0 ? product.standardCost : 0;
   const derivedPrice = cost > 0 ? Number((cost / (1 - margin)).toFixed(2)) : null;
-  const prices = await readProductRetailPrices(productId);
-  const shelfPrice = prices.retailPrice ?? product.retailPrice ?? derivedPrice;
+  const shelfPrice = product.retailPrice ?? derivedPrice;
   if (shelfPrice === null || shelfPrice <= 0) {
     throw new Error('Set a retail price before applying a markdown.');
   }
 
   const validDiscountPct = Math.max(5, Math.min(90, Math.round(discountPct || 30)));
-  const regular = prices.regularRetailPrice ?? shelfPrice;
+  const regular = product.regularRetailPrice ?? shelfPrice;
   const targetMultiplier = (100 - validDiscountPct) / 100;
   const targetPrice = Number((regular * targetMultiplier).toFixed(2));
 
   // If already at or within 1 cent of the target discount, return current stock level
   if (
-    prices.regularRetailPrice &&
-    prices.retailPrice &&
-    Math.abs(prices.retailPrice - targetPrice) < 0.02
+    product.regularRetailPrice &&
+    product.retailPrice &&
+    Math.abs(product.retailPrice - targetPrice) < 0.02
   ) {
     return { level: await readStockLevel(productId) };
   }
 
-  const regularToStore = prices.regularRetailPrice ?? regular;
+  const regularToStore = product.regularRetailPrice ?? regular;
   const referenceId = `MD-${Date.now()}`;
   const revenueImpact = markdownRevenueImpact(floorQty, regularToStore, targetPrice);
 
@@ -1017,7 +1010,13 @@ export async function applyRetailMarkdown(
         referenceId,
       },
     });
-    await writeProductMarkdownPrices(productId, regularToStore, targetPrice, tx);
+    await tx.product.update({
+      where: { id: productId },
+      data: {
+        regularRetailPrice: regularToStore,
+        retailPrice: targetPrice,
+      },
+    });
   });
   invalidateInventoryCaches();
   return { level: await readStockLevel(productId) };

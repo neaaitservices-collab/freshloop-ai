@@ -13,7 +13,9 @@ import {
   conversionFactor,
   crossTypeConversionMessage,
   floorPriceAtMargin,
+  perPieceUnitCost,
   pricePerMeasure,
+  sellableMeasureLabel,
   sellableUnitCount,
   unitCostChangeWarning,
   validateYieldInputs,
@@ -76,6 +78,87 @@ test('15KG CLEMENTINES (TONY DEODATO & SONS): per unit, per kg, and per lb with 
   assert.equal(perLb.perLb?.floor35, roundCad((CLEMENTINES_PACK_COST / pounds) / 0.65));
   assert.equal(perLb.perLb?.floor40, roundCad((CLEMENTINES_PACK_COST / pounds) / 0.60));
   assert.equal(formatCad(perLb.perKg?.unitCost), '$3.88');
+});
+
+test('pc prices per piece, and lb, quart, unit, kg, and each keep their labels and prices', () => {
+  const caseCost = 24;
+  const packSize = 12;
+  const yieldDivisor = 2;
+  const piece = perPieceUnitCost(caseCost, packSize, yieldDivisor);
+  assert.equal(piece, caseCost / (packSize / yieldDivisor));
+  assert.equal(formatCad(piece), '$4.00');
+
+  const priced = pricePerMeasure({
+    caseCost,
+    packSize,
+    multiplier: 1,
+    splitFactor: yieldDivisor,
+    packUnit: 'case',
+    yieldUnit: 'pc',
+  });
+  assert.ok(priced);
+  assert.equal(priced.sellableUnits, packSize / yieldDivisor);
+  assert.equal(priced.perSellable.unitCost, piece);
+  assert.equal(formatCad(priced.perSellable.unitCost), '$4.00');
+  assert.equal(formatCad(priced.perSellable.floor35), formatCad(floorPriceAtMargin(piece ?? 0, '35')));
+  assert.equal(formatCad(priced.perSellable.floor40), formatCad(floorPriceAtMargin(piece ?? 0, '40')));
+  assert.equal(priced.perKg, null);
+  assert.equal(priced.perLb, null);
+  assert.equal(sellableMeasureLabel('pc'), 'piece');
+
+  assert.equal(sellableMeasureLabel('lb'), 'lb');
+  assert.equal(sellableMeasureLabel('lbs'), 'lb');
+  assert.equal(sellableMeasureLabel('quart'), 'quart');
+  assert.equal(sellableMeasureLabel('quarts'), 'quart');
+  assert.equal(sellableMeasureLabel('units'), 'unit');
+  assert.equal(sellableMeasureLabel('each'), 'unit');
+  assert.equal(sellableMeasureLabel('kg'), 'kg');
+
+  const perUnit = pricePerMeasure({
+    caseCost: CLEMENTINES_PACK_COST,
+    packSize: 15,
+    multiplier: 1,
+    splitFactor: 1,
+    packUnit: 'units',
+    yieldUnit: 'units',
+  });
+  assert.equal(formatCad(perUnit?.perSellable.unitCost), '$3.88');
+  assert.equal(perUnit?.perKg, null);
+
+  const perKg = pricePerMeasure({
+    caseCost: CLEMENTINES_PACK_COST,
+    packSize: 15,
+    multiplier: 1,
+    splitFactor: 1,
+    packUnit: 'kg',
+    yieldUnit: 'kg',
+  });
+  assert.equal(formatCad(perKg?.perSellable.unitCost), '$3.88');
+  assert.equal(formatCad(perKg?.perKg?.unitCost), '$3.88');
+  assert.equal(formatCad(perKg?.perLb?.unitCost), '$1.76');
+
+  const perLb = pricePerMeasure({
+    caseCost: CLEMENTINES_PACK_COST,
+    packSize: 15,
+    multiplier: 1,
+    splitFactor: 1,
+    packUnit: 'lb',
+    yieldUnit: 'lb',
+  });
+  assert.equal(formatCad(perLb?.perSellable.unitCost), '$3.88');
+  assert.equal(formatCad(perLb?.perLb?.unitCost), '$3.88');
+
+  assert.equal(
+    pricePerMeasure({
+      caseCost,
+      packSize,
+      multiplier: 1,
+      splitFactor: yieldDivisor,
+      packUnit: 'kg',
+      yieldUnit: 'pc',
+    }),
+    null
+  );
 });
 
 test('15 kg × 1000 ÷ 100 g sells 150 units', () => {

@@ -207,7 +207,6 @@ Gemini helpers: `lib/domains/ai/gemini.ts`.
 | `inventoryCache.ts` | `invalidateInventoryCaches()` |
 | `ledgerCache.ts` | Memoized ledger reads (invalidate on writes) |
 | `parLevel.ts` | Default par cases, order quantity math |
-| `productMarkdownColumn.ts` | Markdown price column on product (schema evolution helper) |
 | `subInventoryView.ts` | View-model helpers for sub-inventory UI |
 | `inventoryMoveClient.ts` | Browser fetch wrapper for moves |
 

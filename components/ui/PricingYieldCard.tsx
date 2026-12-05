@@ -11,11 +11,12 @@ import {
   catalogRecordsFromPickerOptions,
   pricingUnitsIssue,
 } from '@/lib/domains/receiving/pricingUnits';
-import { pricePerMeasure } from '@/lib/domains/receiving/units';
+import { pricePerMeasure, sellableMeasureLabel } from '@/lib/domains/receiving/units';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
 import { cn } from '@/lib/utils/cn';
+import { formatCad } from '@/lib/utils/money';
 import { useReceivingUnitCatalog } from '@/components/hooks/useReceivingUnitPickerOptions';
 
 function toPositiveNumber(raw: string): number {
@@ -85,10 +86,10 @@ function MeasurePriceBlock({
     <div className="min-w-0">
       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{title}</p>
       <p className="mt-1 font-mono text-sm font-black tabular-nums text-slate-100">
-        {formatCurrency(unitCost)}
+        {formatCad(unitCost)}
       </p>
       <p className="mt-1 text-[11px] text-slate-400">
-        35% {formatCurrency(floor35)} · 40% {formatCurrency(floor40)}
+        35% {formatCad(floor35)} · 40% {formatCad(floor40)}
       </p>
     </div>
   );
@@ -141,14 +142,7 @@ export function PricingYieldCard<U extends string>({
     () => sellableUnitsPerCase(pack, split, multiplier == null ? 1 : multiplierValue),
     [pack, split, multiplier, multiplierValue]
   );
-  const sellLabel =
-    yieldUnit === 'lbs' || yieldUnit === 'lb'
-      ? 'lb'
-      : yieldUnit === 'quarts' || yieldUnit === 'quart'
-        ? 'quart'
-        : yieldUnit === 'units' || yieldUnit === 'each'
-          ? 'unit'
-          : yieldUnit;
+  const sellLabel = sellableMeasureLabel(yieldUnit);
   const unitCatalog = useReceivingUnitCatalog();
   const catalogRecords = useMemo(
     () => catalogRecordsFromPickerOptions(unitCatalog.options),
