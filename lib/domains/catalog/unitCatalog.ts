@@ -143,15 +143,49 @@ export async function updateCatalogUnit(
   return rowFromDb(row);
 }
 
-export async function deleteCatalogUnit(unitId: string): Promise<void> {
-  const usage = await catalogUnitUsage(unitId);
-  const total = usage.products + usage.ledgerRows + usage.deliveries;
-  if (total > 0) {
-    throw new Error(
-      'This unit is used on products or ledger rows. Archive it instead of deleting.'
-    );
+export class CatalogUnitInUseError extends Error {
+  readonly statusCode = 409;
+  readonly code = 'CATALOG_UNIT_IN_USE';
+
+  constructor() {
+    super('This unit is used on products or ledger rows. Archive it instead of deleting.');
+    this.name = 'CatalogUnitInUseError';
   }
-  await prisma.catalogUnit.delete({ where: { id: unitId } });
+}
+
+export async function deleteCatalogUnit(unitId: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const unit = await tx.catalogUnit.findUnique({
+      where: { id: unitId },
+      select: { abbreviation: true },
+    });
+    if (!unit) return;
+    const abbrev = unit.abbreviation;
+    const [products, ledgerRows, deliveries] = await Promise.all([
+      tx.product.count({
+        where: { OR: [{ packUnitId: unitId }, { yieldUnitId: unitId }] },
+      }),
+      tx.inventoryTransaction.count({
+        where: {
+          OR: [{ snapshotPackUnit: abbrev }, { snapshotPackUnit: abbrev.toUpperCase() }],
+        },
+      }),
+      tx.receivingDelivery.count({
+        where: {
+          OR: [
+            { packUnitAbbrev: abbrev },
+            { yieldUnitAbbrev: abbrev },
+            { originalUnitAbbrev: abbrev },
+          ],
+        },
+      }),
+    ]);
+    const total = products + ledgerRows + deliveries;
+    if (total > 0) {
+      throw new CatalogUnitInUseError();
+    }
+    await tx.catalogUnit.delete({ where: { id: unitId } });
+  });
 }
 
 export async function archiveCatalogUnit(unitId: string): Promise<CatalogUnitRecord> {
