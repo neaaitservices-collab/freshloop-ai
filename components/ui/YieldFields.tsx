@@ -66,6 +66,11 @@ export function UnitSelect<U extends string>({
   options?: UnitPickerOption[];
   'aria-label'?: string;
 }) {
+  const catalogValues = options && options.length > 0 ? options.map((unit) => unit.value) : null;
+  const groupValues = groups?.flatMap((group) => group.options.map((option) => option.value)) ?? null;
+  const knownValues = catalogValues ?? groupValues;
+  const listed = knownValues == null || value === '' || knownValues.includes(value);
+  const selected = listed ? value : '';
   return (
     <label htmlFor={id} className="block min-w-0 space-y-1.5">
       {label ? (
@@ -76,10 +81,11 @@ export function UnitSelect<U extends string>({
       <select
         id={id}
         aria-label={ariaLabel ?? label}
-        value={value}
+        value={selected}
         onChange={(event) => onChange(event.target.value as U)}
         className={UNIT_SELECT_CLASS}
       >
+        {selected === '' ? <option value="">Choose a unit</option> : null}
         {options && options.length > 0
           ? options.map((unit) => (
               <option key={unit.value} value={unit.value}>

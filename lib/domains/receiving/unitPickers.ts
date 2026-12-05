@@ -1,15 +1,19 @@
 import type { UnitDimension } from '@prisma/client';
 
 type CatalogPickerUnit = {
+  id?: string;
   name: string;
   abbreviation: string;
   dimension: UnitDimension;
 };
 
 export type UnitPickerOption = {
+  /** Catalog abbreviation. This is the select value. */
   value: string;
   label: string;
   dimension: UnitDimension;
+  /** Catalog row id, when the picker was built from catalog_units. */
+  id?: string;
 };
 
 function toPickerOptions(units: readonly CatalogPickerUnit[]): UnitPickerOption[] {
@@ -17,6 +21,7 @@ function toPickerOptions(units: readonly CatalogPickerUnit[]): UnitPickerOption[
     value: row.abbreviation,
     label: `${row.name} (${row.abbreviation})`,
     dimension: row.dimension,
+    ...(row.id ? { id: row.id } : {}),
   }));
 }
 

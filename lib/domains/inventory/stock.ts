@@ -34,6 +34,8 @@ import {
   type LotTx,
 } from '@/lib/domains/inventory/lots';
 import { markdownRevenueImpact } from '@/lib/utils/money';
+import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
+import { pricingUnitsIssue, resolveStoredCatalogUnit } from '@/lib/domains/receiving/pricingUnits';
 import {
   YieldPricingError,
   roundYieldMultiplier,
@@ -1272,16 +1274,33 @@ export async function updateCase(input: {
   );
   const packUnit = input.packMeasureUnit ?? null;
   const yieldUnit = input.yieldMeasureUnit ?? input.retailUnit;
-  const invalid = validateYieldInputs({
-    packSize: input.packSize,
-    multiplier,
-    splitFactor: input.splitFactor,
-    packUnit,
-    yieldUnit,
-  });
+  const writingMeasureUnits =
+    input.packMeasureUnit !== undefined || input.yieldMeasureUnit !== undefined;
+  const catalog = writingMeasureUnits ? await listCatalogUnits(false) : [];
+  const invalid =
+    writingMeasureUnits && catalog.length > 0
+      ? pricingUnitsIssue({
+          packSize: input.packSize,
+          multiplier,
+          splitFactor: input.splitFactor,
+          packUnit,
+          yieldUnit,
+          catalog,
+        })
+      : validateYieldInputs({
+          packSize: input.packSize,
+          multiplier,
+          splitFactor: input.splitFactor,
+          packUnit,
+          yieldUnit,
+        });
   if (invalid) {
     throw new YieldPricingError(invalid);
   }
+  const resolvedPack =
+    catalog.length > 0 && packUnit ? resolveStoredCatalogUnit(packUnit, catalog) : null;
+  const resolvedYield =
+    catalog.length > 0 && yieldUnit ? resolveStoredCatalogUnit(yieldUnit, catalog) : null;
   const packData = productPackWriteData(input.packSize, input.splitFactor, multiplier);
   const caseRetail =
     input.caseRetailPrice !== undefined && input.caseRetailPrice !== null && input.caseRetailPrice > 0
@@ -1305,10 +1324,20 @@ export async function updateCase(input: {
     where: { id: input.productId },
     data: {
       ...packData,
-      unitType: unitTypeFor(yieldUnit),
+      unitType: unitTypeFor(resolvedYield?.abbreviation ?? yieldUnit),
       ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
-      ...(input.packMeasureUnit !== undefined ? { packMeasureUnit: input.packMeasureUnit } : {}),
-      ...(input.yieldMeasureUnit !== undefined ? { yieldMeasureUnit: input.yieldMeasureUnit } : {}),
+      ...(input.packMeasureUnit !== undefined
+        ? {
+            packMeasureUnit: resolvedPack?.abbreviation ?? input.packMeasureUnit,
+            ...(resolvedPack ? { packUnitId: resolvedPack.id } : {}),
+          }
+        : {}),
+      ...(input.yieldMeasureUnit !== undefined
+        ? {
+            yieldMeasureUnit: resolvedYield?.abbreviation ?? input.yieldMeasureUnit,
+            ...(resolvedYield ? { yieldUnitId: resolvedYield.id } : {}),
+          }
+        : {}),
       ...(input.retailPrice !== undefined
         ? { retailPrice: input.retailPrice > 0 ? input.retailPrice : null }
         : {}),
