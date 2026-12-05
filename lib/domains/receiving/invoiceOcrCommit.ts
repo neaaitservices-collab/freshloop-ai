@@ -43,6 +43,7 @@ import {
   INVOICE_PRODUCT_RESOLUTION_HINT,
   ocrLinePostsAsNewCatalogItem,
 } from '@/lib/domains/receiving/invoiceLineReview';
+import { enforcePriceGuardForCommitLine } from '@/lib/domains/receiving/catalogItemPricing';
 import {
   invoiceLinePostInput,
   resolveSupplierInvoice,
@@ -756,6 +757,21 @@ export async function commitInvoiceOcrReceipts(input: {
     managerPriceOverride: input.managerPriceOverride,
     priceOverrideAuditNote: priceOverrideNote,
   });
+  const existingProductIds = [
+    ...new Set(
+      confirmedItems
+        .filter((item) => !ocrLinePostsAsNewCatalogItem(item))
+        .map((item) => String(item.product_id ?? '').trim())
+        .filter((id) => id.length > 0)
+    ),
+  ];
+  const priorCostRows = existingProductIds.length
+    ? await prisma.product.findMany({
+        where: { id: { in: existingProductIds } },
+        select: { id: true, receiveCaseCost: true },
+      })
+    : [];
+  const priorReceiveCaseCost = new Map(priorCostRows.map((row) => [row.id, row.receiveCaseCost]));
   const posts: Awaited<ReturnType<typeof invoiceLinePostInput>>[] = [];
   for (const [index, item] of confirmedItems.entries()) {
     const identity = resolved.lines[index];
@@ -780,7 +796,12 @@ export async function commitInvoiceOcrReceipts(input: {
       supplierId
     );
     if (creating) post.packSize = newCatalogPack(item);
-    post.enforcePriceGuard = true;
+    const priorCost = creating
+      ? null
+      : priorReceiveCaseCost.get(String(item.product_id ?? '').trim());
+    if (enforcePriceGuardForCommitLine({ createNew: creating, priorReceiveCaseCost: priorCost })) {
+      post.enforcePriceGuard = true;
+    }
     if (input.managerPriceOverride === true) {
       post.managerPriceOverride = true;
       post.priceOverrideAuditNote = priceOverrideNote;

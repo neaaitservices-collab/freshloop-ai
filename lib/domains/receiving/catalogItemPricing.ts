@@ -122,3 +122,21 @@ export function applyPresetMarginToUnitPrice(input: {
   if (perUnit === null || !(perUnit > 0)) return null;
   return perUnit.toFixed(2);
 }
+
+/**
+ * A prior receive cost can anchor the >8% price-jump guard only when it is a positive finite number.
+ * A new product, a new supplier with nothing stored, and a prior cost of 0 or null are not a jump.
+ * Catalog standardCost is not a prior receive cost.
+ */
+export function priceJumpGuardApplies(priorUnitCost: number | null | undefined): boolean {
+  return typeof priorUnitCost === 'number' && Number.isFinite(priorUnitCost) && priorUnitCost > 0;
+}
+
+/** New catalog lines have no prior receive cost, even when another row shares the printed name. */
+export function enforcePriceGuardForCommitLine(input: {
+  createNew: boolean;
+  priorReceiveCaseCost: number | null | undefined;
+}): boolean {
+  if (input.createNew) return false;
+  return priceJumpGuardApplies(input.priorReceiveCaseCost);
+}

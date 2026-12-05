@@ -246,6 +246,8 @@ export function unresolvedLineReasons(
 ): OcrReviewReason[] {
   return reviewReasonsForLine(line).filter((reason) => {
     if (reason === 'cost_guardrail') return !manualReviewOverride;
+    // A printed line total that does not add up stays on the review chip. It is not a price override.
+    if (reason === 'line_total_mismatch') return false;
     return true;
   });
 }
@@ -285,11 +287,8 @@ export function draftPostingBlockers(
   for (const blocker of pageBlockers) {
     if (blocker.trim()) blockers.push(blocker);
   }
-  if (!managerMayResolveEarly) {
-    for (const flag of payload.pageScanReviewFlags ?? []) {
-      if (flag.trim()) blockers.push(flag);
-    }
-  }
+  // Printed-subtotal mismatches live on pageScanReviewFlags. They stay visible on the sheet
+  // and do not require manualReviewOverride or a price-override audit note.
   if (payload.lines.length > MAX_RECEIVING_BATCH_SIZE) {
     blockers.push(
       `This invoice has ${payload.lines.length} lines. ${MAX_RECEIVING_BATCH_SIZE} lines is the maximum.`
