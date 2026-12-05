@@ -219,7 +219,14 @@ export function ItemSettingsModal({
     if (unitPrice) setCurrentRetailPrice(unitPrice);
   }, []);
 
+  const hydrateRowRef = useRef(row);
+  hydrateRowRef.current = row;
+  const hydrateParRef = useRef(storeDefaultParCases);
+  hydrateParRef.current = storeDefaultParCases;
+
   useEffect(() => {
+    const row = hydrateRowRef.current;
+    const storeDefaultParCases = hydrateParRef.current;
     if (!open || !row) return;
     skipFloorRecalc.current = true;
     floorFromMargin.current = true;
@@ -298,9 +305,6 @@ export function ItemSettingsModal({
       skipFloorRecalc.current = false;
     }, 0);
     return () => window.clearTimeout(t);
-    // Intentionally omit `row`: only re-hydrate when opening or switching product so polling
-    // does not wipe in-progress edits. applyPresetUnitPrice is stable (useCallback []).
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
   }, [open, row?.productId, applyPresetUnitPrice]);
 
   const unitsResolvedFor = useRef<string | null>(null);
@@ -696,13 +700,22 @@ export function ItemSettingsModal({
                       parCases,
                     })
                       .then(() => setMessage('Metadata saved.'))
-                      .catch((e: Error) => setError(e.message))
+                      .catch((caught: unknown) => {
+                        const message =
+                          caught instanceof Error && caught.message.trim()
+                            ? caught.message
+                            : 'Could not save metadata.';
+                        setError(message);
+                      })
                       .finally(() => setBusy(null));
                   }}
                   className="mt-6 w-full rounded-xl border border-slate-700 bg-slate-800/80 py-3 text-sm font-black text-emerald-300 transition hover:bg-slate-800 disabled:opacity-50"
                 >
                   {busy === 'meta' ? 'Saving…' : 'Save metadata'}
                 </button>
+                {error ? (
+                  <p className="mt-3 text-sm font-semibold text-amber-200">{error}</p>
+                ) : null}
               </SubCard>
 
               <SubCard
@@ -1017,7 +1030,11 @@ export function ItemSettingsModal({
         {(message || error) && (
           <ModalFooter className="px-6 py-3">
             {message ? <p className="text-sm font-semibold text-emerald-300">{message}</p> : null}
-            {error ? <p className="text-sm text-amber-200">{error}</p> : null}
+            {error ? (
+              <p role="alert" className="text-sm text-amber-200">
+                {error}
+              </p>
+            ) : null}
           </ModalFooter>
         )}
     </ModalShell>
