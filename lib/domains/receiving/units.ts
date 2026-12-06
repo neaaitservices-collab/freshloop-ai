@@ -163,6 +163,36 @@ export function sellableUnitCount(packSize: number, multiplier: number, splitFac
   return (packSize * multiplier) / splitFactor;
 }
 
+/** Short label for the per-measure stat and the floor-price unit. */
+export function sellableMeasureLabel(unit: string): string {
+  if (unit === 'lbs' || unit === 'lb') return 'lb';
+  if (unit === 'quarts' || unit === 'quart') return 'quart';
+  if (unit === 'units' || unit === 'each') return 'unit';
+  if (unit.trim().toLowerCase() === 'pc') return 'piece';
+  return unit;
+}
+
+/**
+ * Dollars per piece.
+ * Sellable pieces = pack size / yield divisor (× multiplier when the pack is counted more than once).
+ * Unit cost = case cost / sellable pieces.
+ */
+export function perPieceUnitCost(
+  caseCost: number,
+  packSize: number,
+  yieldDivisor: number,
+  multiplier = 1
+): number | null {
+  if (!Number.isFinite(caseCost) || caseCost < 0) return null;
+  const pieces = sellableUnitCount(packSize, multiplier, yieldDivisor);
+  if (!(pieces > 0)) return null;
+  return caseCost / pieces;
+}
+
+function isPieceAbbrev(unit: string): boolean {
+  return unit.trim().toLowerCase() === 'pc';
+}
+
 /** 35% floor is unit cost / 0.65. 40% floor is unit cost / 0.60. */
 export function floorPriceAtMargin(unitCost: number, margin: '35' | '40'): number | null {
   if (!Number.isFinite(unitCost) || unitCost < 0) return null;
@@ -209,6 +239,32 @@ export function pricePerMeasure(input: {
   yieldUnit: string;
 }): PricePerMeasure | null {
   if (!Number.isFinite(input.caseCost) || input.caseCost < 0) return null;
+  // `pc` is a catalog piece and is not in the legacy yield table, so the
+  // cross-type check rejects it and the pricing card renders no stat.
+  if (isPieceAbbrev(input.yieldUnit)) {
+    const factorError = validateYieldInputs({
+      packSize: input.packSize,
+      multiplier: input.multiplier,
+      splitFactor: input.splitFactor,
+    });
+    if (factorError) return null;
+    const packKind = measureKindOf(input.packUnit);
+    if (packKind && packKind !== 'count') return null;
+    const unitCost = perPieceUnitCost(
+      input.caseCost,
+      input.packSize,
+      input.splitFactor,
+      input.multiplier
+    );
+    if (unitCost == null) return null;
+    const sellableUnits = sellableUnitCount(input.packSize, input.multiplier, input.splitFactor);
+    return {
+      sellableUnits,
+      perSellable: measurePrices(unitCost),
+      perKg: null,
+      perLb: null,
+    };
+  }
   if (validateYieldInputs(input)) return null;
   const sellableUnits = sellableUnitCount(input.packSize, input.multiplier, input.splitFactor);
   if (!(sellableUnits > 0)) return null;
