@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { notifyInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import type {
@@ -27,6 +27,7 @@ import {
   resolveLaborRate,
 } from '@/lib/domains/manufacturing/resolveLaborRate';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell, ScrollTable } from '@/components/ui/layout';
 import {
   ChefHat,
@@ -52,6 +53,36 @@ function ingredientFallbackNote(
     (flag) => flag.standardCostFallback && flag.ingredientProductId === ingredientProductId
   );
   return hit ? STANDARD_COST_FALLBACK_NOTE : null;
+}
+
+/** Refresh kitchen-prep balances on BOM lines without resetting in-progress batch form state. */
+function mergeKitchenStockIntoCatalog(
+  previous: KitchenRecipeDefinition[],
+  fresh: KitchenRecipeDefinition[]
+): KitchenRecipeDefinition[] {
+  if (previous.length === 0) return fresh;
+  const freshById = new Map(fresh.map((recipe) => [recipe.recipeId, recipe]));
+  return previous.map((recipe) => {
+    const next = freshById.get(recipe.recipeId);
+    if (!next) return recipe;
+    const bomByIngredient = new Map(
+      next.bom.map((ing) => [ing.ingredientProductId, ing] as const)
+    );
+    return {
+      ...recipe,
+      bom: recipe.bom.map((ing) => {
+        const refreshed = bomByIngredient.get(ing.ingredientProductId);
+        if (!refreshed) return ing;
+        return {
+          ...ing,
+          availableKitchenStock: refreshed.availableKitchenStock,
+          movingAvgUnitCost: refreshed.movingAvgUnitCost,
+          movingAverageCost: refreshed.movingAverageCost,
+          catalogStandardCost: refreshed.catalogStandardCost,
+        };
+      }),
+    };
+  });
 }
 
 function manufacturingRoleForApi(role: RoleName | undefined): string {
@@ -86,13 +117,16 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
   const [batchOutputQty, setBatchOutputQty] = useState<number>(1);
   const [varianceEnabled, setVarianceEnabled] = useState<boolean>(false);
   const [customWeights, setCustomWeights] = useState<Record<string, number>>({});
+  const [productionNotes, setProductionNotes] = useState('');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const formSessionReadyRef = useRef(false);
+  const batchFormTouchedRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedBatch, setCompletedBatch] =
     useState<ProductionBatchExecutedSummary | null>(null);
 
-  const loadCatalog = useCallback(async () => {
-    setCatalogLoading(true);
+  const loadCatalog = useCallback(async (mode: 'initial' | 'ingredients' = 'initial') => {
+    if (mode === 'initial') setCatalogLoading(true);
     try {
       const res = await fetch('/api/manufacturing', { cache: 'no-store' });
       const json = (await res.json().catch(() => null)) as {
@@ -112,31 +146,50 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
         return;
       }
       setCatalogUnavailable(false);
+      if (mode === 'ingredients') {
+        setCatalog((prev) => mergeKitchenStockIntoCatalog(prev, recipes));
+        return;
+      }
       setCatalog(recipes);
     } catch {
+      if (mode === 'ingredients') return;
       setCatalog([]);
       setCatalogUnavailable(true);
     } finally {
-      setCatalogLoading(false);
+      if (mode === 'initial') setCatalogLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      formSessionReadyRef.current = false;
+      batchFormTouchedRef.current = false;
+      return;
+    }
     setCompletedBatch(null);
     setErrorMsg(null);
-    void loadCatalog();
+    setProductionNotes('');
+    void loadCatalog('initial');
   }, [isOpen, loadCatalog]);
 
   useEffect(() => {
-    if (!isOpen || catalog.length === 0) return;
+    if (!isOpen) return;
+    return subscribeInventoryUpdated(() => {
+      void loadCatalog('ingredients');
+    });
+  }, [isOpen, loadCatalog]);
+
+  useEffect(() => {
+    if (!isOpen || catalog.length === 0 || formSessionReadyRef.current) return;
     const found =
       catalog.find((r) => r.recipeId === initialRecipeId) ??
       catalog[0];
     if (!found) return;
+    formSessionReadyRef.current = true;
     setSelectedRecipeId(found.recipeId);
     setBatchOutputQty(found.standardBatchYield);
     setCustomWeights({});
+    setProductionNotes('');
   }, [isOpen, initialRecipeId, catalog]);
 
   const selectedRecipe = useMemo(
@@ -213,6 +266,10 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
     ? batchCost.grossMarginPct(selectedRecipe.targetRetailPrice)
     : 0;
 
+  const markBatchFormTouched = useCallback(() => {
+    batchFormTouchedRef.current = true;
+  }, []);
+
   const handleRecipeChange = (newRecipeId: string) => {
     const found = catalog.find((r) => r.recipeId === newRecipeId);
     setSelectedRecipeId(newRecipeId);
@@ -220,6 +277,8 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
       setBatchOutputQty(found.standardBatchYield);
     }
     setCustomWeights({});
+    setProductionNotes('');
+    batchFormTouchedRef.current = false;
     setCompletedBatch(null);
     setErrorMsg(null);
   };
@@ -247,11 +306,13 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
           }))
       : undefined;
 
+    const trimmedNotes = productionNotes.trim();
     const requestBody = {
       recipe_id: selectedRecipe.recipeId,
       batch_output: batchOutputQty,
       enforce_stock_check: true as const,
       ingredient_overrides: ingredientOverrides,
+      ...(trimmedNotes ? { notes: trimmedNotes } : {}),
     };
     const payloadKey = manufacturingPayloadKey(requestBody);
     const operationStore = browserManufacturingOperationStore();
@@ -391,7 +452,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
               <p className="text-sm font-bold text-slate-100">Recipes unavailable, retry</p>
               <button
                 type="button"
-                onClick={() => void loadCatalog()}
+                onClick={() => void loadCatalog('initial')}
                 className="inline-flex min-h-11 items-center rounded-xl bg-slate-800 px-4 text-sm font-bold text-white hover:bg-slate-700"
               >
                 Retry
@@ -431,9 +492,10 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                     type="number"
                     min={1}
                     value={batchOutputQty}
-                    onChange={(e) =>
-                      setBatchOutputQty(Math.max(1, Number(e.target.value) || 1))
-                    }
+                    onChange={(e) => {
+                      markBatchFormTouched();
+                      setBatchOutputQty(Math.max(1, Number(e.target.value) || 1));
+                    }}
                     className="min-h-12 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs font-mono font-bold text-emerald-400 focus:border-emerald-500/60 focus:outline-none"
                   />
                 </div>
@@ -475,7 +537,10 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                   type="button"
                   role="switch"
                   aria-checked={varianceEnabled}
-                  onClick={() => setVarianceEnabled((v) => !v)}
+                  onClick={() => {
+                    markBatchFormTouched();
+                    setVarianceEnabled((v) => !v);
+                  }}
                   className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                     varianceEnabled ? 'bg-amber-400' : 'bg-zinc-700'
                   }`}
@@ -510,12 +575,13 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                               step={0.25}
                               value={row.actualQty}
                               aria-label={`Actual weight for ${row.name}`}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                markBatchFormTouched();
                                 setCustomWeights((prev) => ({
                                   ...prev,
                                   [row.ingredientProductId]: Math.max(0, Number(e.target.value) || 0),
-                                }))
-                              }
+                                }));
+                              }}
                               className="mt-1 min-h-11 w-full rounded-lg border border-amber-400/70 bg-zinc-950 px-2.5 py-2 text-right font-mono font-bold text-amber-200 focus:outline-none"
                             />
                           ) : (
@@ -584,15 +650,16 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                               min={0.1}
                               step={0.25}
                               value={row.actualQty}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                markBatchFormTouched();
                                 setCustomWeights((prev) => ({
                                   ...prev,
                                   [row.ingredientProductId]: Math.max(
                                     0,
                                     Number(e.target.value) || 0
                                   ),
-                                }))
-                              }
+                                }));
+                              }}
                               className="w-24 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-amber-400/70 text-right font-mono font-bold text-amber-300 focus:outline-none"
                             />
                           ) : (
@@ -632,6 +699,22 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                   </tbody>
                 </table>
               </ScrollTable>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Batch notes (optional)
+                </label>
+                <textarea
+                  value={productionNotes}
+                  onChange={(e) => {
+                    markBatchFormTouched();
+                    setProductionNotes(e.target.value);
+                  }}
+                  rows={2}
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-zinc-100 focus:border-amber-500/60 focus:outline-none"
+                  placeholder="Prep or quality notes for this batch"
+                />
+              </div>
 
               <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
                 <div className="grid grid-cols-3 gap-3">

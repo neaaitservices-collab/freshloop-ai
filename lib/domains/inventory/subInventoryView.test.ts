@@ -116,3 +116,19 @@ test('production_output sub-inventory keeps finished recipe SKUs visible and sum
   assert.equal(subInventoryTabsForRole('DELI_CHEF').includes('production_output'), true);
   assert.equal(subInventoryTabsForRole('FLOOR_STAFF').includes('production_output'), true);
 });
+
+test('manufactured SKUs with empty vendor par stay out of low-stock order math', () => {
+  const manufactured = level({
+    productId: 'mfg',
+    onHand: 0,
+    productionQty: 2,
+    isManufactured: true,
+    low: false,
+    orderCost: 0,
+    orderCases: 0,
+    parUnits: 24,
+  });
+  assert.equal(manufactured.low, false);
+  assert.equal(manufactured.orderCost, 0);
+  assert.equal(hasAnySubInventoryStock(manufactured), true);
+});

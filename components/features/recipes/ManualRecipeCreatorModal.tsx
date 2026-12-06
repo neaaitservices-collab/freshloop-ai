@@ -479,7 +479,7 @@ export function ManualRecipeCreatorModal({
               <Input
                 type="number"
                 min="0.01"
-                step="0.5"
+                step="any"
                 value={packSize}
                 onChange={(e) => setPackSize(e.target.value === '' ? '' : parseFloat(e.target.value))}
                 className="text-xs"
@@ -490,7 +490,7 @@ export function ManualRecipeCreatorModal({
               <Input
                 type="number"
                 min="0.01"
-                step="0.5"
+                step="any"
                 value={splitFactor}
                 onChange={(e) => setSplitFactor(e.target.value === '' ? '' : parseFloat(e.target.value))}
                 className="text-xs"

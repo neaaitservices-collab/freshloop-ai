@@ -172,8 +172,9 @@ test(
         outputProductId: bakeryLinked.id,
         yieldPortions: 4,
         targetRetailPrice: pricing.retailPrice,
-        laborHours: 0,
-        packagingCostPerUnit: 0,
+        laborHours: 1,
+        laborRate: 20,
+        packagingCostPerUnit: 0.5,
         instructions: 'Mix and bake.',
         bomLines: {
           create: {
@@ -216,7 +217,17 @@ test(
     assert.equal(skuRow.productionQty, 4);
     assert.equal(skuRow.onHand, 0);
     assert.equal(skuRow.isManufactured, true);
-    assert.equal(skuRow.unitCost, 3);
+    assert.equal(skuRow.low, false);
+    assert.equal(skuRow.orderCost, 0);
+    // FIFO ingredient cost on the batch is $3/loaf; catalog standardCost includes labor + packaging.
+    assert.equal(skuRow.unitCost, 8.5);
+    assert.equal(outcome.result.unit_output_cost, 3);
+
+    const outputProduct = await prisma.product.findUnique({
+      where: { id: bakeryLinked.id },
+      select: { standardCost: true },
+    });
+    assert.equal(outputProduct?.standardCost, 8.5);
 
     // 5. Transfer 3 loaves from Production -> Retail Floor
     const moved = await moveProductionToFloor(

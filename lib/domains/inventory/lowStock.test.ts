@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   belowParSkus,
   forecastApprovalLines,
+  isBelowPar,
+  isOutOfStock,
   listedForecastLines,
   outOfStockSkus,
   stockAlertCounts,
@@ -29,6 +31,25 @@ function rated(
     ...extra,
   };
 }
+
+test('manufactured recipe output SKUs skip vendor par and out-of-stock KPIs', () => {
+  const manufacturedBelowPar = {
+    ...rated(1, 4),
+    isManufactured: true,
+    onHand: 0,
+    productionQty: 6,
+  };
+  const manufacturedOut = {
+    ...rated(0, 4),
+    isManufactured: true,
+    productionQty: 0,
+    hasStockHistory: true,
+  };
+  assert.equal(isBelowPar(manufacturedBelowPar), false);
+  assert.equal(isOutOfStock(manufacturedOut), false);
+  assert.deepEqual(belowParSkus([manufacturedBelowPar]), []);
+  assert.deepEqual(outOfStockSkus([manufacturedOut]), []);
+});
 
 test('below par, at par, and an empty shelf stay in separate buckets', () => {
   const below = rated(1, 2);
