@@ -231,8 +231,6 @@ export async function executeManufacturingBatch(
     throw new ManufacturingRequestError('Recipe not found', 'RECIPE_NOT_FOUND', 404);
   }
 
-  const unitCatalog = await listCatalogUnits(false);
-
   const dbRecipe = await prisma.recipe.findUnique({
     where: { id: recipeId },
     include: {
@@ -305,6 +303,8 @@ export async function executeManufacturingBatch(
       422
     );
   }
+
+  const unitCatalog = await listCatalogUnits(false);
 
   const standardYield = resolvedRecipe.batchYieldQty > 0 ? resolvedRecipe.batchYieldQty : batchOutput;
   const batchScaleRatio = batchOutput / standardYield;

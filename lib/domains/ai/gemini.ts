@@ -1,3 +1,4 @@
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { InvoiceOcrResult } from '@/lib/types';
 import { boundedAttemptMs, createAttemptAbort, geminiFailureDetail } from '@/lib/domains/ai/invoiceScan';
 import { GEMINI_FLASH_MODEL_FALLBACKS } from '@/lib/domains/ai/geminiModels';
@@ -56,9 +57,7 @@ function getApiKey(): string | null {
   return apiKey.trim();
 }
 
-/**
- * Loads `@google/generative-ai` at runtime so bundlers stay resilient while dependencies settle.
- */
+/** Minimal client surface used from `@google/generative-ai`. */
 type GeminiSdkClient = {
   getGenerativeModel: (opts: {
     model: string;
@@ -89,18 +88,10 @@ export function geminiInlineImages(
 
 function getGenAIClient(apiKey: string): { client: GeminiSdkClient } | null {
   try {
-    const safeRequire = new Function(
-      'name',
-      'try { return require(name); } catch(e) { return null; }'
-    );
-    const generativeAiMod = safeRequire('@google/generative-ai');
-    if (generativeAiMod && generativeAiMod.GoogleGenerativeAI) {
-      return { client: new generativeAiMod.GoogleGenerativeAI(apiKey) };
-    }
+    return { client: new GoogleGenerativeAI(apiKey) as unknown as GeminiSdkClient };
   } catch {
-    // Dynamic loader fallback
+    return null;
   }
-  return null;
 }
 
 export type GenerateContentOptions = {

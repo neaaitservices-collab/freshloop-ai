@@ -3,11 +3,13 @@ import {
   createReceivingDisposition,
   listHiddenReceivingLogIds,
   listPendingVendorCredits,
-  type ReceivingDispositionReason,
 } from '@/lib/domains/receiving/receivingDisposition';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
+import { receivingDispositionBodySchema } from '@/lib/security/schemas/receivingDisposition';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,47 +30,18 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireReceivingStaff();
-    const body = (await req.json()) as {
-      externalLogId?: string;
-      itemName?: string;
-      casesReceived?: number;
-      caseCost?: number;
-      reason?: string;
-      note?: string | null;
-    };
+    const actor = await requireReceivingStaff();
+    const limited = assertMutationRateLimit(actor.id, 'receiving-dispositions-create', 40);
+    if (limited) return limited;
 
-    const externalLogId = body.externalLogId?.trim() ?? '';
-    const itemName = body.itemName?.trim() ?? '';
-    const casesReceived = Number(body.casesReceived);
-    const caseCost = Number(body.caseCost);
-    const reason = body.reason as ReceivingDispositionReason;
-
-    if (!externalLogId || !itemName) {
-      return NextResponse.json(
-        { success: false, error: 'externalLogId and itemName are required.' },
-        { status: 400 }
-      );
-    }
-    if (reason !== 'NOT_RECEIVED' && reason !== 'REMOVED') {
-      return NextResponse.json(
-        { success: false, error: 'reason must be NOT_RECEIVED or REMOVED.' },
-        { status: 400 }
-      );
-    }
-    if (![casesReceived, caseCost].every(Number.isFinite)) {
-      return NextResponse.json(
-        { success: false, error: 'casesReceived and caseCost must be numbers.' },
-        { status: 400 }
-      );
-    }
+    const body = await parseJsonBody(req, receivingDispositionBodySchema);
 
     const row = await createReceivingDisposition({
-      externalLogId,
-      itemName,
-      casesReceived,
-      caseCost,
-      reason,
+      externalLogId: body.externalLogId,
+      itemName: body.itemName,
+      casesReceived: body.casesReceived,
+      caseCost: body.caseCost,
+      reason: body.reason,
       note: body.note ?? null,
     });
 

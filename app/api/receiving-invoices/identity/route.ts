@@ -4,6 +4,7 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingStaff } from '@/lib/auth/guardRoute';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import {
   INVOICE_NUMBER_REUSE_POLICY,
   resolveSupplierInvoice,
@@ -31,7 +32,9 @@ const bodySchema = z
 
 export async function POST(req: NextRequest) {
   try {
-    await requireReceivingStaff();
+    const actor = await requireReceivingStaff();
+    const limited = assertMutationRateLimit(actor.id, 'receiving-invoices-identity', 40);
+    if (limited) return limited;
     const body = await parseJsonBody(req, bodySchema);
     const resolved = await resolveSupplierInvoice({
       supplierId: body.supplierId,
