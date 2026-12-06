@@ -596,6 +596,15 @@ export async function executeManufacturingBatch(
         );
       }
       ingredientBatchCost = Number(fifoIngredientCost.toFixed(4));
+      const fifoCostBreakdown = computeScaledBatchCost({
+        ingredientCost: ingredientBatchCost,
+        laborHours: laborFromFallback,
+        laborRatePerHour: executionLaborRate,
+        packagingCostPerUnit: packagingFromFallback,
+        standardYield,
+        actualBatchOutput: batchOutput,
+      });
+      const catalogStandardUnitCost = fifoCostBreakdown.unitCost;
       const rowByProduct = new Map(ingredientRows.map((row) => [row.productId, row]));
       const orderedRows = consumptionPlan.map((item) => {
         const row = rowByProduct.get(item.ingredientProductId);
@@ -657,7 +666,8 @@ export async function executeManufacturingBatch(
           catalogActive: true,
           department: outputDepartment,
           ...departmentIdColumns(outputDepartment, departmentIds),
-          standardCost: postedUnitOutputCost,
+          standardCost:
+            catalogStandardUnitCost > 0 ? catalogStandardUnitCost : postedUnitOutputCost,
           ...(syncedRetailPrice !== undefined
             ? {
                 retailPrice: syncedRetailPrice,

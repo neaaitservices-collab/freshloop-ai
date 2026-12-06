@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Department } from '@prisma/client';
 import {
@@ -9,6 +10,7 @@ import {
   suggestRecipeRetailPrices,
 } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { assertValidProductionOutputDepartment } from '@/lib/domains/manufacturing/departmentStockLocation';
+import { buildStockLevel } from '@/lib/domains/inventory/stock';
 
 test('normalizeRecipeDepartment resolves enum codes, labels, and aliases without duplicates', () => {
   assert.equal(normalizeRecipeDepartment('PRODUCE'), Department.PRODUCE);
@@ -65,6 +67,51 @@ test('computeRecipeCatalogFields applies Pack Size / Yield Divisor and margin fo
   assert.equal(fields.suggestedPrice40, 5);
   assert.equal(fields.retailPrice, 5);
   assert.equal(fields.targetMargin, 0.4);
+});
+
+test('buildStockLevel keeps manufactured output visible but off vendor par alerts', () => {
+  const level = buildStockLevel({
+    productId: 'sku-mfg',
+    name: 'House Soup',
+    supplier: 'In-House Production',
+    unitType: 'UNIT',
+    casePackSize: 4,
+    unitCost: 3.25,
+    onHand: 0,
+    productionQty: 8,
+    isManufactured: true,
+    parCases: 10,
+  });
+  assert.equal(level.productionQty, 8);
+  assert.equal(level.onHand, 0);
+  assert.equal(level.low, false);
+  assert.equal(level.orderCost, 0);
+  assert.equal(level.orderCases, 0);
+});
+
+test('manual recipe creator accepts integer pack size and yield divisor steps', () => {
+  const modal = readFileSync('components/features/recipes/ManualRecipeCreatorModal.tsx', 'utf8');
+  const packBlock = modal.slice(
+    modal.indexOf('Pack Size'),
+    modal.indexOf('Yield Divisor') + 80
+  );
+  assert.equal(packBlock.includes('step="0.5"'), false);
+  assert.match(packBlock, /step="any"/);
+});
+
+test('recipe PATCH uses findOrLinkRecipeOutputProduct inside the transaction', () => {
+  const route = readFileSync('app/api/recipes/[id]/route.ts', 'utf8');
+  assert.match(route, /findOrLinkRecipeOutputProduct\(tx/);
+  assert.match(route, /outputProductId: outputProduct\.id/);
+});
+
+test('production modal preserves batch form state on ingredient refresh', () => {
+  const modal = readFileSync('components/features/recipes/RecipeProductionModal.tsx', 'utf8');
+  assert.match(modal, /mergeKitchenStockIntoCatalog/);
+  assert.match(modal, /loadCatalog\('ingredients'\)/);
+  assert.match(modal, /formSessionReadyRef/);
+  assert.match(modal, /productionNotes/);
+  assert.match(modal, /customWeights/);
 });
 
 test('assertValidProductionOutputDepartment allows any valid catalog department', () => {

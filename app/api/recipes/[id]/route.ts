@@ -7,10 +7,9 @@ import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { recipeIdParamSchema, recipeUpdateBodySchema } from '@/lib/security/schemas/recipes';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
-import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
-import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import {
   computeRecipeCatalogFields,
+  findOrLinkRecipeOutputProduct,
   normalizeRecipeDepartment,
   RecipeDepartmentError,
 } from '@/lib/domains/manufacturing/recipeCatalogProduct';
@@ -109,24 +108,17 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     });
 
     const updated = await prisma.$transaction(async (tx) => {
-      const departmentIds = await loadDepartmentCodeMap(tx);
-      await tx.product.update({
-        where: { id: existing.outputProductId },
-        data: {
-          name: trimmedName,
-          department: nextDepartment,
-          ...departmentIdColumns(nextDepartment, departmentIds),
-          unitType: unitTypeEnum,
-          receivePackSize: pricing.receivePackSize,
-          splitFactor: pricing.splitFactor,
-          casePackSize: pricing.casePackSize,
-          ...(pricing.unitCost > 0 ? { standardCost: Number(pricing.unitCost.toFixed(4)) } : {}),
-          retailPrice: pricing.retailPrice,
-          regularRetailPrice: pricing.retailPrice,
-          targetMargin: pricing.targetMargin,
-          isManufactured: true,
-          catalogActive: true,
-        },
+      const outputProduct = await findOrLinkRecipeOutputProduct(tx, {
+        outputProductId: existing.outputProductId,
+        name: trimmedName,
+        department: nextDepartment,
+        unitType: unitTypeEnum,
+        receivePackSize: pricing.receivePackSize,
+        splitFactor: pricing.splitFactor,
+        casePackSize: pricing.casePackSize,
+        unitCost: pricing.unitCost,
+        retailPrice: pricing.retailPrice,
+        targetMargin: pricing.targetMargin,
       });
 
       await tx.recipeBOM.deleteMany({ where: { recipeId: id } });
@@ -135,6 +127,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         where: { id },
         data: {
           name: trimmedName,
+          outputProductId: outputProduct.id,
           category: category ? String(category).trim() : existing.category,
           yieldPortions: yieldQty,
           instructions: instructions != null ? String(instructions).trim() : existing.instructions,
