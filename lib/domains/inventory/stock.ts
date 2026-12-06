@@ -477,12 +477,20 @@ export function buildStockLevel(input: {
       : input.onHand / casePackSize;
   const onHand = Number((onHandCasesExact * casePackSize).toFixed(2));
   const onHandCases = Number(onHandCasesExact.toFixed(2));
-  const rated = stockFromPar({
+  const parRated = stockFromPar({
     onHand,
     casePackSize,
     unitCost,
     parCases: input.parCases ?? DEFAULT_PAR_CASES,
   });
+  const rated = isManufactured
+    ? {
+        ...parRated,
+        low: false,
+        orderCases: 0,
+        orderCost: 0,
+      }
+    : parRated;
 
   const retailPrice =
     input.retailPrice !== null && input.retailPrice !== undefined && input.retailPrice > 0

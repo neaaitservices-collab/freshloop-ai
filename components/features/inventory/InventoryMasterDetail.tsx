@@ -408,7 +408,8 @@ export function InventoryMasterDetail({
           {catalog.map((row) => {
             const active = row.productId === selected?.productId;
             const margin = currentMargin(row);
-            const urgent = row.daysRemaining <= row.pullDays || row.low;
+            const isParLow = !row.isManufactured && row.low;
+            const urgent = row.daysRemaining <= row.pullDays || isParLow;
             return (
               <li
                 key={row.productId}
@@ -452,7 +453,7 @@ export function InventoryMasterDetail({
                   </p>
                   <div className="flex flex-wrap items-center justify-start gap-1 sm:justify-end">
                     <DaysRemainingBadge days={row.daysRemaining} />
-                    {row.low ? <Badge variant="warning">Low</Badge> : null}
+                    {isParLow ? <Badge variant="warning">Low</Badge> : null}
                     {row.isMarkdown ? (
                       <Badge variant="ocean">
                         {row.markdownPct ? `${row.markdownPct}% off` : 'Markdown'}
