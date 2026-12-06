@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
     if (inStockOnly) {
       levels = filterLevelsWithAnyStock(levels);
     }
-    const low = levels.filter((row) => row.low);
+    const low = levels.filter((row) => !row.isManufactured && row.low);
     const { limit, offset } = parseLevelsPagination(
       req.nextUrl.searchParams.get('limit'),
       req.nextUrl.searchParams.get('offset')

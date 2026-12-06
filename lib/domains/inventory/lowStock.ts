@@ -13,25 +13,41 @@ export type ParStockRow = {
   parUnits: number;
   /** True when this SKU has ever had an inventory ledger row. */
   hasStockHistory?: boolean;
+  /** True for in-house recipe / production output SKUs (not vendor-ordered by par). */
+  isManufactured?: boolean;
   low?: boolean;
   forecastDriven?: boolean;
 };
 
-/** Shelf still has units and is strictly under par. At-par is not below par. */
-export function isBelowPar(row: { onHand: number; parUnits: number }): boolean {
+/** Shelf still has units and is strictly under par. At-par is not below par. Manufactured SKUs are excluded. */
+export function isBelowPar(row: {
+  onHand: number;
+  parUnits: number;
+  isManufactured?: boolean;
+}): boolean {
+  if (row.isManufactured === true) return false;
   return row.onHand > 0 && row.onHand < row.parUnits;
 }
 
-export function belowParSkus<T extends { onHand: number; parUnits: number }>(levels: T[]): T[] {
+export function belowParSkus<
+  T extends { onHand: number; parUnits: number; isManufactured?: boolean },
+>(levels: T[]): T[] {
   return levels.filter(isBelowPar);
 }
 
-export function isOutOfStock(row: { onHand: number; hasStockHistory?: boolean }): boolean {
+export function isOutOfStock(row: {
+  onHand: number;
+  hasStockHistory?: boolean;
+  isManufactured?: boolean;
+}): boolean {
+  if (row.isManufactured === true) return false;
   return row.onHand <= 0 && row.hasStockHistory === true;
 }
 
-/** Empty shelf that has been stocked before. Never-received catalog rows are excluded. */
-export function outOfStockSkus<T extends { onHand: number; hasStockHistory?: boolean }>(levels: T[]): T[] {
+/** Empty shelf that has been stocked before. Never-received catalog rows and manufactured SKUs are excluded. */
+export function outOfStockSkus<
+  T extends { onHand: number; hasStockHistory?: boolean; isManufactured?: boolean },
+>(levels: T[]): T[] {
   return levels.filter(isOutOfStock);
 }
 
@@ -41,7 +57,12 @@ export function outOfStockSkus<T extends { onHand: number; hasStockHistory?: boo
  */
 export function forecastSuggestedSkus<T extends ParStockRow>(levels: T[]): T[] {
   return levels.filter(
-    (row) => Boolean(row.low) && Boolean(row.forecastDriven) && !isBelowPar(row) && !isOutOfStock(row)
+    (row) =>
+      row.isManufactured !== true &&
+      Boolean(row.low) &&
+      Boolean(row.forecastDriven) &&
+      !isBelowPar(row) &&
+      !isOutOfStock(row)
   );
 }
 
@@ -57,11 +78,19 @@ export function listedForecastLines<T extends ParStockRow>(
  * Bulk "Approve forecasted POs" set. Every low forecast row that is not sent,
  * including rows already counted as below par or out of stock.
  */
-export function forecastApprovalLines<T extends { low?: boolean; forecastDriven?: boolean }>(
+export function forecastApprovalLines<
+  T extends { low?: boolean; forecastDriven?: boolean; isManufactured?: boolean },
+>(
   levels: T[],
   isSent?: (row: T) => boolean
 ): T[] {
-  return levels.filter((row) => Boolean(row.low) && Boolean(row.forecastDriven) && !isSent?.(row));
+  return levels.filter(
+    (row) =>
+      row.isManufactured !== true &&
+      Boolean(row.low) &&
+      Boolean(row.forecastDriven) &&
+      !isSent?.(row)
+  );
 }
 
 export function stockAlertCounts<T extends ParStockRow>(levels: T[]): {
