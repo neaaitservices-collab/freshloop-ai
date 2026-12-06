@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AdminInvoiceDetail } from '@/components/features/admin/AdminInvoiceDetail';
 import { AdminInvoiceList } from '@/components/features/admin/AdminInvoiceList';
-import { openAdminInvoiceDetail } from '@/app/admin/invoices/[id]/page';
+import { openAdminInvoiceDetail } from '@/lib/domains/receiving/adminInvoiceDetail';
 import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import { AuthError } from '@/lib/auth/session';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { listReceivingDeliveryLogs } from '@/lib/domains/receiving/receivingDeliveries';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import {
@@ -19,27 +20,12 @@ import {
   isInvoiceOcrReceiveRequest,
   receiveAcceptedInvoiceOcr,
 } from '@/lib/domains/receiving/invoiceOcrReceive';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertHotPathRateLimit } from '@/lib/security/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
-interface SavedPack {
-  id: string;
-  itemName: string;
-  casesReceived: number;
-  caseCost: number;
-  packSize: number;
-  splitFactor: number;
-  retailUnit: string;
-  targetMargin: number;
-  totalRetailUnits: number | null;
-  unitCost: number | null;
-  targetSrp: number | null;
-  currentRetailPrice: number;
-  currentMarginPct: number | null;
-  savedAt: string;
-}
-
-const savedPacks: SavedPack[] = [];
+const receivingLogRequestSchema = z.record(z.string(), z.unknown());
 
 export async function GET() {
   try {
@@ -56,7 +42,10 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireReceivingStaff();
-    const body = (await req.json()) as Record<string, unknown>;
+    const limited = assertHotPathRateLimit(actor.id, 'receivingPost');
+    if (limited) return limited;
+
+    const body = await parseJsonBody(req, receivingLogRequestSchema);
 
     if (isInvoiceOcrReceiveRequest(body)) {
       const outcome = await receiveAcceptedInvoiceOcr({
@@ -76,10 +65,6 @@ export async function POST(req: NextRequest) {
       };
       const postedLine = outcome.lines[0];
       const record = postedLine ? buildSavedPackRecord(postedLine) : null;
-      if (record) {
-        savedPacks.unshift(record);
-        if (savedPacks.length > 50) savedPacks.pop();
-      }
       const status = receivingLineHttpStatus(stock);
       return NextResponse.json(
         {
@@ -87,7 +72,6 @@ export async function POST(req: NextRequest) {
           destination: stock.posted ? 'ledger' : 'session',
           record,
           stock,
-          savedCount: savedPacks.length,
           ...(status === 409 ? { error: stock.posted ? undefined : stock.reason, code: 'DELIVERY_CONFLICT' } : {}),
         },
         { status }
@@ -121,9 +105,6 @@ export async function POST(req: NextRequest) {
     await assertReceivingDepartmentsChosen([input], supplierName);
 
     const record = buildSavedPackRecord(input);
-    savedPacks.unshift(record);
-    if (savedPacks.length > 50) savedPacks.pop();
-
     const posted = await postReceivingLogToInventory(input, actor.id, supplierName, undefined, true);
     const stock = posted.stock;
 
@@ -134,7 +115,6 @@ export async function POST(req: NextRequest) {
         destination: stock.posted ? 'ledger' : 'session',
         record,
         stock,
-        savedCount: savedPacks.length,
         ...(status === 409 ? { error: stock.posted ? undefined : stock.reason, code: 'DELIVERY_CONFLICT' } : {}),
       },
       { status }

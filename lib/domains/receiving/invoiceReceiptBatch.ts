@@ -22,10 +22,10 @@ import {
 } from '@/lib/domains/inventory/receivingDepartment';
 import {
   normalizeDeliveryUuid,
-  receivingDeliveryPayloadHash,
   DELIVERY_PAYLOAD_CONFLICT_ERROR,
   DELIVERY_UUID_REQUIRED_ERROR,
 } from '@/lib/domains/receiving/deliveryIdentity';
+import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { isMissingSupplierProductMatches, normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import {

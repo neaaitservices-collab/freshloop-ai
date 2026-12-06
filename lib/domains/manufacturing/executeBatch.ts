@@ -23,9 +23,9 @@ import {
   type FallbackRecipeCatalogEntry,
 } from '@/lib/domains/manufacturing/fallbackRecipes';
 import {
-  manufacturingPayloadHash,
   type ManufacturingPayloadInput,
 } from '@/lib/domains/manufacturing/manufacturingPayload';
+import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayloadHash';
 import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
 import { ProductionBatchStateError } from '@/lib/domains/manufacturing/productionBatchLifecycle';
 
@@ -129,7 +129,7 @@ export interface ManufacturingBatchOutcome {
 }
 
 export { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
-export { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayload';
+export { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayloadHash';
 
 function confirmedBatchMatchesPost(response: unknown, payload: ManufacturingPayloadInput): boolean {
   if (!response || typeof response !== 'object') return false;

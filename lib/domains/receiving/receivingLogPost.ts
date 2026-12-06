@@ -13,9 +13,9 @@ import {
   LEGACY_SCAN_STASH_ERROR,
   normalizeDeliveryUuid,
   ReceivingDeliveryConflict,
-  receivingDeliveryPayloadHash,
   RETIRED_POSITIONAL_DELIVERY_ERROR,
 } from '@/lib/domains/receiving/deliveryIdentity';
+import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import { normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
