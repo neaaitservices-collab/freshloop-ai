@@ -7,6 +7,12 @@ const store = new Map<string, Bucket>();
 /** Default mutation window (1 minute). */
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 
+/** Periodic sweep interval and hard cap so stale keys cannot grow unbounded. */
+export const RATE_LIMIT_PRUNE_INTERVAL_MS = 60_000;
+export const RATE_LIMIT_MAX_KEYS = 10_000;
+
+let lastPrunedAt = 0;
+
 /**
  * Tighter per-route caps for ledger ingest, POS, and AI-heavy handlers.
  * Best-effort in-memory (per server instance); pair with edge/WAF limits in production.
@@ -22,6 +28,44 @@ export const HOT_PATH_RATE_LIMITS = {
 
 export type HotPathRateLimitId = keyof typeof HOT_PATH_RATE_LIMITS;
 
+/** Deterministically remove expired buckets from the in-memory store. */
+export function pruneExpiredRateLimits(now = Date.now()): number {
+  let removed = 0;
+  for (const [key, bucket] of store) {
+    if (now >= bucket.resetAt) {
+      store.delete(key);
+      removed += 1;
+    }
+  }
+  lastPrunedAt = now;
+  return removed;
+}
+
+function enforceStoreBounds(now: number, maxKeys = RATE_LIMIT_MAX_KEYS): void {
+  if (
+    now < lastPrunedAt ||
+    now - lastPrunedAt >= RATE_LIMIT_PRUNE_INTERVAL_MS ||
+    store.size >= maxKeys
+  ) {
+    pruneExpiredRateLimits(now);
+  }
+  if (store.size >= maxKeys) {
+    for (const oldestKey of store.keys()) {
+      store.delete(oldestKey);
+      if (store.size < maxKeys) break;
+    }
+  }
+}
+
+export function rateLimitStoreSize(): number {
+  return store.size;
+}
+
+export function clearRateLimitStore(): void {
+  store.clear();
+  lastPrunedAt = 0;
+}
+
 /** Best-effort in-memory limiter (per server instance). Suitable for abuse prevention on hot mutations. */
 /** True when the window is already exhausted. Does not count this request. */
 export function isOverRateLimit(
@@ -29,7 +73,11 @@ export function isOverRateLimit(
   opts: { limit: number; windowMs: number }
 ): boolean {
   const bucket = store.get(key);
-  if (!bucket || Date.now() >= bucket.resetAt) return false;
+  if (!bucket) return false;
+  if (Date.now() >= bucket.resetAt) {
+    store.delete(key);
+    return false;
+  }
   return bucket.count >= opts.limit;
 }
 
@@ -40,8 +88,14 @@ export function checkRateLimit(
   const now = Date.now();
   let bucket = store.get(key);
   if (!bucket || now >= bucket.resetAt) {
+    if (bucket) {
+      store.delete(key);
+    }
+    enforceStoreBounds(now);
     bucket = { count: 0, resetAt: now + opts.windowMs };
     store.set(key, bucket);
+  } else if (now < lastPrunedAt || now - lastPrunedAt >= RATE_LIMIT_PRUNE_INTERVAL_MS) {
+    pruneExpiredRateLimits(now);
   }
   bucket.count += 1;
   if (bucket.count > opts.limit) {

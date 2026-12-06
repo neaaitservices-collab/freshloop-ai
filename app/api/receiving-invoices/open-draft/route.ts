@@ -5,6 +5,7 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingStaff } from '@/lib/auth/guardRoute';
 import { discardOpenInvoiceScan, loadOpenInvoiceScan } from '@/lib/domains/receiving/openInvoiceScanStore';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +30,8 @@ export async function GET() {
 export async function DELETE(req: NextRequest) {
   try {
     const actor = await requireReceivingStaff();
+    const limited = assertMutationRateLimit(actor.id, 'receiving-invoices-open-draft-discard', 30);
+    if (limited) return limited;
     const body = await parseJsonBody(req, discardSchema);
     const discarded = await discardOpenInvoiceScan(actor.id, body.draftId);
     if (!discarded.ok) {

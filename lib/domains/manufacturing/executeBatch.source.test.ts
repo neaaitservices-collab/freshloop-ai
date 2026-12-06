@@ -26,3 +26,11 @@ test('operation row is inserted before stock consumption in the same function', 
   assert.equal(execute.includes('MFG-${Date.now()'), false);
   assert.match(execute, /manufacturingBatchReferenceId\(operationId\)/);
 });
+
+test('recipe lookup runs ahead of catalog unit enumeration', () => {
+  const recipeAt = execute.indexOf('prisma.recipe.findUnique');
+  const unitsAt = execute.indexOf('listCatalogUnits(false)');
+  assert.ok(recipeAt > 0);
+  assert.ok(unitsAt > 0);
+  assert.ok(recipeAt < unitsAt);
+});

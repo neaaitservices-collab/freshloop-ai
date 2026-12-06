@@ -7,6 +7,7 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import {
+  CatalogUnitInUseError,
   deleteCatalogUnit,
   updateCatalogUnit,
 } from '@/lib/domains/catalog/unitCatalog';
@@ -60,7 +61,12 @@ export async function DELETE(
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
-    const message = error instanceof Error ? error.message : 'Unit could not be deleted.';
-    return NextResponse.json({ success: false, error: message }, { status: 409 });
+    if (error instanceof CatalogUnitInUseError) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
+        { status: error.statusCode }
+      );
+    }
+    return apiErrorFromUnknown(error, 'Unit could not be deleted.');
   }
 }

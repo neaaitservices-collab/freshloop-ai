@@ -16,6 +16,7 @@ import { getStaffAccountDb } from '@/lib/auth/staffAccountStore';
 import { invalidateReferenceDataCaches } from '@/lib/domains/inventory/inventoryCache';
 import { getStaffHourlyRate, setStaffHourlyRate } from '@/lib/auth/staffHourlyRate';
 import { InvalidJsonBodyError } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffReactivateBodySchema, staffUpdateBodySchema } from '@/lib/security/schemas/staff';
 import { isManager, isRoleName, type StaffUser } from '@/lib/utils/roles';
 
@@ -58,6 +59,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     const raw = await readJson(req);
     if (staffReactivateBodySchema.safeParse(raw).success) {
       const actor = await requireAdminStaff();
+      const limited = assertMutationRateLimit(actor.id, 'users-update', 30);
+      if (limited) return limited;
       const user = await reactivateStaff(getStaffAccountDb(), actor, id);
       const hourlyRate = await getStaffHourlyRate(id);
       invalidateReferenceDataCaches();
@@ -65,6 +68,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     }
 
     const actor = bodyHasRole(raw) ? await requireAdminStaff() : await requireStaffEditor();
+    const limited = assertMutationRateLimit(actor.id, 'users-update', 30);
+    if (limited) return limited;
     const body = staffUpdateBodySchema.parse(raw);
     const isSelf = actor.id === id;
     if (!isSelf && !isManager(actor.role)) {
@@ -139,6 +144,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
 export async function DELETE(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const actor = await requireAdminStaff();
+    const limited = assertMutationRateLimit(actor.id, 'users-deactivate', 20);
+    if (limited) return limited;
     const { id } = await context.params;
     await deactivateStaff(getStaffAccountDb(), actor, id);
     invalidateReferenceDataCaches();

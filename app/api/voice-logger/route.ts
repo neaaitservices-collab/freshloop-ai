@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Department } from '@prisma/client';
 import { generateContentWithFallback, parseModelJson } from '@/lib/domains/ai/gemini';
 import {
+  MAX_AUDIO_BYTES,
   transcribeWithWhisper,
   WhisperNotConfiguredError,
   WhisperTranscriptionError,
@@ -12,6 +13,12 @@ import { CATALOG_DEPARTMENTS, departmentPromptUnion } from '@/lib/domains/invent
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertHotPathRateLimit } from '@/lib/security/rateLimit';
+import {
+  voiceLoggerBodySchema,
+  type VoiceLoggerBodyInput,
+} from '@/lib/security/schemas/voiceLogger';
 
 // ============================================================================
 // Types & Interfaces for Phase 3 Voice Logger + Fuzzy Product Matcher
@@ -405,27 +412,38 @@ async function parseVoiceWithGemini15Flash(
 // POST /api/voice-logger
 // ============================================================================
 
-type VoiceLoggerBody = {
-  audioBase64?: string;
-  mimeType?: string;
-  spokenText?: string;
-  confirmCommit?: boolean;
-  confirmedItems?: Array<{
-    product_id: string;
-    quantity: number;
-    target_action: VoiceTargetAction;
-    condition?: string;
-  }>;
-  staffId?: string;
-  transcript?: string;
-  clientMutationId?: string;
-};
+const MAX_VOICE_AUDIO_CHARS = 8 * 1024 * 1024;
+const MAX_MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 
-async function readVoiceLoggerRequest(req: NextRequest): Promise<VoiceLoggerBody> {
+class VoiceRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'VoiceRequestError';
+    this.status = status;
+  }
+}
+
+async function readVoiceLoggerRequest(req: NextRequest): Promise<VoiceLoggerBodyInput> {
   const contentType = req.headers.get('content-type') ?? '';
+  const declaredBytes = Number(req.headers.get('content-length') ?? '0');
 
   if (contentType.includes('multipart/form-data')) {
-    const form = await req.formData();
+    if (
+      Number.isFinite(declaredBytes) &&
+      declaredBytes > MAX_AUDIO_BYTES + MAX_MULTIPART_OVERHEAD_BYTES
+    ) {
+      throw new VoiceRequestError('Audio file exceeds the 24MB upload limit.', 413);
+    }
+
+    let form: FormData;
+    try {
+      form = await req.formData();
+    } catch {
+      throw new VoiceRequestError('Request body must be valid multipart form-data.', 400);
+    }
+
     const confirmCommit = String(form.get('confirmCommit') ?? '') === 'true';
     const spokenText = form.get('spokenText')?.toString();
     const transcript = form.get('transcript')?.toString();
@@ -433,29 +451,30 @@ async function readVoiceLoggerRequest(req: NextRequest): Promise<VoiceLoggerBody
     /** Ignored for ledger auth (session user is canonical); kept for response parity with JSON bodies. */
     const staffId = form.get('staffId')?.toString();
 
-    const multipartBase = (): Pick<
-      VoiceLoggerBody,
-      'confirmCommit' | 'confirmedItems' | 'transcript' | 'clientMutationId' | 'staffId'
-    > => ({
-      confirmCommit,
-      confirmedItems,
-      transcript,
-      clientMutationId,
-      staffId,
-    });
-
-    let confirmedItems: VoiceLoggerBody['confirmedItems'];
+    let confirmedItems: unknown;
     const confirmedRaw = form.get('confirmedItems');
     if (typeof confirmedRaw === 'string' && confirmedRaw.trim()) {
       try {
-        confirmedItems = JSON.parse(confirmedRaw) as VoiceLoggerBody['confirmedItems'];
+        confirmedItems = JSON.parse(confirmedRaw);
       } catch {
-        confirmedItems = undefined;
+        throw new VoiceRequestError('confirmedItems must be valid JSON.', 400);
       }
     }
 
+    const validatedBase = voiceLoggerBodySchema.parse({
+      confirmCommit,
+      ...(confirmedItems !== undefined ? { confirmedItems } : {}),
+      ...(spokenText !== undefined ? { spokenText } : {}),
+      ...(transcript !== undefined ? { transcript } : {}),
+      ...(clientMutationId !== undefined ? { clientMutationId } : {}),
+      ...(staffId !== undefined ? { staffId } : {}),
+    });
+
     const audio = form.get('audio');
     if (audio instanceof File && audio.size > 0) {
+      if (audio.size > MAX_AUDIO_BYTES) {
+        throw new VoiceRequestError('Audio file exceeds the 24MB upload limit.', 413);
+      }
       const buffer = Buffer.from(await audio.arrayBuffer());
       try {
         const { transcript: whisperText } = await transcribeWithWhisper(
@@ -464,40 +483,41 @@ async function readVoiceLoggerRequest(req: NextRequest): Promise<VoiceLoggerBody
           audio.type || 'audio/webm'
         );
         return {
-          ...multipartBase(),
-          spokenText: whisperText || spokenText,
-          transcript: transcript?.trim() || whisperText || spokenText,
+          ...validatedBase,
+          spokenText: whisperText || validatedBase.spokenText,
+          transcript: validatedBase.transcript?.trim() || whisperText || validatedBase.spokenText,
         };
       } catch (err) {
-        if (err instanceof WhisperNotConfiguredError && spokenText?.trim()) {
+        if (err instanceof WhisperNotConfiguredError && validatedBase.spokenText?.trim()) {
           return {
-            ...multipartBase(),
-            spokenText,
-            transcript: transcript?.trim() || spokenText,
+            ...validatedBase,
+            spokenText: validatedBase.spokenText,
+            transcript: validatedBase.transcript?.trim() || validatedBase.spokenText,
           };
         }
         throw err;
       }
     }
 
-    return {
-      ...multipartBase(),
-      spokenText,
-    };
+    return validatedBase;
   }
 
-  try {
-    return (await req.json()) as VoiceLoggerBody;
-  } catch {
-    throw new Error('Request body must be valid JSON or multipart form-data with an audio field.');
+  if (
+    Number.isFinite(declaredBytes) &&
+    declaredBytes > MAX_VOICE_AUDIO_CHARS + MAX_MULTIPART_OVERHEAD_BYTES
+  ) {
+    throw new VoiceRequestError('Voice audio is too large. Record a shorter clip.', 413);
   }
+
+  return parseJsonBody(req, voiceLoggerBodySchema);
 }
-
-const MAX_VOICE_AUDIO_CHARS = 8 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireOperationalStaff();
+    const limited = assertHotPathRateLimit(actor.id, 'voiceLogger');
+    if (limited) return limited;
+
     const body = await readVoiceLoggerRequest(req);
     if (typeof body.audioBase64 === 'string' && body.audioBase64.length > MAX_VOICE_AUDIO_CHARS) {
       return NextResponse.json(
@@ -523,19 +543,6 @@ export async function POST(req: NextRequest) {
       typeof body.clientMutationId === 'string' ? body.clientMutationId.trim() : '';
 
     if (confirmCommit && Array.isArray(confirmedItems) && confirmedItems.length > 0) {
-      const invalid = confirmedItems.find(
-        (item) => !item.product_id?.trim() || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0
-      );
-      if (invalid) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: 'Each confirmed item needs a product_id and a positive quantity.',
-          },
-          { status: 400 }
-        );
-      }
-
       const { commitConfirmedVoiceItems } = await import('@/lib/domains/inventory/voiceCommit');
       const committedVoice = await commitConfirmedVoiceItems({
         actorId: actor.id,
@@ -656,6 +663,13 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
+
+    if (error instanceof VoiceRequestError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
 
     if (error instanceof WhisperNotConfiguredError) {
       return NextResponse.json(

@@ -75,6 +75,20 @@ function zodErrorMessage(error: ZodError): string {
 
 function isClientSafeMessage(message: string): boolean {
   const lower = message.toLowerCase();
+  if (
+    message.includes('\n') ||
+    lower.includes('prisma') ||
+    lower.includes('migrate') ||
+    lower.includes('db:generate') ||
+    lower.includes('floor_bundle_promos') ||
+    lower.includes('enoent') ||
+    lower.includes('select ') ||
+    lower.includes('insert ') ||
+    lower.includes('update ') ||
+    lower.includes('delete ')
+  ) {
+    return false;
+  }
   return (
     lower.includes('not found') ||
     lower.includes('required') ||
@@ -90,17 +104,14 @@ function isClientSafeMessage(message: string): boolean {
     lower.includes('below cost') ||
     lower.includes('bundle promo') ||
     lower.includes('bundle calculator') ||
-    lower.includes('store manager can use set bundles') ||
-    lower.includes('migrate deploy') ||
-    lower.includes('floor_bundle_promos') ||
-    lower.includes('db:generate')
+    lower.includes('store manager can use set bundles')
   );
 }
 
 export function prismaSetupHint(error: unknown): string | null {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
   if (error.code === 'P2021') {
-    return 'Set bundles storage is not on this database yet. Run: npx prisma migrate deploy';
+    return 'This feature is temporarily unavailable while database storage is being updated.';
   }
   return null;
 }
@@ -170,9 +181,6 @@ export function apiErrorFromUnknown(
         : 500;
     if (status >= 500) {
       logServerError('api', error, context);
-      if (isClientSafeMessage(message)) {
-        return apiError(message, 500);
-      }
       return apiError(fallback, 500);
     }
     if (isClientSafeMessage(message)) {

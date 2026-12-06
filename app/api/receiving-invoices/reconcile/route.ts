@@ -4,6 +4,7 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingStaff } from '@/lib/auth/guardRoute';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { reconcileSupplierInvoice } from '@/lib/domains/receiving/supplierInvoiceIdentity';
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,8 @@ const bodySchema = z
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireReceivingStaff();
+    const limited = assertMutationRateLimit(actor.id, 'receiving-invoices-reconcile', 30);
+    if (limited) return limited;
     const body = await parseJsonBody(req, bodySchema);
     const resolved = await reconcileSupplierInvoice({
       actorId: actor.id,

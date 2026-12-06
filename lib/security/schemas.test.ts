@@ -20,6 +20,12 @@ import {
   receiveCreditSchema,
   voidActivitySchema,
 } from '@/lib/security/schemas/supplierActivity';
+import {
+  MAX_VOICE_CONFIRMED_ITEMS,
+  voiceLoggerBodySchema,
+} from '@/lib/security/schemas/voiceLogger';
+import { receivingDispositionBodySchema } from '@/lib/security/schemas/receivingDisposition';
+import { adminSettingsPatchBodySchema } from '@/lib/security/schemas/settings';
 
 function schemaMessages(error: { issues: readonly { message: string }[] }): string[] {
   const messages: string[] = [];
@@ -381,5 +387,110 @@ describe('security schemas', () => {
     if (noted.success) {
       assert.equal(noted.data.priceOverrideAuditNote, 'Manager confirmed the scanned case cost.');
     }
+  });
+
+  it('validates voice logger commit payloads and caps confirmedItems length', () => {
+    const valid = voiceLoggerBodySchema.safeParse({
+      confirmCommit: true,
+      staffId: 'ignored-client-id',
+      transcript: '2 lbs bruised bananas',
+      clientMutationId: 'mut-voice-1',
+      confirmedItems: [
+        { product_id: 'prod-1', quantity: 2, target_action: 'PULL_RESCUE', condition: 'Bruised' },
+      ],
+    });
+    assert.equal(valid.success, true);
+
+    assert.equal(
+      voiceLoggerBodySchema.safeParse({ confirmCommit: true, confirmedItems: [] }).success,
+      false
+    );
+
+    const tooMany = Array.from({ length: MAX_VOICE_CONFIRMED_ITEMS + 1 }, (_, i) => ({
+      product_id: `prod-${i}`,
+      quantity: 1,
+      target_action: 'DISCARD' as const,
+    }));
+    assert.equal(
+      voiceLoggerBodySchema.safeParse({ confirmCommit: true, confirmedItems: tooMany }).success,
+      false
+    );
+
+    assert.equal(
+      voiceLoggerBodySchema.safeParse({
+        confirmCommit: true,
+        confirmedItems: [{ product_id: 'prod-1', quantity: -1, target_action: 'DISCARD' }],
+      }).success,
+      false
+    );
+  });
+
+  it('validates receiving disposition payloads and rejects negative or unknown fields', () => {
+    const ok = receivingDispositionBodySchema.parse({
+      externalLogId: 'log-123',
+      itemName: 'Organic Apples',
+      casesReceived: 2,
+      caseCost: 24.5,
+      reason: 'NOT_RECEIVED',
+    });
+    assert.equal(ok.casesReceived, 2);
+    assert.equal(ok.caseCost, 24.5);
+
+    assert.equal(
+      receivingDispositionBodySchema.safeParse({
+        externalLogId: 'log-123',
+        itemName: 'Organic Apples',
+        casesReceived: -1,
+        caseCost: 10,
+        reason: 'REMOVED',
+      }).success,
+      false
+    );
+
+    assert.equal(
+      receivingDispositionBodySchema.safeParse({
+        externalLogId: 'log-123',
+        itemName: 'Organic Apples',
+        casesReceived: 1,
+        caseCost: 10,
+        reason: 'REMOVED',
+        extraKey: true,
+      }).success,
+      false
+    );
+  });
+
+  it('validates admin settings PATCH body including numeric strings and rejects unknown keys', () => {
+    const ok = adminSettingsPatchBodySchema.parse({
+      storeName: 'FreshLoop Market',
+      targetWastePct: 2.5,
+      scrapBucketVolumeL: '20',
+      estimatedWeightPerLiterKg: '0.65',
+      defaultScrapCostPerKg: '3.5',
+      defaultLaborRatePerHour: 17.6,
+      pullSensitivityDays: 3,
+      costGuardrailVariancePct: 20,
+      priceChangeThresholdPct: 8,
+      defaultParCases: 2.4,
+    });
+    assert.equal(ok.scrapBucketVolumeL, 20);
+    assert.equal(ok.defaultParCases, 2);
+
+    assert.equal(
+      adminSettingsPatchBodySchema.safeParse({
+        storeName: 'FreshLoop Market',
+        targetWastePct: 2.5,
+        scrapBucketVolumeL: 20,
+        estimatedWeightPerLiterKg: 0.65,
+        defaultScrapCostPerKg: 3.5,
+        defaultLaborRatePerHour: 17.6,
+        pullSensitivityDays: 3,
+        costGuardrailVariancePct: 20,
+        priceChangeThresholdPct: 8,
+        defaultParCases: 2,
+        unexpected: 'evil',
+      }).success,
+      false
+    );
   });
 });
