@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import {
@@ -18,13 +19,25 @@ import {
   isInvoiceOcrReceiveRequest,
   receiveAcceptedInvoiceOcr,
 } from '@/lib/domains/receiving/invoiceOcrReceive';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertHotPathRateLimit } from '@/lib/security/rateLimit';
 
 export const dynamic = 'force-dynamic';
+
+const receivingBatchRequestSchema = z
+  .object({
+    supplierId: z.string().optional(),
+    items: z.unknown().optional(),
+  })
+  .passthrough();
 
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireReceivingStaff();
-    const body = (await req.json()) as {
+    const limited = assertHotPathRateLimit(actor.id, 'receivingPost');
+    if (limited) return limited;
+
+    const body = (await parseJsonBody(req, receivingBatchRequestSchema)) as {
       supplierId?: string;
       items?: Array<Partial<ReceivingLogPostInput> & { externalLogId?: string }>;
     };

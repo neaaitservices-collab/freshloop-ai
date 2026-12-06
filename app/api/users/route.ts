@@ -7,13 +7,15 @@ import { requireManagerStaff } from '@/lib/auth/guardRoute';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireSessionUser } from '@/lib/auth/session';
 import { MANAGER_ROLES } from '@/lib/auth/permissions';
-import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
 import { hashPassword } from '@/lib/auth/password';
 import { createPasswordResetToken, passwordResetUrl } from '@/lib/auth/passwordReset';
 import { setStaffHourlyRate } from '@/lib/auth/staffHourlyRate';
 import { invalidateReferenceDataCaches } from '@/lib/domains/inventory/inventoryCache';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
+import { staffCreateBodySchema } from '@/lib/security/schemas/staff';
 import { positionByLabel } from '@/lib/utils/positions';
 import { roleAtOrAbove, type StaffUser } from '@/lib/utils/roles';
 
@@ -71,18 +73,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireManagerStaff();
-    const body = (await req.json()) as {
-      name?: string;
-      email?: string;
-      position?: string;
-      role?: string;
-      hourlyRate?: number;
-    };
-    const name = body.name?.trim() ?? '';
-    const emailParsed = z.string().trim().email().max(254).safeParse(body.email ?? '');
-    const email = emailParsed.success ? emailParsed.data.toLowerCase() : '';
-    const assigned = positionByLabel(body.position ?? '');
-    if (!name || !emailParsed.success || !assigned) {
+    const limited = assertMutationRateLimit(actor.id, 'users-create', 30);
+    if (limited) return limited;
+
+    const body = await parseJsonBody(req, staffCreateBodySchema);
+    const name = body.name;
+    const email = body.email.toLowerCase();
+    const assigned = positionByLabel(body.position);
+    if (!assigned) {
       return NextResponse.json(
         {
           success: false,
@@ -100,14 +98,7 @@ export async function POST(req: NextRequest) {
     }
     let hourlyRate: number;
     if (body.hourlyRate !== undefined) {
-      const parsed = Number(body.hourlyRate);
-      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 10_000) {
-        return NextResponse.json(
-          { success: false, error: 'Hourly wage must be a positive number.' },
-          { status: 400 }
-        );
-      }
-      hourlyRate = Number(parsed.toFixed(2));
+      hourlyRate = Number(body.hourlyRate.toFixed(2));
     } else {
       const storeSetting = await findLatestStoreSetting();
       hourlyRate = Number((storeSetting?.defaultLaborRatePerHour ?? 17.6).toFixed(2));

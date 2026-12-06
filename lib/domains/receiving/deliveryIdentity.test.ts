@@ -15,8 +15,8 @@ import {
   isDeliveryUuid,
   isRetiredPositionalDeliveryId,
   LEGACY_SCAN_STASH_ERROR,
-  receivingDeliveryPayloadHash,
 } from '@/lib/domains/receiving/deliveryIdentity';
+import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { interpretReceivingBatchResponse } from '@/lib/domains/receiving/receivingBatchResult';
 import {
   receivingLineHttpStatus,

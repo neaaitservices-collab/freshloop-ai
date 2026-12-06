@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Department, InventoryLocation, Prisma } from '@prisma/client';
-import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentity';
+import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';

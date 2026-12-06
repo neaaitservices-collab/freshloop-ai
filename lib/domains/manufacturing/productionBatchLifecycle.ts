@@ -2,10 +2,8 @@ import { ManufacturingOperationStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
-import {
-  manufacturingPayloadHash,
-  type ManufacturingPayloadInput,
-} from '@/lib/domains/manufacturing/manufacturingPayload';
+import { type ManufacturingPayloadInput } from '@/lib/domains/manufacturing/manufacturingPayload';
+import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayloadHash';
 
 export class ProductionBatchStateError extends Error {
   readonly code: string;

@@ -4,7 +4,7 @@
  */
 
 const WHISPER_MODEL = 'whisper-1';
-const MAX_AUDIO_BYTES = 24 * 1024 * 1024; // OpenAI limit is 25MB
+export const MAX_AUDIO_BYTES = 24 * 1024 * 1024; // OpenAI limit is 25MB
 
 export class WhisperNotConfiguredError extends Error {
   constructor() {
