@@ -5,7 +5,14 @@ import { ChefHat, Plus, Trash2, X, AlertCircle, CheckCircle2, Loader2, Scale } f
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
+import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { computeRecipeBatchCost } from '@/lib/domains/manufacturing/batchCost';
+import {
+  inferDepartmentFromRecipeCategory,
+  normalizeRecipeDepartment,
+  suggestRecipeRetailPrices,
+} from '@/lib/domains/manufacturing/recipeDepartmentPricing';
+import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
 
 interface InventoryProductOption {
   id: string;
@@ -32,7 +39,12 @@ type DbRecipePayload = {
   laborHours?: number | null;
   laborRate?: number | null;
   packagingCostPerUnit?: number | null;
-  outputProduct?: { unitType?: string };
+  outputProduct?: {
+    unitType?: string;
+    department?: string;
+    receivePackSize?: number | null;
+    splitFactor?: number | null;
+  };
   bomLines?: Array<{
     ingredientProductId: string;
     quantityRequired: number;
@@ -57,9 +69,14 @@ export function ManualRecipeCreatorModal({
   onRecipeCreated,
   onRecipeUpdated,
 }: ManualRecipeCreatorModalProps) {
+  const departmentOptions = useDepartmentOptions();
   const [recipeName, setRecipeName] = useState('');
   const [category, setCategory] = useState('Salad / Panzanella');
+  const [department, setDepartment] = useState('DELI_KITCHEN');
+  const [departmentTouched, setDepartmentTouched] = useState(false);
   const [yieldPortions, setYieldPortions] = useState<number | ''>(10);
+  const [packSize, setPackSize] = useState<number | ''>(10);
+  const [splitFactor, setSplitFactor] = useState<number | ''>(1);
   const [outputUnit, setOutputUnit] = useState('TUB');
   const [targetRetailPrice, setTargetRetailPrice] = useState<number | ''>(7.99);
   const [instructions, setInstructions] = useState('');
@@ -92,9 +109,19 @@ export function ManualRecipeCreatorModal({
         if (editRecipeId && data.success && Array.isArray(data.recipes)) {
           const raw = (data.recipes as DbRecipePayload[]).find((r) => r.id === editRecipeId);
           if (raw) {
+            const loadedCategory = raw.category ?? 'Prepared Hot Meal';
             setRecipeName(raw.name ?? '');
-            setCategory(raw.category ?? 'Prepared Hot Meal');
-            setYieldPortions(raw.yieldPortions ?? 10);
+            setCategory(loadedCategory);
+            setDepartment(
+              normalizeRecipeDepartment(
+                raw.outputProduct?.department ?? inferDepartmentFromRecipeCategory(loadedCategory)
+              )
+            );
+            setDepartmentTouched(true);
+            const loadedYield = raw.yieldPortions ?? 10;
+            setYieldPortions(loadedYield);
+            setPackSize(raw.outputProduct?.receivePackSize ?? loadedYield);
+            setSplitFactor(raw.outputProduct?.splitFactor ?? 1);
             setOutputUnit(raw.outputProduct?.unitType ?? 'TUB');
             setTargetRetailPrice(raw.targetRetailPrice ?? '');
             setInstructions(raw.instructions ?? '');
@@ -120,7 +147,11 @@ export function ManualRecipeCreatorModal({
         } else if (!editRecipeId) {
           setRecipeName('');
           setCategory('Salad / Panzanella');
+          setDepartment('DELI_KITCHEN');
+          setDepartmentTouched(false);
           setYieldPortions(10);
+          setPackSize(10);
+          setSplitFactor(1);
           setOutputUnit('TUB');
           setTargetRetailPrice(7.99);
           setInstructions('');
@@ -195,6 +226,10 @@ export function ManualRecipeCreatorModal({
 
   const price = typeof targetRetailPrice === 'number' ? targetRetailPrice : 0;
   const marginPct = batchEconomics.grossMarginPct(price);
+  const suggestedPrices = suggestRecipeRetailPrices(batchEconomics.unitCost);
+  const packNum = typeof packSize === 'number' && packSize > 0 ? packSize : yieldNum > 0 ? yieldNum : 1;
+  const splitNum = typeof splitFactor === 'number' && splitFactor > 0 ? splitFactor : 1;
+  const retailUnitsPerBatch = sellableUnitsPerCase(packNum, splitNum);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -225,15 +260,22 @@ export function ManualRecipeCreatorModal({
     const laborRateValue = optionalNumber(laborRate);
     const packagingValue = optionalNumber(packagingCostPerUnit);
     const retailPriceValue = optionalNumber(targetRetailPrice);
+    const packSizeValue = optionalNumber(packSize);
+    const splitFactorValue = optionalNumber(splitFactor);
 
     setSubmitting(true);
     try {
       const payload = {
         name: recipeName.trim(),
         category,
+        department: normalizeRecipeDepartment(department),
         yieldPortions,
         outputUnit,
         instructions,
+        ...(packSizeValue !== undefined && packSizeValue > 0 ? { packSize: packSizeValue } : {}),
+        ...(splitFactorValue !== undefined && splitFactorValue > 0
+          ? { splitFactor: splitFactorValue }
+          : {}),
         ...(retailPriceValue !== undefined ? { targetRetailPrice: retailPriceValue } : {}),
         ...(laborHoursValue !== undefined ? { laborHours: laborHoursValue } : {}),
         ...(laborRateValue !== undefined ? { laborRate: laborRateValue } : {}),
@@ -310,8 +352,8 @@ export function ManualRecipeCreatorModal({
           ) : null}
 
           {/* Basic Fields */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-1">
               <label className="mb-1 block text-xs font-bold text-slate-300">
                 Recipe Output Name *
               </label>
@@ -325,11 +367,37 @@ export function ManualRecipeCreatorModal({
               />
             </div>
             <div>
+              <label className="mb-1 block text-xs font-bold text-slate-300">
+                Catalog Department *
+              </label>
+              <select
+                value={department}
+                aria-label="Catalog Department"
+                onChange={(e) => {
+                  setDepartment(e.target.value);
+                  setDepartmentTouched(true);
+                }}
+                className="min-h-11 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/50"
+              >
+                {departmentOptions.map((dept) => (
+                  <option key={dept.code} value={dept.code}>
+                    {dept.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="mb-1 block text-xs font-bold text-slate-300">Category</label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/50"
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setCategory(nextCat);
+                  if (!departmentTouched) {
+                    setDepartment(inferDepartmentFromRecipeCategory(nextCat));
+                  }
+                }}
+                className="min-h-11 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/50"
               >
                 <option value="Soup">Soup</option>
                 <option value="Salad / Panzanella">Salad / Panzanella</option>
@@ -341,7 +409,7 @@ export function ManualRecipeCreatorModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-300">Production Number *</label>
               <Input
@@ -349,7 +417,13 @@ export function ManualRecipeCreatorModal({
                 min="1"
                 step="1"
                 value={yieldPortions}
-                onChange={(e) => setYieldPortions(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                onChange={(e) => {
+                  const next = e.target.value === '' ? '' : parseFloat(e.target.value);
+                  setYieldPortions(next);
+                  if (typeof next === 'number' && Number.isFinite(next) && next > 0) {
+                    setPackSize(next);
+                  }
+                }}
                 required
                 className="text-xs"
               />
@@ -359,7 +433,7 @@ export function ManualRecipeCreatorModal({
               <select
                 value={outputUnit}
                 onChange={(e) => setOutputUnit(e.target.value)}
-                className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/50"
+                className="min-h-11 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500/50"
               >
                 <option value="TUB">Tub / Container</option>
                 <option value="UNIT">Unit / Pack</option>
@@ -378,6 +452,57 @@ export function ManualRecipeCreatorModal({
                 onChange={(e) => setTargetRetailPrice(e.target.value === '' ? '' : parseFloat(e.target.value))}
                 className="text-xs"
               />
+              {suggestedPrices.margin35 !== null && suggestedPrices.margin40 !== null ? (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTargetRetailPrice(suggestedPrices.margin35 ?? '')}
+                    className="min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+                  >
+                    35% (${suggestedPrices.margin35.toFixed(2)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetRetailPrice(suggestedPrices.margin40 ?? '')}
+                    className="min-h-11 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-2.5 text-xs font-bold text-emerald-200 hover:bg-emerald-900/50"
+                  >
+                    40% (${suggestedPrices.margin40.toFixed(2)})
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-300">Pack Size</label>
+              <Input
+                type="number"
+                min="0.01"
+                step="0.5"
+                value={packSize}
+                onChange={(e) => setPackSize(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                className="text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-300">Yield Divisor</label>
+              <Input
+                type="number"
+                min="0.01"
+                step="0.5"
+                value={splitFactor}
+                onChange={(e) => setSplitFactor(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                className="text-xs"
+              />
+            </div>
+            <div className="flex flex-col justify-end">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-slate-300">
+                <span className="block text-slate-400">Retail units / batch</span>
+                <strong className="font-mono text-sm font-black text-emerald-300">
+                  {retailUnitsPerBatch} {outputUnit}
+                </strong>
+              </div>
             </div>
           </div>
 

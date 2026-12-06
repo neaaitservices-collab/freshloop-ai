@@ -79,7 +79,7 @@ export function CaseBoard({
   const catalog = useMemo(
     () =>
       levels
-        .filter((row) => row.onHand > 0)
+        .filter((row) => row.onHand > 0 || (row.productionQty ?? 0) > 0)
         .sort((a, b) => a.name.localeCompare(b.name)),
     [levels],
   );
@@ -463,6 +463,9 @@ export function CaseBoard({
                           <span className="mt-1.5 block font-mono text-[11px] text-slate-300">
                             {formatUnits(row.onHand)} {unit} /{" "}
                             {casesLabel(row.onHandCases)} cases
+                            {(row.productionQty ?? 0) > 0
+                              ? ` · Prod ${formatUnits(row.productionQty ?? 0)} ${unit}`
+                              : ""}
                           </span>
                           <span className="mt-0.5 block text-[11px] text-slate-400">
                             Margin:{" "}

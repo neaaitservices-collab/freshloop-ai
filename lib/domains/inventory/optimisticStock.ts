@@ -51,6 +51,36 @@ export function applyOptimisticMove(
     };
   }
 
+  if (action === 'production_to_floor') {
+    const currentProd = row.productionQty ?? 0;
+    const moved = Math.min(qty, currentProd);
+    const nextFloor = roundQty(row.onHand + moved);
+    return {
+      ...row,
+      productionQty: roundQty(currentProd - moved),
+      onHand: nextFloor,
+      onHandCases: roundQty(nextFloor / Math.max(row.casePackSize, 1)),
+    };
+  }
+
+  if (action === 'production_waste') {
+    const currentProd = row.productionQty ?? 0;
+    const moved = Math.min(qty, currentProd);
+    return {
+      ...row,
+      productionQty: roundQty(currentProd - moved),
+    };
+  }
+
+  if (action === 'production_sale') {
+    const currentProd = row.productionQty ?? 0;
+    const sold = Math.min(qty, currentProd);
+    return {
+      ...row,
+      productionQty: roundQty(currentProd - sold),
+    };
+  }
+
   if (action === 'markdown') {
     const pct = discountPct ?? 30;
     const regular = row.regularRetailPrice ?? row.retailPrice ?? row.unitCost;

@@ -40,7 +40,7 @@ export function OperationsTransferItemModal({
   bundlePromo,
 }: {
   row: StockLevel | null;
-  location: 'retail_floor' | 'kitchen_prep';
+  location: 'retail_floor' | 'kitchen_prep' | 'production_output';
   /** `undefined` while floor bundle map is still loading. */
   bundlePromo?: ItemBundlePromoHint | null | undefined;
   pullDays: number;
@@ -167,11 +167,18 @@ export function OperationsTransferItemModal({
   if (!mounted || !row) return null;
 
   const unit = stockUnitLabel(row.unitType);
-  const variant: TransferBarVariant = location === 'retail_floor' ? 'floor' : 'kitchen';
+  const variant: TransferBarVariant =
+    location === 'retail_floor'
+      ? 'floor'
+      : location === 'production_output'
+        ? 'production'
+        : 'kitchen';
   const defaultQty =
     location === 'retail_floor'
       ? suggestedPullQty(row)
-      : Math.min(row.kitchenPrepQty, 1);
+      : location === 'production_output'
+        ? Math.min(row.productionQty ?? 0, 1)
+        : Math.min(row.kitchenPrepQty, 1);
   const transferBusy = busy || bundleRemoving;
 
   return createPortal(
@@ -188,7 +195,11 @@ export function OperationsTransferItemModal({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-400/90">
-                {location === 'retail_floor' ? 'Retail floor transfer' : 'Production prep'}
+                {location === 'retail_floor'
+                  ? 'Retail floor transfer'
+                  : location === 'production_output'
+                    ? 'Production stock'
+                    : 'Production prep'}
               </p>
               <h2 id="operations-transfer-title" className="truncate text-lg font-black text-white">
                 {row.name}
@@ -227,6 +238,27 @@ export function OperationsTransferItemModal({
               onRemoveBundle={() => void removeBundlePromo()}
               bundleActionsBusy={bundleRemoving}
             />
+          ) : location === 'production_output' ? (
+            <dl className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+              <div>
+                <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  Production stock
+                </dt>
+                <dd className="font-mono font-bold tabular-nums text-cyan-200">
+                  {formatUnits(row.productionQty ?? 0)} {unit}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Floor</dt>
+                <dd className="font-mono font-bold tabular-nums text-emerald-200">
+                  {formatUnits(row.onHand)} {unit}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Dept</dt>
+                <dd className="font-semibold text-slate-200">{row.category}</dd>
+              </div>
+            </dl>
           ) : (
             <dl className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
               <div>

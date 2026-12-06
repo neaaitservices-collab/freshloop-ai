@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
+import { ProductionOutputTransferPanel } from '@/components/features/inventory/ProductionOutputTransferPanel';
 import { RetailFloorTransferPanel } from '@/components/features/inventory/RetailFloorTransferPanel';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import type { PullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
@@ -177,6 +178,18 @@ export function FloorTransferPage({
               onError={setErrorMessage}
             />
           </details>
+          <div className="mt-4">
+            <ProductionOutputTransferPanel
+              levels={levels}
+              staffId={activeUser?.id}
+              query={query}
+              departmentFilter={departmentFilter}
+              layoutVariant="operations"
+              performMove={performMove}
+              onSuccess={handleSuccess}
+              onError={setErrorMessage}
+            />
+          </div>
         </>
       )}
 

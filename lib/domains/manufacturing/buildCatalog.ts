@@ -113,6 +113,7 @@ function mapDbRecipesToKitchenDefinitions(
         category: dbRecipe.category ?? 'Production BOM',
         outputProductId: dbRecipe.outputProductId,
         outputProductName: dbRecipe.outputProduct.name,
+        outputDepartment: dbRecipe.outputProduct.department,
         standardBatchYield: Number(dbRecipe.yieldPortions ?? 1),
         outputUnit: dbRecipe.outputProduct.unitType,
         targetRetailPrice: Number(dbRecipe.targetRetailPrice ?? 0),

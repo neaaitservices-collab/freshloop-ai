@@ -3,10 +3,12 @@
 import React, { useMemo, useState } from 'react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { KitchenPrepTransferPanel } from '@/components/features/inventory/KitchenPrepTransferPanel';
+import { ProductionOutputTransferPanel } from '@/components/features/inventory/ProductionOutputTransferPanel';
 import { RetailFloorTransferPanel } from '@/components/features/inventory/RetailFloorTransferPanel';
 import {
   defaultSubInventoryTab,
   kitchenPrepBalance,
+  productionOutputBalance,
   retailFloorBalance,
   SUB_INVENTORY_TAB_LABELS,
   subInventoryTabsForRole,
@@ -101,7 +103,9 @@ export function SubInventoryWorkspace({
                 safeTab === tab
                   ? tab === 'retail_floor'
                     ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
-                    : 'bg-amber-500/20 text-amber-100 ring-1 ring-amber-500/40'
+                    : tab === 'production_output'
+                      ? 'bg-cyan-500/20 text-cyan-100 ring-1 ring-cyan-500/40'
+                      : 'bg-amber-500/20 text-amber-100 ring-1 ring-amber-500/40'
                   : 'text-slate-400 hover:bg-slate-800/80'
               }`}
             >
@@ -109,7 +113,9 @@ export function SubInventoryWorkspace({
               <span className="mt-0.5 block font-mono text-[10px] opacity-80">
                 {tab === 'retail_floor'
                   ? `${retailFloorBalance(levels).toFixed(1)} u on floor`
-                  : `${kitchenPrepBalance(levels).toFixed(1)} u in prep`}
+                  : tab === 'production_output'
+                    ? `${productionOutputBalance(levels).toFixed(1)} u produced`
+                    : `${kitchenPrepBalance(levels).toFixed(1)} u in prep`}
               </span>
             </button>
           ))}
@@ -161,6 +167,20 @@ export function SubInventoryWorkspace({
 
       {safeTab === 'kitchen_prep' && tabs.includes('kitchen_prep') ? (
         <KitchenPrepTransferPanel
+          levels={levels}
+          staffId={staffId}
+          query={query}
+          departmentFilter={departmentFilter}
+          layoutVariant={layoutVariant}
+          listDensity={listDensity}
+          onSuccess={onSuccess}
+          onError={onError}
+          performMove={performMove}
+        />
+      ) : null}
+
+      {safeTab === 'production_output' && tabs.includes('production_output') ? (
+        <ProductionOutputTransferPanel
           levels={levels}
           staffId={staffId}
           query={query}

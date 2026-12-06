@@ -12,9 +12,10 @@ export type DbRecipeForCard = {
   packagingCostPerUnit?: number | null;
   instructions?: string | null;
   createdAt?: Date | string;
+  outputProduct?: { department?: string | null } | null;
   bomLines?: Array<{
     quantityRequired: number;
-    ingredientProduct?: { name: string; standardCost?: number | null };
+    ingredientProduct?: { name: string; standardCost?: number | null; department?: string | null };
   }>;
 };
 
@@ -79,10 +80,11 @@ export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResul
     id: r.id,
     recipeName: r.name,
     category: normalizeCategory(r.category),
+    outputDepartment: r.outputProduct?.department ?? undefined,
     ingredientsUsed: (r.bomLines ?? []).map((line) => ({
       name: line.ingredientProduct?.name ?? 'Ingredient',
       quantity: String(line.quantityRequired),
-      department: 'PANTRY',
+      department: (line.ingredientProduct?.department as RecipeFusionResult['ingredientsUsed'][number]['department']) ?? 'PANTRY',
       estimatedCost:
         line.quantityRequired * Number(line.ingredientProduct?.standardCost ?? 0),
     })),

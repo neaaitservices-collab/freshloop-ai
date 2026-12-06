@@ -20,7 +20,7 @@ import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
 import { numericInput } from '@/lib/security/numericInput';
 
-export type TransferBarVariant = 'floor' | 'kitchen' | 'both';
+export type TransferBarVariant = 'floor' | 'kitchen' | 'production' | 'both';
 
 export type PerformInventoryMove = (input: {
   productId: string;
@@ -396,6 +396,7 @@ export function SubInventoryTransferBar({
   const [bundleModalOpen, setBundleModalOpen] = useState(false);
   const floorMax = row.onHand;
   const kitchenMax = row.kitchenPrepQty;
+  const productionMax = row.productionQty ?? 0;
   const step = transferStepForUnit(row.unitType);
   const unit = stockUnitLabel(row.unitType);
 
@@ -407,10 +408,14 @@ export function SubInventoryTransferBar({
   const [kitchenQty, setKitchenQtyState] = useState<number | undefined>(() =>
     positiveTransferQty(clampTransferQty(step, kitchenMax, step))
   );
+  const [productionQty, setProductionQtyState] = useState<number | undefined>(() =>
+    positiveTransferQty(clampTransferQty(step, productionMax, step))
+  );
   const [wasteConfirm, setWasteConfirm] = useState<{ quantity: number } | null>(null);
   const [internalBusy, setInternalBusy] = useState(false);
   const floorQtyRef = useRef(floorQty);
   const kitchenQtyRef = useRef(kitchenQty);
+  const productionQtyRef = useRef(productionQty);
   const runInFlight = useRef(false);
 
   const busy = busyProp ?? internalBusy;
@@ -422,6 +427,10 @@ export function SubInventoryTransferBar({
   const setKitchenQty = (next: number | undefined) => {
     kitchenQtyRef.current = next;
     setKitchenQtyState(next);
+  };
+  const setProductionQty = (next: number | undefined) => {
+    productionQtyRef.current = next;
+    setProductionQtyState(next);
   };
 
   const prevProductId = useRef(row.productId);
@@ -440,6 +449,11 @@ export function SubInventoryTransferBar({
     const current = kitchenQtyRef.current;
     setKitchenQty(positiveTransferQty(clampTransferQty(current ?? step, kitchenMax, step)));
   }, [row.productId, kitchenMax, step]);
+
+  useEffect(() => {
+    const current = productionQtyRef.current;
+    setProductionQty(positiveTransferQty(clampTransferQty(current ?? step, productionMax, step)));
+  }, [row.productId, productionMax, step]);
 
   useEffect(() => {
     setWasteConfirm((current) => {
@@ -462,7 +476,8 @@ export function SubInventoryTransferBar({
     if (busy || runInFlight.current) return;
     runInFlight.current = true;
 
-    const clientMutationId = action === 'sale' ? createClientMutationId() : undefined;
+    const clientMutationId =
+      action === 'sale' || action === 'production_sale' ? createClientMutationId() : undefined;
     setBusy(true);
     try {
       if (performMove) {
@@ -521,7 +536,16 @@ export function SubInventoryTransferBar({
     void run('waste', quantity);
   };
 
-  const postMove = (action: 'rescue' | 'sale' | 'kitchen_waste', quantity: number | undefined) => {
+  const postMove = (
+    action:
+      | 'rescue'
+      | 'sale'
+      | 'kitchen_waste'
+      | 'production_to_floor'
+      | 'production_waste'
+      | 'production_sale',
+    quantity: number | undefined
+  ) => {
     if (quantity == null || !(quantity > 0)) return;
     void run(action, quantity);
   };
@@ -537,6 +561,7 @@ export function SubInventoryTransferBar({
 
   const showFloor = variant === 'floor' || variant === 'both';
   const showKitchen = variant === 'kitchen' || variant === 'both';
+  const showProduction = variant === 'production' || variant === 'both';
   const operations = layoutVariant === 'operations';
 
   const btnClass =
@@ -564,8 +589,13 @@ export function SubInventoryTransferBar({
             Floor: {formatUnits(row.onHand)} {unit}
           </span>
           <span className="rounded-lg border border-amber-500/30 bg-amber-950/40 px-2 py-1 text-amber-200">
-            Production: {formatUnits(row.kitchenPrepQty)} {unit}
+            Prep: {formatUnits(row.kitchenPrepQty)} {unit}
           </span>
+          {productionMax > 0 ? (
+            <span className="rounded-lg border border-cyan-500/30 bg-cyan-950/40 px-2 py-1 text-cyan-200">
+              Production: {formatUnits(productionMax)} {unit}
+            </span>
+          ) : null}
         </div>
       ) : null}
 
@@ -688,7 +718,7 @@ export function SubInventoryTransferBar({
       {showKitchen && kitchenMax > 0 ? (
         <div className="flex flex-col gap-2">
           <TransferQtyPicker
-            label={operations ? 'Quantity' : 'Production amount'}
+            label={operations ? 'Quantity' : 'Production prep amount'}
             value={kitchenQty}
             max={kitchenMax}
             step={step}
@@ -707,6 +737,50 @@ export function SubInventoryTransferBar({
             <Trash2 className="h-3.5 w-3.5" />
             Production waste
           </button>
+        </div>
+      ) : null}
+
+      {showProduction && productionMax > 0 ? (
+        <div className="flex flex-col gap-3">
+          <TransferQtyPicker
+            label={operations ? 'Quantity' : 'Production stock amount'}
+            value={productionQty}
+            max={productionMax}
+            step={step}
+            unit={unit}
+            compact={compact}
+            unified={operations}
+            busy={busy}
+            onChange={setProductionQty}
+          />
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy || !(productionQty != null && productionQty > 0)}
+              onClick={() => postMove('production_to_floor', productionQtyRef.current)}
+              className={`${operations ? primaryBtn : compact ? compactBtn : btnClass} min-w-[8.5rem] bg-cyan-600 text-white shadow-md shadow-cyan-900/30 hover:bg-cyan-500`}
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
+              Move to floor
+            </button>
+            <button
+              type="button"
+              disabled={busy || !(productionQty != null && productionQty > 0)}
+              onClick={() => postMove('production_sale', productionQtyRef.current)}
+              className={`${operations ? secondaryBtn : compact ? compactBtn : btnClass} min-w-[8.5rem] border-blue-800/60 bg-blue-950/40 text-blue-100 hover:bg-blue-900/50`}
+            >
+              Record POS sale
+            </button>
+            <button
+              type="button"
+              disabled={busy || !(productionQty != null && productionQty > 0)}
+              onClick={() => postMove('production_waste', productionQtyRef.current)}
+              className={`${operations ? secondaryBtn : compact ? compactBtn : btnClass} min-w-[8.5rem] border-rose-500/40 bg-rose-950/50 text-rose-200 hover:bg-rose-950/70`}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Log waste
+            </button>
+          </div>
         </div>
       ) : null}
 

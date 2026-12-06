@@ -3,14 +3,18 @@ import { prisma } from '@/lib/domains/inventory/ledger';
 import { getRecipeListBundle } from '@/lib/domains/manufacturing/recipeListRead';
 import { requireKitchenStaff } from '@/lib/auth/guardRoute';
 import { authErrorResponse } from '@/lib/auth/http';
-import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { recipeCreateBodySchema } from '@/lib/security/schemas/recipes';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { Department, UnitType, RecipeStatus } from '@prisma/client';
-import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
-import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
+import { UnitType, RecipeStatus } from '@prisma/client';
+import {
+  computeRecipeCatalogFields,
+  findOrLinkRecipeOutputProduct,
+  normalizeRecipeDepartment,
+  RecipeDepartmentError,
+} from '@/lib/domains/manufacturing/recipeCatalogProduct';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,10 +45,15 @@ export async function POST(req: NextRequest) {
     const body = await parseJsonBody(req, recipeCreateBodySchema);
     const {
       name: trimmedName,
+      department: rawDepartment,
+      outputProductId,
       category,
       yieldPortions,
+      packSize,
+      splitFactor,
       portionSize,
       targetRetailPrice,
+      targetMarginPct,
       instructions,
       outputUnit,
       laborHours,
@@ -55,20 +64,21 @@ export async function POST(req: NextRequest) {
 
     const yieldQty = yieldPortions;
     const validIngredients = ingredients;
+    const outputDepartment = normalizeRecipeDepartment(rawDepartment, category);
 
     const ingredientProducts = await prisma.product.findMany({
       where: { id: { in: validIngredients.map((i) => i.productId) } },
-      select: { id: true, unitType: true },
+      select: { id: true, unitType: true, standardCost: true },
     });
-    const unitByProductId = new Map(
-      ingredientProducts.map((p) => [p.id, p.unitType] as const)
+    const ingredientById = new Map(
+      ingredientProducts.map((p) => [p.id, p] as const)
     );
 
-    // Create or find manufactured output Product
-    const retailPriceNum =
-      targetRetailPrice !== undefined && targetRetailPrice > 0
-        ? Number(targetRetailPrice.toFixed(2))
-        : 6.99;
+    const ingredientCost = validIngredients.reduce((sum, item) => {
+      const prod = ingredientById.get(item.productId);
+      const cost = prod?.standardCost && prod.standardCost > 0 ? prod.standardCost : 0;
+      return sum + cost * item.quantity;
+    }, 0);
 
     const unitTypeEnum = (
       outputUnit && Object.values(UnitType).includes(outputUnit as UnitType)
@@ -85,57 +95,69 @@ export async function POST(req: NextRequest) {
         ? Number(packagingCostPerUnit.toFixed(4))
         : 0;
 
+    const pricing = computeRecipeCatalogFields({
+      yieldPortions: yieldQty,
+      packSize,
+      splitFactor,
+      ingredientCost,
+      laborHours: laborHoursNum,
+      laborRatePerHour: laborRateNum ?? 17.6,
+      packagingCostPerUnit: packagingNum,
+      targetRetailPrice,
+      targetMarginPct,
+      fallbackRetailPrice: 6.99,
+    });
+
     const createdRecipe = await prisma.$transaction(async (tx) => {
-      const departmentIds = await loadDepartmentCodeMap(tx);
-      const outputProduct = await tx.product.create({
+      const outputProduct = await findOrLinkRecipeOutputProduct(tx, {
+        outputProductId,
+        name: trimmedName,
+        department: outputDepartment,
+        unitType: unitTypeEnum,
+        receivePackSize: pricing.receivePackSize,
+        splitFactor: pricing.splitFactor,
+        casePackSize: pricing.casePackSize,
+        unitCost: pricing.unitCost,
+        retailPrice: pricing.retailPrice,
+        targetMargin: pricing.targetMargin,
+      });
+
+      return tx.recipe.create({
         data: {
           name: trimmedName,
-          department: Department.DELI_KITCHEN,
-          ...departmentIdColumns(Department.DELI_KITCHEN, departmentIds),
-          unitType: unitTypeEnum,
-          targetMargin: 0.45,
-          shelfLifeDays: 3,
-          isManufactured: true,
-          retailPrice: retailPriceNum,
-          regularRetailPrice: retailPriceNum,
-        },
-      });
-      return tx.recipe.create({
-      data: {
-        name: trimmedName,
-        category: category ? String(category).trim() : 'Prepared Foods',
-        outputProductId: outputProduct.id,
-        yieldPortions: yieldQty,
-        portionSize: portionSize ? String(portionSize).trim() : undefined,
-        instructions: instructions ? String(instructions).trim() : '',
-        targetRetailPrice: retailPriceNum,
-        laborHours: laborHoursNum,
-        laborRate: laborRateNum,
-        packagingCostPerUnit: packagingNum,
-        status: RecipeStatus.IN_KITCHEN,
-        bomLines: {
-          create: validIngredients.map((item) => {
-            const parsedUnit =
-              item.unit && Object.values(UnitType).includes(item.unit as UnitType)
-                ? (item.unit as UnitType)
-                : unitByProductId.get(item.productId) ?? UnitType.UNIT;
-            return {
-              ingredientProductId: item.productId,
-              quantityRequired: item.quantity,
-              unit: parsedUnit,
-            };
-          }),
-        },
-      },
-      include: {
-        outputProduct: true,
-        bomLines: {
-          include: {
-            ingredientProduct: true,
+          category: category ? String(category).trim() : 'Prepared Foods',
+          outputProductId: outputProduct.id,
+          yieldPortions: yieldQty,
+          portionSize: portionSize ? String(portionSize).trim() : undefined,
+          instructions: instructions ? String(instructions).trim() : '',
+          targetRetailPrice: pricing.retailPrice,
+          laborHours: laborHoursNum,
+          laborRate: laborRateNum,
+          packagingCostPerUnit: packagingNum,
+          status: RecipeStatus.IN_KITCHEN,
+          bomLines: {
+            create: validIngredients.map((item) => {
+              const parsedUnit =
+                item.unit && Object.values(UnitType).includes(item.unit as UnitType)
+                  ? (item.unit as UnitType)
+                  : ingredientById.get(item.productId)?.unitType ?? UnitType.UNIT;
+              return {
+                ingredientProductId: item.productId,
+                quantityRequired: item.quantity,
+                unit: parsedUnit,
+              };
+            }),
           },
         },
-      },
-    });
+        include: {
+          outputProduct: true,
+          bomLines: {
+            include: {
+              ingredientProduct: true,
+            },
+          },
+        },
+      });
     });
 
     invalidateInventoryCaches();
@@ -143,10 +165,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       recipe: createdRecipe,
+      pricing: {
+        unitCost: pricing.unitCost,
+        suggestedPrice35: pricing.suggestedPrice35,
+        suggestedPrice40: pricing.suggestedPrice40,
+        retailPrice: pricing.retailPrice,
+        receivePackSize: pricing.receivePackSize,
+        splitFactor: pricing.splitFactor,
+        casePackSize: pricing.casePackSize,
+        department: outputDepartment,
+      },
     });
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
+    if (error instanceof RecipeDepartmentError) {
+      return apiError(error.message, error.statusCode);
+    }
     console.error('Failed to create custom recipe:', error);
     return apiErrorFromUnknown(error, 'Could not save recipe.');
   }

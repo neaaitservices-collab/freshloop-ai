@@ -2,19 +2,21 @@ import { isManager, type RoleName } from '@/lib/utils/roles';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 
 /** Ledger locations exposed in the UI (maps to `InventoryLocation` in Prisma). */
-export type SubInventoryTab = 'retail_floor' | 'kitchen_prep';
+export type SubInventoryTab = 'retail_floor' | 'kitchen_prep' | 'production_output';
 
 export const SUB_INVENTORY_TAB_LABELS: Record<SubInventoryTab, string> = {
   retail_floor: 'Retail floor',
   kitchen_prep: 'Production prep',
+  production_output: 'Production stock',
 };
 
-/** Which sub-inventory tabs a role may see. Clerks get retail only; kitchen gets both. */
+/** Which sub-inventory tabs a role may see. Managers/deli see all three; floor clerks see floor + production stock. */
 export function subInventoryTabsForRole(role: RoleName | undefined): SubInventoryTab[] {
-  if (!role || isManager(role)) return ['retail_floor', 'kitchen_prep'];
-  if (role === 'DELI_CHEF') return ['kitchen_prep', 'retail_floor'];
-  if (role === 'FLOOR_STAFF' || role === 'RECEIVING_CLERK') return ['retail_floor'];
-  return ['retail_floor', 'kitchen_prep'];
+  if (!role || isManager(role)) return ['retail_floor', 'kitchen_prep', 'production_output'];
+  if (role === 'DELI_CHEF') return ['kitchen_prep', 'production_output', 'retail_floor'];
+  if (role === 'FLOOR_STAFF') return ['retail_floor', 'production_output'];
+  if (role === 'RECEIVING_CLERK') return ['retail_floor'];
+  return ['retail_floor', 'kitchen_prep', 'production_output'];
 }
 
 export function defaultSubInventoryTab(role: RoleName | undefined): SubInventoryTab {
@@ -33,8 +35,12 @@ export function hasKitchenPrepStock(row: Pick<StockLevel, 'kitchenPrepQty'>): bo
   return row.kitchenPrepQty > SUB_INVENTORY_STOCK_EPS;
 }
 
+export function hasProductionStock(row: Pick<StockLevel, 'productionQty'>): boolean {
+  return (row.productionQty ?? 0) > SUB_INVENTORY_STOCK_EPS;
+}
+
 export function hasAnySubInventoryStock(row: StockLevel): boolean {
-  return hasRetailFloorStock(row) || hasKitchenPrepStock(row);
+  return hasRetailFloorStock(row) || hasKitchenPrepStock(row) || hasProductionStock(row);
 }
 
 export function filterRetailFloorLevels(levels: StockLevel[]): StockLevel[] {
@@ -43,6 +49,10 @@ export function filterRetailFloorLevels(levels: StockLevel[]): StockLevel[] {
 
 export function filterKitchenPrepLevels(levels: StockLevel[]): StockLevel[] {
   return levels.filter(hasKitchenPrepStock);
+}
+
+export function filterProductionOutputLevels(levels: StockLevel[]): StockLevel[] {
+  return levels.filter(hasProductionStock);
 }
 
 export function filterLevelsWithAnyStock(levels: StockLevel[]): StockLevel[] {
@@ -73,4 +83,8 @@ export function retailFloorBalance(levels: StockLevel[]): number {
 
 export function kitchenPrepBalance(levels: StockLevel[]): number {
   return levels.reduce((sum, row) => sum + row.kitchenPrepQty, 0);
+}
+
+export function productionOutputBalance(levels: StockLevel[]): number {
+  return levels.reduce((sum, row) => sum + (row.productionQty ?? 0), 0);
 }

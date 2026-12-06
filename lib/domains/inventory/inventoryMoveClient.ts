@@ -12,7 +12,15 @@ import { createClientMutationId } from '@/lib/offline/queue';
 export type { InventoryUpdatedDetail };
 export { notifyInventoryUpdated, subscribeInventoryUpdated };
 
-export type InventoryMoveAction = 'rescue' | 'waste' | 'markdown' | 'kitchen_waste' | 'sale';
+export type InventoryMoveAction =
+  | 'rescue'
+  | 'waste'
+  | 'markdown'
+  | 'kitchen_waste'
+  | 'sale'
+  | 'production_to_floor'
+  | 'production_waste'
+  | 'production_sale';
 
 export interface SubInventoryTransferRow {
   productId: string;
@@ -20,6 +28,9 @@ export interface SubInventoryTransferRow {
   unitType: string;
   onHand: number;
   kitchenPrepQty: number;
+  productionQty?: number;
+  isManufactured?: boolean;
+  department?: string;
   isMarkdown?: boolean;
   markdownPct?: number | null;
   regularRetailPrice?: number | null;
@@ -44,6 +55,9 @@ export function stockLevelToTransferRow(level: StockLevel): SubInventoryTransfer
     unitType: level.unitType,
     onHand: level.onHand,
     kitchenPrepQty: level.kitchenPrepQty,
+    productionQty: level.productionQty ?? 0,
+    isManufactured: level.isManufactured,
+    department: level.department,
     isMarkdown: level.isMarkdown,
     markdownPct: level.markdownPct,
     regularRetailPrice: level.regularRetailPrice,
@@ -56,9 +70,11 @@ export function stockLevelToTransferRow(level: StockLevel): SubInventoryTransfer
 
 const SALE_QTY_MAX = 1_000_000;
 
-async function postFloorSale(input: {
+async function postSale(input: {
   productId: string;
   quantity: number;
+  location: 'floor' | 'deli';
+  action: 'sale' | 'production_sale';
   clientMutationId: string;
   label?: string;
   broadcast?: boolean;
@@ -76,26 +92,26 @@ async function postFloorSale(input: {
     body: {
       productId: input.productId,
       quantity: input.quantity,
-      location: 'floor',
+      location: input.location,
       clientMutationId: input.clientMutationId,
     },
   });
   if (result.ok && result.offline) {
     if (input.broadcast !== false) notifyInventoryUpdated({ productId: input.productId });
-    return { success: true, action: 'sale', queuedOffline: true };
+    return { success: true, action: input.action, queuedOffline: true };
   }
   if (!result.ok) {
-    return { success: false, action: 'sale', error: result.error };
+    return { success: false, action: input.action, error: result.error };
   }
   const level = result.data.level;
   if (!result.data.success || !level) {
-    return { success: false, action: 'sale', error: result.data.error ?? 'The sale could not be saved.' };
+    return { success: false, action: input.action, error: result.data.error ?? 'The sale could not be saved.' };
   }
   const units = result.data.units ?? result.data.sale?.quantitySold ?? input.quantity;
   if (input.broadcast !== false) {
     notifyInventoryUpdated({ level, productId: input.productId });
   }
-  return { success: true, action: 'sale', level, units };
+  return { success: true, action: input.action, level, units };
 }
 
 export async function executeInventoryMove(input: {
@@ -114,7 +130,9 @@ export async function executeInventoryMove(input: {
   if (
     input.action === 'rescue' ||
     input.action === 'waste' ||
-    input.action === 'kitchen_waste'
+    input.action === 'kitchen_waste' ||
+    input.action === 'production_to_floor' ||
+    input.action === 'production_waste'
   ) {
     const quantity = input.quantity;
     if (quantity == null || !Number.isFinite(quantity) || quantity <= 0 || quantity > SALE_QTY_MAX) {
@@ -125,18 +143,20 @@ export async function executeInventoryMove(input: {
       };
     }
   }
-  if (input.action === 'sale') {
+  if (input.action === 'sale' || input.action === 'production_sale') {
     const quantity = Number(input.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > SALE_QTY_MAX) {
       return {
         success: false,
-        action: 'sale',
+        action: input.action,
         error: 'Sale quantity must be greater than 0 and at most 1,000,000.',
       };
     }
-    return postFloorSale({
+    return postSale({
       productId: input.productId,
       quantity,
+      location: input.action === 'production_sale' ? 'deli' : 'floor',
+      action: input.action,
       clientMutationId,
       label: input.label,
       broadcast: input.broadcast,
@@ -210,6 +230,15 @@ export function transferSuccessMessage(
   }
   if (action === 'kitchen_waste') {
     return `${row.name}: ${formatUnits(moved)} ${unitLabel} discarded from production prep.`;
+  }
+  if (action === 'production_to_floor') {
+    return `${row.name}: ${formatUnits(moved)} ${unitLabel} moved to retail floor · floor now ${formatUnits(level.onHand)} ${unitLabel}.`;
+  }
+  if (action === 'production_waste') {
+    return `${row.name}: ${formatUnits(moved)} ${unitLabel} discarded from production stock.`;
+  }
+  if (action === 'production_sale') {
+    return `${row.name}: sold ${formatUnits(moved)} ${unitLabel} from production · ${formatUnits(level.productionQty ?? 0)} ${unitLabel} left.`;
   }
   if (action === 'waste') {
     return `${row.name}: ${formatUnits(moved)} ${unitLabel} discarded from the floor.`;

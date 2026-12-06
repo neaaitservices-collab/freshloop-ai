@@ -26,6 +26,7 @@ import {
   DEFAULT_LABOR_RATE_NOTE,
   resolveLaborRate,
 } from '@/lib/domains/manufacturing/resolveLaborRate';
+import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell, ScrollTable } from '@/components/ui/layout';
 import {
   ChefHat,
@@ -415,7 +416,8 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                   >
                     {catalog.map((rec) => (
                       <option key={rec.recipeId} value={rec.recipeId}>
-                        {rec.recipeName} ({rec.standardBatchYield} {rec.outputUnit})
+                        {rec.recipeName} ({rec.standardBatchYield} {rec.outputUnit}
+                        {rec.outputDepartment ? ` · ${departmentLabel(rec.outputDepartment)}` : ''})
                       </option>
                     ))}
                   </select>
@@ -707,14 +709,14 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
               </div>
               <div className="space-y-1">
                 <h4 className="text-lg font-black text-white">
-                  Production batch posted to prep
+                  Production batch posted to production stock
                 </h4>
                 <p className="text-xs text-zinc-400 max-w-lg mx-auto">
-                  BOM inputs were deducted and{' '}
+                  BOM inputs were deducted from prep and{' '}
                   <strong className="text-emerald-400">
                     +{completedBatch.batchOutputQty} units
                   </strong>{' '}
-                  of <strong className="text-white">{completedBatch.outputProductName}</strong> were received at a unit cost of{' '}
+                  of <strong className="text-white">{completedBatch.outputProductName}</strong> were credited to Production stock at a unit cost of{' '}
                   <strong className="text-amber-300">
                     ${completedBatch.unitOutputCost.toFixed(2)}
                   </strong>.

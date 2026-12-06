@@ -143,6 +143,7 @@ export interface RecipeFusionResult {
   id: string;
   recipeName: string;
   category: 'Soup' | 'Salad / Panzanella' | 'Parfait / Dessert' | 'Prepared Hot Meal' | 'Bakery / Bread';
+  outputDepartment?: string;
   ingredientsUsed: RecipeIngredient[];
   estimatedYield: string;
   estimatedCost: number;
