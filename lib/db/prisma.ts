@@ -4,12 +4,12 @@ import { createRequire } from 'node:module';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
+import { isTemplateStrings, rebuildSqlValue } from '@/lib/db/sqlFragment';
 
 type PrismaGlobal = {
   prismaClientFreshloop?: PrismaClient;
   prismaGenerationKey?: string;
   prismaClientArtifactMtime?: number;
-  prismaClientV3?: PrismaClient;
 };
 
 const globalForPrisma = globalThis as unknown as PrismaGlobal;
@@ -69,9 +69,26 @@ function assertRequiredDelegates(client: PrismaClient): void {
   }
 }
 
-function getPrismaClient(): PrismaClient {
-  delete globalForPrisma.prismaClientV3;
+function rebuildLiveSql(value: unknown): unknown {
+  const { Prisma } = loadPrismaModule();
+  return rebuildSqlValue(value, (strings, values) => {
+    const template = Object.assign([...strings], { raw: [...strings] }) as TemplateStringsArray;
+    return Prisma.sql(template, ...values);
+  });
+}
 
+function bindRawQuery(client: PrismaClient, method: '$queryRaw' | '$executeRaw') {
+  const run = client[method].bind(client) as (
+    query: TemplateStringsArray,
+    ...values: unknown[]
+  ) => unknown;
+  return (query: unknown, ...values: unknown[]) => {
+    if (!isTemplateStrings(query)) return run(query as TemplateStringsArray, ...values);
+    return run(query, ...values.map((value) => rebuildLiveSql(value)));
+  };
+}
+
+function getPrismaClient(): PrismaClient {
   const generationKey = prismaGenerationKey();
   if (
     globalForPrisma.prismaClientFreshloop &&
@@ -87,10 +104,16 @@ function getPrismaClient(): PrismaClient {
   return client;
 }
 
-/** Lazy proxy so dev HMR cannot keep a stale client missing newly generated models. */
+/**
+ * Lazy proxy so dev HMR cannot keep a stale client missing newly generated models.
+ * Raw queries rebuild nested SQL fragments with this client's constructor. The
+ * loader drops the module cache when Prisma generates, so a fragment built from
+ * the imported `Prisma.sql` is a different class and would be bound as a value.
+ */
 export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
   get(_target, prop) {
     const client = getPrismaClient();
+    if (prop === '$queryRaw' || prop === '$executeRaw') return bindRawQuery(client, prop);
     const value = Reflect.get(client as object, prop, client);
     return typeof value === 'function'
       ? (value as (...args: unknown[]) => unknown).bind(client)

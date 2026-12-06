@@ -510,7 +510,7 @@ export function AdminInventoryWorkspace({
           });
         }}
         onSaveMetadata={async (payload) => {
-          if (!modalRow) return;
+          if (!modalRow) throw new Error('No item selected.');
           const res = await fetch('/api/inventory/levels', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
@@ -523,11 +523,24 @@ export function AdminInventoryWorkspace({
               parCases: payload.parCases,
             }),
           });
-          const json = await res.json();
-          if (!res.ok || !json.success) throw new Error(json.error || 'Could not save metadata.');
-          patchLevel(json.level as StockLevel);
+          let json: { success?: boolean; error?: string; level?: StockLevel } = {};
+          try {
+            json = (await res.json()) as typeof json;
+          } catch {
+            throw new Error(
+              res.ok
+                ? 'Metadata save returned an unreadable response.'
+                : `Could not save metadata (${res.status}).`
+            );
+          }
+          if (!res.ok || !json.success || !json.level) {
+            throw new Error(
+              json.error?.trim() || `Could not save metadata (${res.status}).`
+            );
+          }
+          patchLevel(json.level);
           notifyInventoryUpdated({
-            level: json.level as StockLevel,
+            level: json.level,
             productId: modalRow.productId,
             source: 'level-patch',
           });
