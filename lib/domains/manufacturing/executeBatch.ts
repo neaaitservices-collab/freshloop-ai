@@ -1,6 +1,8 @@
-import type { InventoryTransaction, Prisma, TransactionType, UnitType } from '@prisma/client';
+import type { Department, InventoryTransaction, Prisma, TransactionType, UnitType } from '@prisma/client';
 import { InventoryLocation, ManufacturingOperationStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
+import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
 import { InventoryLedgerError, getMovingAverageCost } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
@@ -13,9 +15,10 @@ import {
 import { LotAllocationError, consumeLotsFifo, createLotOnReceive } from '@/lib/domains/inventory/lots';
 import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
 import {
-  assertDeliKitchenOutputProduct,
+  assertValidProductionOutputDepartment,
   inventoryLocationForDepartment,
 } from '@/lib/domains/manufacturing/departmentStockLocation';
+import { suggestRecipeRetailPrices } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { resolveExecutionLaborRate } from '@/lib/auth/staffHourlyRate';
 import { computeScaledBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import {
@@ -98,6 +101,7 @@ export interface ManufacturingExecutionResult {
   recipe_name: string;
   output_product_id: string;
   output_product_name: string;
+  output_department: Department;
   location: InventoryLocation;
   standard_batch_yield: number;
   actual_batch_output: number;
@@ -251,12 +255,13 @@ export async function executeManufacturingBatch(
     throw new ManufacturingRequestError('Recipe not found', 'RECIPE_NOT_FOUND', 404);
   }
 
+  const outputDepartment = dbRecipe.outputProduct.department;
   try {
-    assertDeliKitchenOutputProduct(dbRecipe.outputProduct.department);
+    assertValidProductionOutputDepartment(outputDepartment);
   } catch {
     throw new ManufacturingRequestError(
-      'Production output must be a DELI_KITCHEN product.',
-      'OUTPUT_NOT_DELI_KITCHEN',
+      'Production output must belong to a valid catalog department.',
+      'INVALID_OUTPUT_DEPARTMENT',
       422
     );
   }
@@ -637,14 +642,29 @@ export async function executeManufacturingBatch(
         receiveReferenceId: batchReferenceId,
         receiveTransactionId: outputRow.id,
       });
+      const departmentIds = await loadDepartmentCodeMap(tx);
+      const suggestedPrices = suggestRecipeRetailPrices(postedUnitOutputCost);
+      const syncedRetailPrice =
+        recipeForBatch.targetRetailPrice > 0
+          ? recipeForBatch.targetRetailPrice
+          : dbRecipe.outputProduct.retailPrice && dbRecipe.outputProduct.retailPrice > 0
+            ? dbRecipe.outputProduct.retailPrice
+            : suggestedPrices.margin40 ?? undefined;
       await tx.product.update({
         where: { id: recipeForBatch.outputProductId },
         data: {
           isManufactured: true,
-          department: 'DELI_KITCHEN',
+          catalogActive: true,
+          department: outputDepartment,
+          ...departmentIdColumns(outputDepartment, departmentIds),
           standardCost: postedUnitOutputCost,
-          ...(recipeForBatch.targetRetailPrice > 0
-            ? { retailPrice: recipeForBatch.targetRetailPrice }
+          ...(syncedRetailPrice !== undefined
+            ? {
+                retailPrice: syncedRetailPrice,
+                ...(dbRecipe.outputProduct.regularRetailPrice == null
+                  ? { regularRetailPrice: syncedRetailPrice }
+                  : {}),
+              }
             : {}),
         },
       });
@@ -667,6 +687,7 @@ export async function executeManufacturingBatch(
         recipe_name: recipeForBatch.name,
         output_product_id: recipeForBatch.outputProductId,
         output_product_name: recipeForBatch.outputProductName,
+        output_department: outputDepartment,
         location: LOC_DELI,
         standard_batch_yield: recipeForBatch.batchYieldQty,
         actual_batch_output: batchOutput,

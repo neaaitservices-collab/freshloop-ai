@@ -15,7 +15,18 @@ export const RECIPE_API_LIST_SELECT = {
   instructions: true,
   createdAt: true,
   outputProductId: true,
-  outputProduct: { select: { id: true, name: true, unitType: true } },
+  outputProduct: {
+    select: {
+      id: true,
+      name: true,
+      department: true,
+      departmentId: true,
+      unitType: true,
+      receivePackSize: true,
+      splitFactor: true,
+      casePackSize: true,
+    },
+  },
   bomLines: {
     select: {
       id: true,

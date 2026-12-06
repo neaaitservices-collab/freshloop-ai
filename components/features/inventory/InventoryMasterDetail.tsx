@@ -128,7 +128,7 @@ export function InventoryMasterDetail({
   const catalog = useMemo(() => {
     const needle = (query || localQuery).trim().toLowerCase();
     return levels
-      .filter((row) => row.onHand > 0)
+      .filter((row) => row.onHand > 0 || (row.productionQty ?? 0) > 0)
       .filter(departmentFilter)
       .filter((row) => {
         if (!needle) return true;
@@ -360,7 +360,7 @@ export function InventoryMasterDetail({
   };
 
   if (catalog.length === 0) {
-    const storeEmpty = levels.every((row) => !(row.onHand > 0));
+    const storeEmpty = levels.every((row) => !(row.onHand > 0 || (row.productionQty ?? 0) > 0));
     return (
       <Card className="border-dashed">
         <CardBody className="px-4 py-12 text-center sm:px-6">
@@ -433,6 +433,11 @@ export function InventoryMasterDetail({
                   <p className="font-mono text-[11px] leading-tight text-slate-300 sm:text-right">
                     {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)}
                     <span className="block text-slate-500">{casesLabel(row.onHandCases)} cs</span>
+                    {(row.productionQty ?? 0) > 0 ? (
+                      <span className="block text-cyan-300">
+                        Prod {formatUnits(row.productionQty ?? 0)} {stockUnitLabel(row.unitType)}
+                      </span>
+                    ) : null}
                   </p>
                   <p
                     className={cn(
@@ -561,14 +566,16 @@ export function InventoryMasterDetail({
 
             <Card>
               <CardHeader>
-                <CardTitle>Floor moves</CardTitle>
-                <CardDescription>Send to production or log waste for this SKU</CardDescription>
+                <CardTitle>Sub-inventory moves</CardTitle>
+                <CardDescription>
+                  Move stock between floor, prep, and production or record waste &amp; sales
+                </CardDescription>
               </CardHeader>
               <CardBody>
                 <SubInventoryTransferBar
                   row={stockLevelToTransferRow(selected)}
                   staffId={activeUser?.id ?? 'staff-inventory'}
-                  variant="floor"
+                  variant={(selected.productionQty ?? 0) > 0 ? 'both' : 'floor'}
                   performMove={performMove}
                   busy={transferBusy}
                   onBusyChange={(b) => setTransferBusy(b)}

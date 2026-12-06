@@ -3,7 +3,10 @@ import test from 'node:test';
 import {
   applyStockLevelPatch,
   filterLevelsWithAnyStock,
+  filterProductionOutputLevels,
   hasAnySubInventoryStock,
+  productionOutputBalance,
+  subInventoryTabsForRole,
 } from '@/lib/domains/inventory/subInventoryView';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 
@@ -89,4 +92,27 @@ test('filterLevelsWithAnyStock ignores dust at or below epsilon', () => {
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0]?.productId, 'ok');
   assert.equal(hasAnySubInventoryStock(rows[0]!), false);
+});
+
+test('production_output sub-inventory keeps finished recipe SKUs visible and sums balances', () => {
+  const produced = level({
+    productId: 'soup',
+    name: 'Roasted Tomato Soup',
+    department: 'DELI_KITCHEN',
+    onHand: 0,
+    kitchenPrepQty: 0,
+    productionQty: 12,
+    isManufactured: true,
+  });
+  const floorOnly = level({ productId: 'apple', onHand: 5, productionQty: 0 });
+  assert.equal(hasAnySubInventoryStock(produced), true);
+  assert.equal(filterLevelsWithAnyStock([produced, floorOnly]).length, 2);
+  assert.deepEqual(
+    filterProductionOutputLevels([produced, floorOnly]).map((r) => r.productId),
+    ['soup']
+  );
+  assert.equal(productionOutputBalance([produced, floorOnly]), 12);
+  assert.equal(subInventoryTabsForRole('ADMIN').includes('production_output'), true);
+  assert.equal(subInventoryTabsForRole('DELI_CHEF').includes('production_output'), true);
+  assert.equal(subInventoryTabsForRole('FLOOR_STAFF').includes('production_output'), true);
 });

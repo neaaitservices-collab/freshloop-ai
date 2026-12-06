@@ -51,9 +51,15 @@ function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
 }
 
 function OnHandBadges({ row }: { row: StockLevel }) {
+  const prodQty = row.productionQty ?? 0;
   return (
     <>
-      {row.onHand <= 0 ? (
+      {prodQty > 0 ? (
+        <span className="ml-2 rounded-md border border-cyan-500/30 bg-cyan-950/60 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+          Prod {formatUnits(prodQty)}
+        </span>
+      ) : null}
+      {row.onHand <= 0 && prodQty <= 0 ? (
         <span className="ml-2 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-400">
           Out
         </span>

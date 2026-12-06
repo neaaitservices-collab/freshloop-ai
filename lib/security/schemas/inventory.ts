@@ -37,12 +37,18 @@ const moveIdentity = {
   clientMutationId: clientMutationIdSchema,
 };
 
-/** Rescue, waste, and production waste require a positive quantity. Markdown does not. */
+/** Rescue, waste, production waste, and production-to-floor require a positive quantity. Markdown does not. */
 export const inventoryMoveBodySchema = z.discriminatedUnion('action', [
   z.object({ ...moveIdentity, action: z.literal('rescue'), quantity: moveQuantity }).strip(),
   z.object({ ...moveIdentity, action: z.literal('waste'), quantity: moveQuantity }).strip(),
   z
     .object({ ...moveIdentity, action: z.literal('kitchen_waste'), quantity: moveQuantity })
+    .strip(),
+  z
+    .object({ ...moveIdentity, action: z.literal('production_to_floor'), quantity: moveQuantity })
+    .strip(),
+  z
+    .object({ ...moveIdentity, action: z.literal('production_waste'), quantity: moveQuantity })
     .strip(),
   z
     .object({

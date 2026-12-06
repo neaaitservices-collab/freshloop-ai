@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { LotAllocationError } from '@/lib/domains/inventory/lots';
-import { applyRetailMarkdown, moveKitchenPrepToWaste, moveRetailStock } from '@/lib/domains/inventory/stock';
+import {
+  applyRetailMarkdown,
+  moveKitchenPrepToWaste,
+  moveProductionToFloor,
+  moveProductionToWaste,
+  moveRetailStock,
+} from '@/lib/domains/inventory/stock';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
@@ -38,6 +44,41 @@ export async function POST(req: NextRequest) {
         units: moved.units,
         retailFloorQty: moved.level.onHand,
         kitchenPrepQty: moved.level.kitchenPrepQty,
+        productionQty: moved.level.productionQty ?? 0,
+      });
+    }
+    if (action === 'production_to_floor') {
+      const moved = await moveProductionToFloor(
+        productId,
+        actor.id,
+        body.quantity,
+        body.clientMutationId
+      );
+      return NextResponse.json({
+        success: true,
+        action,
+        level: moved.level,
+        units: moved.units,
+        retailFloorQty: moved.level.onHand,
+        kitchenPrepQty: moved.level.kitchenPrepQty,
+        productionQty: moved.level.productionQty ?? 0,
+      });
+    }
+    if (action === 'production_waste') {
+      const moved = await moveProductionToWaste(
+        productId,
+        actor.id,
+        body.quantity,
+        body.clientMutationId
+      );
+      return NextResponse.json({
+        success: true,
+        action,
+        level: moved.level,
+        units: moved.units,
+        retailFloorQty: moved.level.onHand,
+        kitchenPrepQty: moved.level.kitchenPrepQty,
+        productionQty: moved.level.productionQty ?? 0,
       });
     }
     const moved = await moveRetailStock(
@@ -54,6 +95,7 @@ export async function POST(req: NextRequest) {
       units: moved.units,
       retailFloorQty: moved.level.onHand,
       kitchenPrepQty: moved.level.kitchenPrepQty,
+      productionQty: moved.level.productionQty ?? 0,
     });
   } catch (error) {
     const authRes = authErrorResponse(error);

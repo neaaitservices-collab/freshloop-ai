@@ -18,6 +18,7 @@ export interface KitchenRecipeDefinition {
   category: string;
   outputProductId: string;
   outputProductName: string;
+  outputDepartment?: string;
   standardBatchYield: number;
   outputUnit: string;
   targetRetailPrice: number;

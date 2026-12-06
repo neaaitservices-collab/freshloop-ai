@@ -18,6 +18,7 @@ import {
   applyStockLevelPatch,
   filterLevelsWithAnyStock,
   kitchenPrepBalance,
+  productionOutputBalance,
   retailFloorBalance,
   subInventoryTabsForRole,
   type SubInventoryTab,
@@ -72,6 +73,7 @@ export function LiveSubInventoryTransfers({
   const [activeTab, setActiveTab] = useState<SubInventoryTab>(initialTab);
   const floorUnits = retailFloorBalance(levels);
   const kitchenUnits = kitchenPrepBalance(levels);
+  const productionUnits = productionOutputBalance(levels);
 
   useEffect(() => {
     levelCount.current = levels.length;
@@ -135,6 +137,7 @@ export function LiveSubInventoryTransfers({
   }, [tabs, activeTab]);
 
   const showKitchenTab = tabs.includes('kitchen_prep');
+  const showProductionTab = tabs.includes('production_output');
 
   return (
     <>
@@ -176,9 +179,11 @@ export function LiveSubInventoryTransfers({
             <OperationsTransferMetrics
               floorUnits={floorUnits}
               kitchenUnits={kitchenUnits}
+              productionUnits={productionUnits}
               activeTab={tabs.includes(activeTab) ? activeTab : tabs[0] ?? 'retail_floor'}
               onTabChange={setActiveTab}
               showKitchenTab={showKitchenTab}
+              showProductionTab={showProductionTab}
               hideFloorTab={!tabs.includes('retail_floor')}
               compact={compact}
             />

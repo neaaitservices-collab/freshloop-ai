@@ -152,9 +152,13 @@ export interface StockLevel {
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
   unitCost: number;
-  /** Shopper-facing units: `Retail_Floor` plus `Deli_Grab_N_Go`. */
+  /** Shopper-facing units on `Retail_Floor`. */
   onHand: number;
   kitchenPrepQty: number;
+  /** Produced / BOM finished stock in the dedicated Production bucket (`Deli_Grab_N_Go`). */
+  productionQty?: number;
+  /** True when this catalog item is an in-house manufactured recipe output SKU. */
+  isManufactured?: boolean;
   parUnits: number;
   onHandCases: number;
   parCases: number;
@@ -440,6 +444,8 @@ export function buildStockLevel(input: {
   /** Ledger case balance when available (source of truth for cases on-hand). */
   onHandCases?: number | null;
   kitchenPrepQty?: number;
+  productionQty?: number;
+  isManufactured?: boolean;
   parCases?: number | null;
   receiveCaseCost?: number | null;
   caseRetailPrice?: number | null;
@@ -459,6 +465,8 @@ export function buildStockLevel(input: {
   const { casePackSize, receivePackSize, splitFactor } = packFields;
   const unitCost = input.unitCost && input.unitCost > 0 ? input.unitCost : 0;
   const kitchenPrepQty = Number((input.kitchenPrepQty ?? 0).toFixed(2));
+  const productionQty = Number((input.productionQty ?? 0).toFixed(2));
+  const isManufactured = input.isManufactured === true;
   const ledgerCases =
     input.onHandCases !== null && input.onHandCases !== undefined
       ? Number(input.onHandCases)
@@ -515,6 +523,8 @@ export function buildStockLevel(input: {
     yieldMeasureUnit: input.yieldMeasureUnit ?? null,
     unitCost,
     kitchenPrepQty,
+    productionQty,
+    isManufactured,
     onHand,
     receiveCaseCost:
       input.receiveCaseCost !== null &&
@@ -656,6 +666,8 @@ interface StockLevelRow {
   onHand: number;
   onHandCases: number;
   kitchenPrepQty: number;
+  productionQty: number;
+  isManufactured: boolean;
   hasStockHistory: boolean;
   posSoldInWindow?: number | null;
   lastReceiptAt: Date | null;
@@ -686,6 +698,8 @@ function stockLevelFromRow(
       onHand: Number(row.onHand) || 0,
       onHandCases: Number(row.onHandCases) || 0,
       kitchenPrepQty: Number(row.kitchenPrepQty) || 0,
+      productionQty: Number(row.productionQty) || 0,
+      isManufactured: row.isManufactured === true,
       parCases: resolveParCases(row.parCases, storeDefaultParCases),
       receiveCaseCost: row.receiveCaseCost,
       caseRetailPrice: row.caseRetailPrice,
@@ -790,15 +804,15 @@ async function queryStockLevelRows(
         ) AS "lastReceiptAt",
         COALESCE(SUM(
           CASE
-            WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND t."Qty_Change" > 0 THEN t."Qty_Change"
-            WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND t."Qty_Change" < 0 THEN t."Qty_Change"
+            WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+            WHEN t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
             ELSE 0
           END
         ), 0)::float8 AS "onHand",
         COALESCE(SUM(
           CASE
-            WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
-            WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+            WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+            WHEN t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
             ELSE 0
           END
         ), 0)::float8 AS "onHandCases",
@@ -809,6 +823,14 @@ async function queryStockLevelRows(
             ELSE 0
           END
         ), 0)::float8 AS "kitchenPrepQty",
+        COALESCE(SUM(
+          CASE
+            WHEN t."To_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+            WHEN t."From_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+            ELSE 0
+          END
+        ), 0)::float8 AS "productionQty",
+        p."isManufactured" AS "isManufactured",
         (COUNT(t.id) > 0) AS "hasStockHistory"
       FROM products p
       LEFT JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id
@@ -855,15 +877,15 @@ async function queryStockLevelRows(
       ) AS "lastReceiptAt",
       COALESCE(SUM(
         CASE
-          WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND t."Qty_Change" > 0 THEN t."Qty_Change"
-          WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND t."Qty_Change" < 0 THEN t."Qty_Change"
+          WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+          WHEN t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
           ELSE 0
         END
       ), 0)::float8 AS "onHand",
       COALESCE(SUM(
         CASE
-          WHEN t."To_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
-          WHEN t."From_Location" IN ('Retail_Floor'::"InventoryLocation", 'Deli_Grab_N_Go'::"InventoryLocation") AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+          WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+          WHEN t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
           ELSE 0
         END
       ), 0)::float8 AS "onHandCases",
@@ -874,12 +896,19 @@ async function queryStockLevelRows(
             ELSE 0
           END
         ), 0)::float8 AS "kitchenPrepQty",
-        (COUNT(t.id) > 0) AS "hasStockHistory",
+      COALESCE(SUM(
+        CASE
+          WHEN t."To_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+          WHEN t."From_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+          ELSE 0
+        END
+      ), 0)::float8 AS "productionQty",
+      p."isManufactured" AS "isManufactured",
+      (COUNT(t.id) > 0) AS "hasStockHistory",
       ${posCol} AS "posSoldInWindow"
     FROM products p
     LEFT JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id
-    WHERE p."isManufactured" = false
-      AND p."catalogActive" = true
+    WHERE p."catalogActive" = true
     GROUP BY p.id
   `;
   }
@@ -1989,6 +2018,185 @@ export async function moveKitchenPrepToWaste(
       },
     });
   }, LEDGER_WRITE_TX);
+  invalidateInventoryCaches();
+  return { level: await readStockLevel(productId), units: qty };
+}
+
+/** Transfer produced stock from the Production bucket (`Deli_Grab_N_Go`) to `Retail_Floor`. */
+export async function moveProductionToFloor(
+  productId: string,
+  staffId: string,
+  quantity: number,
+  clientMutationId?: string | null
+): Promise<{ level: StockLevel; units: number }> {
+  if (clientMutationId?.trim()) {
+    const ref = offlineReferenceId(clientMutationId);
+    if (await hasOfflineMutationReference(ref)) {
+      return { level: await readStockLevel(productId), units: 0 };
+    }
+  }
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1_000_000) {
+    throw new InventoryLedgerError(
+      'Quantity must be a positive number.',
+      'INVALID_MOVE_QTY',
+      400
+    );
+  }
+  const product = await prisma.product.findUnique({ where: { id: productId } });
+  if (!product) throw new Error('Item was not found.');
+  const cost = product.standardCost && product.standardCost > 0 ? product.standardCost : 0;
+  const packFields = normalizeProductPackFields({
+    receivePackSize: product.receivePackSize,
+    splitFactor: product.splitFactor,
+    casePackSize: product.casePackSize,
+  });
+  const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
+  const actor = staffId.trim() || 'staff-production';
+  const referenceId = clientMutationId?.trim()
+    ? offlineReferenceId(clientMutationId)
+    : `PROD-FLOOR-${Date.now()}`;
+
+  let qty = 0;
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (clientMutationId?.trim()) {
+        await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
+      }
+      qty = await readLockedMoveQuantity(
+        tx,
+        productId,
+        InventoryLocation.Deli_Grab_N_Go,
+        quantity,
+        'production',
+        'Nothing is in production stock to move.'
+      );
+      await transferLotsFifo(tx, {
+        productId,
+        fromLocation: InventoryLocation.Deli_Grab_N_Go,
+        toLocation: InventoryLocation.Retail_Floor,
+        qty,
+        receiveReferenceId: referenceId,
+        unitCost: cost,
+      });
+      const outCase = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
+      const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
+      await tx.inventoryTransaction.create({
+        data: {
+          productId,
+          staffId: actor,
+          qtyChange: -qty,
+          ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
+          transactionType: TransactionType.Adjustment,
+          fromLocation: InventoryLocation.Deli_Grab_N_Go,
+          toLocation: InventoryLocation.Retail_Floor,
+          unitCostAtTime: cost,
+          referenceId,
+          notes: 'Transferred produced stock from Production to Retail Floor',
+        },
+      });
+      await tx.inventoryTransaction.create({
+        data: {
+          productId,
+          staffId: actor,
+          qtyChange: qty,
+          ...ledgerQtyCasesFields(inCase.qtyCases, inCase.snapshot),
+          transactionType: TransactionType.Adjustment,
+          fromLocation: InventoryLocation.Deli_Grab_N_Go,
+          toLocation: InventoryLocation.Retail_Floor,
+          unitCostAtTime: cost,
+          referenceId,
+          notes: 'Received produced stock on Retail Floor from Production',
+        },
+      });
+    }, LEDGER_WRITE_TX);
+  } catch (error) {
+    if (clientMutationId?.trim() && isLedgerIdempotencyConflict(error)) {
+      return { level: await readStockLevel(productId), units: 0 };
+    }
+    throw error;
+  }
+
+  invalidateInventoryCaches();
+  return { level: await readStockLevel(productId), units: qty };
+}
+
+/** Discard produced stock from the Production bucket (`Deli_Grab_N_Go`) to `Waste_Bin`. */
+export async function moveProductionToWaste(
+  productId: string,
+  staffId: string,
+  quantity: number,
+  clientMutationId?: string | null
+): Promise<{ level: StockLevel; units: number }> {
+  if (clientMutationId?.trim()) {
+    const ref = offlineReferenceId(clientMutationId);
+    if (await hasOfflineMutationReference(ref)) {
+      return { level: await readStockLevel(productId), units: 0 };
+    }
+  }
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1_000_000) {
+    throw new InventoryLedgerError(
+      'Quantity must be a positive number.',
+      'INVALID_MOVE_QTY',
+      400
+    );
+  }
+  const product = await prisma.product.findUnique({ where: { id: productId } });
+  if (!product) throw new Error('Item was not found.');
+  const cost = product.standardCost && product.standardCost > 0 ? product.standardCost : 0;
+  const packFields = normalizeProductPackFields({
+    receivePackSize: product.receivePackSize,
+    splitFactor: product.splitFactor,
+    casePackSize: product.casePackSize,
+  });
+  const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
+  const actor = staffId.trim() || 'staff-production';
+  const referenceId = clientMutationId?.trim()
+    ? offlineReferenceId(clientMutationId)
+    : `PROD-WASTE-${Date.now()}`;
+
+  let qty = 0;
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (clientMutationId?.trim()) {
+        await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
+      }
+      qty = await readLockedMoveQuantity(
+        tx,
+        productId,
+        InventoryLocation.Deli_Grab_N_Go,
+        quantity,
+        'production',
+        'Nothing is in production stock to discard.'
+      );
+      await consumeLotsFifo(tx, {
+        productId,
+        location: InventoryLocation.Deli_Grab_N_Go,
+        qty,
+        unitCost: cost,
+      });
+      const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
+      await tx.inventoryTransaction.create({
+        data: {
+          productId,
+          staffId: actor,
+          qtyChange: -qty,
+          ...ledgerQtyCasesFields(caseDelta.qtyCases, caseDelta.snapshot),
+          transactionType: TransactionType.Waste,
+          fromLocation: InventoryLocation.Deli_Grab_N_Go,
+          toLocation: InventoryLocation.Waste_Bin,
+          unitCostAtTime: cost,
+          referenceId,
+          notes: 'Discarded produced stock from Production to waste',
+        },
+      });
+    }, LEDGER_WRITE_TX);
+  } catch (error) {
+    if (clientMutationId?.trim() && isLedgerIdempotencyConflict(error)) {
+      return { level: await readStockLevel(productId), units: 0 };
+    }
+    throw error;
+  }
+
   invalidateInventoryCaches();
   return { level: await readStockLevel(productId), units: qty };
 }

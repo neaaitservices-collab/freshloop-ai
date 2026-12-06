@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { RecipeFusionResult } from '@/lib/types';
 import { DepartmentBadge } from '@/components/ui/DepartmentBadge';
+import { normalizeRecipeDepartment } from '@/lib/domains/manufacturing/recipeDepartmentPricing';
 import { Button } from '@/components/ui/Button';
 import {
   Sparkles,
@@ -30,10 +31,18 @@ export function RecipeCatalogCard({
     <article className="flex h-full w-full min-w-0 flex-col justify-between rounded-2xl border border-slate-800/90 bg-gradient-to-br from-slate-900/90 via-slate-900/70 to-slate-950 p-4 shadow-lg backdrop-blur-md transition-colors hover:border-blue-800/40 sm:rounded-3xl sm:p-5 md:p-6">
       <header className="min-w-0 space-y-3 md:space-y-4">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-          <span className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1.5 rounded-full border border-blue-900/40 bg-blue-950/30 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-blue-200/90 sm:text-xs">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 fill-blue-400/80 text-blue-400/80" />
-            <span className="truncate">{recipe.category}</span>
-          </span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-blue-900/40 bg-blue-950/30 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-blue-200/90 sm:text-xs">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 fill-blue-400/80 text-blue-400/80" />
+              <span className="truncate">{recipe.category}</span>
+            </span>
+            {recipe.outputDepartment ? (
+              <DepartmentBadge
+                department={normalizeRecipeDepartment(recipe.outputDepartment)}
+                size="sm"
+              />
+            ) : null}
+          </div>
           {recipe.grossMarginPct > 0 ? (
             <div className="shrink-0 text-right">
               <span className="block text-xs font-bold uppercase tracking-wider text-slate-300">

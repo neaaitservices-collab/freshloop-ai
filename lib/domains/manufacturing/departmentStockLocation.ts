@@ -1,18 +1,30 @@
 import { Department, InventoryLocation } from '@prisma/client';
 
+const VALID_OUTPUT_DEPARTMENTS = new Set<Department>(Object.values(Department));
+
 export class ProductionOutputDepartmentError extends Error {
-  readonly code = 'OUTPUT_NOT_DELI_KITCHEN';
+  readonly code = 'INVALID_OUTPUT_DEPARTMENT';
   readonly statusCode = 422;
 
-  constructor() {
-    super('Production output must be a DELI_KITCHEN product before posting to deli stock.');
+  constructor(department?: string) {
+    super(
+      department
+        ? `Production output department "${department}" is not a valid catalog department.`
+        : 'Production output must belong to a valid catalog department.'
+    );
     this.name = 'ProductionOutputDepartmentError';
   }
 }
 
-export function assertDeliKitchenOutputProduct(department: Department): void {
-  if (department !== Department.DELI_KITCHEN) {
-    throw new ProductionOutputDepartmentError();
+/**
+ * Validates that a recipe's finished catalog product belongs to a canonical catalog
+ * department (`PRODUCE`, `DAIRY`, `BAKERY`, `PANTRY`, `DELI_KITCHEN`, `GROCERY`,
+ * `BEER_ALCOHOL`). Produced units are credited to the Production sub-inventory bucket
+ * regardless of catalog department.
+ */
+export function assertValidProductionOutputDepartment(department: Department): void {
+  if (!VALID_OUTPUT_DEPARTMENTS.has(department)) {
+    throw new ProductionOutputDepartmentError(String(department));
   }
 }
 

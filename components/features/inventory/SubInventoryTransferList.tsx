@@ -30,8 +30,12 @@ export function suggestedPullQty(row: StockLevel): number {
   return Math.min(row.onHand, 1);
 }
 
-function transferVariantForTab(tab: 'retail_floor' | 'kitchen_prep'): TransferBarVariant {
-  return tab === 'retail_floor' ? 'floor' : 'kitchen';
+function transferVariantForTab(
+  tab: 'retail_floor' | 'kitchen_prep' | 'production_output'
+): TransferBarVariant {
+  if (tab === 'retail_floor') return 'floor';
+  if (tab === 'production_output') return 'production';
+  return 'kitchen';
 }
 
 export function SubInventoryTransferList({
@@ -49,7 +53,7 @@ export function SubInventoryTransferList({
   onError,
 }: {
   rows: StockLevel[];
-  location: 'retail_floor' | 'kitchen_prep';
+  location: 'retail_floor' | 'kitchen_prep' | 'production_output';
   pullDays?: number;
   staffId?: string;
   compact?: boolean;
@@ -168,9 +172,18 @@ export function SubInventoryTransferList({
           row.pullSensitivityDays,
           normalizePullSensitivityDays(pullDays)
         );
-        const qtyAtLocation = location === 'retail_floor' ? row.onHand : row.kitchenPrepQty;
+        const qtyAtLocation =
+          location === 'retail_floor'
+            ? row.onHand
+            : location === 'production_output'
+              ? (row.productionQty ?? 0)
+              : row.kitchenPrepQty;
         const defaultQty =
-          location === 'retail_floor' ? suggestedPullQty(row) : Math.min(row.kitchenPrepQty, 1);
+          location === 'retail_floor'
+            ? suggestedPullQty(row)
+            : location === 'production_output'
+              ? Math.min(row.productionQty ?? 0, 1)
+              : Math.min(row.kitchenPrepQty, 1);
 
         const rowBody = (
           <div
@@ -213,6 +226,51 @@ export function SubInventoryTransferList({
                   pullWindowDays={actionQueue ? labeledPullDays : undefined}
                   bundlePromo={bundleByProductId.get(row.productId) ?? null}
                 />
+              ) : location === 'production_output' ? (
+                operations ? (
+                  <div className={cn('min-w-0', dense ? 'mt-1 space-y-1' : 'mt-2 space-y-2')}>
+                    <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                      <div>
+                        <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Production
+                        </dt>
+                        <dd className="font-mono font-bold tabular-nums text-cyan-200">
+                          {formatUnits(row.productionQty ?? 0)} {unit}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Floor
+                        </dt>
+                        <dd className="font-mono font-bold tabular-nums text-emerald-200">
+                          {formatUnits(row.onHand)} {unit}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Dept
+                        </dt>
+                        <dd className="font-semibold text-slate-200">{row.category}</dd>
+                      </div>
+                    </dl>
+                    <p className="text-xs text-slate-400">
+                      Unit cost {formatCurrency(row.unitCost)} / {unit}
+                      {row.retailPrice ? ` · Retail ${formatCurrency(row.retailPrice)}` : ''} ·{' '}
+                      {formatCurrency(qtyAtLocation * row.unitCost)} value
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-1 font-mono text-xs text-slate-300">
+                    Production stock: {formatUnits(row.productionQty ?? 0)} {unit}
+                    {row.onHand > 0 ? (
+                      <span className="text-slate-400">
+                        {' '}
+                        · Floor: {formatUnits(row.onHand)} {unit}
+                      </span>
+                    ) : null}
+                    <span className="text-slate-400"> · {row.category}</span>
+                  </p>
+                )
               ) : operations ? (
                 <div className={cn('min-w-0', dense ? 'mt-1 space-y-1' : 'mt-2 space-y-2')}>
                   <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">

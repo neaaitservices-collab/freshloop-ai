@@ -16,7 +16,9 @@ async function loadBuyListLevelsWithForecast(
   partialConfig?: BuyForecastConfigInput
 ): Promise<StockLevel[]> {
   const config = resolveBuyForecastConfig(partialConfig);
-  const levels = await getStockLevelsWithPosSales(config.velocityLookbackDays);
+  const levels = (await getStockLevelsWithPosSales(config.velocityLookbackDays)).filter(
+    (row) => !row.isManufactured
+  );
   const forecasted = applyBuyForecastBatch(levels, config);
   return forecasted.sort(
     (a, b) =>

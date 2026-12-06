@@ -63,3 +63,23 @@ test('applyOptimisticStockCases sets shelf units from cases × pack', () => {
   assert.equal(next.onHand, 36);
   assert.equal(next.onHandCases, 3);
 });
+
+test('applyOptimisticMove supports production_to_floor, production_sale, and production_waste', () => {
+  const row = level({
+    productId: 'loaf',
+    onHand: 2,
+    productionQty: 8,
+    casePackSize: 4,
+    isManufactured: true,
+  });
+  const toFloor = applyOptimisticMove(row, 'production_to_floor', 5);
+  assert.equal(toFloor.productionQty, 3);
+  assert.equal(toFloor.onHand, 7);
+
+  const sold = applyOptimisticMove(row, 'production_sale', 3);
+  assert.equal(sold.productionQty, 5);
+  assert.equal(sold.onHand, 2);
+
+  const wasted = applyOptimisticMove(row, 'production_waste', 20);
+  assert.equal(wasted.productionQty, 0);
+});
