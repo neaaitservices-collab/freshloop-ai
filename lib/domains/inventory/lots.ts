@@ -1,5 +1,10 @@
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { VOLUMETRIC_SCRAP_REF_PREFIX, excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
+import {
+  LOT_HOLDING_LOCATIONS,
+  formatLotShortfallMessage,
+  type LocationOnHand,
+} from '@/lib/domains/inventory/lotShortfallMessage';
 
 export type LotTx = Prisma.TransactionClient;
 
@@ -221,7 +226,7 @@ export async function consumeLotsFifo(
     qty: number;
     /**
      * Consume no more than current on-hand and do not throw when the ledger is short.
-     * Used by writers that still post a negative ledger row (bundle explode, manufacturing).
+     * Used by writers that still post a negative ledger row (bundle explode).
      */
     allowShort?: boolean;
     unitCost?: number;
@@ -238,9 +243,11 @@ export async function consumeLotsFifo(
     if (!(need > 0)) return [];
   } else if (need > onHand + 0.0001) {
     const short = Number((need - onHand).toFixed(4));
-    throw new LotAllocationError(
-      `Insufficient lot stock at ${input.location.replace(/_/g, ' ')}: short ${short} units.`
-    );
+    await throwInsufficientLotStock(tx, {
+      productId: input.productId,
+      location: input.location,
+      short,
+    });
   }
 
   const covered = snapshot.lotQty;
@@ -295,12 +302,35 @@ export async function consumeLotsFifo(
   }
 
   if (remaining > 0.0001) {
-    throw new LotAllocationError(
-      `Insufficient lot stock at ${input.location.replace(/_/g, ' ')}: short ${remaining} units.`
-    );
+    await throwInsufficientLotStock(tx, {
+      productId: input.productId,
+      location: input.location,
+      short: remaining,
+    });
   }
 
   return allocations;
+}
+
+async function throwInsufficientLotStock(
+  tx: LotTx,
+  input: { productId: string; location: InventoryLocation; short: number }
+): Promise<never> {
+  const elsewhere: LocationOnHand[] = [];
+  for (const location of LOT_HOLDING_LOCATIONS) {
+    if (location === input.location) continue;
+    elsewhere.push({
+      location,
+      onHand: await readLocationOnHand(tx, input.productId, location),
+    });
+  }
+  throw new LotAllocationError(
+    formatLotShortfallMessage({
+      short: input.short,
+      location: input.location,
+      elsewhere,
+    })
+  );
 }
 
 /** Move quantity between locations while preserving FIFO cost layers. */

@@ -6,6 +6,10 @@ export interface KitchenRecipeBOMIngredient {
   movingAvgUnitCost: number;
   allowVariance: boolean;
   availableKitchenStock: number;
+  /** Ledger name of the department prep location this batch consumes. */
+  prepLocationName: string;
+  /** On-hand at `prepLocationName`, in the same ledger quantity the batch checks. */
+  prepOnHand: number;
   /** Positive stock-snapshot unit cost when the sheet has one. Null when it does not. */
   movingAverageCost?: number | null;
   /** Catalog standardCost. Null when the product has no cost on file. */
