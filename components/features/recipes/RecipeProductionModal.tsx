@@ -9,6 +9,7 @@ import type {
 } from '@/lib/domains/manufacturing/types';
 import type { RoleName } from '@/lib/utils/roles';
 import { batchActionLabel } from '@/lib/domains/manufacturing/batchActionLabel';
+import { formatBomIngredientNeedLine } from '@/lib/domains/manufacturing/bomPrepLine';
 import {
   STANDARD_COST_FALLBACK_NOTE,
   computeScaledBatchCost,
@@ -55,7 +56,7 @@ function ingredientFallbackNote(
   return hit ? STANDARD_COST_FALLBACK_NOTE : null;
 }
 
-/** Refresh kitchen-prep balances on BOM lines without resetting in-progress batch form state. */
+/** Refresh prep-location balances on BOM lines without resetting in-progress batch form state. */
 function mergeKitchenStockIntoCatalog(
   previous: KitchenRecipeDefinition[],
   fresh: KitchenRecipeDefinition[]
@@ -76,6 +77,8 @@ function mergeKitchenStockIntoCatalog(
         return {
           ...ing,
           availableKitchenStock: refreshed.availableKitchenStock,
+          prepLocationName: refreshed.prepLocationName,
+          prepOnHand: refreshed.prepOnHand,
           movingAvgUnitCost: refreshed.movingAvgUnitCost,
           movingAverageCost: refreshed.movingAverageCost,
           catalogStandardCost: refreshed.catalogStandardCost,
@@ -218,6 +221,13 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
       const lineCost = Number(
         (actualQty * ing.movingAvgUnitCost).toFixed(2)
       );
+      const needLine = formatBomIngredientNeedLine({
+        neededQty: scaledStandardQty,
+        unit: ing.unit,
+        locationName: ing.prepLocationName,
+        onHand: ing.prepOnHand,
+        unitCost: ing.movingAvgUnitCost,
+      });
 
       return {
         ...ing,
@@ -225,6 +235,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
         actualQty,
         varianceDelta,
         lineCost,
+        needLine,
       };
     });
   }, [selectedRecipe, scaleRatio, varianceEnabled, customWeights]);
@@ -557,9 +568,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                 {computedBomRows.map((row) => (
                   <li key={row.ingredientProductId} className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3">
                     <p className="text-sm font-bold text-white">{row.name}</p>
-                    <p className="mt-1 text-xs text-zinc-300">
-                      In production: {row.availableKitchenStock} {row.unit} · ${row.movingAvgUnitCost.toFixed(2)}/unit
-                    </p>
+                    <p className="mt-1 text-xs text-zinc-300">{row.needLine}</p>
                     <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
                       <div>
                         <dt className="font-bold text-zinc-400">Standard</dt>
@@ -633,10 +642,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                       <tr key={row.ingredientProductId} className="bg-zinc-900/50">
                         <td className="py-3 px-4">
                           <div className="font-bold text-white">{row.name}</div>
-                          <div className="text-xs text-zinc-300 font-mono">
-                            In production: {row.availableKitchenStock}{' '}
-                            {row.unit} • ${row.movingAvgUnitCost.toFixed(2)}/unit
-                          </div>
+                          <div className="text-xs text-zinc-300 font-mono">{row.needLine}</div>
                         </td>
 
                         <td className="py-3 px-3 text-right font-mono text-zinc-300">

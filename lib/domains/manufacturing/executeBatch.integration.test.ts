@@ -298,6 +298,125 @@ test('another staff id cannot replay a manufacturing operation', { skip: !hasDb 
   assert.equal(await getCurrentStock(seeded.output.id, InventoryLocation.Deli_Grab_N_Go), 4);
 });
 
+async function seedShortfallBatch(
+  stamp: string,
+  stocks: Array<{ location: InventoryLocation; qty: number }>
+) {
+  const ingredient = await prisma.product.create({
+    data: {
+      name: `Mfg Short ${stamp}`,
+      department: 'PRODUCE',
+      standardCost: 2,
+      retailPrice: 4,
+      shelfLifeDays: 5,
+      unitType: 'UNIT',
+    },
+  });
+  const output = await prisma.product.create({
+    data: {
+      name: `Mfg Short Out ${stamp}`,
+      department: 'DELI_KITCHEN',
+      standardCost: 1,
+      retailPrice: 10,
+      shelfLifeDays: 3,
+      unitType: 'UNIT',
+      isManufactured: true,
+    },
+  });
+  const recipe = await prisma.recipe.create({
+    data: {
+      name: `Mfg Short Recipe ${stamp}`,
+      outputProductId: output.id,
+      yieldPortions: 1,
+      targetRetailPrice: 10,
+      laborHours: 0,
+      packagingCostPerUnit: 0,
+      instructions: '',
+      bomLines: {
+        create: {
+          ingredientProductId: ingredient.id,
+          quantityRequired: 0.1,
+          unit: 'UNIT',
+          allowVariance: false,
+        },
+      },
+    },
+  });
+  for (const [index, stock] of stocks.entries()) {
+    await prisma.inventoryTransaction.create({
+      data: {
+        productId: ingredient.id,
+        staffId: `mfg-staff-${stamp}`,
+        qtyChange: stock.qty,
+        transactionType: 'Receive',
+        fromLocation: InventoryLocation.External_Vendor,
+        toLocation: stock.location,
+        unitCostAtTime: 2,
+        referenceId: `SEED-SHORT-${stamp}-${index}`,
+      },
+    });
+  }
+  return { ingredient, output, recipe };
+}
+
+test('batch shortfall names prep and stock on the retail floor', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `mfg-elsewhere-${Date.now()}`;
+  const seeded = await seedShortfallBatch(stamp, [
+    { location: InventoryLocation.Retail_Floor, qty: 88 },
+  ]);
+  const operationId = randomUUID();
+  t.after(() => removeKitchenBatch(seeded, [operationId]));
+
+  await assert.rejects(
+    () => runBatch(seeded.recipe.id, operationId, 1),
+    (error: unknown) => {
+      assert.ok(error instanceof InventoryLedgerError);
+      assert.equal(error.code, 'INSUFFICIENT_KITCHEN_PREP_STOCK');
+      assert.equal(error.message, 'Short 0.1 at Kitchen Prep, 88 on Retail Floor');
+      assert.equal(error.message.includes(seeded.ingredient.id), false);
+      assert.equal(error.message.includes(seeded.recipe.id), false);
+      return true;
+    }
+  );
+  assert.equal(await prisma.manufacturingOperation.count({ where: { id: operationId } }), 0);
+  assert.equal(
+    await prisma.inventoryTransaction.count({
+      where: { referenceId: manufacturingBatchReferenceId(operationId) },
+    }),
+    0
+  );
+  assert.equal(await getCurrentStock(seeded.ingredient.id, InventoryLocation.Kitchen_Prep), 0);
+  assert.equal(await getCurrentStock(seeded.ingredient.id, InventoryLocation.Retail_Floor), 88);
+  assert.equal(await getCurrentStock(seeded.ingredient.id, InventoryLocation.Main_Storage), 0);
+});
+
+test('batch shortfall with no stock anywhere names an empty elsewhere', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `mfg-nowhere-${Date.now()}`;
+  const seeded = await seedShortfallBatch(stamp, []);
+  const operationId = randomUUID();
+  t.after(() => removeKitchenBatch(seeded, [operationId]));
+
+  await assert.rejects(
+    () => runBatch(seeded.recipe.id, operationId, 1),
+    (error: unknown) => {
+      assert.ok(error instanceof InventoryLedgerError);
+      assert.equal(error.code, 'INSUFFICIENT_KITCHEN_PREP_STOCK');
+      assert.equal(error.message, 'Short 0.1 at Kitchen Prep, no stock at other locations');
+      return true;
+    }
+  );
+  assert.equal(await prisma.manufacturingOperation.count({ where: { id: operationId } }), 0);
+  assert.equal(
+    await prisma.inventoryTransaction.count({
+      where: { referenceId: manufacturingBatchReferenceId(operationId) },
+    }),
+    0
+  );
+  assert.equal(await getCurrentStock(seeded.ingredient.id, InventoryLocation.Kitchen_Prep), 0);
+});
+
 test('distinct manufacturing ids post separate identical batches', { skip: !hasDb }, async (t) => {
   if (!(await connectOrSkip(t))) return;
   const stamp = `mfg-distinct-${Date.now()}`;

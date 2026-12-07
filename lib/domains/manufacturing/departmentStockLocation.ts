@@ -1,4 +1,5 @@
 import { Department, InventoryLocation } from '@prisma/client';
+import { ledgerLocationName } from '@/lib/domains/inventory/ledgerLocationName';
 
 const VALID_OUTPUT_DEPARTMENTS = new Set<Department>(Object.values(Department));
 
@@ -40,5 +41,41 @@ export function inventoryLocationForDepartment(department: Department): Inventor
     case Department.GROCERY:
     case Department.BEER_ALCOHOL:
       return InventoryLocation.Main_Storage;
+  }
+}
+
+/** Locations `inventoryLocationForDepartment` can return. Derived from that mapping. */
+export const DEPARTMENT_PREP_LOCATIONS: readonly InventoryLocation[] = [
+  ...new Set(
+    [...VALID_OUTPUT_DEPARTMENTS].map((department) => inventoryLocationForDepartment(department))
+  ),
+];
+
+export function departmentPrepAvailability(
+  department: Department | string | null | undefined,
+  onHandByLocation: Partial<Record<InventoryLocation, number>>
+): { location: InventoryLocation; locationName: string; onHand: number } {
+  const location = inventoryLocationForDepartment(resolveDepartment(department));
+  const raw = onHandByLocation[location];
+  const numeric = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  return {
+    location,
+    locationName: ledgerLocationName(location),
+    onHand: Number(Math.max(0, numeric).toFixed(4)),
+  };
+}
+
+function resolveDepartment(department: Department | string | null | undefined): Department {
+  switch (department) {
+    case Department.PRODUCE:
+    case Department.DAIRY:
+    case Department.BAKERY:
+    case Department.PANTRY:
+    case Department.DELI_KITCHEN:
+    case Department.GROCERY:
+    case Department.BEER_ALCOHOL:
+      return department;
+    default:
+      return Department.PRODUCE;
   }
 }
