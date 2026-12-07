@@ -8,6 +8,7 @@ import {
   manufacturingBatchReferenceId,
 } from '@/lib/domains/manufacturing/executeBatch';
 import {
+  ProductionBatchStateError,
   confirmProductionBatch,
   startProductionBatch,
   voidProductionBatch,
@@ -321,4 +322,161 @@ test('concurrent void calls apply one reversal set', { skip: !hasDb }, async (t)
   ]);
 
   assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId: voidRef } }), 2);
+});
+
+function postConfirmedOperation(operationId: string) {
+  return executeManufacturingBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    staffRole: 'DELI_CHEF',
+  });
+}
+
+function assertYieldSnapshot(row: {
+  qtyCases: unknown;
+  snapshotPackSize: unknown;
+  snapshotPackUnit: string | null;
+  snapshotYieldMultiplier: unknown;
+  snapshotSplitFactor: unknown;
+  snapshotSellablePerCase: unknown;
+}) {
+  assert.ok(row.qtyCases != null);
+  assert.ok(row.snapshotPackSize != null);
+  assert.ok(row.snapshotPackUnit);
+  assert.equal(Number(row.snapshotYieldMultiplier) > 0, true);
+  assert.ok(row.snapshotSplitFactor != null);
+  assert.ok(row.snapshotSellablePerCase != null);
+}
+
+test('confirmed batch posts from a later request that only has the operation id', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `reload-post-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+
+  const outcome = await postConfirmedOperation(operationId);
+  assert.equal(outcome.idempotent, false);
+  assert.equal(outcome.result.batch_reference_id, referenceId);
+  assert.equal(outcome.result.actual_batch_output, 2);
+
+  const rows = await prisma.inventoryTransaction.findMany({ where: { referenceId } });
+  const consume = rows.filter((row) => row.transactionType === TX_CONSUME);
+  const output = rows.filter((row) => row.transactionType === TX_OUTPUT);
+  assert.equal(rows.length, 2);
+  assert.equal(consume.length, 1);
+  assert.equal(output.length, 1);
+  assert.equal(consume[0]?.qtyChange, -2);
+  assert.equal(output[0]?.qtyChange, 2);
+  assert.equal(ledgerCostSum(consume), 6);
+  assert.equal(Number(((output[0]?.qtyChange ?? 0) * (output[0]?.unitCostAtTime ?? 0)).toFixed(4)), 6);
+  if (consume[0]) assertYieldSnapshot(consume[0]);
+  if (output[0]) assertYieldSnapshot(output[0]);
+  assert.equal(
+    await prisma.manufacturingOperation.count({ where: { id: operationId } }),
+    1
+  );
+  const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  assert.equal(op?.status, 'posted');
+});
+
+test('concurrent and repeated posts of one confirmed batch write a single ledger set', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `reload-conc-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+
+  const results = await Promise.all([
+    postConfirmedOperation(operationId),
+    postConfirmedOperation(operationId),
+  ]);
+  const posted = results.filter((row) => !row.idempotent);
+  const replayed = results.filter((row) => row.idempotent);
+  assert.equal(posted.length, 1);
+  assert.equal(replayed.length, 1);
+  assert.equal(replayed[0]?.result.batch_reference_id, posted[0]?.result.batch_reference_id);
+  assert.equal(
+    replayed[0]?.result.output_transaction.id,
+    posted[0]?.result.output_transaction.id
+  );
+
+  const repeat = await postConfirmedOperation(operationId);
+  assert.equal(repeat.idempotent, true);
+  assert.equal(repeat.result.output_transaction.id, posted[0]?.result.output_transaction.id);
+  assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId } }), 2);
+  assert.equal(await prisma.manufacturingOperation.count({ where: { id: operationId } }), 1);
+  assert.equal(
+    await prisma.manufacturingOperation.count({ where: { batchReferenceId: referenceId } }),
+    1
+  );
+});
+
+test('cancel of an unposted batch writes no ledger rows and blocks a later post', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `cancel-unposted-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId, `${referenceId}-VOID`]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+
+  await voidProductionBatch(operationId, 'fifo-staff');
+  await voidProductionBatch(operationId, 'fifo-staff');
+
+  assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId } }), 0);
+  assert.equal(
+    await prisma.inventoryTransaction.count({ where: { referenceId: `${referenceId}-VOID` } }),
+    0
+  );
+  const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  assert.equal(op?.status, 'void');
+  assert.equal(await getCurrentStock(seeded.ingredient.id, InventoryLocation.Kitchen_Prep), 2);
+
+  await assert.rejects(postConfirmedOperation(operationId), (error: unknown) => {
+    assert.ok(error instanceof ProductionBatchStateError);
+    assert.equal(error.code, 'BATCH_VOID');
+    return true;
+  });
+  assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId } }), 0);
 });

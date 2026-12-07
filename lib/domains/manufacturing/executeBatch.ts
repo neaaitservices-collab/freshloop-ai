@@ -120,6 +120,15 @@ export interface ExecuteManufacturingBatchInput {
   operationId: string;
   staffId: string;
   staffRole: string;
+  /** Omit both to post the confirmed snapshot saved for this operation. */
+  recipeId?: string;
+  batchOutput?: number;
+  ingredientOverrides?: ManufacturingPayloadInput['ingredient_overrides'];
+  enforceStockCheck?: boolean;
+  notes?: string;
+}
+
+interface ResolvedManufacturingPost {
   recipeId: string;
   batchOutput: number;
   ingredientOverrides?: ManufacturingPayloadInput['ingredient_overrides'];
@@ -161,7 +170,107 @@ function isExecutionResult(value: unknown): value is ManufacturingExecutionResul
   return row.success === true && typeof row.batch_reference_id === 'string';
 }
 
-function payloadFromInput(input: ExecuteManufacturingBatchInput): ManufacturingPayloadInput {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readConfirmedPayload(response: unknown): ManufacturingPayloadInput | null {
+  if (!isRecord(response) || !isRecord(response.payload)) return null;
+  const stored = response.payload;
+  if (typeof stored.recipe_id !== 'string' || typeof stored.batch_output !== 'number') return null;
+  const recipeId = stored.recipe_id.trim();
+  if (!recipeId || !Number.isFinite(stored.batch_output) || stored.batch_output <= 0) return null;
+
+  let ingredientOverrides: ManufacturingPayloadInput['ingredient_overrides'];
+  if (stored.ingredient_overrides !== undefined) {
+    if (!Array.isArray(stored.ingredient_overrides)) return null;
+    const parsed: NonNullable<ManufacturingPayloadInput['ingredient_overrides']> = [];
+    for (const entry of stored.ingredient_overrides) {
+      if (!isRecord(entry)) return null;
+      if (typeof entry.ingredient_product_id !== 'string' || typeof entry.actual_qty_used !== 'number') {
+        return null;
+      }
+      if (!Number.isFinite(entry.actual_qty_used) || entry.actual_qty_used < 0) return null;
+      parsed.push({
+        ingredient_product_id: entry.ingredient_product_id,
+        actual_qty_used: entry.actual_qty_used,
+      });
+    }
+    ingredientOverrides = parsed;
+  }
+
+  if (stored.enforce_stock_check !== undefined && typeof stored.enforce_stock_check !== 'boolean') {
+    return null;
+  }
+  if (stored.notes !== undefined && stored.notes !== null && typeof stored.notes !== 'string') {
+    return null;
+  }
+
+  return {
+    recipe_id: recipeId,
+    batch_output: stored.batch_output,
+    ingredient_overrides: ingredientOverrides,
+    enforce_stock_check:
+      typeof stored.enforce_stock_check === 'boolean' ? stored.enforce_stock_check : undefined,
+    notes: typeof stored.notes === 'string' ? stored.notes : undefined,
+  };
+}
+
+type LoadedPostTarget =
+  | { kind: 'replay'; result: ManufacturingExecutionResult }
+  | { kind: 'confirmed'; payload: ManufacturingPayloadInput };
+
+function storedStaffId(result: ManufacturingExecutionResult): string {
+  return typeof result.executed_by_staff_id === 'string' ? result.executed_by_staff_id.trim() : '';
+}
+
+/** Reload path: the client has the operation id and not the confirm form. */
+async function loadUnspecifiedPostTarget(
+  operationId: string,
+  staffId: string
+): Promise<LoadedPostTarget> {
+  const row = await prisma.manufacturingOperation.findUnique({
+    where: { id: operationId },
+    select: { status: true, response: true },
+  });
+  if (!row) {
+    throw new ProductionBatchStateError('Production batch was not found.', 'BATCH_NOT_FOUND', 404);
+  }
+  if (row.status === ManufacturingOperationStatus.void) {
+    throw new ProductionBatchStateError('This batch was voided.', 'BATCH_VOID', 409);
+  }
+  if (row.status === ManufacturingOperationStatus.posted) {
+    if (!isExecutionResult(row.response)) {
+      throw new InventoryLedgerError(
+        'Manufacturing batch could not be written to the ledger.',
+        'MFG_LEDGER_FAILED',
+        500
+      );
+    }
+    if (!storedStaffId(row.response) || storedStaffId(row.response) !== staffId) {
+      throw new ManufacturingOperationConflictError();
+    }
+    return { kind: 'replay', result: row.response };
+  }
+  if (row.status !== ManufacturingOperationStatus.confirmed) {
+    throw new ProductionBatchStateError(
+      'Confirm ingredient quantities before posting this batch.',
+      'BATCH_NOT_CONFIRMED',
+      409
+    );
+  }
+  const payload = readConfirmedPayload(row.response);
+  if (!payload) {
+    throw new ProductionBatchStateError(
+      'Confirm ingredient quantities before posting this batch.',
+      'BATCH_NOT_CONFIRMED',
+      409
+    );
+  }
+  return { kind: 'confirmed', payload };
+}
+
+function payloadFromInput(input: ResolvedManufacturingPost): ManufacturingPayloadInput {
   return {
     recipe_id: input.recipeId,
     batch_output: input.batchOutput,
@@ -169,10 +278,6 @@ function payloadFromInput(input: ExecuteManufacturingBatchInput): ManufacturingP
     enforce_stock_check: input.enforceStockCheck,
     notes: input.notes,
   };
-}
-
-function storedStaffId(result: ManufacturingExecutionResult): string {
-  return typeof result.executed_by_staff_id === 'string' ? result.executed_by_staff_id.trim() : '';
 }
 
 async function replayCompletedOperation(
@@ -218,7 +323,39 @@ export async function executeManufacturingBatch(
     );
   }
 
-  const payload = payloadFromInput({ ...input, operationId });
+  const clientRecipeId = input.recipeId?.trim() ?? '';
+  const clientBatchOutput = input.batchOutput;
+  let clientSuppliedPayload = false;
+  let resolved: ResolvedManufacturingPost;
+  if (
+    clientRecipeId.length > 0 &&
+    typeof clientBatchOutput === 'number' &&
+    Number.isFinite(clientBatchOutput) &&
+    clientBatchOutput > 0
+  ) {
+    clientSuppliedPayload = true;
+    resolved = {
+      recipeId: clientRecipeId,
+      batchOutput: clientBatchOutput,
+      ingredientOverrides: input.ingredientOverrides,
+      enforceStockCheck: input.enforceStockCheck,
+      notes: input.notes,
+    };
+  } else {
+    const loaded = await loadUnspecifiedPostTarget(operationId, input.staffId.trim());
+    if (loaded.kind === 'replay') {
+      return { idempotent: true, result: loaded.result };
+    }
+    resolved = {
+      recipeId: loaded.payload.recipe_id,
+      batchOutput: loaded.payload.batch_output,
+      ingredientOverrides: loaded.payload.ingredient_overrides,
+      enforceStockCheck: loaded.payload.enforce_stock_check,
+      notes: loaded.payload.notes ?? undefined,
+    };
+  }
+
+  const payload = payloadFromInput(resolved);
   const payloadHash = manufacturingPayloadHash(payload);
   const recipeId = payload.recipe_id.trim();
   const batchOutput = payload.batch_output;
@@ -470,7 +607,8 @@ export async function executeManufacturingBatch(
       `;
       const lockedOp = locked[0];
       if (lockedOp?.status === ManufacturingOperationStatus.posted) {
-        if (lockedOp.payload_hash !== payloadHash) {
+        // A reload posts by operation id and does not resend the confirm payload.
+        if (clientSuppliedPayload && lockedOp.payload_hash !== payloadHash) {
           throw new ManufacturingOperationConflictError();
         }
         if (!isExecutionResult(lockedOp.response)) {
@@ -636,7 +774,7 @@ export async function executeManufacturingBatch(
           referenceId: batchReferenceId,
           expirationDate,
           notes:
-            input.notes ||
+            resolved.notes ||
             `Production output ${batchOutput} "${recipeForBatch.outputProductName}" → Deli (consumed $${ingredientBatchCost.toFixed(
               2
             )}; labor $${costBreakdown.laborCost.toFixed(2)} noted separately)`,

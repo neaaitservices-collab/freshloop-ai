@@ -103,37 +103,6 @@ export async function confirmProductionBatch(input: {
   return { operationId: updated.id, status: updated.status };
 }
 
-export async function assertBatchReadyToPost(operationId: string): Promise<void> {
-  const row = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
-  if (!row) {
-    throw new ProductionBatchStateError('Production batch was not found.', 'BATCH_NOT_FOUND', 404);
-  }
-  if (row.status !== ManufacturingOperationStatus.confirmed) {
-    throw new ProductionBatchStateError(
-      'Confirm ingredient quantities before posting this batch.',
-      'BATCH_NOT_CONFIRMED',
-      409
-    );
-  }
-}
-
-export async function markBatchPosted(input: {
-  operationId: string;
-  totalCost: number;
-  outputQtyCases: number;
-  response: unknown;
-}): Promise<void> {
-  await prisma.manufacturingOperation.update({
-    where: { id: input.operationId },
-    data: {
-      status: ManufacturingOperationStatus.posted,
-      totalCost: input.totalCost,
-      outputQtyCases: input.outputQtyCases,
-      response: input.response as object,
-    },
-  });
-}
-
 export async function voidProductionBatch(operationId: string, staffId: string): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<
@@ -151,10 +120,40 @@ export async function voidProductionBatch(operationId: string, staffId: string):
     if (row.status === ManufacturingOperationStatus.void) {
       return;
     }
+    const referenceId = row.batch_reference_id;
+    if (
+      row.status === ManufacturingOperationStatus.draft ||
+      row.status === ManufacturingOperationStatus.confirmed
+    ) {
+      const postedLedger = await tx.inventoryTransaction.count({
+        where: {
+          referenceId,
+          transactionType: { in: ['Production_Consume', 'Production_Output'] },
+        },
+      });
+      if (postedLedger !== 0) {
+        throw new ProductionBatchStateError(
+          'Only posted batches can be voided.',
+          'BATCH_NOT_POSTED',
+          409
+        );
+      }
+      const cancelled = await tx.manufacturingOperation.updateMany({
+        where: { id: operationId, status: row.status },
+        data: { status: ManufacturingOperationStatus.void, response: { phase: 'void' } },
+      });
+      if (cancelled.count !== 1) {
+        throw new ProductionBatchStateError(
+          'Only posted batches can be voided.',
+          'BATCH_NOT_POSTED',
+          409
+        );
+      }
+      return;
+    }
     if (row.status !== ManufacturingOperationStatus.posted) {
       throw new ProductionBatchStateError('Only posted batches can be voided.', 'BATCH_NOT_POSTED', 409);
     }
-    const referenceId = row.batch_reference_id;
     const originals = await tx.inventoryTransaction.findMany({
       where: {
         referenceId,

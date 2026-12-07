@@ -20,10 +20,7 @@ import {
   startProductionBatch,
   voidProductionBatch,
 } from '@/lib/domains/manufacturing/productionBatchLifecycle';
-import {
-  manufacturingPostBodySchema,
-  type ManufacturingPostBody,
-} from '@/lib/security/schemas/manufacturing';
+import { manufacturingBatchPostActionSchema } from '@/lib/security/schemas/manufacturing';
 import { optionalSafeText, productIdSchema } from '@/lib/security/schemas/common';
 
 const lifecycleBodySchema = z.discriminatedUnion('action', [
@@ -60,7 +57,7 @@ const lifecycleBodySchema = z.discriminatedUnion('action', [
       operation_id: z.string().uuid(),
     })
     .strict(),
-  manufacturingPostBodySchema.extend({ action: z.literal('post') }),
+  manufacturingBatchPostActionSchema,
 ]);
 
 export async function GET() {
@@ -133,17 +130,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    const postBody = body as ManufacturingPostBody & { action: 'post' };
-    const outcome = await executeManufacturingBatch({
-      operationId: postBody.operation_id,
-      staffId: actor.id,
-      staffRole: actor.role,
-      recipeId: postBody.recipe_id,
-      batchOutput: postBody.batch_output,
-      ingredientOverrides: postBody.ingredient_overrides,
-      enforceStockCheck: postBody.enforce_stock_check,
-      notes: postBody.notes,
-    });
+    const recipeId = body.recipe_id;
+    const batchOutput = body.batch_output;
+    if ((recipeId === undefined) !== (batchOutput === undefined)) {
+      throw new ManufacturingRequestError(
+        'Send both recipe_id and batch_output, or only the operation id.',
+        'PARTIAL_BATCH_PAYLOAD',
+        400
+      );
+    }
+    const outcome = await executeManufacturingBatch(
+      recipeId !== undefined && batchOutput !== undefined
+        ? {
+            operationId: body.operation_id,
+            staffId: actor.id,
+            staffRole: actor.role,
+            recipeId,
+            batchOutput,
+            ingredientOverrides: body.ingredient_overrides,
+            enforceStockCheck: body.enforce_stock_check,
+            notes: body.notes,
+          }
+        : {
+            operationId: body.operation_id,
+            staffId: actor.id,
+            staffRole: actor.role,
+          }
+    );
     return NextResponse.json({ ...outcome.result, idempotent: outcome.idempotent });
   } catch (error) {
     const authRes = authErrorResponse(error);

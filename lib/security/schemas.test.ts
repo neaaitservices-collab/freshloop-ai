@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { manufacturingPostBodySchema } from '@/lib/security/schemas/manufacturing';
+import {
+  manufacturingBatchPostActionSchema,
+  manufacturingPostBodySchema,
+} from '@/lib/security/schemas/manufacturing';
 import {
   inventoryLevelsPatchSchema,
   inventoryMoveBodySchema,
@@ -72,6 +75,26 @@ describe('security schemas', () => {
     });
     assert.equal(parsed.batch_output, 12);
     assert.equal(parsed.operation_id, '6f1c1b5a-1d4e-4a1e-9c1a-6b2d3e4f5a6b');
+  });
+
+  it('accepts a batch post that only names the operation', () => {
+    const parsed = manufacturingBatchPostActionSchema.parse({
+      action: 'post',
+      operation_id: '6f1c1b5a-1d4e-4a1e-9c1a-6b2d3e4f5a6b',
+    });
+    assert.equal(parsed.action, 'post');
+    assert.equal(parsed.recipe_id, undefined);
+    assert.equal(parsed.batch_output, undefined);
+  });
+
+  it('rejects unknown keys on an operation-id batch post', () => {
+    assert.throws(() =>
+      manufacturingBatchPostActionSchema.parse({
+        action: 'post',
+        operation_id: '6f1c1b5a-1d4e-4a1e-9c1a-6b2d3e4f5a6b',
+        staff_id: 'evil',
+      })
+    );
   });
 
   it('validates inventory move actions', () => {
