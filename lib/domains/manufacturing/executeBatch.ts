@@ -229,16 +229,9 @@ async function loadUnspecifiedPostTarget(
   operationId: string,
   staffId: string
 ): Promise<LoadedPostTarget> {
-  const row = await prisma.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<
-      Array<{ status: ManufacturingOperationStatus; response: unknown }>
-    >`
-      SELECT status, response
-      FROM manufacturing_operations
-      WHERE id = ${operationId}
-      FOR UPDATE
-    `;
-    return locked[0] ?? null;
+  const row = await prisma.manufacturingOperation.findUnique({
+    where: { id: operationId },
+    select: { status: true, response: true },
   });
   if (!row) {
     throw new ProductionBatchStateError('Production batch was not found.', 'BATCH_NOT_FOUND', 404);
