@@ -1,11 +1,9 @@
-import { VOICE_UI_ENABLED } from '@/lib/features/voiceUiEnabled';
 import { canVisit, isManager, type RoleName } from '@/lib/utils/roles';
 
 export interface NavItem {
   id: string;
   label: string;
-  href?: string;
-  voice?: boolean;
+  href: string;
   roles: RoleName[];
 }
 
@@ -23,16 +21,6 @@ const NAV_ITEMS: NavItem[] = [
     href: '/inventory',
     roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF', 'DELI_CHEF'],
   },
-  ...(VOICE_UI_ENABLED
-    ? [
-        {
-          id: 'voice',
-          label: 'Voice',
-          voice: true,
-          roles: ['ADMIN', 'STORE_MANAGER', 'FLOOR_STAFF'] as RoleName[],
-        },
-      ]
-    : []),
   { id: 'production', label: 'Production', href: '/production', roles: ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'] },
   { id: 'orders', label: 'Orders', href: '/orders', roles: ['ADMIN', 'STORE_MANAGER'] },
   {
@@ -57,17 +45,14 @@ export function presentNavItem(item: NavItem, role: RoleName | null): NavItem {
   return item;
 }
 
-/**
- * Nav entries for a role. Links are kept only when canVisit allows the href the user would open.
- * Voice has no route, so it stays when the role list includes it.
- */
+/** Nav entries for a role. Links are kept only when canVisit allows the href the user would open. */
 export function navItemsForRole(role: RoleName | null): NavItem[] {
   const visible = !role
     ? NAV_ITEMS.filter((item) => item.roles.includes('ADMIN'))
     : NAV_ITEMS.filter((item) => item.roles.includes(role));
   const presented = visible.map((item) => presentNavItem(item, role));
   const permitted = role
-    ? presented.filter((item) => !item.href || canVisit(role, item.href))
+    ? presented.filter((item) => canVisit(role, item.href))
     : presented;
   if (!role || isManager(role)) {
     return [...permitted].sort((a, b) => Number(b.id === 'account') - Number(a.id === 'account'));

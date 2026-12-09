@@ -7,7 +7,6 @@ import {
   ChefHat,
   ClipboardList,
   Leaf,
-  Mic,
   Package,
   PanelLeft,
   User,
@@ -27,7 +26,6 @@ const ICONS: Record<string, NavIcon> = {
   receive: Package,
   suppliers: Truck,
   inventory: Warehouse,
-  voice: Mic,
   production: ChefHat,
   orders: ClipboardList,
   account: Users,
@@ -69,14 +67,14 @@ function syncMobileNavHeightCssVar(navEl: HTMLElement | null) {
   document.documentElement.style.setProperty('--freshloop-mobile-nav-h', `${h}px`);
 }
 
-export function Navigation({ onVoice }: { onVoice?: () => void } = {}) {
+export function Navigation() {
   const pathname = usePathname();
   const { activeUser, signOutUser } = useRole();
   const [collapsed, setCollapsed] = useState(false);
   const mobileNavRef = useRef<HTMLElement | null>(null);
   const role = activeUser?.role ?? null;
   const items = navItemsForRole(role).map((item) => withIcon(item, role));
-  const phoneNav = phoneBarItems(items, Boolean(onVoice));
+  const phoneNav = phoneBarItems(items);
 
   useLayoutEffect(() => {
     const el = mobileNavRef.current;
@@ -123,7 +121,6 @@ export function Navigation({ onVoice }: { onVoice?: () => void } = {}) {
                 item={item}
                 active={item.href ? isActive(pathname, item.href) : false}
                 collapsed={collapsed}
-                onVoice={onVoice}
               />
             ))}
         </nav>
@@ -193,7 +190,6 @@ export function Navigation({ onVoice }: { onVoice?: () => void } = {}) {
               <PhoneNavLink
                 item={shown}
                 active={shown.href ? isActive(pathname, shown.href) : false}
-                onVoice={onVoice}
               />
             </li>
           ))}
@@ -203,30 +199,13 @@ export function Navigation({ onVoice }: { onVoice?: () => void } = {}) {
   );
 }
 
-function PhoneNavLink({
-  item,
-  active,
-  onVoice,
-}: {
-  item: ShownNavItem;
-  active: boolean;
-  onVoice?: () => void;
-}) {
+function PhoneNavLink({ item, active }: { item: ShownNavItem; active: boolean }) {
   const Icon = item.icon;
   const className = `flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs font-bold ${
     active ? 'text-emerald-400' : 'text-slate-500'
   }`;
-  if (item.voice) {
-    if (!onVoice) return null;
-    return (
-      <button type="button" onClick={onVoice} className={className}>
-        <Icon className="h-5 w-5 shrink-0" />
-        <span className="max-w-full truncate">Voice</span>
-      </button>
-    );
-  }
   return (
-    <Link href={item.href ?? '/admin'} prefetch={false} className={className} title={item.label}>
+    <Link href={item.href} prefetch={false} className={className} title={item.label}>
       <Icon className="h-5 w-5 shrink-0" />
       <span className="max-w-full truncate">{item.label}</span>
     </Link>
@@ -237,12 +216,10 @@ function NavRow({
   item,
   active,
   collapsed,
-  onVoice,
 }: {
   item: ShownNavItem;
   active: boolean;
   collapsed: boolean;
-  onVoice?: () => void;
 }) {
   const Icon = item.icon;
   const className = `flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
@@ -252,17 +229,8 @@ function NavRow({
       ? 'bg-blue-900/40 text-slate-100 ring-1 ring-blue-800/70'
       : 'text-slate-300 hover:bg-slate-800/50 hover:text-slate-100'
   }`;
-  if (item.voice) {
-    if (!onVoice) return null;
-    return (
-      <button type="button" onClick={onVoice} className={className} title="Voice">
-        <Icon className="h-4 w-4 shrink-0" />
-        {collapsed ? null : 'Voice'}
-      </button>
-    );
-  }
   return (
-    <Link href={item.href ?? '/admin'} prefetch={false} className={className} title={item.label}>
+    <Link href={item.href} prefetch={false} className={className} title={item.label}>
       <Icon className="h-4 w-4 shrink-0" />
       {collapsed ? null : item.label}
     </Link>

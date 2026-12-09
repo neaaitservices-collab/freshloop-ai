@@ -152,8 +152,6 @@ test('every nav link a role is shown passes canVisit for that role', () => {
     ['/inventory/floor', '/profile']
   );
   assert.equal(floor.find((item) => item.id === 'account')?.label, 'Profile');
-  assert.equal(floor.some((item) => item.id === 'voice'), true);
-
   const receiving = navItemsForRole('RECEIVING_CLERK');
   assert.deepEqual(
     receiving.flatMap((item) => (item.href ? [item.href] : [])),

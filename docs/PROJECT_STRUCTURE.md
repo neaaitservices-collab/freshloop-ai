@@ -22,7 +22,6 @@ Legacy URLs redirect: `/dashboard` → `/admin`, `/floor` → `/inventory/floor`
 | `features/kitchen/` | Kitchen sub-inventory panel |
 | `features/admin/` | Dashboard figures, charts, account, users, waste semáforo |
 | `features/executive/` | Executive ROI dashboard (MetricCard, cost variance, scenario sliders) |
-| `features/voice/` | Voice logger / recorder modals |
 | `features/invoices/` | Invoice OCR upload |
 | `features/recipes/` | Recipe fusion card, production, deli label |
 

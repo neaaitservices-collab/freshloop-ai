@@ -40,7 +40,7 @@ Vercel auto-deploys every push or merge to `main`. Production schema is **not** 
 ### Pre-flight (required before every production promote)
 
 1. **Environment variables verified (Vercel / backend)**  
-   Confirm Production (and any Preview used for staging) matches [`.env.example`](../.env.example): `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (or `NEXTAUTH_SECRET`), `NEXTAUTH_URL`, `NEXT_PUBLIC_SITE_URL`, `GEMINI_API_KEY`. Set `OPENAI_API_KEY` if Whisper voice is in use, `POS_WEBHOOK_SECRET` if POS ingest is in use, and optional `RESEND_API_KEY` / `EMAIL_FROM`. Confirm GitHub Actions secrets `DATABASE_URL` and `DIRECT_URL` are set for the migrate workflow (see §3).
+   Confirm Production (and any Preview used for staging) matches [`.env.example`](../.env.example): `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (or `NEXTAUTH_SECRET`), `NEXTAUTH_URL`, `NEXT_PUBLIC_SITE_URL`, `GEMINI_API_KEY`. Set `POS_WEBHOOK_SECRET` if POS ingest is in use, and optional `RESEND_API_KEY` / `EMAIL_FROM`. Confirm GitHub Actions secrets `DATABASE_URL` and `DIRECT_URL` are set for the migrate workflow (see §3).
 2. **Prisma / Supabase migrations tested and reversible**  
    CI already runs `npx prisma migrate deploy` against ephemeral Postgres 16 on every pull request. If a non-production Supabase (or preview) database exists, apply the same migrations there first and confirm the app boots. Prefer expand/contract (additive, backward-compatible) SQL so a failed promote does not require an immediate down-migration. Prisma does not ship automatic down-migrations; reversibility means a written undo plan (new forward migration, or a Supabase backup / PITR restore).
 3. **Rollback step defined**  
@@ -112,7 +112,7 @@ Production origin: `https://freshloop-ai-zeta.vercel.app`
 |-------|-------------------|----------|
 | Health (app + DB) | `GET https://freshloop-ai-zeta.vercel.app/api/health` | HTTP 200 and `{ "status": "ok", "checks": { "app": "ok", "database": "ok" }, "timestamp": "..." }`. HTTP 503 with `"status": "degraded"` and `"database": "error"` means the app is up but the database ping failed. |
 | Auth | `https://freshloop-ai-zeta.vercel.app/login` | Login page loads; a known staff account can sign in. `NEXTAUTH_URL` must match this origin. |
-| AI (if that release touches OCR / voice) | Invoice OCR (`POST /api/invoice-ocr`) or voice (`POST /api/voice`, `POST /api/voice-logger`) **without** `confirmCommit` | Structured parse/transcript response, not a missing-key 500 (`GEMINI_API_KEY`; `OPENAI_API_KEY` for Whisper). **Never send `confirmCommit: true` in a production smoke test.** On `/api/invoice-ocr`, `confirmCommit: true` commits the stored draft via `commitInvoiceOcrReceipts` (ledger receipts). On `/api/voice-logger`, `confirmCommit: true` with `confirmedItems` writes `InventoryTransaction` rows. |
+| AI (if that release touches OCR) | Invoice OCR (`POST /api/invoice-ocr`) **without** `confirmCommit` | Structured parse response, not a missing-key 500 (`GEMINI_API_KEY`). **Never send `confirmCommit: true` in a production smoke test.** On `/api/invoice-ocr`, `confirmCommit: true` commits the stored draft via `commitInvoiceOcrReceipts` (ledger receipts). |
 | POS (if that release touches ingest) | `POST /api/pos/webhook` | **Do not ingest a new `externalRef` in production.** (1) Missing or wrong `Authorization: Bearer` must return HTTP 401 `{ "success": false, "error": "Unauthorized POS webhook." }` — the secret is `POS_WEBHOOK_SECRET` (timing-safe compare to `Bearer ${secret}`). (2) Allowed smoke: replay a **known existing** `externalRef` with the same lines; expect HTTP 200 `{ "success": true, "idempotent": true }` and **no new ledger rows** (`InventoryTransaction` where `referenceId` is that ref is unchanged). (3) Posting a **new** `externalRef` actually records sales (`idempotent: false`) — do that in production **only with Nelson’s explicit yes**. |
 | Signup lock | `POST /api/auth/signup` and `/signup` | In production, signup is locked unless `ALLOW_PUBLIC_SIGNUP` is exactly `true` (`isPublicSignupEnabled()` in `lib/auth/registerStaff.ts`). Unset or any other value → registration closed; `POST /api/auth/signup` returns HTTP 403 (`Registration is closed…`). `/signup` may still render the form; the API is the gate. Do not create an account in a smoke test. |
 
@@ -159,7 +159,6 @@ Copy from [`.env.example`](../.env.example):
 | `NEXTAUTH_URL` | Yes — e.g. `https://freshloop-ai-zeta.vercel.app` |
 | `NEXT_PUBLIC_SITE_URL` | Yes — same public URL |
 | `GEMINI_API_KEY` | Yes |
-| `OPENAI_API_KEY` | If Whisper push-to-talk is used |
 | `POS_WEBHOOK_SECRET` | If `POST /api/pos/webhook` is used |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Optional (password reset email) |
 | `ALLOW_PUBLIC_SIGNUP` | Locked in production unless set to exactly `true`. Leave unset (or any other value) to keep `POST /api/auth/signup` closed. |

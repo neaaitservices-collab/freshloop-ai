@@ -50,7 +50,7 @@ test('the phone bar does not keep More, and orders stay reachable from settings'
   assert.equal(nav.includes('phoneBarItems'), true);
   assert.equal(nav.includes('splitPhoneNav'), false);
   const admin = navItemsForRole('ADMIN');
-  const bar = phoneBarItems(admin, true);
+  const bar = phoneBarItems(admin);
   assert.equal(bar.some((item) => item.id === 'orders' || item.id === 'suppliers'), false);
   assert.equal(admin.some((item) => item.href === PHONE_NAV_HOMES.suppliers), true);
   assert.equal(admin.some((item) => item.href === '/orders'), true);

@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import {
-  assertHotPathRateLimit,
   checkRateLimit,
   clearRateLimitStore,
-  HOT_PATH_RATE_LIMITS,
   isOverRateLimit,
   pruneExpiredRateLimits,
   RATE_LIMIT_MAX_KEYS,
@@ -44,13 +42,4 @@ describe('rateLimit store pruning and bounds', () => {
     assert.ok(rateLimitStoreSize() <= RATE_LIMIT_MAX_KEYS);
   });
 
-  it('enforces HOT_PATH_RATE_LIMITS.voiceLogger', () => {
-    for (let i = 0; i < HOT_PATH_RATE_LIMITS.voiceLogger; i += 1) {
-      assert.equal(assertHotPathRateLimit('staff-voice-1', 'voiceLogger'), null);
-    }
-    const blocked = assertHotPathRateLimit('staff-voice-1', 'voiceLogger');
-    assert.ok(blocked);
-    assert.equal(blocked.status, 429);
-    assert.ok(blocked.headers.get('Retry-After'));
-  });
 });
