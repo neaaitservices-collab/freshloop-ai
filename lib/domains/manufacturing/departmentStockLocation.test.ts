@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Department, InventoryLocation } from '@prisma/client';
 import {
   DepartmentPrepLocationError,
+  departmentPrepAvailability,
   inventoryLocationForDepartment,
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 
@@ -24,6 +25,20 @@ test('each department resolves to its current prep location', () => {
       department
     );
   }
+});
+
+test('an unmapped department surfaces through prep availability', () => {
+  assert.throws(
+    () => departmentPrepAvailability('NOT_A_DEPARTMENT', {}),
+    (error: unknown) => {
+      assert.ok(error instanceof DepartmentPrepLocationError);
+      assert.equal(error.code, 'NO_PREP_LOCATION');
+      assert.equal(error.statusCode, 422);
+      assert.match(error.message, /no prep location/i);
+      assert.match(error.message, /NOT_A_DEPARTMENT/);
+      return true;
+    }
+  );
 });
 
 test('a department with no prep location throws', () => {

@@ -9,6 +9,7 @@ import {
   SubInventoryTransferBar,
   clampTransferQty,
   floorWasteConfirmDetails,
+  maxTransferQty,
   parseTransferQty,
   positiveTransferQty,
   requestFloorWasteAction,
@@ -87,6 +88,22 @@ test('romaine with a partial unit keeps a quantity the floor transfer can post',
   assert.equal(requestFloorWasteAction(posted, false).type, 'confirm');
   assert.equal(clampTransferQty(0.4, 0.4, transferStepForUnit('EACH')), 0.4);
   assert.equal(clampTransferQty(0.4, 2.4, transferStepForUnit('LBS')), 0.4);
+});
+
+test('a pound balance is not rounded above the 4-decimal ledger on-hand', () => {
+  const step = transferStepForUnit('LBS');
+  assert.equal(step, 0.25);
+  const full = clampTransferQty(2.678, 2.678, step);
+  assert.ok(full <= 2.678);
+  assert.equal(full, 2.678);
+  assert.equal(maxTransferQty(2.678), 2.678);
+  const stepped = clampTransferQty(2.5 + step, 2.678, step);
+  assert.ok(stepped <= 2.678);
+  const partial = clampTransferQty(0.456, 0.456, step);
+  assert.ok(partial <= 0.456);
+  assert.equal(partial, 0.456);
+  assert.equal(clampTransferQty(0.456, 0.456, transferStepForUnit('KG')), 0.456);
+  assert.equal(clampTransferQty(0.456, 0.456, transferStepForUnit('L')), 0.456);
 });
 
 test('a blank transfer qty is undefined and never 0', () => {
@@ -199,7 +216,7 @@ test('the transfer bar starts at 1, keeps All, and hides waste confirm until req
   assert.match(source, /postMove\('kitchen_waste'/);
   assert.match(source, /runInFlight/);
   assert.match(source, /Cost unknown/);
-  assert.match(source, /onChange\(max > 0 \? max : undefined\)/);
+  assert.match(source, /onChange\(maxTransferQty\(max\)\)/);
   const list = readFileSync(
     'components/features/inventory/SubInventoryTransferList.tsx',
     'utf8'

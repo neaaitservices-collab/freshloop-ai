@@ -87,7 +87,13 @@ function resolveDepartment(department: Department | string | null | undefined): 
     case Department.GROCERY:
     case Department.BEER_ALCOHOL:
       return department;
-    default:
+    case null:
+    case undefined:
       return Department.PRODUCE;
+    default: {
+      const raw = String(department).trim();
+      if (!raw) return Department.PRODUCE;
+      throw new DepartmentPrepLocationError(raw);
+    }
   }
 }

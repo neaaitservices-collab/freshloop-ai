@@ -68,16 +68,23 @@ export function transferStepForUnit(unitType: string): number {
   return 1;
 }
 
+/** All posts the on-hand balance. Rounding that balance can exceed the ledger. */
+export function maxTransferQty(max: number): number | undefined {
+  return max > 0 ? max : undefined;
+}
+
 export function clampTransferQty(value: number, max: number, step: number): number {
   if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) return 0;
   const safeStep = Number.isFinite(step) && step > 0 ? step : 1;
   const capped = Math.min(max, Math.max(0, value));
   const digits = safeStep < 1 ? 2 : 4;
   const rounded = Number(capped.toFixed(digits));
-  const within = rounded > max ? Number(max.toFixed(digits)) : rounded;
+  const within = rounded > max ? max : rounded;
   if (within > 0) return within;
-  if (capped > 0) return Number(capped.toFixed(4));
-  return 0;
+  if (!(capped > 0)) return 0;
+  const fallback = Number(capped.toFixed(4));
+  if (!(fallback > 0)) return capped;
+  return fallback > max ? max : fallback;
 }
 
 const transferQtyInput = numericInput(z.number().finite().positive());
@@ -261,7 +268,7 @@ function TransferQtyPicker({
       <button
         type="button"
         disabled={busy}
-        onClick={() => onChange(max > 0 ? max : undefined)}
+        onClick={() => onChange(maxTransferQty(max))}
         className={`min-h-11 shrink-0 px-3 py-2 font-bold text-slate-300 hover:bg-slate-800/80 disabled:opacity-40 ${
           unified
             ? 'rounded-r-xl bg-slate-900/80 text-xs'
