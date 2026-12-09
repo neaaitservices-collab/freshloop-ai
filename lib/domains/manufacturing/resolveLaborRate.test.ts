@@ -3,15 +3,41 @@ import { describe, it } from 'node:test';
 import { resolveLaborRate, resolveLaborRatePerHour } from '@/lib/domains/manufacturing/resolveLaborRate';
 
 describe('resolveLaborRatePerHour', () => {
-  it('prefers staff hourly wage over recipe and store defaults', () => {
+  it('uses the recipe rate when the posting staff rate differs', () => {
     assert.equal(
       resolveLaborRatePerHour({
-        staffHourlyRate: 19.25,
+        staffHourlyRate: 22,
         recipeLaborRate: 17.6,
         storeDefaultLaborRate: 18,
       }),
-      19.25
+      17.6
     );
+  });
+
+  it('falls back to the staff rate only when the recipe has no rate', () => {
+    assert.equal(
+      resolveLaborRatePerHour({
+        staffHourlyRate: 22,
+        recipeLaborRate: null,
+        storeDefaultLaborRate: 18,
+      }),
+      22
+    );
+    assert.equal(
+      resolveLaborRatePerHour({
+        staffHourlyRate: 22,
+        recipeLaborRate: 0,
+        storeDefaultLaborRate: 18,
+      }),
+      22
+    );
+    const staff = resolveLaborRate({
+      staffHourlyRate: 22,
+      recipeLaborRate: null,
+      storeDefaultLaborRate: 18,
+    });
+    assert.equal(staff.ratePerHour, 22);
+    assert.equal(staff.isDefault, false);
   });
 
   it('falls back to recipe then store', () => {

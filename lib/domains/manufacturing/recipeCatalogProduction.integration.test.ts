@@ -200,8 +200,8 @@ test(
 
     assert.equal(outcome.idempotent, false);
     assert.equal(outcome.result.output_department, Department.BAKERY);
-    assert.equal(outcome.result.total_batch_cost, 12);
-    assert.equal(outcome.result.unit_output_cost, 3);
+    assert.equal(outcome.result.total_batch_cost, 34);
+    assert.equal(outcome.result.unit_output_cost, 8.5);
     assert.equal(await getCurrentStock(apples.id, InventoryLocation.Kitchen_Prep), 2);
     assert.equal(await getCurrentStock(bakeryLinked.id, InventoryLocation.Deli_Grab_N_Go), 4);
     assert.equal(await getCurrentStock(bakeryLinked.id, InventoryLocation.Retail_Floor), 0);
@@ -219,9 +219,9 @@ test(
     assert.equal(skuRow.isManufactured, true);
     assert.equal(skuRow.low, false);
     assert.equal(skuRow.orderCost, 0);
-    // FIFO ingredient cost on the batch is $3/loaf; catalog standardCost includes labor + packaging.
+    // Loaded unit cost: $12 ingredients + $20 labor + $2 packaging = $34 / 4 loaves.
     assert.equal(skuRow.unitCost, 8.5);
-    assert.equal(outcome.result.unit_output_cost, 3);
+    assert.equal(outcome.result.unit_output_cost, 8.5);
 
     const outputProduct = await prisma.product.findUnique({
       where: { id: bakeryLinked.id },
