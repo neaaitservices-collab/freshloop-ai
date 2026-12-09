@@ -2,8 +2,8 @@ import { type InventoryLocation } from '@prisma/client';
 import { excludeVolumetricScrapFromStock, prisma } from '@/lib/domains/inventory/ledger';
 import type { BomIngredientOption } from '@/lib/domains/manufacturing/bomIngredientOptions';
 import {
+  batchConsumeLocationForDepartment,
   departmentPrepAvailability,
-  inventoryLocationForDepartment,
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { normalizeRecipeDepartment } from '@/lib/domains/manufacturing/recipeDepartmentPricing';
 
@@ -35,8 +35,7 @@ function positiveQty(value: number | null | undefined): number {
 }
 
 /**
- * Ingredients with positive on-hand or an open lot at the prep location
- * `inventoryLocationForDepartment` assigns to the recipe's output department.
+ * Ingredients with positive on-hand or an open lot at `Kitchen_Prep`.
  * Does not load the rest of the catalog. `includeProductIds` are added even at 0.
  * A `storeId` other than this database's store returns no rows.
  */
@@ -46,7 +45,7 @@ export async function loadPrepIngredientOptions(input: {
   storeId: string | null;
 }): Promise<PrepIngredientOptions> {
   const department = normalizeRecipeDepartment(input.department);
-  const location = inventoryLocationForDepartment(department);
+  const location = batchConsumeLocationForDepartment(department);
   const locationName = departmentPrepAvailability(department, {}).locationName;
   const activeStoreId = await resolveInventoryStoreId();
   if (input.storeId !== activeStoreId) {

@@ -5,8 +5,6 @@ export type DepartmentType = Department;
 
 export type InventoryStatusType = 'FRESH' | 'WARNING' | 'PULL_RESCUE' | 'MARKDOWN' | 'DISCARDED';
 
-export type TargetActionType = 'KITCHEN_RESCUE' | 'MARKDOWN' | 'DISCARD';
-
 export interface InventoryItem {
   id: string;
   name: string;
@@ -110,25 +108,6 @@ export interface InvoiceOcrResult {
   draftId?: string;
   /** Manager confirmed low-confidence or cost-guardrail lines on this scan. */
   manualReviewOverride?: boolean;
-}
-
-export interface VoiceParsedItem {
-  name: string;
-  quantity: number; // Cases or total quantity
-  unit: string; // 'cases' or sub-unit
-  casePackSize?: number; // e.g. 40
-  subUnit?: string; // e.g. 'lbs', 'units', 'ml', 'kg'
-  department: DepartmentType;
-  condition: string;
-  allergenWarnings: string[];
-}
-
-export interface VoiceLoggerResult {
-  transcript: string;
-  targetAction: TargetActionType;
-  parsedItems: VoiceParsedItem[];
-  kitchenRescueNotes?: string;
-  estimatedWasteSavedValue: number;
 }
 
 export interface RecipeIngredient {

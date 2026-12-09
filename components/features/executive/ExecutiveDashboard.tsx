@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { FreshloopCostPanel } from '@/components/features/admin/FreshloopCostPanel';
-import { LaborWeeksPanel } from '@/components/features/admin/LaborWeeksPanel';
 import { HowCalculated } from '@/components/features/executive/HowCalculated';
 import { WasteTrendChart } from '@/components/features/executive/WasteTrendChart';
 import type { RoiPeriodPreset } from '@/lib/domains/executive/roiPeriod';
@@ -39,7 +38,6 @@ export function ExecutiveDashboard({ report }: { report: RoiView }) {
         {report.periodLabel} compared with {report.priorLabel}.
       </p>
 
-      <LaborWeeksPanel />
       <FreshloopCostPanel />
 
       <section className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-label="Owner ROI">

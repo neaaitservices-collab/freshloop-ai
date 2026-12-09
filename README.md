@@ -46,12 +46,7 @@ After changes: `npm run build`. Client refresh hook: `freshloop-inventory-update
 - Calls **Gemini 1.5 Flash Vision** with structured JSON output mode to extract vendor name, invoice date, line items, unit costs, and total amount across Produce, Dairy, Bakery, and Pantry departments.
 - Supports auto-importing scanned line items directly into floor inventory.
 
-### 2. Ambient Voice Floor Logger (`/api/voice-logger`)
-- Hands-free floor logging via mic button or spoken text.
-- Uses **Gemini 1.5 Flash Audio parsing** to extract spoken transfers (e.g., *"Logged 10 lbs bruised apples and 4L heavy cream"*).
-- Returns structured JSON containing items, quantities, condition, allergen warnings, and target action (`KITCHEN_RESCUE`, `MARKDOWN`, or `DISCARD`).
-
-### 3. Inventory & Human Pull Trigger Dashboard (`/dashboard`)
+### 2. Inventory & Human Pull Trigger Dashboard (`/dashboard`)
 - Interactive glassmorphic UI displaying fresh inventory items across all departments.
 - Filter by status: `FRESH`, `WARNING`, `PULL_RESCUE`, `MARKDOWN`.
 - **2-day, 3-day, and 4-day Human Pull Slider Controls** for store managers to adjust pull sensitivity thresholds in real-time.

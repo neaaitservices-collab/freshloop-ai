@@ -300,12 +300,13 @@ test('another staff id cannot replay a manufacturing operation', { skip: !hasDb 
 
 async function seedShortfallBatch(
   stamp: string,
-  stocks: Array<{ location: InventoryLocation; qty: number }>
+  stocks: Array<{ location: InventoryLocation; qty: number }>,
+  ingredientDepartment: 'PRODUCE' | 'DAIRY' | 'PANTRY' = 'PRODUCE'
 ) {
   const ingredient = await prisma.product.create({
     data: {
       name: `Mfg Short ${stamp}`,
-      department: 'PRODUCE',
+      department: ingredientDepartment,
       standardCost: 2,
       retailPrice: 4,
       shelfLifeDays: 5,
@@ -358,6 +359,101 @@ async function seedShortfallBatch(
   }
   return { ingredient, output, recipe };
 }
+
+test('dairy ingredient consumes from kitchen prep when stocked there', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `mfg-dairy-${Date.now()}`;
+  const ingredient = await prisma.product.create({
+    data: {
+      name: `Cheese ${stamp}`,
+      department: 'DAIRY',
+      standardCost: 5,
+      retailPrice: 10,
+      shelfLifeDays: 7,
+      unitType: 'LBS',
+    },
+  });
+  const output = await prisma.product.create({
+    data: {
+      name: `Mfg Dairy Out ${stamp}`,
+      department: 'DELI_KITCHEN',
+      standardCost: 1,
+      retailPrice: 12,
+      shelfLifeDays: 3,
+      unitType: 'UNIT',
+      isManufactured: true,
+    },
+  });
+  const recipe = await prisma.recipe.create({
+    data: {
+      name: `Mfg Dairy Recipe ${stamp}`,
+      outputProductId: output.id,
+      yieldPortions: 2,
+      targetRetailPrice: 12,
+      laborHours: 0,
+      packagingCostPerUnit: 0,
+      instructions: '',
+      bomLines: {
+        create: {
+          ingredientProductId: ingredient.id,
+          quantityRequired: 1,
+          unit: 'LBS',
+          allowVariance: false,
+        },
+      },
+    },
+  });
+  await prisma.inventoryTransaction.create({
+    data: {
+      productId: ingredient.id,
+      staffId: `mfg-staff-${stamp}`,
+      qtyChange: 5,
+      transactionType: 'Receive',
+      fromLocation: InventoryLocation.External_Vendor,
+      toLocation: InventoryLocation.Kitchen_Prep,
+      unitCostAtTime: 5,
+      referenceId: `SEED-DAIRY-${stamp}`,
+    },
+  });
+  await prisma.inventoryLot.create({
+    data: {
+      productId: ingredient.id,
+      location: InventoryLocation.Kitchen_Prep,
+      qtyRemaining: 5,
+      unitCostAtTime: 5,
+    },
+  });
+  const operationId = randomUUID();
+  t.after(async () => {
+    await removeKitchenBatch({ ingredient, output, recipe }, [operationId]);
+  });
+
+  await runBatch(recipe.id, operationId, 2);
+  assert.equal(await getCurrentStock(ingredient.id, InventoryLocation.Kitchen_Prep), 4);
+  assert.equal(await getCurrentStock(ingredient.id, InventoryLocation.Main_Storage), 0);
+});
+
+test('dairy shortfall ignores main storage and names kitchen prep', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `mfg-dairy-short-${Date.now()}`;
+  const seeded = await seedShortfallBatch(
+    stamp,
+    [{ location: InventoryLocation.Main_Storage, qty: 20 }],
+    'DAIRY'
+  );
+  const operationId = randomUUID();
+  t.after(() => removeKitchenBatch(seeded, [operationId]));
+
+  await assert.rejects(
+    () => runBatch(seeded.recipe.id, operationId, 1),
+    (error: unknown) => {
+      assert.ok(error instanceof InventoryLedgerError);
+      assert.equal(error.code, 'INSUFFICIENT_KITCHEN_PREP_STOCK');
+      assert.equal(error.message, 'Short 0.1 at Kitchen Prep, 20 at Main Storage');
+      return true;
+    }
+  );
+});
 
 test('batch shortfall names prep and stock on the retail floor', { skip: !hasDb }, async (t) => {
   if (!(await connectOrSkip(t))) return;

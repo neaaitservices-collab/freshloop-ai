@@ -23,7 +23,7 @@ import {
 import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
 import {
   assertValidProductionOutputDepartment,
-  inventoryLocationForDepartment,
+  batchConsumeLocationForDepartment,
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { suggestRecipeRetailPrices } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { resolveExecutionLaborRate } from '@/lib/auth/staffHourlyRate';
@@ -569,7 +569,7 @@ export async function executeManufacturingBatch(
       varianceQty,
       unitMovingAvgCost,
       lineCost,
-      fromLocation: inventoryLocationForDepartment(department),
+      fromLocation: batchConsumeLocationForDepartment(department),
     });
   }
 

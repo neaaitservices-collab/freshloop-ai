@@ -120,6 +120,6 @@ test('BOM on-hand follows the department prep location', { skip: !hasDb }, async
   assert.equal(produceLine.prepOnHand, 0);
   assert.equal(produceLine.standardQtyPerBatch, 1);
   assert.ok(groceryLine);
-  assert.equal(groceryLine.prepLocationName, 'Main Storage');
-  assert.equal(groceryLine.prepOnHand, 4);
+  assert.equal(groceryLine.prepLocationName, 'Kitchen Prep');
+  assert.equal(groceryLine.prepOnHand, 9);
 });

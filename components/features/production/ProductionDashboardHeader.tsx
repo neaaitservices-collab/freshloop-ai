@@ -1,8 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, ChefHat, Mic, MoreHorizontal, Plus } from 'lucide-react';
-import { VOICE_UI_ENABLED } from '@/lib/features/voiceUiEnabled';
+import { BookOpen, ChefHat, MoreHorizontal, Plus } from 'lucide-react';
 import type { ProductionBomSummary } from '@/components/features/production/ProductionBomKpiBadges';
 import { ProductionMobileSectionNav } from '@/components/features/production/ProductionMobileSectionNav';
 import type { ProductionMobileSection } from '@/components/features/production/ProductionMobileSectionNav';
@@ -19,7 +18,6 @@ export type ProductionDashboardHeaderProps = {
   onScrollToCatalog: () => void;
   syncing?: boolean;
   wasteKpiRefreshError?: string | null;
-  onVoiceNote?: () => void;
 };
 
 const actionClass = 'min-h-11 shrink-0 snap-start whitespace-nowrap px-3 text-xs sm:px-4';
@@ -27,15 +25,7 @@ const actionClass = 'min-h-11 shrink-0 snap-start whitespace-nowrap px-3 text-xs
 const menuItemClass =
   'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-bold text-slate-100 hover:bg-slate-800 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
-function ProductionMoreActions({
-  showVoice,
-  onVoiceNote,
-  onScrollToCatalog,
-}: {
-  showVoice: boolean;
-  onVoiceNote?: () => void;
-  onScrollToCatalog: () => void;
-}) {
+function ProductionMoreActions({ onScrollToCatalog }: { onScrollToCatalog: () => void }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -77,19 +67,6 @@ function ProductionMoreActions({
           aria-label="More production actions"
           className="absolute right-0 z-50 mt-1 w-52 rounded-xl border border-slate-700 bg-slate-950 p-1 shadow-2xl"
         >
-          {showVoice ? (
-            <button
-              type="button"
-              className={menuItemClass}
-              onClick={() => {
-                setOpen(false);
-                onVoiceNote?.();
-              }}
-            >
-              <Mic className="h-4 w-4 text-teal-400" aria-hidden />
-              Voice note
-            </button>
-          ) : null}
           <button
             type="button"
             className={menuItemClass}
@@ -118,9 +95,7 @@ export function ProductionDashboardHeader({
   onScrollToCatalog,
   syncing = false,
   wasteKpiRefreshError = null,
-  onVoiceNote,
 }: ProductionDashboardHeaderProps) {
-  const showVoice = Boolean(VOICE_UI_ENABLED && onVoiceNote);
   const parkSecondary = canEditBom || canExecuteBom;
   const changeSection = (section: ProductionMobileSection) => {
     onMobileSectionChange(section);
@@ -147,57 +122,40 @@ export function ProductionDashboardHeader({
               aria-label="Production actions"
               className="-mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:thin] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
             >
-            {canEditBom ? (
+              {canEditBom ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className={`${actionClass} border-emerald-500/40 bg-slate-950 font-bold text-emerald-300`}
+                  onClick={onNewBom}
+                >
+                  <Plus className="h-4 w-4 text-emerald-400" aria-hidden />
+                  New BOM
+                </Button>
+              ) : null}
+              {canExecuteBom ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className={`${actionClass} border-amber-500/40 bg-amber-400/90 font-black text-slate-950`}
+                  onClick={onExecuteBatch}
+                >
+                  <ChefHat className="h-4 w-4" aria-hidden />
+                  Execute batch
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
-                className={`${actionClass} border-emerald-500/40 bg-slate-950 font-bold text-emerald-300`}
-                onClick={onNewBom}
+                className={`${actionClass} font-bold lg:hidden ${parkSecondary ? 'hidden sm:inline-flex' : ''}`}
+                onClick={onScrollToCatalog}
               >
-                <Plus className="h-4 w-4 text-emerald-400" aria-hidden />
-                New BOM
+                <BookOpen className="h-4 w-4" aria-hidden />
+                Catalog
               </Button>
-            ) : null}
-            {canExecuteBom ? (
-              <Button
-                type="button"
-                variant="secondary"
-                className={`${actionClass} border-amber-500/40 bg-amber-400/90 font-black text-slate-950`}
-                onClick={onExecuteBatch}
-              >
-                <ChefHat className="h-4 w-4" aria-hidden />
-                Execute batch
-              </Button>
-            ) : null}
-            {showVoice ? (
-              <Button
-                type="button"
-                variant="secondary"
-                className={`${actionClass} border-teal-500/40 bg-slate-950 font-bold text-teal-200 ${
-                  parkSecondary ? 'hidden sm:inline-flex' : ''
-                }`}
-                onClick={onVoiceNote}
-              >
-                <Mic className="h-4 w-4 text-teal-400" aria-hidden />
-                Voice note
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="secondary"
-              className={`${actionClass} font-bold lg:hidden ${parkSecondary ? 'hidden sm:inline-flex' : ''}`}
-              onClick={onScrollToCatalog}
-            >
-              <BookOpen className="h-4 w-4" aria-hidden />
-              Catalog
-            </Button>
             </div>
             {parkSecondary ? (
-              <ProductionMoreActions
-                showVoice={showVoice}
-                onVoiceNote={onVoiceNote}
-                onScrollToCatalog={onScrollToCatalog}
-              />
+              <ProductionMoreActions onScrollToCatalog={onScrollToCatalog} />
             ) : null}
           </div>
         </div>

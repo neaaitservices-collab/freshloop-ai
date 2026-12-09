@@ -21,7 +21,6 @@ export const HOT_PATH_RATE_LIMITS = {
   posWebhook: 60,
   invoiceOcr: 24,
   receivingPost: 36,
-  voiceLogger: 24,
   inventoryMove: 60,
   inventoryLevelsPatch: 48,
 } as const;

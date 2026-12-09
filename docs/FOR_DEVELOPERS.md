@@ -17,7 +17,7 @@ FreshLoop is a **monolithic Next.js 16 App Router** app (Node.js **24**) for ind
 | Runtime | Node.js **24** (`engines` / `.nvmrc`), Next.js **16.x** App Router |
 | UI | React **19**, Tailwind **4**, Lucide, Recharts |
 | DB | PostgreSQL (often Supabase), **Prisma 6** |
-| AI | `@google/generative-ai` / `@google/genai`, Gemini for OCR, voice, recipe fusion |
+| AI | `@google/generative-ai` / `@google/genai`, Gemini for OCR and recipe fusion |
 | Auth | **Auth.js v5** (`next-auth@beta`) + **Credentials** + **JWT** sessions; `RoleProvider` wraps `SessionProvider` / `useSession()`. |
 
 ```bash
@@ -184,7 +184,6 @@ Bridge from invoice OCR: `lib/domains/receiving/receivingBridge.ts` (`receivingL
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/api/invoice-ocr` | Multipart image → Gemini → `InvoiceOcrResult` |
-| `POST` | `/api/voice-logger` | Audio/text → parsed transfer + `TargetAction` |
 | `GET`/`POST` | `/api/recipe-fusion` | List / generate fusion recipes (DB + legacy memory) |
 | `POST` | `/api/manufacturing` | BOM execution / production batch (see route for payload) |
 | `GET` | `/api/admin/markdown-suggestions` | Short-dated floor SKUs + suggested discount % |
@@ -352,7 +351,7 @@ Typical (names may vary; check `.env.local` in your deploy):
 |----------|-----|
 | `DATABASE_URL` | Prisma pooled connection |
 | `DIRECT_URL` | Prisma migrations / direct |
-| `GEMINI_API_KEY` | OCR, voice, recipe fusion |
+| `GEMINI_API_KEY` | OCR and recipe fusion |
 | Sheet / Google credentials | If configured in `receivingSheet.ts` (see implementation) |
 
 ---

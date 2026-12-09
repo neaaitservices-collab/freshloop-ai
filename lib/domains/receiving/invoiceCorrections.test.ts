@@ -6,7 +6,6 @@ import {
   patchCorrectionDraft,
 } from '@/lib/domains/receiving/invoiceCorrections';
 import type { InvoiceOcrResult } from '@/lib/types';
-import { accountVoiceCommit } from '@/lib/domains/inventory/voiceCommit';
 
 const scan: InvoiceOcrResult = {
   vendorName: '',
@@ -57,14 +56,3 @@ test('correction fields stay editable through a multi-digit quantity and a full 
   assert.equal(applied.draft.lines[0]?.editQuantity, true);
 });
 
-test('a replayed voice line with zero units does not count or write an audit log', () => {
-  const account = accountVoiceCommit([
-    { units: 0, action: 'rescue' },
-    { units: 0, action: 'waste' },
-  ]);
-  assert.equal(account.transactionsCreated, 0);
-  assert.equal(account.writeAuditLog, false);
-  const wrote = accountVoiceCommit([{ units: 2, action: 'rescue' }]);
-  assert.equal(wrote.transactionsCreated, 2);
-  assert.equal(wrote.writeAuditLog, true);
-});

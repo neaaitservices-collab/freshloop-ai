@@ -23,10 +23,6 @@ import {
   receiveCreditSchema,
   voidActivitySchema,
 } from '@/lib/security/schemas/supplierActivity';
-import {
-  MAX_VOICE_CONFIRMED_ITEMS,
-  voiceLoggerBodySchema,
-} from '@/lib/security/schemas/voiceLogger';
 import { receivingDispositionBodySchema } from '@/lib/security/schemas/receivingDisposition';
 import { adminSettingsPatchBodySchema } from '@/lib/security/schemas/settings';
 
@@ -410,42 +406,6 @@ describe('security schemas', () => {
     if (noted.success) {
       assert.equal(noted.data.priceOverrideAuditNote, 'Manager confirmed the scanned case cost.');
     }
-  });
-
-  it('validates voice logger commit payloads and caps confirmedItems length', () => {
-    const valid = voiceLoggerBodySchema.safeParse({
-      confirmCommit: true,
-      staffId: 'ignored-client-id',
-      transcript: '2 lbs bruised bananas',
-      clientMutationId: 'mut-voice-1',
-      confirmedItems: [
-        { product_id: 'prod-1', quantity: 2, target_action: 'PULL_RESCUE', condition: 'Bruised' },
-      ],
-    });
-    assert.equal(valid.success, true);
-
-    assert.equal(
-      voiceLoggerBodySchema.safeParse({ confirmCommit: true, confirmedItems: [] }).success,
-      false
-    );
-
-    const tooMany = Array.from({ length: MAX_VOICE_CONFIRMED_ITEMS + 1 }, (_, i) => ({
-      product_id: `prod-${i}`,
-      quantity: 1,
-      target_action: 'DISCARD' as const,
-    }));
-    assert.equal(
-      voiceLoggerBodySchema.safeParse({ confirmCommit: true, confirmedItems: tooMany }).success,
-      false
-    );
-
-    assert.equal(
-      voiceLoggerBodySchema.safeParse({
-        confirmCommit: true,
-        confirmedItems: [{ product_id: 'prod-1', quantity: -1, target_action: 'DISCARD' }],
-      }).success,
-      false
-    );
   });
 
   it('validates receiving disposition payloads and rejects negative or unknown fields', () => {

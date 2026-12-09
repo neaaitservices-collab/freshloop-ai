@@ -28,12 +28,10 @@ test('every listed labor week is a Toronto Monday, including the open week aroun
   }
 });
 
-test('the owner ROI screen edits labor weeks and monthly cost', () => {
+test('the owner ROI screen edits monthly cost only', () => {
   const screen = readFileSync('components/features/executive/ExecutiveDashboard.tsx', 'utf8');
-  assert.match(screen, /LaborWeeksPanel/);
+  assert.equal(screen.includes('LaborWeeksPanel'), false);
   assert.match(screen, /FreshloopCostPanel/);
-  const route = readFileSync('app/api/admin/labor-weeks/route.ts', 'utf8');
-  assert.match(route, /laborWeekStartError/);
 });
 
 test('freshLoop monthly cost defaults to $180 when unset', () => {

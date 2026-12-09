@@ -6,19 +6,19 @@ import { ledgerLocationName } from '@/lib/domains/inventory/ledgerLocationName';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import { batchActionLabel } from '@/lib/domains/manufacturing/batchActionLabel';
 import { navItemsForRole } from '@/lib/navigation/navItems';
-import { phoneBarItems, PHONE_NAV_HOMES, visiblePhoneNavItems } from '@/lib/navigation/phoneNav';
+import { phoneBarItems, PHONE_NAV_HOMES } from '@/lib/navigation/phoneNav';
 import {
   isAdminViewTabActive,
   pushAdminView,
   selectedAdminViewHref,
 } from '@/components/features/admin/AdminViewTabs';
 
-test('phone nav is Admin, Receive, Inventory, Production, and Voice', () => {
+test('phone nav is Admin, Receive, Inventory, and Production', () => {
   for (const role of ['ADMIN', 'STORE_MANAGER'] as const) {
-    const bar = phoneBarItems(navItemsForRole(role), true);
+    const bar = phoneBarItems(navItemsForRole(role));
     assert.deepEqual(
       bar.map((item) => item.label),
-      ['Admin', 'Receive', 'Inventory', 'Production', 'Voice'],
+      ['Admin', 'Receive', 'Inventory', 'Production'],
       role
     );
     assert.equal(bar.some((item) => item.label === 'Suppliers' || item.label === 'More'), false);
@@ -26,22 +26,22 @@ test('phone nav is Admin, Receive, Inventory, Production, and Voice', () => {
     assert.equal(bar.find((item) => item.id === 'inventory')?.href, '/inventory');
   }
 
-  const receiving = phoneBarItems(navItemsForRole('RECEIVING_CLERK'), true);
+  const receiving = phoneBarItems(navItemsForRole('RECEIVING_CLERK'));
   assert.deepEqual(
     receiving.map((item) => item.label),
     ['Profile', 'Receive', 'Stock']
   );
   assert.equal(receiving.some((item) => item.href === '/admin/suppliers'), false);
 
-  const floor = phoneBarItems(navItemsForRole('FLOOR_STAFF'), true);
+  const floor = phoneBarItems(navItemsForRole('FLOOR_STAFF'));
   assert.deepEqual(
-    floor.map((item) => item.href ?? item.id),
-    ['/profile', '/inventory/floor', 'voice']
+    floor.map((item) => item.href),
+    ['/profile', '/inventory/floor']
   );
 
-  const deli = phoneBarItems(navItemsForRole('DELI_CHEF'), true);
+  const deli = phoneBarItems(navItemsForRole('DELI_CHEF'));
   assert.deepEqual(
-    deli.map((item) => item.href ?? item.id),
+    deli.map((item) => item.href),
     ['/profile', '/inventory', '/production']
   );
 
@@ -62,7 +62,6 @@ const PHONE_POLISH_FILES = [
   'components/features/recipes/ManualRecipeCreatorModal.tsx',
   'components/features/recipes/RecipeCatalogCard.tsx',
   'components/features/recipes/RecipeProductionModal.tsx',
-  'components/features/voice/VoiceLoggerModal.tsx',
   'components/layout/Navigation.tsx',
 ];
 
@@ -125,17 +124,12 @@ test('admin views are inline tabs for Overview, ROI, Suppliers, Departments, and
   assert.equal(/\bkitchen\b/i.test(header), false);
 });
 
-test('phone nav omits Voice when there is no handler', () => {
-  const admin = navItemsForRole('ADMIN');
-  assert.equal(admin.some((item) => item.voice), true);
-  const hidden = visiblePhoneNavItems(admin, false);
-  assert.equal(hidden.some((item) => item.voice), false);
-  assert.equal(hidden.length, admin.length - 1);
-  const shown = visiblePhoneNavItems(admin, true);
-  assert.equal(shown.some((item) => item.id === 'voice'), true);
-  const bar = phoneBarItems(hidden, false);
-  assert.equal(bar.some((item) => item.voice), false);
-  assert.equal(bar.some((item) => item.id === 'voice'), false);
+test('phone bar lists four destinations without a voice tab', () => {
+  const bar = phoneBarItems(navItemsForRole('ADMIN'));
+  assert.deepEqual(
+    bar.map((item) => item.id),
+    ['account', 'receive', 'inventory', 'production']
+  );
 });
 
 test('location labels are display-only and deli is not called Production', () => {
@@ -197,7 +191,6 @@ test('production header drops duplicate recipe stats and keeps 44px actions', ()
   assert.match(header, /role="toolbar"/);
   assert.match(header, /New BOM/);
   assert.match(header, /Execute batch/);
-  assert.match(header, /Voice note/);
   assert.match(header, /Catalog/);
   assert.match(header, /More production actions/);
   assert.match(header, /min-h-11/);

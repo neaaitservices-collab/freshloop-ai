@@ -39,7 +39,10 @@ export function assertValidProductionOutputDepartment(department: Department): v
   }
 }
 
-/** Stock location where ingredients for a department are consumed during production. */
+/**
+ * Default ledger bucket for a department (receiving backstock, transfers, waste routing).
+ * Not used for batch ingredient consumption — see `batchConsumeLocationForDepartment`.
+ */
 export function inventoryLocationForDepartment(department: Department): InventoryLocation {
   switch (department) {
     case Department.DELI_KITCHEN:
@@ -56,18 +59,25 @@ export function inventoryLocationForDepartment(department: Department): Inventor
   }
 }
 
-/** Locations `inventoryLocationForDepartment` can return. Derived from that mapping. */
-export const DEPARTMENT_PREP_LOCATIONS: readonly InventoryLocation[] = [
-  ...new Set(
-    [...VALID_OUTPUT_DEPARTMENTS].map((department) => inventoryLocationForDepartment(department))
-  ),
+/** Locations batch manufacturing reads for ingredient on-hand (always kitchen prep). */
+export const BATCH_INGREDIENT_STOCK_LOCATIONS: readonly InventoryLocation[] = [
+  InventoryLocation.Kitchen_Prep,
 ];
+
+/** @deprecated Use {@link BATCH_INGREDIENT_STOCK_LOCATIONS} for catalog/BOM prep stock. */
+export const DEPARTMENT_PREP_LOCATIONS: readonly InventoryLocation[] = BATCH_INGREDIENT_STOCK_LOCATIONS;
+
+/** Ledger location where production batches consume ingredients, regardless of department. */
+export function batchConsumeLocationForDepartment(department: Department): InventoryLocation {
+  resolveDepartment(department);
+  return InventoryLocation.Kitchen_Prep;
+}
 
 export function departmentPrepAvailability(
   department: Department | string | null | undefined,
   onHandByLocation: Partial<Record<InventoryLocation, number>>
 ): { location: InventoryLocation; locationName: string; onHand: number } {
-  const location = inventoryLocationForDepartment(resolveDepartment(department));
+  const location = batchConsumeLocationForDepartment(resolveDepartment(department));
   const raw = onHandByLocation[location];
   const numeric = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
   return {

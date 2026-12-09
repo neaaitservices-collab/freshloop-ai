@@ -19,17 +19,12 @@ import {
   type RoiWasteRow,
 } from '@/lib/domains/executive/roiMath';
 import {
-  laborDollarsForWeeks,
-  mondaysFallingInPeriod,
-  type LaborDollars,
-} from '@/lib/domains/executive/laborHours';
-import {
   monthlySavingsFromPeriod,
   netMonthlyLabel,
   paybackLabel,
   paybackTooltip,
 } from '@/lib/domains/executive/freshLoopMoney';
-import { toCents, fromCents, formatCad } from '@/lib/utils/money';
+import { fromCents, formatCad } from '@/lib/utils/money';
 import { calendarDaysInclusive, formatAdminRangeLabel } from '@/lib/domains/stats/storeTime';
 import type { ScrapBucketInputs } from '@/lib/domains/stats/scrapBucketEconomics';
 import { computeWastePct, MIN_GROSS_SALES_FOR_WASTE_RATIO } from '@/lib/domains/stats/wasteKpi';
@@ -80,7 +75,7 @@ const WASTE_TOOLTIP =
 const KITCHEN_TOOLTIP =
   'Kitchen prep waste plus scrap buckets. Scrap is not filed under the anchor product department.';
 const SAVED_TOOLTIP =
-  "Waste percent change applied to this period's sales, plus labor hours saved at the stored rate. Refunds are not netted.";
+  "Waste percent change applied to this period's sales. Refunds are not netted.";
 const MARGIN_TOOLTIP =
   'Margin is realized sales minus the lot cost at the time of the sale, divided by realized sales. Refunds are not netted.';
 const TREND_TOOLTIP =
@@ -126,23 +121,7 @@ export type RoiFigures = {
   monthlyCost: number;
   monthlyCostCents?: number | null;
   wasteGoalPct: number;
-  laborPeriod?: LaborDollars;
 };
-
-function combineWasteAndLabor(waste: MoneyFigure, labor?: LaborDollars): { figure: MoneyFigure; laborNote: string } {
-  let laborNote = '';
-  if (labor?.status === 'missing') {
-    laborNote = labor.message;
-  } else if (labor?.status === 'ok' && labor.dollars > 0) {
-    laborNote = `Includes ${formatCad(labor.dollars)} from ${labor.hours.toFixed(1)} labor hours saved.`;
-  }
-  if (!waste.ok) return { figure: waste, laborNote };
-  if (!labor || labor.status !== 'ok') {
-    return { figure: waste, laborNote };
-  }
-  const cents = toCents(waste.amount) + toCents(labor.dollars);
-  return { figure: { ok: true, amount: fromCents(cents) }, laborNote };
-}
 
 export function renderRoiView(input: RoiFigures): RoiView {
   const dayCount = calendarDaysInclusive(input.current.from, input.current.to);
@@ -175,15 +154,11 @@ export function renderRoiView(input: RoiFigures): RoiView {
     input.priorSales.gross,
     input.priorActivity
   );
-  const { figure: saved, laborNote } = combineWasteAndLabor(wasteSaved, input.laborPeriod);
-  const savedDetail = saved.ok
-    ? withNote(
-        withNote("Waste percent change applied to this period's sales.", laborNote),
-        wasteNote
-      )
-    : withNote(withNote(saved.reason, laborNote), wasteNote);
+  const savedDetail = wasteSaved.ok
+    ? withNote("Waste percent change applied to this period's sales.", wasteNote)
+    : withNote(wasteSaved.reason, wasteNote);
 
-  const monthlySavings = saved.ok ? monthlySavingsFromPeriod(saved.amount, dayCount) : null;
+  const monthlySavings = wasteSaved.ok ? monthlySavingsFromPeriod(wasteSaved.amount, dayCount) : null;
   const net = netMonthlyLabel(monthlySavings, input.monthlyCost);
 
   const wastePct = input.currentWaste.ok
@@ -232,8 +207,8 @@ export function renderRoiView(input: RoiFigures): RoiView {
     );
   }
 
-  const savedCard: RoiCard = saved.ok
-    ? card('saved', 'Money saved', money(saved.amount), savedDetail, SAVED_TOOLTIP)
+  const savedCard: RoiCard = wasteSaved.ok
+    ? card('saved', 'Money saved', money(wasteSaved.amount), savedDetail, SAVED_TOOLTIP)
     : card('saved', 'Money saved', '—', savedDetail, SAVED_TOOLTIP);
 
   const paybackCard = card(
@@ -283,15 +258,8 @@ export function buildRoiView(input: {
   waste: readonly RoiWasteRow[];
   sales: readonly RoiSaleRow[];
   lots: readonly RoiLot[];
-  /**
-   * Ignored. Weekly labor belongs with the hours migration, not this report.
-   * The fields stay so existing callers still typecheck.
-   */
-  laborEntries?: Readonly<Record<string, number | undefined>>;
-  laborRate?: number;
   monthlyCost: number;
   monthlyCostCents?: number | null;
-  laborPeriod?: LaborDollars;
   /** Store setting. The product default is 2.5. */
   wasteGoalPct: number;
   scrapPricing?: ScrapBucketInputs;
@@ -306,15 +274,6 @@ export function buildRoiView(input: {
   const lots = indexLots(input.lots);
   const currentActivity = currentWasteRows.length + currentSalesRows.length > 0;
   const priorActivity = priorWasteRows.length + priorSalesRows.length > 0;
-  const laborPeriod =
-    input.laborPeriod ??
-    (input.laborEntries && input.laborRate != null
-      ? laborDollarsForWeeks(
-          mondaysFallingInPeriod(input.current.from, input.current.to),
-          input.laborEntries,
-          input.laborRate
-        )
-      : undefined);
 
   return renderRoiView({
     preset: input.preset,
@@ -329,6 +288,5 @@ export function buildRoiView(input: {
     priorWaste: wasteFigure(priorWasteRows, pricing, priorActivity),
     currentSales: salesFigure(currentSalesRows, lots),
     priorSales: salesFigure(priorSalesRows, lots),
-    laborPeriod,
   });
 }

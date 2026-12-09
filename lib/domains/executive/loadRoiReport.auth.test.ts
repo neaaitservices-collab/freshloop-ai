@@ -36,13 +36,14 @@ test('loadRoiReport rejects anyone who is not an admin before reading the ledger
   }
 });
 
-test('owner ROI loads labor weeks and stored FreshLoop monthly cost', () => {
+test('owner ROI loads stored FreshLoop monthly cost without weekly labor entries', () => {
   const loader = readFileSync('lib/domains/executive/loadRoiReport.ts', 'utf8');
   const view = readFileSync('lib/domains/executive/roiView.ts', 'utf8');
-  assert.match(loader, /loadLaborWeeksForPeriod/);
-  assert.match(loader, /laborDollarsForPeriod/);
+  assert.equal(loader.includes('loadLaborWeeksForPeriod'), false);
+  assert.equal(loader.includes('laborDollarsForPeriod'), false);
   assert.match(loader, /readFreshloopMonthlyCostUsd/);
-  assert.match(view, /combineWasteAndLabor/);
+  assert.equal(view.includes('combineWasteAndLabor'), false);
+  assert.match(view, /savingsFromWasteRate/);
   assert.match(readFileSync('lib/domains/executive/roiAggregate.ts', 'utf8'), /GROUP BY/);
   assert.match(readFileSync('prisma/schema.prisma', 'utf8'), /store_labor_weeks/);
   assert.match(readFileSync('prisma/schema.prisma', 'utf8'), /freshloop_monthly_cost_cents/);
