@@ -14,6 +14,7 @@ import {
 } from '@/components/features/inventory/RetailFloorItemCardMeta';
 import { FRESHLOOP_BUNDLE_PROMOS_UPDATED } from '@/components/features/pricing/SetBundlesListPanel';
 import { stockLevelToTransferRow } from '@/lib/domains/inventory/inventoryMoveClient';
+import { groupSubInventoryByDepartment } from '@/lib/domains/inventory/subInventorySections';
 import {
   effectivePullDays,
   normalizePullSensitivityDays,
@@ -130,9 +131,8 @@ export function SubInventoryTransferList({
             }
             setBundleByProductId(next);
           })
-          .catch((err: unknown) => {
+          .catch(() => {
             setBundlePromoError('Network error — bundle hints unavailable.');
-            console.error('[freshloop] SubInventoryTransferList floor-bundle-promos', err);
           })
           .finally(() => setFloorBundleMapReady(true));
       }, 250);
@@ -153,6 +153,20 @@ export function SubInventoryTransferList({
     return <p className="px-4 py-10 text-center text-sm text-slate-400">{emptyMessage}</p>;
   }
 
+  const grouped =
+    location === 'retail_floor' || location === 'kitchen_prep'
+      ? groupSubInventoryByDepartment(rows)
+      : null;
+  const displayRows = grouped
+    ? grouped.flatMap((section) =>
+        section.rows.map((row, index) => ({
+          row,
+          sectionLabel: index === 0 ? section.label : null,
+          sectionKey: section.key,
+        }))
+      )
+    : rows.map((row) => ({ row, sectionLabel: null as string | null, sectionKey: 'all' }));
+
   return (
     <>
     {bundlePromoError && location === 'retail_floor' && showBundleTools ? (
@@ -166,7 +180,7 @@ export function SubInventoryTransferList({
         actionQueue && !operations && 'space-y-2 p-2 md:space-y-0 md:p-0'
       )}
     >
-      {rows.map((row) => {
+      {displayRows.map(({ row, sectionLabel, sectionKey }) => {
         const unit = stockUnitLabel(row.unitType);
         const labeledPullDays = effectivePullDays(
           row.pullSensitivityDays,
@@ -367,8 +381,13 @@ export function SubInventoryTransferList({
         );
 
         return (
+          <React.Fragment key={row.productId}>
+          {sectionLabel ? (
+            <li className="list-none px-3 pb-1 pt-3" data-department-section={sectionKey}>
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">{sectionLabel}</h3>
+            </li>
+          ) : null}
           <li
-            key={row.productId}
             data-pull-window={actionQueue ? labeledPullDays : undefined}
             className={cn(
               operations &&
@@ -390,6 +409,7 @@ export function SubInventoryTransferList({
               rowBody
             )}
           </li>
+          </React.Fragment>
         );
       })}
     </ul>

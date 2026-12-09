@@ -7,11 +7,18 @@ import { RoleProvider } from '@/components/auth/RoleProvider';
 import {
   FloorWasteConfirm,
   SubInventoryTransferBar,
+  clampTransferQty,
   floorWasteConfirmDetails,
+  maxTransferQty,
   parseTransferQty,
+  positiveTransferQty,
   requestFloorWasteAction,
+  transferStepForUnit,
 } from '@/components/features/inventory/SubInventoryTransferBar';
-import { suggestedPullQty } from '@/components/features/inventory/SubInventoryTransferList';
+import {
+  SubInventoryTransferList,
+  suggestedPullQty,
+} from '@/components/features/inventory/SubInventoryTransferList';
 import type { SubInventoryTransferRow } from '@/lib/domains/inventory/inventoryMoveClient';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 
@@ -20,8 +27,8 @@ function level(partial: Partial<StockLevel> & Pick<StockLevel, 'productId'>): St
     productId: partial.productId,
     name: partial.name ?? 'FARFALLE PASTA',
     supplier: 'Findlay',
-    department: 'GROCERY',
-    category: 'GROCERY',
+    department: partial.department ?? 'GROCERY',
+    category: partial.category ?? partial.department ?? 'GROCERY',
     productType: 'RETAIL',
     origin: null,
     unitType: 'UNIT',
@@ -68,6 +75,35 @@ test('transfer qty defaults to 1 when the row is short-dated, low, or marked dow
   }
   assert.equal(suggestedPullQty(level({ productId: 'empty', onHand: 0 })), 0);
   assert.equal(suggestedPullQty(level({ productId: 'partial', onHand: 0.4 })), 0.4);
+});
+
+test('romaine with a partial unit keeps a quantity the floor transfer can post', () => {
+  const step = transferStepForUnit('UNIT');
+  assert.equal(step, 1);
+  assert.equal(clampTransferQty(0.4, 0.4, step), 0.4);
+  assert.equal(clampTransferQty(0.6, 0.6, step), 0.6);
+  assert.ok(clampTransferQty(0.6, 0.6, step) <= 0.6);
+  const posted = positiveTransferQty(clampTransferQty(0.4, 0.4, step));
+  assert.equal(posted, 0.4);
+  assert.equal(requestFloorWasteAction(posted, false).type, 'confirm');
+  assert.equal(clampTransferQty(0.4, 0.4, transferStepForUnit('EACH')), 0.4);
+  assert.equal(clampTransferQty(0.4, 2.4, transferStepForUnit('LBS')), 0.4);
+});
+
+test('a pound balance is not rounded above the 4-decimal ledger on-hand', () => {
+  const step = transferStepForUnit('LBS');
+  assert.equal(step, 0.25);
+  const full = clampTransferQty(2.678, 2.678, step);
+  assert.ok(full <= 2.678);
+  assert.equal(full, 2.678);
+  assert.equal(maxTransferQty(2.678), 2.678);
+  const stepped = clampTransferQty(2.5 + step, 2.678, step);
+  assert.ok(stepped <= 2.678);
+  const partial = clampTransferQty(0.456, 0.456, step);
+  assert.ok(partial <= 0.456);
+  assert.equal(partial, 0.456);
+  assert.equal(clampTransferQty(0.456, 0.456, transferStepForUnit('KG')), 0.456);
+  assert.equal(clampTransferQty(0.456, 0.456, transferStepForUnit('L')), 0.456);
 });
 
 test('a blank transfer qty is undefined and never 0', () => {
@@ -180,11 +216,59 @@ test('the transfer bar starts at 1, keeps All, and hides waste confirm until req
   assert.match(source, /postMove\('kitchen_waste'/);
   assert.match(source, /runInFlight/);
   assert.match(source, /Cost unknown/);
-  assert.match(source, /onChange\(max > 0 \? max : undefined\)/);
+  assert.match(source, /onChange\(maxTransferQty\(max\)\)/);
   const list = readFileSync(
     'components/features/inventory/SubInventoryTransferList.tsx',
     'utf8'
   );
   assert.match(list, /suggestedPullQty\(row\)/);
   assert.equal(list.includes('return row.onHand'), false);
+});
+
+test('floor and prep lists section romaine by department and keep blank rows in other', () => {
+  const SessionShell = RoleProvider as ComponentType<{ session: null; children?: ReactNode }>;
+  const rows = [
+    level({ productId: 'milk', name: 'Milk', department: 'DAIRY', onHand: 2, kitchenPrepQty: 2 }),
+    level({ productId: 'romaine', name: 'Romaine', department: 'PRODUCE', onHand: 0.4, kitchenPrepQty: 0.4 }),
+    level({ productId: 'loose', name: 'Loose', department: '', onHand: 1, kitchenPrepQty: 1 }),
+  ];
+  for (const location of ['retail_floor', 'kitchen_prep'] as const) {
+    const html = renderToStaticMarkup(
+      createElement(
+        SessionShell,
+        { session: null },
+        createElement(SubInventoryTransferList, {
+          rows,
+          location,
+          layoutVariant: 'operations',
+          emptyMessage: 'empty',
+          onSuccess: () => {},
+          onError: () => {},
+        })
+      )
+    );
+    const produce = html.indexOf('>Produce<');
+    const dairy = html.indexOf('>Dairy<');
+    const other = html.indexOf('>Other<');
+    assert.ok(produce >= 0 && dairy > produce && other > dairy, location);
+    assert.ok(html.indexOf('Romaine') > produce && html.indexOf('Romaine') < dairy, location);
+    assert.match(html, /data-department-section="OTHER"/);
+    assert.match(html, /Tap to transfer/);
+  }
+
+  const production = renderToStaticMarkup(
+    createElement(
+      SessionShell,
+      { session: null },
+      createElement(SubInventoryTransferList, {
+        rows,
+        location: 'production_output',
+        layoutVariant: 'operations',
+        emptyMessage: 'empty',
+        onSuccess: () => {},
+        onError: () => {},
+      })
+    )
+  );
+  assert.equal(production.includes('data-department-section'), false);
 });

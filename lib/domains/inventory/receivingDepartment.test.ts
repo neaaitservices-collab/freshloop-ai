@@ -31,6 +31,12 @@ test('a produce line stays produce and a deli line is not left out', () => {
   assert.equal(resolveReceivingDepartment({ itemName: 'Rotisserie Chicken' }), 'DELI_KITCHEN');
 });
 
+test('romaine is produce on a receipt', () => {
+  assert.equal(resolveReceivingDepartment({ itemName: 'Romaine' }), 'PRODUCE');
+  assert.equal(resolveReceivingDepartment({ itemName: 'ROMAINE USA' }), 'PRODUCE');
+  assert.equal(resolveReceivingDepartment({ itemName: 'Romaine hearts' }), 'PRODUCE');
+});
+
 test('an unknown item does not become produce', () => {
   assert.equal(resolveReceivingDepartment({ itemName: 'Mystery Gadget' }), null);
 });
