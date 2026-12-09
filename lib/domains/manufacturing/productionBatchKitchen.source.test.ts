@@ -19,3 +19,23 @@ test('recent batches post and cancel a confirmed operation by id', () => {
   assert.match(source, /role="alert"/);
   assert.match(source, /disabled=\{busy\}/);
 });
+
+test('recent batch cancel and void stay on the manager role check', () => {
+  assert.match(source, /MANAGER_ROLES\.includes\(activeUser\.role\)/);
+  assert.match(source, /canVoidBatch/);
+  assert.match(source, /action === 'void' && !canVoidBatch/);
+  assert.match(source, /b\.status === 'posted' && canVoidBatch/);
+});
+
+test('wizard post to ledger holds the batch action lock', () => {
+  const handlePost = source.slice(
+    source.indexOf('const handlePost'),
+    source.indexOf('const runBatchAction')
+  );
+  assert.match(handlePost, /batchActionLock\.current/);
+  const confirmedAt = source.indexOf("phase === 'confirmed'");
+  const wizardPost = source.slice(confirmedAt, source.indexOf('Post to ledger', confirmedAt));
+  assert.match(wizardPost, /onClick=\{\(\) => void handlePost\(\)\}/);
+  assert.match(wizardPost, /disabled=\{busy\}/);
+  assert.doesNotMatch(wizardPost, /batchActionLock\.current/);
+});

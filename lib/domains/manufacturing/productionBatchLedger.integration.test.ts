@@ -480,3 +480,163 @@ test('cancel of an unposted batch writes no ledger rows and blocks a later post'
   });
   assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId } }), 0);
 });
+
+test('confirming a posted batch returns 409 and leaves the status posted', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `confirm-posted-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId]));
+
+  await executeManufacturingBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    staffRole: 'DELI_CHEF',
+    recipeId: seeded.recipe.id,
+    batchOutput: 2,
+    enforceStockCheck: true,
+  });
+
+  await assert.rejects(
+    confirmProductionBatch({
+      operationId,
+      staffId: 'fifo-staff',
+      payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof ProductionBatchStateError);
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.code, 'BATCH_LOCKED');
+      return true;
+    }
+  );
+
+  const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  assert.equal(op?.status, 'posted');
+  assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId } }), 2);
+});
+
+type ConfirmRaceOutcome =
+  | { failed: true; error: unknown }
+  | { failed: false };
+
+test('a confirm blocked behind a post cannot reopen the batch', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `confirm-block-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+
+  const started: { pending: Promise<ConfirmRaceOutcome> | null } = { pending: null };
+  let transactionError: unknown = null;
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM manufacturing_operations WHERE id = ${operationId} FOR UPDATE
+      `;
+      started.pending = confirmProductionBatch({
+        operationId,
+        staffId: 'fifo-staff',
+        payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+      }).then(
+        () => ({ failed: false as const }),
+        (error: unknown) => ({ failed: true as const, error })
+      );
+      const deadline = Date.now() + 8_000;
+      let blocked = false;
+      while (Date.now() < deadline) {
+        const rows = await tx.$queryRaw<Array<{ n: number }>>`
+          SELECT COUNT(*)::int AS n
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
+        `;
+        if (Number(rows[0]?.n ?? 0) > 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(blocked, true);
+      await tx.manufacturingOperation.update({
+        where: { id: operationId },
+        data: { status: 'posted' },
+      });
+    }, { timeout: 20_000 });
+  } catch (error) {
+    transactionError = error;
+  }
+
+  const pending = started.pending;
+  if (!pending) {
+    if (transactionError) throw transactionError;
+    throw new Error('Confirm did not start.');
+  }
+  const outcome = await pending;
+  if (transactionError) throw transactionError;
+  if (!outcome.failed) {
+    throw new Error('Confirm reopened the batch.');
+  }
+  assert.ok(outcome.error instanceof ProductionBatchStateError);
+  assert.equal(outcome.error.statusCode, 409);
+  const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  assert.equal(op?.status, 'posted');
+});
+
+test('a confirm racing a post leaves one posted ledger set', {
+  skip: !hasDb,
+}, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+  const stamp = `confirm-vs-post-${Date.now()}`;
+  const seeded = await seedFifoBatch(stamp);
+  const operationId = randomUUID();
+  const referenceId = manufacturingBatchReferenceId(operationId);
+  t.after(() => teardown(seeded, [operationId], [referenceId]));
+
+  await startProductionBatch({
+    operationId,
+    recipeId: seeded.recipe.id,
+    staffId: 'fifo-staff',
+  });
+  await confirmProductionBatch({
+    operationId,
+    staffId: 'fifo-staff',
+    payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+  });
+
+  const [confirmed, posted] = await Promise.allSettled([
+    confirmProductionBatch({
+      operationId,
+      staffId: 'fifo-staff',
+      payload: { recipe_id: seeded.recipe.id, batch_output: 2 },
+    }),
+    postConfirmedOperation(operationId),
+  ]);
+
+  if (confirmed.status === 'rejected') {
+    assert.ok(confirmed.reason instanceof ProductionBatchStateError);
+    assert.equal(confirmed.reason.statusCode, 409);
+  }
+  assert.equal(posted.status, 'fulfilled');
+  const op = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  assert.equal(op?.status, 'posted');
+  assert.equal(await prisma.inventoryTransaction.count({ where: { referenceId } }), 2);
+});
