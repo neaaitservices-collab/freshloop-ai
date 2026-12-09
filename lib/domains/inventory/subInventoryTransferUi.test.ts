@@ -247,13 +247,15 @@ test('floor and prep lists section romaine by department and keep blank rows in 
         })
       )
     );
-    const produce = html.indexOf('>Produce<');
-    const dairy = html.indexOf('>Dairy<');
-    const other = html.indexOf('>Other<');
-    assert.ok(produce >= 0 && dairy > produce && other > dairy, location);
-    assert.ok(html.indexOf('Romaine') > produce && html.indexOf('Romaine') < dairy, location);
+    assert.match(html, /data-department-section="PRODUCE"/);
+    assert.match(html, /data-department-section="DAIRY"/);
     assert.match(html, /data-department-section="OTHER"/);
-    assert.match(html, /Tap to transfer/);
+    assert.match(html, /aria-expanded="false"/);
+    assert.match(html, />Produce</);
+    assert.match(html, /\(1 item\)/);
+    assert.match(html, />Other</);
+    assert.equal(html.includes('Romaine'), false, location);
+    assert.equal(html.includes('Milk'), false, location);
   }
 
   const production = renderToStaticMarkup(
@@ -271,4 +273,5 @@ test('floor and prep lists section romaine by department and keep blank rows in 
     )
   );
   assert.equal(production.includes('data-department-section'), false);
+  assert.match(production, /Tap to transfer/);
 });
