@@ -28,6 +28,7 @@ import {
   resolveLaborRate,
 } from '@/lib/domains/manufacturing/resolveLaborRate';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
+import { manufacturingCatalogIsReadOnly } from '@/lib/domains/manufacturing/fallbackRecipes';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell, ScrollTable } from '@/components/ui/layout';
 import {
@@ -99,6 +100,8 @@ interface RecipeProductionModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialRecipeId?: string;
+  /** Dashboard catalog. Null keeps the client fetch when the page has no payload yet. */
+  catalog: KitchenRecipeDefinition[] | null;
   onBatchProduced?: (summary: ProductionBatchExecutedSummary) => void;
   onBatchFailed?: (message: string) => void;
 }
@@ -108,6 +111,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
   isOpen,
   onClose,
   initialRecipeId,
+  catalog: catalogProp,
   onBatchProduced,
   onBatchFailed,
 }) => {
@@ -124,6 +128,8 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const formSessionReadyRef = useRef(false);
   const batchFormTouchedRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const skipInventoryRefreshRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedBatch, setCompletedBatch] =
     useState<ProductionBatchExecutedSummary | null>(null);
@@ -165,19 +171,39 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      wasOpenRef.current = false;
       formSessionReadyRef.current = false;
       batchFormTouchedRef.current = false;
+      skipInventoryRefreshRef.current = false;
       return;
     }
-    setCompletedBatch(null);
-    setErrorMsg(null);
-    setProductionNotes('');
-    void loadCatalog('initial');
-  }, [isOpen, loadCatalog]);
+    const opening = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (opening) {
+      setCompletedBatch(null);
+      setErrorMsg(null);
+      setProductionNotes('');
+    }
+    if (catalogProp == null) {
+      if (opening) void loadCatalog('initial');
+      return;
+    }
+    setCatalogLoading(false);
+    setCatalogUnavailable(manufacturingCatalogIsReadOnly(catalogProp));
+    if (opening) {
+      setCatalog(catalogProp);
+      return;
+    }
+    setCatalog((prev) => mergeKitchenStockIntoCatalog(prev, catalogProp));
+  }, [isOpen, catalogProp, loadCatalog]);
 
   useEffect(() => {
     if (!isOpen) return;
     return subscribeInventoryUpdated(() => {
+      if (skipInventoryRefreshRef.current) {
+        skipInventoryRefreshRef.current = false;
+        return;
+      }
       void loadCatalog('ingredients');
     });
   }, [isOpen, loadCatalog]);
@@ -393,6 +419,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
 
       settleManufacturingOperationId(operationStore, storageKey);
       onBatchProduced?.(summary);
+      skipInventoryRefreshRef.current = true;
       notifyInventoryUpdated();
       onClose();
     } catch {

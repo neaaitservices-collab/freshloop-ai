@@ -293,6 +293,32 @@ export async function getCurrentStock(
 // ============================================================================
 
 /**
+ * Weighted unit cost. `includeZeroCost` keeps Receive rows at cost 0.
+ * Positive-inflow fallback requires a strictly positive unit cost.
+ * Logs must already be in timestamp order when the caller needs the
+ * single-product sum to match this batch sum.
+ */
+function weightedUnitCost(
+  logs: ReadonlyArray<{ qtyChange: number; unitCostAtTime: number }>,
+  includeZeroCost: boolean
+): number | null {
+  let totalCost = 0;
+  let totalQty = 0;
+  for (const log of logs) {
+    if (!(log.qtyChange > 0)) continue;
+    if (includeZeroCost) {
+      if (log.unitCostAtTime < 0) continue;
+    } else if (!(log.unitCostAtTime > 0)) continue;
+    totalCost += log.qtyChange * log.unitCostAtTime;
+    totalQty += log.qtyChange;
+  }
+  if (!(totalQty > 0)) return null;
+  return Number((totalCost / totalQty).toFixed(4));
+}
+
+const MAC_TIME_ORDER = [{ timestamp: 'asc' as const }, { id: 'asc' as const }];
+
+/**
  * Computes the dynamic Weighted Moving Average Cost (MAC) per unit for a Product
  * based on historical `Receive` transactions in `InventoryTransaction`.
  *
@@ -331,27 +357,11 @@ export async function getMovingAverageCost(
         qtyChange: true,
         unitCostAtTime: true,
       },
-      orderBy: {
-        timestamp: 'asc',
-      },
+      orderBy: MAC_TIME_ORDER,
     });
 
-    if (receiveLogs.length > 0) {
-      let totalHistoricalCost = 0;
-      let totalHistoricalQty = 0;
-
-      for (const log of receiveLogs) {
-        if (log.qtyChange > 0 && log.unitCostAtTime >= 0) {
-          totalHistoricalCost += log.qtyChange * log.unitCostAtTime;
-          totalHistoricalQty += log.qtyChange;
-        }
-      }
-
-      if (totalHistoricalQty > 0) {
-        const weightedAverage = totalHistoricalCost / totalHistoricalQty;
-        return Number(weightedAverage.toFixed(4));
-      }
-    }
+    const receiveMac = weightedUnitCost(receiveLogs, true);
+    if (receiveMac != null) return receiveMac;
 
     // Secondary check: positive inflows from Kitchen Manufacturing / Rescue batches
     const positiveInflows = await client.inventoryTransaction.findMany({
@@ -364,19 +374,11 @@ export async function getMovingAverageCost(
         qtyChange: true,
         unitCostAtTime: true,
       },
+      orderBy: MAC_TIME_ORDER,
     });
 
-    if (positiveInflows.length > 0) {
-      let totalCost = 0;
-      let totalQty = 0;
-      for (const inflow of positiveInflows) {
-        totalCost += inflow.qtyChange * inflow.unitCostAtTime;
-        totalQty += inflow.qtyChange;
-      }
-      if (totalQty > 0) {
-        return Number((totalCost / totalQty).toFixed(4));
-      }
-    }
+    const inflowMac = weightedUnitCost(positiveInflows, false);
+    if (inflowMac != null) return inflowMac;
 
     // Final fallback: Product catalog standardCost
     const product = await client.product.findUnique({
@@ -405,15 +407,43 @@ export async function getMovingAverageCost(
   }
 }
 
+export type MovingAverageCostMapOptions = {
+  /**
+   * Follow getMovingAverageCost: positive inflows, then catalog standard cost.
+   * Invoice guardrails leave this off and fall straight through to standard cost.
+   */
+  includePositiveInflowFallback?: boolean;
+};
+
+function macByProduct(
+  logs: ReadonlyArray<{ productId: string; qtyChange: number; unitCostAtTime: number }>,
+  includeZeroCost: boolean
+): Map<string, number> {
+  const grouped = new Map<string, Array<{ qtyChange: number; unitCostAtTime: number }>>();
+  for (const log of logs) {
+    const rows = grouped.get(log.productId);
+    if (rows) rows.push(log);
+    else grouped.set(log.productId, [log]);
+  }
+  const result = new Map<string, number>();
+  for (const [productId, rows] of grouped) {
+    const mac = weightedUnitCost(rows, includeZeroCost);
+    if (mac != null) result.set(productId, mac);
+  }
+  return result;
+}
+
 /** Batch MAC for invoice guardrails (one receive query + one product fallback query). */
 export async function getMovingAverageCostMap(
   productIds: string[],
-  client: Prisma.TransactionClient | PrismaClient = prisma
+  client: Prisma.TransactionClient | PrismaClient = prisma,
+  options?: MovingAverageCostMapOptions
 ): Promise<Map<string, number>> {
   const ids = [...new Set(productIds.map((id) => id.trim()).filter(Boolean))];
   const result = new Map<string, number>();
   if (ids.length === 0) return result;
 
+  const includeInflows = options?.includePositiveInflowFallback === true;
   const receiveLogs = await client.inventoryTransaction.findMany({
     where: {
       productId: { in: ids },
@@ -426,24 +456,34 @@ export async function getMovingAverageCostMap(
       qtyChange: true,
       unitCostAtTime: true,
     },
+    ...(includeInflows ? { orderBy: MAC_TIME_ORDER } : {}),
   });
 
-  const buckets = new Map<string, { cost: number; qty: number }>();
-  for (const log of receiveLogs) {
-    if (!(log.qtyChange > 0) || log.unitCostAtTime < 0) continue;
-    const prev = buckets.get(log.productId) ?? { cost: 0, qty: 0 };
-    prev.cost += log.qtyChange * log.unitCostAtTime;
-    prev.qty += log.qtyChange;
-    buckets.set(log.productId, prev);
+  for (const [productId, mac] of macByProduct(receiveLogs, true)) {
+    result.set(productId, mac);
   }
 
-  for (const [productId, bucket] of buckets) {
-    if (bucket.qty > 0) {
-      result.set(productId, Number((bucket.cost / bucket.qty).toFixed(4)));
+  let missing = ids.filter((id) => !result.has(id));
+  if (includeInflows && missing.length > 0) {
+    const inflows = await client.inventoryTransaction.findMany({
+      where: {
+        productId: { in: missing },
+        qtyChange: { gt: 0 },
+        unitCostAtTime: { gt: 0 },
+      },
+      select: {
+        productId: true,
+        qtyChange: true,
+        unitCostAtTime: true,
+      },
+      orderBy: MAC_TIME_ORDER,
+    });
+    for (const [productId, mac] of macByProduct(inflows, false)) {
+      result.set(productId, mac);
     }
+    missing = ids.filter((id) => !result.has(id));
   }
 
-  const missing = ids.filter((id) => !result.has(id));
   if (missing.length > 0) {
     const products = await client.product.findMany({
       where: { id: { in: missing } },

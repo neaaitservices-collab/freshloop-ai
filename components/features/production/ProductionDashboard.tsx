@@ -60,14 +60,18 @@ import {
 
 function ProductionDashboardContent({
   storePullDays,
+  initialBootstrap,
 }: {
   storePullDays: PullSensitivityDays;
+  initialBootstrap: ProductionBootstrapData | null;
 }) {
   const router = useRouter();
   const catalogRef = useRef<HTMLDetailsElement>(null);
 
   const { activeUser } = useRole();
-  const [manufacturingReadOnly, setManufacturingReadOnly] = useState(false);
+  const [manufacturingReadOnly, setManufacturingReadOnly] = useState(() =>
+    manufacturingCatalogIsReadOnly(initialBootstrap?.manufacturingRecipes)
+  );
   const canEditBom = canEditProductionBom(activeUser?.role);
   const canExecuteBom =
     canExecuteProductionBatch(activeUser?.role) && !manufacturingReadOnly;
@@ -81,13 +85,17 @@ function ProductionDashboardContent({
     applyBootstrap,
   } = useProductionWasteKpi({ deferInitialFetch: true });
 
-  const [recipes, setRecipes] = useState<RecipeFusionResult[]>([]);
-  const [savedRecipeCount, setSavedRecipeCount] = useState(0);
+  const [recipes, setRecipes] = useState<RecipeFusionResult[]>(
+    initialBootstrap?.recipes ?? []
+  );
+  const [savedRecipeCount, setSavedRecipeCount] = useState(
+    initialBootstrap?.savedRecipeCount ?? 0
+  );
   const [manufacturingCatalog, setManufacturingCatalog] = useState<
     KitchenRecipeDefinition[] | null
-  >(null);
+  >(initialBootstrap ? initialBootstrap.manufacturingRecipes : null);
   const [initialTransferLevels, setInitialTransferLevels] = useState<StockLevel[] | null>(
-    null
+    initialBootstrap ? initialBootstrap.levelsSummary : null
   );
   const [selectedCategory, setSelectedCategory] = useState<RecipeCatalogCategory>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -111,7 +119,7 @@ function ProductionDashboardContent({
     avgMargin: 0,
   });
   const [mobileSection, setMobileSection] = useState<ProductionMobileSection>('bom');
-  const [statsReady, setStatsReady] = useState(false);
+  const [statsReady, setStatsReady] = useState(initialBootstrap != null);
   const [voiceRecorderOpen, setVoiceRecorderOpen] = useState(false);
 
   const openVoiceRecorder = useCallback(() => setVoiceRecorderOpen(true), []);
@@ -140,54 +148,83 @@ function ProductionDashboardContent({
     }
   }, []);
 
+  const refreshManufacturingCatalog = useCallback(async () => {
+    try {
+      const res = await fetch('/api/manufacturing', { cache: 'no-store' });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        fallback?: boolean;
+        readOnly?: boolean;
+        recipes?: KitchenRecipeDefinition[];
+      } | null;
+      const nextCatalog = Array.isArray(json?.recipes) ? json.recipes : [];
+      const flagged =
+        json?.fallback === true ||
+        json?.readOnly === true ||
+        manufacturingCatalogIsReadOnly(nextCatalog);
+      if (!res.ok || !json?.success || flagged) return;
+      setManufacturingCatalog(nextCatalog);
+      setManufacturingReadOnly(false);
+    } catch {
+      // Keep the catalog already on screen. The next open still has it.
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch('/api/production/bootstrap', { cache: 'no-store' });
-        const json = (await res.json().catch(() => null)) as
-          | ({ success?: boolean } & Partial<ProductionBootstrapData>)
-          | null;
+    if (initialBootstrap?.wasteKpi && initialBootstrap.storeSettings) {
+      applyBootstrap({
+        wasteKpi: initialBootstrap.wasteKpi,
+        storeSettings: initialBootstrap.storeSettings,
+      });
+    } else {
+      void (async () => {
+        try {
+          const res = await fetch('/api/production/bootstrap', { cache: 'no-store' });
+          const json = (await res.json().catch(() => null)) as
+            | ({ success?: boolean } & Partial<ProductionBootstrapData>)
+            | null;
+          if (cancelled) return;
+          if (res.ok && json?.success && json.wasteKpi && json.storeSettings) {
+            setRecipeLoadError(null);
+            setRecipes(Array.isArray(json.recipes) ? json.recipes : []);
+            setSavedRecipeCount(
+              typeof json.savedRecipeCount === 'number'
+                ? json.savedRecipeCount
+                : Array.isArray(json.recipes)
+                  ? json.recipes.length
+                  : 0
+            );
+            const nextCatalog = Array.isArray(json.manufacturingRecipes)
+              ? json.manufacturingRecipes
+              : [];
+            setManufacturingCatalog(nextCatalog);
+            setManufacturingReadOnly(manufacturingCatalogIsReadOnly(nextCatalog));
+            setInitialTransferLevels(
+              Array.isArray(json.levelsSummary) ? json.levelsSummary : []
+            );
+            const days = json.storeSettings.pullSensitivityDays;
+            if (days === 2 || days === 3 || days === 4) setPullSensitivityDays(days);
+            applyBootstrap({
+              wasteKpi: json.wasteKpi,
+              storeSettings: json.storeSettings,
+            });
+            setStatsReady(true);
+            return;
+          }
+          setRecipeLoadError(RECIPE_LOAD_ERROR);
+          setStatsReady(true);
+        } catch {
+          if (!cancelled) {
+            setRecipeLoadError(RECIPE_LOAD_NETWORK_ERROR);
+            setStatsReady(true);
+          }
+        }
         if (cancelled) return;
-        if (res.ok && json?.success && json.wasteKpi && json.storeSettings) {
-          setRecipeLoadError(null);
-          setRecipes(Array.isArray(json.recipes) ? json.recipes : []);
-          setSavedRecipeCount(
-            typeof json.savedRecipeCount === 'number'
-              ? json.savedRecipeCount
-              : Array.isArray(json.recipes)
-                ? json.recipes.length
-                : 0
-          );
-          const nextCatalog = Array.isArray(json.manufacturingRecipes)
-            ? json.manufacturingRecipes
-            : [];
-          setManufacturingCatalog(nextCatalog);
-          setManufacturingReadOnly(manufacturingCatalogIsReadOnly(nextCatalog));
-          setInitialTransferLevels(
-            Array.isArray(json.levelsSummary) ? json.levelsSummary : []
-          );
-          const days = json.storeSettings.pullSensitivityDays;
-          if (days === 2 || days === 3 || days === 4) setPullSensitivityDays(days);
-          applyBootstrap({
-            wasteKpi: json.wasteKpi,
-            storeSettings: json.storeSettings,
-          });
-          setStatsReady(true);
-          return;
-        }
-        setRecipeLoadError(RECIPE_LOAD_ERROR);
-        setStatsReady(true);
-      } catch {
-        if (!cancelled) {
-          setRecipeLoadError(RECIPE_LOAD_NETWORK_ERROR);
-          setStatsReady(true);
-        }
-      }
-      if (cancelled) return;
-      void fetchRecipes();
-      void refreshWasteKpi(true);
-    })();
+        void fetchRecipes();
+        void refreshWasteKpi(true);
+      })();
+    }
 
     const onSettings = (event: Event) => {
       const saved = readSettingsUpdatedEvent(event);
@@ -199,7 +236,7 @@ function ProductionDashboardContent({
       cancelled = true;
       window.removeEventListener(FRESHLOOP_SETTINGS_UPDATED, onSettings);
     };
-  }, [applyBootstrap, fetchRecipes, refreshWasteKpi]);
+  }, [applyBootstrap, fetchRecipes, initialBootstrap, refreshWasteKpi]);
 
   const scrollToCatalog = useCallback(() => {
     catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -394,12 +431,14 @@ function ProductionDashboardContent({
       <LazyRecipeProductionModal
         isOpen={productionOpen}
         initialRecipeId={productionRecipeId}
+        catalog={manufacturingCatalog}
         onClose={() => setProductionOpen(false)}
         onBatchProduced={(summary: ProductionBatchExecutedSummary) => {
           setBatchToast(
             `Batch logged: +${summary.batchOutputQty} × ${summary.outputProductName} (Production Prep)`
           );
           void fetchRecipes();
+          void refreshManufacturingCatalog();
         }}
         onBatchFailed={(message) => setFusionError(message)}
       />
@@ -412,8 +451,15 @@ function ProductionDashboardContent({
 
 export function ProductionDashboard({
   storePullDays,
+  initialBootstrap = null,
 }: {
   storePullDays: PullSensitivityDays;
+  initialBootstrap?: ProductionBootstrapData | null;
 }) {
-  return <ProductionDashboardContent storePullDays={storePullDays} />;
+  return (
+    <ProductionDashboardContent
+      storePullDays={storePullDays}
+      initialBootstrap={initialBootstrap}
+    />
+  );
 }
