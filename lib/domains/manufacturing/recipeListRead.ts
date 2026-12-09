@@ -8,40 +8,16 @@ const recipeListCache = new Map<
   { at: number; gen: number; value: Promise<RecipeListBundle> }
 >();
 
-const INVENTORY_PRODUCTS_SELECT = {
-  id: true,
-  name: true,
-  department: true,
-  unitType: true,
-  standardCost: true,
-  retailPrice: true,
-} as const;
-
 export type RecipeListBundle = {
   recipes: RecipeApiListRow[];
-  inventoryProducts: Array<{
-    id: string;
-    name: string;
-    department: string;
-    unitType: string;
-    standardCost: number | null;
-    retailPrice: number | null;
-  }>;
 };
 
 async function loadRecipeListBundle(): Promise<RecipeListBundle> {
-  const [recipes, inventoryProducts] = await Promise.all([
-    prisma.recipe.findMany({
-      select: RECIPE_API_LIST_SELECT,
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.product.findMany({
-      where: { isManufactured: false, catalogActive: true },
-      select: INVENTORY_PRODUCTS_SELECT,
-      orderBy: { name: 'asc' },
-    }),
-  ]);
-  return { recipes, inventoryProducts };
+  const recipes = await prisma.recipe.findMany({
+    select: RECIPE_API_LIST_SELECT,
+    orderBy: { createdAt: 'desc' },
+  });
+  return { recipes };
 }
 
 export function getRecipeListBundle(): Promise<RecipeListBundle> {

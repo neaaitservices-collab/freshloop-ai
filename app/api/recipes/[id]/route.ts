@@ -14,6 +14,7 @@ import {
   RecipeDepartmentError,
 } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { UnitType } from '@prisma/client';
+import { bomLinesMatchSubmission } from '@/lib/domains/manufacturing/bomIngredientOptions';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,6 +108,18 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       fallbackRetailPrice: existing.targetRetailPrice,
     });
 
+    const submittedIngredients = validIngredients.map((item) => {
+      const parsedUnit =
+        item.unit && Object.values(UnitType).includes(item.unit as UnitType)
+          ? (item.unit as UnitType)
+          : ingredientById.get(item.productId)?.unitType ?? UnitType.UNIT;
+      return {
+        productId: item.productId,
+        quantity: item.quantity,
+        unit: parsedUnit,
+      };
+    });
+
     const updated = await prisma.$transaction(async (tx) => {
       const outputProduct = await findOrLinkRecipeOutputProduct(tx, {
         outputProductId: existing.outputProductId,
@@ -121,7 +134,14 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         targetMargin: pricing.targetMargin,
       });
 
-      await tx.recipeBOM.deleteMany({ where: { recipeId: id } });
+      const existingBom = await tx.recipeBOM.findMany({
+        where: { recipeId: id },
+        select: { ingredientProductId: true, quantityRequired: true, unit: true },
+      });
+      const keepExistingBom = bomLinesMatchSubmission(existingBom, submittedIngredients);
+      if (!keepExistingBom) {
+        await tx.recipeBOM.deleteMany({ where: { recipeId: id } });
+      }
 
       return tx.recipe.update({
         where: { id },
@@ -135,19 +155,17 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
           laborHours: laborHoursNum,
           laborRate: laborRateNum,
           packagingCostPerUnit: packagingNum,
-          bomLines: {
-            create: validIngredients.map((item) => {
-              const parsedUnit =
-                item.unit && Object.values(UnitType).includes(item.unit as UnitType)
-                  ? (item.unit as UnitType)
-                  : ingredientById.get(item.productId)?.unitType ?? UnitType.UNIT;
-              return {
-                ingredientProductId: item.productId,
-                quantityRequired: item.quantity,
-                unit: parsedUnit,
-              };
-            }),
-          },
+          ...(keepExistingBom
+            ? {}
+            : {
+                bomLines: {
+                  create: submittedIngredients.map((item) => ({
+                    ingredientProductId: item.productId,
+                    quantityRequired: item.quantity,
+                    unit: item.unit,
+                  })),
+                },
+              }),
         },
         include: {
           outputProduct: true,

@@ -1,0 +1,119 @@
+/** One ingredient the production-recipe picker can show. */
+export type BomIngredientOption = {
+  id: string;
+  name: string;
+  department: string;
+  unitType: string;
+  standardCost: number | null;
+  retailPrice: number | null;
+  /** Quantity at the department prep location, in the stock unit the BOM consumes. */
+  prepOnHand: number;
+  prepLocationName: string;
+  /** Positive ledger on-hand or an open lot at the prep location. */
+  inPrepStock: boolean;
+  /** Saved line kept even though prep stock is 0. */
+  zeroPrep: boolean;
+  /** Catalog row is inactive. */
+  inactive: boolean;
+  /** Not in the prep-stock list; included only because a line already uses it. */
+  filtered: boolean;
+};
+
+export type BomLineSelection = {
+  productId: string;
+  resolvable: boolean;
+};
+
+/**
+ * Build the picker options and the product each saved line must show.
+ * A saved product that is missing from the stocked list is appended from `resolvedById`.
+ * A line whose product cannot be resolved stays blank — it never falls back to the first option.
+ */
+export function mergeAndPreselectBomIngredients(input: {
+  stockedOptions: readonly BomIngredientOption[];
+  savedLines: readonly { productId: string }[];
+  resolvedById: ReadonlyMap<string, BomIngredientOption>;
+}): { options: BomIngredientOption[]; lines: BomLineSelection[] } {
+  const options: BomIngredientOption[] = [];
+  const seen = new Set<string>();
+  const add = (option: BomIngredientOption) => {
+    if (seen.has(option.id)) return;
+    seen.add(option.id);
+    options.push(option);
+  };
+
+  for (const option of input.stockedOptions) add(option);
+
+  const lines = input.savedLines.map((line) => {
+    const id = line.productId.trim();
+    if (!id) return { productId: '', resolvable: false };
+
+    const stocked = input.stockedOptions.find((option) => option.id === id);
+    if (stocked) {
+      add(stocked);
+      return { productId: stocked.id, resolvable: true };
+    }
+
+    const resolved = input.resolvedById.get(id);
+    if (!resolved || resolved.id !== id) {
+      return { productId: '', resolvable: false };
+    }
+    add(resolved);
+    return { productId: resolved.id, resolvable: true };
+  });
+
+  return { options, lines };
+}
+
+function formatPrepQty(qty: number): string {
+  return String(Number(qty.toFixed(4)));
+}
+
+/** Staff-facing option label, including a zero-prep or inactive/filtered saved product. */
+export function formatBomIngredientOptionLabel(option: BomIngredientOption): string {
+  const stock =
+    option.zeroPrep || !Number.isFinite(option.prepOnHand) || option.prepOnHand <= 0
+      ? '0 in prep'
+      : `${formatPrepQty(option.prepOnHand)} in ${option.prepLocationName}`;
+  const marks = [
+    option.inactive ? 'inactive' : null,
+    option.filtered ? 'filtered' : null,
+  ].filter((mark): mark is string => mark != null);
+  const suffix = marks.length > 0 ? ` · ${marks.join(', ')}` : '';
+  return `${option.name} · ${stock}${suffix}`;
+}
+
+export type StoredBomLine = {
+  ingredientProductId: string;
+  quantityRequired: number;
+  unit: string;
+};
+
+export type SubmittedBomIngredient = {
+  productId: string;
+  quantity: number;
+  unit: string;
+};
+
+/** True when a save would rewrite the same product, quantity, and unit on every line. */
+export function bomLinesMatchSubmission(
+  existing: readonly StoredBomLine[],
+  submitted: readonly SubmittedBomIngredient[],
+): boolean {
+  if (existing.length !== submitted.length) return false;
+  const byProduct = new Map<string, StoredBomLine>();
+  for (const line of existing) {
+    if (byProduct.has(line.ingredientProductId)) return false;
+    byProduct.set(line.ingredientProductId, line);
+  }
+  const seen = new Set<string>();
+  for (const item of submitted) {
+    if (seen.has(item.productId)) return false;
+    seen.add(item.productId);
+    const line = byProduct.get(item.productId);
+    if (!line) return false;
+    if (line.unit !== item.unit) return false;
+    if (line.quantityRequired !== item.quantity) return false;
+  }
+  return true;
+}

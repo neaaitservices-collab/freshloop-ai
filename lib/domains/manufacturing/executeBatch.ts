@@ -557,19 +557,12 @@ export async function executeManufacturingBatch(
     consumptionPlan.reduce((sum, item) => sum + item.lineCost, 0).toFixed(4)
   );
   const laborFromFallback = resolvedRecipe.laborHours ?? recipeLaborHours;
+  // Recipe rate when set. Staff wage only when the recipe has no rate (see resolveLaborRate).
   const executionLaborRate = await resolveExecutionLaborRate(
     input.staffId,
     resolvedRecipe.laborRatePerHour ?? recipeLaborRateFromDb
   );
   const packagingFromFallback = resolvedRecipe.packagingCostPerUnit ?? recipePackagingPerUnit;
-  const costBreakdown = computeScaledBatchCost({
-    ingredientCost: ingredientBatchCost,
-    laborHours: laborFromFallback,
-    laborRatePerHour: executionLaborRate,
-    packagingCostPerUnit: packagingFromFallback,
-    standardYield,
-    actualBatchOutput: batchOutput,
-  });
   const outputPack = normalizeProductPackFields({
     receivePackSize: dbRecipe.outputProduct.receivePackSize,
     splitFactor: dbRecipe.outputProduct.splitFactor,
@@ -742,7 +735,6 @@ export async function executeManufacturingBatch(
         standardYield,
         actualBatchOutput: batchOutput,
       });
-      const catalogStandardUnitCost = fifoCostBreakdown.unitCost;
       const rowByProduct = new Map(ingredientRows.map((row) => [row.productId, row]));
       const orderedRows = consumptionPlan.map((item) => {
         const row = rowByProduct.get(item.ingredientProductId);
@@ -752,10 +744,12 @@ export async function executeManufacturingBatch(
         return row;
       });
 
-      const postedUnitOutputCost =
-        outputSellableQty > 0
-          ? Number((ingredientBatchCost / outputSellableQty).toFixed(4))
-          : 0;
+      // Consume rows stay at FIFO ingredient cost. This output row and its lot
+      // store the loaded unit cost (ingredients + labor + packaging), already
+      // rounded once in computeScaledBatchCost. There is no labor/overhead
+      // absorption account, so conversion cost is capitalized here. The batch
+      // balances as output value = ingredient value + labor + packaging.
+      const postedUnitOutputCost = fifoCostBreakdown.unitCost;
       const outputSnapshot = productYieldSnapshot({
         receivePackSize: outputPack.receivePackSize,
         splitFactor: outputPack.splitFactor,
@@ -775,9 +769,7 @@ export async function executeManufacturingBatch(
           expirationDate,
           notes:
             resolved.notes ||
-            `Production output ${batchOutput} "${recipeForBatch.outputProductName}" → Deli (consumed $${ingredientBatchCost.toFixed(
-              2
-            )}; labor $${costBreakdown.laborCost.toFixed(2)} noted separately)`,
+            `Production output ${batchOutput} "${recipeForBatch.outputProductName}" → Deli at loaded unit cost $${postedUnitOutputCost.toFixed(4)} (ingredients $${ingredientBatchCost.toFixed(4)}; labor $${fifoCostBreakdown.laborCost.toFixed(4)}; packaging $${fifoCostBreakdown.packagingCost.toFixed(4)} capitalized on this row)`,
         },
       });
       await createLotOnReceive(tx, {
@@ -804,8 +796,7 @@ export async function executeManufacturingBatch(
           catalogActive: true,
           department: outputDepartment,
           ...departmentIdColumns(outputDepartment, departmentIds),
-          standardCost:
-            catalogStandardUnitCost > 0 ? catalogStandardUnitCost : postedUnitOutputCost,
+          standardCost: postedUnitOutputCost,
           ...(syncedRetailPrice !== undefined
             ? {
                 retailPrice: syncedRetailPrice,
@@ -839,8 +830,8 @@ export async function executeManufacturingBatch(
         location: LOC_DELI,
         standard_batch_yield: recipeForBatch.batchYieldQty,
         actual_batch_output: batchOutput,
-        total_batch_cost: Number(ingredientBatchCost.toFixed(2)),
-        unit_output_cost: Number(postedUnitOutputCost.toFixed(2)),
+        total_batch_cost: fifoCostBreakdown.totalBatchCost,
+        unit_output_cost: postedUnitOutputCost,
         target_retail_price: recipeForBatch.targetRetailPrice,
         projected_gross_margin_pct: projectedGrossMarginPct,
         ingredients_consumed: consumptionPlan.map((item, idx) => ({
@@ -867,7 +858,7 @@ export async function executeManufacturingBatch(
         },
         data: {
           status: ManufacturingOperationStatus.posted,
-          totalCost: ingredientBatchCost,
+          totalCost: fifoCostBreakdown.totalBatchCost,
           outputQtyCases,
           response: plain as unknown as Prisma.InputJsonValue,
         },

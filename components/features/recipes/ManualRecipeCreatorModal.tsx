@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChefHat, Plus, Trash2, X, AlertCircle, CheckCircle2, Loader2, Scale } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -12,15 +12,53 @@ import {
   normalizeRecipeDepartment,
   suggestRecipeRetailPrices,
 } from '@/lib/domains/manufacturing/recipeDepartmentPricing';
+import {
+  formatBomIngredientOptionLabel,
+  mergeAndPreselectBomIngredients,
+  type BomIngredientOption,
+} from '@/lib/domains/manufacturing/bomIngredientOptions';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
 
-interface InventoryProductOption {
-  id: string;
-  name: string;
-  department: string;
-  unitType: string;
-  standardCost: number | null;
-  retailPrice: number | null;
+function readIngredientOptions(value: unknown): BomIngredientOption[] | null {
+  if (!Array.isArray(value)) return null;
+  const options: BomIngredientOption[] = [];
+  for (const entry of value) {
+    if (!isBomIngredientOption(entry)) return null;
+    options.push(entry);
+  }
+  return options;
+}
+
+function isBomIngredientOption(value: unknown): value is BomIngredientOption {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as {
+    id?: unknown;
+    name?: unknown;
+    department?: unknown;
+    unitType?: unknown;
+    standardCost?: unknown;
+    retailPrice?: unknown;
+    prepOnHand?: unknown;
+    prepLocationName?: unknown;
+    inPrepStock?: unknown;
+    zeroPrep?: unknown;
+    inactive?: unknown;
+    filtered?: unknown;
+  };
+  return (
+    typeof row.id === 'string' &&
+    typeof row.name === 'string' &&
+    typeof row.department === 'string' &&
+    typeof row.unitType === 'string' &&
+    (row.standardCost === null || typeof row.standardCost === 'number') &&
+    (row.retailPrice === null || typeof row.retailPrice === 'number') &&
+    typeof row.prepOnHand === 'number' &&
+    typeof row.prepLocationName === 'string' &&
+    typeof row.inPrepStock === 'boolean' &&
+    typeof row.zeroPrep === 'boolean' &&
+    typeof row.inactive === 'boolean' &&
+    typeof row.filtered === 'boolean'
+  );
 }
 
 interface IngredientLine {
@@ -86,28 +124,56 @@ export function ManualRecipeCreatorModal({
   const [lines, setLines] = useState<IngredientLine[]>([
     { productId: '', quantity: 1, unit: 'LBS' },
   ]);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
 
-  const [products, setProducts] = useState<InventoryProductOption[]>([]);
+  const [products, setProducts] = useState<BomIngredientOption[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(false);
+  const [recipeReady, setRecipeReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isEditMode = Boolean(editRecipeId);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setRecipeReady(false);
+      return;
+    }
+
+    let cancelled = false;
     setErrorMsg(null);
+    setRecipeReady(false);
+    setProducts([]);
     setLoadingProducts(true);
+
+    const blankLine = (): IngredientLine => ({ productId: '', quantity: 1, unit: 'LBS' });
+
+    if (!editRecipeId) {
+      setRecipeName('');
+      setCategory('Salad / Panzanella');
+      setDepartment('DELI_KITCHEN');
+      setDepartmentTouched(false);
+      setYieldPortions(10);
+      setPackSize(10);
+      setSplitFactor(1);
+      setOutputUnit('TUB');
+      setTargetRetailPrice(7.99);
+      setInstructions('');
+      setLaborHours(0.5);
+      setLaborRate(17.6);
+      setPackagingCostPerUnit(1);
+      setLines([blankLine()]);
+      setRecipeReady(true);
+      return;
+    }
 
     fetch('/api/recipes', { cache: 'no-store' })
       .then((res) => res.json())
-      .then((data) => {
-        if (data.success && Array.isArray(data.inventoryProducts)) {
-          setProducts(data.inventoryProducts);
-        }
-
-        if (editRecipeId && data.success && Array.isArray(data.recipes)) {
-          const raw = (data.recipes as DbRecipePayload[]).find((r) => r.id === editRecipeId);
+      .then((data: { success?: boolean; recipes?: DbRecipePayload[] }) => {
+        if (cancelled) return;
+        if (data.success && Array.isArray(data.recipes)) {
+          const raw = data.recipes.find((recipe) => recipe.id === editRecipeId);
           if (raw) {
             const loadedCategory = raw.category ?? 'Prepared Hot Meal';
             setRecipeName(raw.name ?? '');
@@ -129,57 +195,92 @@ export function ManualRecipeCreatorModal({
             setLaborRate(raw.laborRate ?? '');
             setPackagingCostPerUnit(raw.packagingCostPerUnit ?? '');
             const bom = raw.bomLines ?? [];
-            if (bom.length > 0) {
-              setLines(
-                bom.map((line) => ({
-                  productId: line.ingredientProductId,
-                  quantity: line.quantityRequired,
-                  unit:
-                    line.unit ??
-                    line.ingredientProduct?.unitType ??
-                    'LBS',
-                }))
-              );
-            }
-          } else {
-            setErrorMsg('Could not load this recipe for editing.');
+            setLines(
+              bom.length > 0
+                ? bom.map((line) => ({
+                    productId: line.ingredientProductId,
+                    quantity: line.quantityRequired,
+                    unit: line.unit ?? line.ingredientProduct?.unitType ?? 'LBS',
+                  }))
+                : [blankLine()]
+            );
+            setRecipeReady(true);
+            return;
           }
-        } else if (!editRecipeId) {
-          setRecipeName('');
-          setCategory('Salad / Panzanella');
-          setDepartment('DELI_KITCHEN');
-          setDepartmentTouched(false);
-          setYieldPortions(10);
-          setPackSize(10);
-          setSplitFactor(1);
-          setOutputUnit('TUB');
-          setTargetRetailPrice(7.99);
-          setInstructions('');
-          setLaborHours(0.5);
-          setLaborRate(17.6);
-          setPackagingCostPerUnit(1);
-          const first = data.inventoryProducts?.[0];
-          setLines([
-            {
-              productId: first?.id ?? '',
-              quantity: 2,
-              unit: first?.unitType || 'LBS',
-            },
-          ]);
         }
+        setErrorMsg('Could not load this recipe for editing.');
+        setLoadingProducts(false);
       })
       .catch(() => {
-        setErrorMsg('Could not fetch active inventory items.');
-      })
-      .finally(() => {
+        if (cancelled) return;
+        setErrorMsg('Could not load this recipe for editing.');
         setLoadingProducts(false);
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, editRecipeId]);
 
+  useEffect(() => {
+    if (!isOpen || !recipeReady) return;
+    let cancelled = false;
+    const includeIds = [
+      ...new Set(
+        linesRef.current
+          .map((line) => line.productId.trim())
+          .filter((id) => id.length > 0)
+      ),
+    ];
+    const params = new URLSearchParams({ department });
+    if (includeIds.length > 0) params.set('include', includeIds.join(','));
+    setLoadingProducts(true);
+    setProducts([]);
+
+    fetch(`/api/recipes/ingredient-options?${params.toString()}`, { cache: 'no-store' })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          success?: boolean;
+          error?: string;
+          options?: unknown;
+        };
+        if (!res.ok || !data.success) {
+          throw new Error(
+            typeof data.error === 'string' ? data.error : 'Could not load prep ingredients.'
+          );
+        }
+        const options = readIngredientOptions(data.options);
+        if (!options) throw new Error('Could not load prep ingredients.');
+        return options;
+      })
+      .then((options) => {
+        if (!cancelled) setProducts(options);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setProducts([]);
+        setErrorMsg('Could not load ingredients at the prep location.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingProducts(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, recipeReady, department]);
+
+  const optionView = useMemo(() => {
+    const resolvedById = new Map(products.map((product) => [product.id, product]));
+    return mergeAndPreselectBomIngredients({
+      stockedOptions: products.filter((product) => product.inPrepStock),
+      savedLines: lines,
+      resolvedById,
+    });
+  }, [products, lines]);
+
   const handleAddLine = () => {
-    const defaultProduct = products[0]?.id ?? '';
-    const defaultUnit = products[0]?.unitType ?? 'LBS';
-    setLines((prev) => [...prev, { productId: defaultProduct, quantity: 1, unit: defaultUnit }]);
+    setLines((prev) => [...prev, { productId: '', quantity: 1, unit: 'LBS' }]);
   };
 
   const handleRemoveLine = (index: number) => {
@@ -187,6 +288,7 @@ export function ManualRecipeCreatorModal({
   };
 
   const handleLineProductChange = (index: number, productId: string) => {
+    setErrorMsg(null);
     const chosen = products.find((p) => p.id === productId);
     setLines((prev) =>
       prev.map((line, idx) =>
@@ -245,9 +347,18 @@ export function ManualRecipeCreatorModal({
       return;
     }
 
-    const validIngredients = lines.filter(
-      (l) => l.productId && typeof l.quantity === 'number' && l.quantity > 0
-    );
+    if (optionView.lines.length !== lines.length || optionView.lines.some((line) => !line.resolvable)) {
+      setErrorMsg('Select an ingredient for each line before saving.');
+      return;
+    }
+
+    const validIngredients = lines.flatMap((line, index) => {
+      const selected = optionView.lines[index];
+      if (!selected?.resolvable || typeof line.quantity !== 'number' || line.quantity <= 0) {
+        return [];
+      }
+      return [{ productId: selected.productId, quantity: line.quantity, unit: line.unit }];
+    });
 
     if (validIngredients.length === 0) {
       setErrorMsg('Add at least one ingredient with a quantity greater than zero.');
@@ -351,7 +462,6 @@ export function ManualRecipeCreatorModal({
             </div>
           ) : null}
 
-          {/* Basic Fields */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="sm:col-span-1">
               <label className="mb-1 block text-xs font-bold text-slate-300">
@@ -550,7 +660,6 @@ export function ManualRecipeCreatorModal({
             </div>
           </div>
 
-          {/* Ingredient BOM Lines */}
           <div className="rounded-xl border border-slate-800/90 bg-slate-900/40 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -572,12 +681,14 @@ export function ManualRecipeCreatorModal({
             {loadingProducts ? (
               <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
                 <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-                <span>Loading available inventory items…</span>
+                <span>Loading ingredients at the prep location…</span>
               </div>
             ) : (
               <div className="space-y-2">
                 {lines.map((line, index) => {
-                  const chosen = products.find((p) => p.id === line.productId);
+                  const selection = optionView.lines[index];
+                  const selectedId = selection?.resolvable ? selection.productId : '';
+                  const chosen = optionView.options.find((product) => product.id === selectedId);
                   return (
                     <div
                       key={index}
@@ -586,17 +697,24 @@ export function ManualRecipeCreatorModal({
                       <label className="grid gap-1 text-xs font-bold text-slate-300">
                         Ingredient
                         <select
-                          value={line.productId}
+                          value={selectedId}
                           aria-label={`Ingredient ${index + 1}`}
+                          aria-invalid={!selection?.resolvable}
                           onChange={(e) => handleLineProductChange(index, e.target.value)}
                           className="min-h-11 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-xs font-medium text-slate-200 focus:border-emerald-500/50"
                         >
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.department}) · Standard cost ${p.standardCost?.toFixed(2) ?? '0.00'}
+                          <option value="">Select ingredient</option>
+                          {optionView.options.map((product) => (
+                            <option key={product.id} value={product.id}>
+                              {formatBomIngredientOptionLabel(product)}
                             </option>
                           ))}
                         </select>
+                        {!selection?.resolvable ? (
+                          <span className="font-semibold text-rose-300">
+                            Select an ingredient before saving.
+                          </span>
+                        ) : null}
                       </label>
 
                       <label className="grid gap-1 text-xs font-bold text-slate-300">
@@ -635,7 +753,6 @@ export function ManualRecipeCreatorModal({
               </div>
             )}
 
-            {/* Financial Summary Preview */}
             <div className="mt-3 grid gap-2 border-t border-slate-800/80 pt-3 text-xs sm:grid-cols-2">
               <span className="text-slate-400">
                 Ingredients: <strong className="text-white">${batchEconomics.ingredientCost.toFixed(2)}</strong>
@@ -683,7 +800,7 @@ export function ManualRecipeCreatorModal({
             <Button
               type="submit"
               variant="primary"
-              disabled={submitting}
+              disabled={submitting || loadingProducts}
               className="w-full border-emerald-500/50 bg-emerald-500 font-bold text-slate-950 hover:bg-emerald-400 sm:w-auto"
             >
               {submitting ? (
