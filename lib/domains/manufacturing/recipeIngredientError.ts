@@ -8,12 +8,9 @@ function metaRecord(meta: unknown): Record<string, unknown> | null {
   return meta as Record<string, unknown>;
 }
 
-function metaText(meta: Record<string, unknown>): string {
-  const parts: string[] = [];
-  for (const value of Object.values(meta)) {
-    if (typeof value === 'string') parts.push(value);
-  }
-  return parts.join(' ');
+function metaField(meta: Record<string, unknown>, key: string): string {
+  const value = meta[key];
+  return typeof value === 'string' ? value : '';
 }
 
 function knownRequestError(error: unknown): { code: string; meta?: unknown } | null {
@@ -28,6 +25,8 @@ export function isUnknownIngredientForeignKey(error: unknown): boolean {
   if (!known || known.code !== 'P2003') return false;
   const meta = metaRecord(known.meta);
   if (!meta) return false;
-  if (meta.modelName === 'RecipeBOM') return true;
-  return metaText(meta).includes('ingredientProductId');
+  return (
+    metaField(meta, 'field_name').includes('ingredientProductId') ||
+    metaField(meta, 'constraint').includes('ingredientProductId')
+  );
 }

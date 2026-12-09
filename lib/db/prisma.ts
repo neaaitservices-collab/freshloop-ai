@@ -105,12 +105,6 @@ function getPrismaClient(): PrismaClient {
 }
 
 /**
- * Lazy proxy so dev HMR cannot keep a stale client missing newly generated models.
- * Raw queries rebuild nested SQL fragments with this client's constructor. The
- * loader drops the module cache when Prisma generates, so a fragment built from
- * the imported `Prisma.sql` is a different class and would be bound as a value.
- */
-/**
  * The running client is loaded with `createRequire`, so a Prisma error it throws
  * is not always `instanceof` the ESM `Prisma` import. This checks the same class.
  */
@@ -121,6 +115,12 @@ export function isLivePrismaKnownRequestError(
   return error instanceof Prisma.PrismaClientKnownRequestError;
 }
 
+/**
+ * Lazy proxy so dev HMR cannot keep a stale client missing newly generated models.
+ * Raw queries rebuild nested SQL fragments with this client's constructor. The
+ * loader drops the module cache when Prisma generates, so a fragment built from
+ * the imported `Prisma.sql` is a different class and would be bound as a value.
+ */
 export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
   get(_target, prop) {
     const client = getPrismaClient();

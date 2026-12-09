@@ -19,10 +19,6 @@ test('an unknown ingredient foreign key is a client error', () => {
     true,
   );
   assert.equal(
-    isUnknownIngredientForeignKey(known('P2003', { modelName: 'RecipeBOM', constraint: 'RecipeBOM_fkey' })),
-    true,
-  );
-  assert.equal(
     isUnknownIngredientForeignKey(
       known('P2003', { field_name: 'ingredientProductId', modelName: 'RecipeBOM' }),
     ),
@@ -43,6 +39,22 @@ test('other foreign keys and other Prisma codes stay unmatched', () => {
   assert.equal(
     isUnknownIngredientForeignKey(
       known('P2003', { field_name: 'outputProductId', modelName: 'Recipe', constraint: 'recipes_outputProductId_fkey' }),
+    ),
+    false,
+  );
+  assert.equal(
+    isUnknownIngredientForeignKey(known('P2003', { modelName: 'RecipeBOM', constraint: 'RecipeBOM_fkey' })),
+    false,
+  );
+  assert.equal(
+    isUnknownIngredientForeignKey(
+      known('P2003', { modelName: 'RecipeBOM', constraint: 'recipe_boms_recipeId_fkey' }),
+    ),
+    false,
+  );
+  assert.equal(
+    isUnknownIngredientForeignKey(
+      known('P2003', { modelName: 'Recipe', field_name: 'recipeId', constraint: 'recipe_boms_recipeId_fkey' }),
     ),
     false,
   );
