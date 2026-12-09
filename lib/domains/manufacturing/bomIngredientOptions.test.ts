@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  bomLinesMatchSubmission,
+  formatBomIngredientOptionLabel,
+  mergeAndPreselectBomIngredients,
+  type BomIngredientOption,
+} from '@/lib/domains/manufacturing/bomIngredientOptions';
+
+function option(
+  id: string,
+  name: string,
+  overrides: Partial<BomIngredientOption> = {},
+): BomIngredientOption {
+  return {
+    id,
+    name,
+    department: 'PRODUCE',
+    unitType: 'UNIT',
+    standardCost: 2,
+    retailPrice: 4,
+    prepOnHand: 12,
+    prepLocationName: 'Kitchen Prep',
+    inPrepStock: true,
+    zeroPrep: false,
+    inactive: false,
+    filtered: false,
+    ...overrides,
+  };
+}
+
+const butter = option('butter', 'BUTTER ISIGNY BARATTE GROS SEL 20 X 25');
+const lemons = option('lemons', 'LEMONS 88', { prepOnHand: 12 });
+
+test('a saved product that is already stocked is preselected, not the first option', () => {
+  const merged = mergeAndPreselectBomIngredients({
+    stockedOptions: [butter, lemons],
+    savedLines: [{ productId: lemons.id }],
+    resolvedById: new Map([
+      [butter.id, butter],
+      [lemons.id, lemons],
+    ]),
+  });
+
+  assert.equal(merged.lines[0]?.productId, lemons.id);
+  assert.equal(merged.lines[0]?.resolvable, true);
+  assert.notEqual(merged.lines[0]?.productId, merged.options[0]?.id);
+  assert.equal(
+    formatBomIngredientOptionLabel(lemons),
+    'LEMONS 88 · 12 in Kitchen Prep',
+  );
+});
+
+test('a saved product missing from the stocked list is appended and preselected', () => {
+  const saved = option('lemons', 'LEMONS 88', {
+    prepOnHand: 0,
+    inPrepStock: false,
+    zeroPrep: true,
+    inactive: true,
+    filtered: true,
+  });
+  const merged = mergeAndPreselectBomIngredients({
+    stockedOptions: [butter],
+    savedLines: [{ productId: saved.id }],
+    resolvedById: new Map([[saved.id, saved]]),
+  });
+
+  assert.deepEqual(
+    merged.options.map((row) => row.id),
+    [butter.id, saved.id],
+  );
+  assert.equal(merged.lines[0]?.productId, saved.id);
+  assert.equal(merged.lines[0]?.resolvable, true);
+  assert.equal(
+    formatBomIngredientOptionLabel(saved),
+    'LEMONS 88 · 0 in prep · inactive, filtered',
+  );
+});
+
+test('an unresolvable saved product stays blank instead of the first option', () => {
+  const merged = mergeAndPreselectBomIngredients({
+    stockedOptions: [butter],
+    savedLines: [{ productId: 'missing-product' }, { productId: '  ' }],
+    resolvedById: new Map([[butter.id, butter]]),
+  });
+
+  assert.deepEqual(merged.lines, [
+    { productId: '', resolvable: false },
+    { productId: '', resolvable: false },
+  ]);
+  assert.deepEqual(
+    merged.options.map((row) => row.id),
+    [butter.id],
+  );
+  assert.notEqual(merged.lines[0]?.productId, butter.id);
+});
+
+test('unchanged BOM submissions match product, quantity, and unit', () => {
+  const existing = [
+    { ingredientProductId: 'lemons', quantityRequired: 1, unit: 'UNIT' },
+    { ingredientProductId: 'herb', quantityRequired: 2.5, unit: 'LBS' },
+  ];
+  assert.equal(
+    bomLinesMatchSubmission(existing, [
+      { productId: 'herb', quantity: 2.5, unit: 'LBS' },
+      { productId: 'lemons', quantity: 1, unit: 'UNIT' },
+    ]),
+    true,
+  );
+  assert.equal(
+    bomLinesMatchSubmission(existing, [
+      { productId: 'butter', quantity: 1, unit: 'UNIT' },
+      { productId: 'herb', quantity: 2.5, unit: 'LBS' },
+    ]),
+    false,
+  );
+  assert.equal(
+    bomLinesMatchSubmission(existing, [
+      { productId: 'lemons', quantity: 2, unit: 'UNIT' },
+      { productId: 'herb', quantity: 2.5, unit: 'LBS' },
+    ]),
+    false,
+  );
+  assert.equal(
+    bomLinesMatchSubmission(existing, [
+      { productId: 'lemons', quantity: 1, unit: 'LBS' },
+      { productId: 'herb', quantity: 2.5, unit: 'LBS' },
+    ]),
+    false,
+  );
+});
