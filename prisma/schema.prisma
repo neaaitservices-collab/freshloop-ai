@@ -333,6 +333,7 @@ model InventoryTransaction {
   @@index([transactionType, toLocation, timestamp])
   @@index([fromLocation, toLocation])
   @@index([productId, fromLocation, toLocation])
+  @@index([productId, toLocation])
   @@index([referenceId])
   @@index([expirationDate])
   @@map("Inventory_Transactions")
