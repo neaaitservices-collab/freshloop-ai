@@ -258,7 +258,7 @@ File: `prisma/schema.prisma`.
 - **`ReceivingDisposition`** — lines removed from receive board (`NOT_RECEIVED` → vendor credit workflow).
 - **`VendorInvoice`** / **`InvoiceLineItem`** — OCR persistence.
 - **`InventoryItem`** — legacy/rich item row (status enum, pull thresholds); bridged to `Product` where linked.
-- **`VoiceLog`**, **`Bundle`**, **`POSMapping`** — voice audit, bundles, future POS mapping.
+- **`Bundle`**, **`POSMapping`** — bundles, future POS mapping.
 
 **Queries the schema supports**
 
@@ -310,7 +310,7 @@ See repo `AGENTS.md` — this Next version may differ from older docs; check `no
 | Waste % | `calculateRealTimeWastePct` → `wasteKpiFromLedgerTotals`: discard $ plus volumetric scrap $ divided by recognized `Sale` and `POS_Sale` revenue. Markdown loss is not in the ratio. Sales under $100 withhold the percent |
 | `/api/recipe-fusion` GET | `RecipeFusion` rows only. The two retired demo cards are excluded in the Prisma query by name, batch cost, and ingredient lines, including rows that were saved under a uuid. The handler does not invent cards |
 | `/production` (Operations and Kitchen) | Saved `Recipe` rows and the manufacturing catalog. A database error does not substitute demo BOMs |
-| Voice catalog match | Live `/api/inventory/levels`. An empty or failed catalog stays empty |
+| OCR catalog match | Live `/api/inventory/levels`. An empty or failed catalog stays empty |
 | Supplier spoilage counts | Count of ledger `Waste` rows (not quantity or dollars), excluding volumetric scrap by reference id and notes. Matched on the trimmed, case-folded supplier name |
 
 `lib/legacy/mockData.ts` and `lib/legacy/db.ts` are deleted. The `InventoryItem` Prisma model remains so existing databases do not need a migration; live screens do not read it. Do not reintroduce an in-memory catalog.
