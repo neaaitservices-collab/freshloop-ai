@@ -69,11 +69,15 @@ export function transferStepForUnit(unitType: string): number {
 }
 
 export function clampTransferQty(value: number, max: number, step: number): number {
-  if (!Number.isFinite(value) || max <= 0) return 0;
-  const min = step;
-  const clamped = Math.min(max, Math.max(min, value));
-  const fractionDigits = step < 1 ? 2 : 0;
-  return Number(clamped.toFixed(fractionDigits));
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) return 0;
+  const safeStep = Number.isFinite(step) && step > 0 ? step : 1;
+  const capped = Math.min(max, Math.max(0, value));
+  const digits = safeStep < 1 ? 2 : 4;
+  const rounded = Number(capped.toFixed(digits));
+  const within = rounded > max ? Number(max.toFixed(digits)) : rounded;
+  if (within > 0) return within;
+  if (capped > 0) return Number(capped.toFixed(4));
+  return 0;
 }
 
 const transferQtyInput = numericInput(z.number().finite().positive());
