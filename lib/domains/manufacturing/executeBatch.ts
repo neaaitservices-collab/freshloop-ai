@@ -31,10 +31,25 @@ import {
 import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayloadHash';
 import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
 import { ProductionBatchStateError } from '@/lib/domains/manufacturing/productionBatchLifecycle';
+import { formatCadDigits } from '@/lib/utils/money';
 
 const LOC_DELI = 'Deli_Grab_N_Go' as InventoryLocation;
 const TX_PRODUCTION_CONSUME = 'Production_Consume' as TransactionType;
 const TX_PRODUCTION_OUTPUT = 'Production_Output' as TransactionType;
+
+function productionOutputNotes(input: {
+  batchOutput: number;
+  outputName: string;
+  unitCost: number;
+  ingredientCost: number;
+  laborCost: number;
+  packagingCost: number;
+  staffNotes?: string;
+}): string {
+  const staffNotes = input.staffNotes?.trim() ?? '';
+  if (staffNotes.length > 0) return staffNotes;
+  return `Production output ${input.batchOutput} "${input.outputName}" → Deli at loaded unit cost ${formatCadDigits(input.unitCost, 4)} (ingredients ${formatCadDigits(input.ingredientCost, 4)}; labor ${formatCadDigits(input.laborCost, 4)}; packaging ${formatCadDigits(input.packagingCost, 4)} capitalized on this row)`;
+}
 
 function weightedFifoUnitCost(
   allocations: Array<{ qty: number; unitCost: number }>,
@@ -767,9 +782,15 @@ export async function executeManufacturingBatch(
           unitCostAtTime: postedUnitOutputCost,
           referenceId: batchReferenceId,
           expirationDate,
-          notes:
-            resolved.notes ||
-            `Production output ${batchOutput} "${recipeForBatch.outputProductName}" → Deli at loaded unit cost $${postedUnitOutputCost.toFixed(4)} (ingredients $${ingredientBatchCost.toFixed(4)}; labor $${fifoCostBreakdown.laborCost.toFixed(4)}; packaging $${fifoCostBreakdown.packagingCost.toFixed(4)} capitalized on this row)`,
+          notes: productionOutputNotes({
+            batchOutput,
+            outputName: recipeForBatch.outputProductName,
+            unitCost: postedUnitOutputCost,
+            ingredientCost: ingredientBatchCost,
+            laborCost: fifoCostBreakdown.laborCost,
+            packagingCost: fifoCostBreakdown.packagingCost,
+            staffNotes: resolved.notes,
+          }),
         },
       });
       await createLotOnReceive(tx, {
@@ -796,7 +817,8 @@ export async function executeManufacturingBatch(
           catalogActive: true,
           department: outputDepartment,
           ...departmentIdColumns(outputDepartment, departmentIds),
-          standardCost: postedUnitOutputCost,
+          // A zero unit cost would make the 35% and 40% floors (cost / 0.65 and cost / 0.60) $0.
+          ...(postedUnitOutputCost > 0 ? { standardCost: postedUnitOutputCost } : {}),
           ...(syncedRetailPrice !== undefined
             ? {
                 retailPrice: syncedRetailPrice,
