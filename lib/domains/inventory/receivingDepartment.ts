@@ -54,7 +54,7 @@ const RULES: { department: ReceivingDepartment; pattern: RegExp }[] = [
   {
     department: 'PRODUCE',
     pattern:
-      /produce|apple|banana|lemon|lime|pear|tomato|lettuce|onion|pepper|avocado|herb|cilantro|berr|grape|carrot|potato|fruit|vegetable|greens/,
+      /produce|apple|banana|lemon|lime|pear|tomato|romaine|lettuce|onion|pepper|avocado|herb|cilantro|berr|grape|carrot|potato|fruit|vegetable|greens/,
   },
 ];
 

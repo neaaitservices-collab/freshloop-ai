@@ -17,6 +17,16 @@ export class ProductionOutputDepartmentError extends Error {
   }
 }
 
+export class DepartmentPrepLocationError extends Error {
+  readonly code = 'NO_PREP_LOCATION';
+  readonly statusCode = 422;
+
+  constructor(department: string) {
+    super(`Department "${department}" has no prep location.`);
+    this.name = 'DepartmentPrepLocationError';
+  }
+}
+
 /**
  * Validates that a recipe's finished catalog product belongs to a canonical catalog
  * department (`PRODUCE`, `DAIRY`, `BAKERY`, `PANTRY`, `DELI_KITCHEN`, `GROCERY`,
@@ -41,6 +51,8 @@ export function inventoryLocationForDepartment(department: Department): Inventor
     case Department.GROCERY:
     case Department.BEER_ALCOHOL:
       return InventoryLocation.Main_Storage;
+    default:
+      throw new DepartmentPrepLocationError(String(department));
   }
 }
 
@@ -75,7 +87,13 @@ function resolveDepartment(department: Department | string | null | undefined): 
     case Department.GROCERY:
     case Department.BEER_ALCOHOL:
       return department;
-    default:
+    case null:
+    case undefined:
       return Department.PRODUCE;
+    default: {
+      const raw = String(department).trim();
+      if (!raw) return Department.PRODUCE;
+      throw new DepartmentPrepLocationError(raw);
+    }
   }
 }

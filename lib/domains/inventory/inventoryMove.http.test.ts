@@ -43,6 +43,8 @@ test('move quantity is required and is not capped to on-hand', () => {
     true
   );
   assert.equal(explicitMoveQuantity(4, 4, 'floor'), 4);
+  assert.equal(explicitMoveQuantity(0.4, 0.4, 'floor'), 0.4);
+  assert.equal(explicitMoveQuantity(0.4, 0.4, 'production'), 0.4);
   assert.throws(
     () => explicitMoveQuantity(9, 4, 'floor'),
     (error: unknown) => {
