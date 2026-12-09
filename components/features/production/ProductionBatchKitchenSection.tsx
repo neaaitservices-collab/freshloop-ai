@@ -291,7 +291,7 @@ export function ProductionBatchKitchenSection({
                 type="button"
                 className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50"
                 onClick={() => void handlePost()}
-                disabled={busy || batchActionLock.current}
+                disabled={busy}
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 Post to ledger

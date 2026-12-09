@@ -36,5 +36,6 @@ test('wizard post to ledger holds the batch action lock', () => {
   const confirmedAt = source.indexOf("phase === 'confirmed'");
   const wizardPost = source.slice(confirmedAt, source.indexOf('Post to ledger', confirmedAt));
   assert.match(wizardPost, /onClick=\{\(\) => void handlePost\(\)\}/);
-  assert.match(wizardPost, /disabled=\{busy \|\| batchActionLock\.current\}/);
+  assert.match(wizardPost, /disabled=\{busy\}/);
+  assert.doesNotMatch(wizardPost, /batchActionLock\.current/);
 });
