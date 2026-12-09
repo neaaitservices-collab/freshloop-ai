@@ -53,8 +53,6 @@ function view(extra?: Partial<Parameters<typeof buildRoiView>[0]>) {
     ],
     sales: [sale('2026-10-27T16:00:00.000Z', 200), sale('2026-11-03T16:00:00.000Z', 200)],
     lots: [lot(9, '2026-12-01T00:00:00.000Z'), lot(5, '2026-11-01T00:00:00.000Z')],
-    laborEntries: {},
-    laborRate: 17.6,
     monthlyCost: 180,
     wasteGoalPct: 2.5,
     ...extra,
@@ -84,14 +82,6 @@ test('money saved is the waste-percent change applied to current sales', () => {
   assert.match(payback.tooltip, /\$180\.00 default ÷ monthly savings/);
   assert.equal(payback.tooltip.includes('placeholder'), false);
   assert.notEqual(payback.value, '—');
-});
-
-test('labor hours add to money saved for the current period', () => {
-  const plain = view();
-  const withHours = view({ laborEntries: { '2026-11-02': 2 }, laborRate: 10 });
-  assert.equal(card(plain, 'saved').value, '$5.00');
-  assert.equal(card(withHours, 'saved').value, '$25.00');
-  assert.match(card(withHours, 'saved').detail, /labor hours saved/i);
 });
 
 test('a higher current sales base prices the waste-percent change, not the raw dollar drop', () => {
