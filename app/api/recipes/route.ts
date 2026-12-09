@@ -22,12 +22,11 @@ export async function GET() {
   try {
     await requireKitchenStaff();
 
-    const { recipes, inventoryProducts } = await getRecipeListBundle();
+    const { recipes } = await getRecipeListBundle();
 
     return NextResponse.json({
       success: true,
       recipes,
-      inventoryProducts,
     });
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
