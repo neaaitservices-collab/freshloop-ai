@@ -161,6 +161,8 @@ export function SubInventoryTransferList({
     location === 'retail_floor' || location === 'kitchen_prep'
       ? groupSubInventoryByDepartment(rows)
       : null;
+  /** Collapse department sections only on Production floor & prep (operations layout). */
+  const collapsibleDepartmentSections = operations && grouped != null && !actionQueue;
 
   const toggleSection = (sectionKey: string) => {
     setExpandedSections((prev) => {
@@ -407,40 +409,65 @@ export function SubInventoryTransferList({
     >
       {grouped
         ? grouped.map((section) => {
-            const expanded = expandedSections.has(section.key);
+            const expanded = collapsibleDepartmentSections
+              ? expandedSections.has(section.key)
+              : true;
             const itemLabel = section.rows.length === 1 ? 'item' : 'items';
+            const sectionHeader = (
+              <>
+                <span>
+                  {section.label}
+                  <span className="ml-1 font-mono font-semibold tabular-nums text-slate-500">
+                    ({section.rows.length} {itemLabel})
+                  </span>
+                </span>
+                {collapsibleDepartmentSections ? (
+                  <ChevronDown
+                    className={cn(
+                      'h-4 w-4 shrink-0 text-slate-500 transition-transform',
+                      expanded ? 'rotate-180' : '-rotate-90'
+                    )}
+                    aria-hidden
+                  />
+                ) : null}
+              </>
+            );
             return (
               <React.Fragment key={section.key}>
                 <li className="list-none" data-department-section={section.key}>
-                  <button
-                    type="button"
-                    aria-expanded={expanded}
-                    aria-controls={`dept-section-${section.key}`}
-                    onClick={() => toggleSection(section.key)}
-                    className={cn(
-                      'flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left',
-                      'text-xs font-black uppercase tracking-wider text-slate-400',
-                      'transition hover:bg-slate-900/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50'
-                    )}
-                  >
-                    <span>
-                      {section.label}
-                      <span className="ml-1 font-mono font-semibold tabular-nums text-slate-500">
-                        ({section.rows.length} {itemLabel})
-                      </span>
-                    </span>
-                    <ChevronDown
+                  {collapsibleDepartmentSections ? (
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      aria-controls={`dept-section-${section.key}`}
+                      onClick={() => toggleSection(section.key)}
                       className={cn(
-                        'h-4 w-4 shrink-0 text-slate-500 transition-transform',
-                        expanded ? 'rotate-180' : '-rotate-90'
+                        'flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left',
+                        'text-xs font-black uppercase tracking-wider text-slate-400',
+                        'transition hover:bg-slate-900/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50'
                       )}
-                      aria-hidden
-                    />
-                  </button>
+                    >
+                      {sectionHeader}
+                    </button>
+                  ) : (
+                    <div
+                      className={cn(
+                        'flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2',
+                        'text-xs font-black uppercase tracking-wider text-slate-400'
+                      )}
+                    >
+                      {sectionHeader}
+                    </div>
+                  )}
                 </li>
                 {expanded ? (
                   <li id={`dept-section-${section.key}`} className="list-none">
-                    <ul className={cn(operations && (dense ? 'space-y-1.5' : 'space-y-3'))}>
+                    <ul
+                      className={cn(
+                        operations && (dense ? 'space-y-1.5' : 'space-y-3'),
+                        actionQueue && !operations && 'space-y-2'
+                      )}
+                    >
                       {section.rows.map((row) => renderRow(row))}
                     </ul>
                   </li>

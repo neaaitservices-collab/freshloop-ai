@@ -824,6 +824,9 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                 <PackageCheck className="w-9 h-9" />
               </div>
               <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-emerald-400/90">
+                  Confirm batch
+                </p>
                 <h4 className="text-lg font-black text-white">
                   Production batch posted to production stock
                 </h4>
@@ -856,6 +859,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
               type="button"
               onClick={handleExecuteProduction}
               disabled={submitting}
+              aria-label="Execute batch"
               className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-400 px-6 py-3 text-sm font-black text-slate-950 shadow-lg shadow-amber-500/20 transition-all hover:bg-amber-300 active:scale-95 sm:w-auto"
             >
               {submitting ? (
@@ -866,7 +870,9 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 fill-slate-950" />
-                  <span>{batchActionLabel(batchOutputQty, selectedRecipe.outputUnit)}</span>
+                  <span>
+                    Execute batch · {batchActionLabel(batchOutputQty, selectedRecipe.outputUnit)}
+                  </span>
                 </>
               )}
             </button>
