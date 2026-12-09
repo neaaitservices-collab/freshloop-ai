@@ -1,6 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+} from 'react';
 import { ArrowDown, ArrowUp, ChefHat, Printer, Search, UtensilsCrossed } from 'lucide-react';
 import type { RecipeFusionResult } from '@/lib/types';
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
@@ -13,6 +20,9 @@ import { cn } from '@/lib/utils/cn';
 export type BomRowStatus = 'ready' | 'below_par' | 'low_stock';
 
 import type { ProductionBomSummary } from '@/components/features/production/ProductionBomKpiBadges';
+import type { ProductionActiveBomPrintHandle } from '@/components/features/production/productionDashboardTypes';
+
+export type { ProductionActiveBomPrintHandle };
 
 interface ProductionActiveBomPanelProps {
   recipes: RecipeFusionResult[];
@@ -20,6 +30,7 @@ interface ProductionActiveBomPanelProps {
   onPrintDeliLabel?: (recipe: RecipeFusionResult) => void;
   onEditRecipe: (recipe: RecipeFusionResult) => void;
   onBulkPrintDeliLabels?: (recipes: RecipeFusionResult[]) => void;
+  onPrintLabelsClick?: () => void;
   onBrowseAll?: () => void;
   hideExecutiveSummary?: boolean;
   onSummaryChange?: (summary: ProductionBomSummary) => void;
@@ -155,12 +166,16 @@ function BomSortHeader({
   );
 }
 
-export function ProductionActiveBomPanel({
+export const ProductionActiveBomPanel = forwardRef<
+  ProductionActiveBomPrintHandle,
+  ProductionActiveBomPanelProps
+>(function ProductionActiveBomPanel({
   recipes,
   onExecuteProduction,
   onPrintDeliLabel,
   onEditRecipe,
   onBulkPrintDeliLabels,
+  onPrintLabelsClick,
   onBrowseAll,
   hideExecutiveSummary = false,
   onSummaryChange,
@@ -173,7 +188,7 @@ export function ProductionActiveBomPanel({
   loadError = null,
   summaryLoading = false,
   onManufacturingReadOnlyChange,
-}: ProductionActiveBomPanelProps) {
+}, ref) {
   const isCompactLayout = layout === 'compact' || dense;
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<BomSortKey>('status');
@@ -333,8 +348,6 @@ export function ProductionActiveBomPanel({
 
   const allVisibleSelected =
     rows.length > 0 && rows.every((r) => selectedIds.has(r.recipe.id));
-  const someSelected = selectedIds.size > 0;
-
   const toggleAll = useCallback(() => {
     if (allVisibleSelected) {
       setSelectedIds(new Set());
@@ -357,16 +370,15 @@ export function ProductionActiveBomPanel({
     [recipes, selectedIds]
   );
 
-  const labelPrintEnabled = Boolean(onPrintDeliLabel || onBulkPrintDeliLabels);
+  useImperativeHandle(
+    ref,
+    () => ({
+      getSelectedRecipes: () => selectedRecipes,
+    }),
+    [selectedRecipes]
+  );
 
-  const handleBulkPrint = () => {
-    if (selectedRecipes.length === 0) return;
-    if (onBulkPrintDeliLabels) {
-      onBulkPrintDeliLabels(selectedRecipes);
-    } else if (onPrintDeliLabel) {
-      for (const r of selectedRecipes) onPrintDeliLabel(r);
-    }
-  };
+  const labelPrintEnabled = Boolean(onPrintDeliLabel || onBulkPrintDeliLabels || onPrintLabelsClick);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/80 shadow-xl lg:rounded-3xl">
@@ -422,15 +434,15 @@ export function ProductionActiveBomPanel({
               />
             </div>
 
-            {labelPrintEnabled && someSelected ? (
+            {labelPrintEnabled && onPrintLabelsClick ? (
               <Button
                 type="button"
                 variant="secondary"
                 className="min-h-11 w-full shrink-0 border-emerald-500/40 bg-emerald-500/15 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 sm:w-auto"
-                onClick={handleBulkPrint}
+                onClick={onPrintLabelsClick}
               >
                 <Printer className="h-3.5 w-3.5" />
-                Bulk print ({selectedIds.size})
+                Print labels
               </Button>
             ) : null}
 
@@ -777,4 +789,4 @@ export function ProductionActiveBomPanel({
       )}
     </section>
   );
-}
+});

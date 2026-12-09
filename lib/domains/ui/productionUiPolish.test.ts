@@ -192,7 +192,8 @@ test('production header drops duplicate recipe stats and keeps 44px actions', ()
   assert.match(header, /New BOM/);
   assert.match(header, /Execute batch/);
   assert.match(header, /Catalog/);
-  assert.match(header, /More production actions/);
+  assert.match(header, /Print labels/);
+  assert.equal(header.includes('More production actions'), false);
   assert.match(header, /min-h-11/);
 
   const bom = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');

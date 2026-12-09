@@ -17,12 +17,14 @@ import { ProductionBatchKitchenSection } from '@/components/features/production/
 import { ProductionRecipeCatalogSection } from '@/components/features/production/ProductionRecipeCatalogSection';
 import {
   productionMobileVisibility,
+  type ProductionActiveBomPrintHandle,
   type RecipeCatalogCategory,
 } from '@/components/features/production/productionDashboardTypes';
 import { PageMain } from '@/components/ui/layout';
 import { PRODUCTION_DELI_LABEL_PRINT_ENABLED } from '@/components/features/production/productionFeatureFlags';
 import {
   LazyDeliLabelModal,
+  LazyDeliLabelRecipePickerModal,
   LazyInvoiceUploadModal,
   LazyManualRecipeCreatorModal,
   LazyRecipeProductionModal,
@@ -64,6 +66,7 @@ function ProductionDashboardContent({
 }) {
   const router = useRouter();
   const catalogRef = useRef<HTMLDetailsElement>(null);
+  const bomPrintRef = useRef<ProductionActiveBomPrintHandle>(null);
 
   const { activeUser } = useRole();
   const [manufacturingReadOnly, setManufacturingReadOnly] = useState(() =>
@@ -104,6 +107,7 @@ function ProductionDashboardContent({
   const [isCreateRecipeModalOpen, setIsCreateRecipeModalOpen] = useState(false);
   const [editRecipeId, setEditRecipeId] = useState<string | null>(null);
   const [selectedDeliRecipe, setSelectedDeliRecipe] = useState<RecipeFusionResult | null>(null);
+  const [labelPickerOpen, setLabelPickerOpen] = useState(false);
   const deliPrintQueueRef = useRef<RecipeFusionResult[]>([]);
   const [productionOpen, setProductionOpen] = useState(false);
   const [productionRecipeId, setProductionRecipeId] = useState<string | undefined>();
@@ -240,6 +244,15 @@ function ProductionDashboardContent({
     setSelectedDeliRecipe(items[0] ?? null);
   }, []);
 
+  const handlePrintLabelsRequest = useCallback(() => {
+    const selected = bomPrintRef.current?.getSelectedRecipes() ?? [];
+    if (selected.length > 0) {
+      handleBulkPrintDeliLabels(selected);
+      return;
+    }
+    setLabelPickerOpen(true);
+  }, [handleBulkPrintDeliLabels]);
+
   return (
     <div className="flex min-h-screen flex-col bg-[#0b0f19] font-sans text-slate-100 selection:bg-emerald-500">
       {scrapToast ? (
@@ -268,6 +281,10 @@ function ProductionDashboardContent({
             setProductionOpen(true);
           }}
           onScrollToCatalog={scrollToCatalog}
+          onPrintLabels={
+            PRODUCTION_DELI_LABEL_PRINT_ENABLED ? handlePrintLabelsRequest : undefined
+          }
+          labelPrintEnabled={PRODUCTION_DELI_LABEL_PRINT_ENABLED}
           syncing={syncing}
           wasteKpiRefreshError={wasteKpiRefreshError}
         />
@@ -294,6 +311,7 @@ function ProductionDashboardContent({
             />
 
             <ProductionBomSection
+              ref={bomPrintRef}
               recipes={recipes}
               manufacturingCatalog={manufacturingCatalog}
               canEditBom={canEditBom}
@@ -312,6 +330,7 @@ function ProductionDashboardContent({
                 ? {
                     onPrintDeliLabel: setSelectedDeliRecipe,
                     onBulkPrintDeliLabels: handleBulkPrintDeliLabels,
+                    onPrintLabelsClick: handlePrintLabelsRequest,
                   }
                 : {})}
               onBrowseAll={scrollToCatalog}
@@ -378,18 +397,26 @@ function ProductionDashboardContent({
       />
 
       {PRODUCTION_DELI_LABEL_PRINT_ENABLED ? (
-        <LazyDeliLabelModal
-          isOpen={!!selectedDeliRecipe}
-          onClose={() => {
-            const next = deliPrintQueueRef.current.shift();
-            if (next) {
-              setSelectedDeliRecipe(next);
-            } else {
-              setSelectedDeliRecipe(null);
-            }
-          }}
-          recipe={selectedDeliRecipe}
-        />
+        <>
+          <LazyDeliLabelModal
+            isOpen={!!selectedDeliRecipe}
+            onClose={() => {
+              const next = deliPrintQueueRef.current.shift();
+              if (next) {
+                setSelectedDeliRecipe(next);
+              } else {
+                setSelectedDeliRecipe(null);
+              }
+            }}
+            recipe={selectedDeliRecipe}
+          />
+          <LazyDeliLabelRecipePickerModal
+            isOpen={labelPickerOpen}
+            recipes={recipes}
+            onClose={() => setLabelPickerOpen(false)}
+            onConfirm={handleBulkPrintDeliLabels}
+          />
+        </>
       ) : null}
 
       <LazyManualRecipeCreatorModal

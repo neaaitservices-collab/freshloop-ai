@@ -15,6 +15,10 @@ export const RECIPE_CATALOG_FILTER_CATEGORIES = [
 
 export type RecipeCatalogCategory = (typeof RECIPE_CATALOG_FILTER_CATEGORIES)[number];
 
+export type ProductionActiveBomPrintHandle = {
+  getSelectedRecipes: () => RecipeFusionResult[];
+};
+
 export type ProductionDashboardMobileVisibility = {
   showMainColumn: boolean;
   showSidebar: boolean;
@@ -68,6 +72,7 @@ export type ProductionBomRailProps = {
   onPrintDeliLabel?: (recipe: RecipeFusionResult) => void;
   onEditRecipe: (recipe: RecipeFusionResult) => void;
   onBulkPrintDeliLabels?: (items: RecipeFusionResult[]) => void;
+  onPrintLabelsClick?: () => void;
   onBrowseAll: () => void;
   onCreateBom?: () => void;
   loadError?: string | null;

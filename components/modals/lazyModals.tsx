@@ -27,6 +27,9 @@ type RecipeProductionProps = ComponentProps<
 type DeliLabelProps = ComponentProps<
   typeof import('@/components/features/recipes/DeliLabelModal').DeliLabelModal
 >;
+type DeliLabelPickerProps = ComponentProps<
+  typeof import('@/components/features/recipes/DeliLabelRecipePickerModal').DeliLabelRecipePickerModal
+>;
 
 const InvoiceUploadModalDynamic = dynamic<InvoiceProps>(
   () =>
@@ -58,6 +61,14 @@ const DeliLabelModalDynamic = dynamic<DeliLabelProps>(
   { ssr: false }
 );
 
+const DeliLabelRecipePickerModalDynamic = dynamic<DeliLabelPickerProps>(
+  () =>
+    import('@/components/features/recipes/DeliLabelRecipePickerModal').then(
+      (m) => m.DeliLabelRecipePickerModal
+    ),
+  { ssr: false }
+);
+
 function withModalSuspense<P extends object>(Component: React.ComponentType<P>) {
   return function LazyModalWithSuspense(props: P) {
     return (
@@ -72,3 +83,4 @@ export const LazyInvoiceUploadModal = withModalSuspense(InvoiceUploadModalDynami
 export const LazyManualRecipeCreatorModal = withModalSuspense(ManualRecipeCreatorModalDynamic);
 export const LazyRecipeProductionModal = withModalSuspense(RecipeProductionModalDynamic);
 export const LazyDeliLabelModal = withModalSuspense(DeliLabelModalDynamic);
+export const LazyDeliLabelRecipePickerModal = withModalSuspense(DeliLabelRecipePickerModalDynamic);
