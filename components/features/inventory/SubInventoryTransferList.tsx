@@ -384,7 +384,7 @@ export function SubInventoryTransferList({
           <React.Fragment key={row.productId}>
           {sectionLabel ? (
             <li className="list-none px-3 pb-1 pt-3" data-department-section={sectionKey}>
-              <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-400">{sectionLabel}</h3>
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">{sectionLabel}</h3>
             </li>
           ) : null}
           <li
