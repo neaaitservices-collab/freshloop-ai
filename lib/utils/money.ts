@@ -37,7 +37,7 @@ export function formatCad(value: number | null | undefined): string {
   return cadMoney.format(value);
 }
 
-export function formatCadDigits(value: number, digits: 0 | 2): string {
+export function formatCadDigits(value: number, digits: 0 | 2 | 4): string {
   if (!Number.isFinite(value)) return '—';
   return new Intl.NumberFormat('en-CA', {
     style: 'currency',
