@@ -40,6 +40,10 @@ import {
 } from '@/lib/domains/receiving/units';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import {
+  SUB_INVENTORY_STOCK_EPS,
+  filterLevelsWithAnyStock,
+} from '@/lib/domains/inventory/subInventoryView';
+import {
   buildVolumetricScrapNotes,
   serializeVolumetricScrapNotes,
 } from '@/lib/domains/inventory/volumetricScrapLedger';
@@ -637,6 +641,14 @@ export async function updateProductCatalogMeta(input: {
   return readStockLevel(input.productId);
 }
 
+function compareStockLevels(a: StockLevel, b: StockLevel): number {
+  return (
+    Number(b.low) - Number(a.low) ||
+    a.supplier.localeCompare(b.supplier) ||
+    a.name.localeCompare(b.name)
+  );
+}
+
 function daysUntil(expiration: Date | string | null, shelfLifeDays: number): number {
   const fallback = shelfLifeDays > 0 ? shelfLifeDays : 7;
   if (!expiration) return fallback;
@@ -923,6 +935,92 @@ async function queryStockLevelRows(
   return rows.map((row) => withDepartmentRef(row, departmentState));
 }
 
+/**
+ * In-stock catalog rows for `/production`.
+ * One grouped ledger scan (on-hand, cases, prep, production, latest expiration,
+ * latest receipt). No per-SKU expiration/receipt/POS subqueries.
+ * The SQL predicate keeps any row that can survive `buildStockLevel` rounding;
+ * `filterLevelsWithAnyStock` then applies the same epsilon the UI uses.
+ */
+export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
+  const departmentState = await loadDepartmentRefState();
+  const departmentColumns = departmentSelectSql(departmentState.ready);
+  const eps = SUB_INVENTORY_STOCK_EPS;
+  const [rows, storeDefaults] = await Promise.all([
+    prisma.$queryRaw<StockLevelRow[]>`
+      SELECT *
+      FROM (
+        SELECT
+          p.id AS "productId",
+          p.name,
+          p.supplier,
+          ${departmentColumns},
+          p.origin,
+          p."unitType"::text AS "unitType",
+          p."casePackSize",
+          p."receivePackSize",
+          p."splitFactor",
+          p."yield_multiplier"::float8 AS "yieldMultiplier",
+          p."pack_measure_unit" AS "packMeasureUnit",
+          p."yield_measure_unit" AS "yieldMeasureUnit",
+          p."standardCost",
+          p."receive_case_cost" AS "receiveCaseCost",
+          p."parCases",
+          p."case_retail_price" AS "caseRetailPrice",
+          p."retailPrice",
+          p."regularRetailPrice",
+          p."shelfLifeDays",
+          p."pull_sensitivity_days" AS "pullSensitivityDays",
+          (ARRAY_AGG(t."expirationDate" ORDER BY t."timestamp" DESC) FILTER (WHERE t."expirationDate" IS NOT NULL))[1] AS "expirationDate",
+          MAX(t."timestamp") FILTER (WHERE t."Transaction_Type" = 'Receive'::"TransactionType") AS "lastReceiptAt",
+          COALESCE(SUM(
+            CASE
+              WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+              WHEN t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+              ELSE 0
+            END
+          ), 0)::float8 AS "onHand",
+          COALESCE(SUM(
+            CASE
+              WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) > 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+              WHEN t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END) < 0 THEN (CASE WHEN t.qty_cases IS NOT NULL THEN t.qty_cases::float8 ELSE t."Qty_Change"::float8 / NULLIF(GREATEST(COALESCE(p."casePackSize", 1), 0.000001), 0) END)
+              ELSE 0
+            END
+          ), 0)::float8 AS "onHandCases",
+          COALESCE(SUM(
+            CASE
+              WHEN t."To_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+              WHEN t."From_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+              ELSE 0
+            END
+          ), 0)::float8 AS "kitchenPrepQty",
+          COALESCE(SUM(
+            CASE
+              WHEN t."To_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+              WHEN t."From_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+              ELSE 0
+            END
+          ), 0)::float8 AS "productionQty",
+          p."isManufactured" AS "isManufactured",
+          (COUNT(t.id) > 0) AS "hasStockHistory"
+        FROM products p
+        INNER JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id
+        WHERE p."catalogActive" = true
+        GROUP BY p.id
+      ) grouped
+      WHERE grouped."onHand" > ${eps}
+         OR grouped."kitchenPrepQty" > ${eps}
+         OR grouped."productionQty" > ${eps}
+         OR grouped."onHandCases" > 0
+    `,
+    loadStoreStockDefaults(),
+  ]);
+  const levels = rows
+    .map((row) => withDepartmentRef(row, departmentState))
+    .map((row) => stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases));
+  return filterLevelsWithAnyStock(levels).sort(compareStockLevels);
+}
+
 const posSalesCache = new Map<
   string,
   { at: number; gen: number; value: Promise<StockLevel[]> }
@@ -941,12 +1039,7 @@ async function loadStockLevelsWithPosSales(lookbackDays: number): Promise<StockL
       posSalesDays: salesDays,
       posSoldInWindow: Number(row.posSoldInWindow ?? 0),
     }))
-    .sort(
-      (a, b) =>
-        Number(b.low) - Number(a.low) ||
-        a.supplier.localeCompare(b.supplier) ||
-        a.name.localeCompare(b.name)
-    );
+    .sort(compareStockLevels);
 }
 
 /** Fresh catalog + POS sold in one query (cached per lookback window). */
@@ -975,12 +1068,7 @@ async function loadStockLevels(): Promise<StockLevel[]> {
   ]);
   return rows
     .map((row) => stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases))
-    .sort(
-      (a, b) =>
-        Number(b.low) - Number(a.low) ||
-        a.supplier.localeCompare(b.supplier) ||
-        a.name.localeCompare(b.name)
-    );
+    .sort(compareStockLevels);
 }
 
 export function getStockLevels(): Promise<StockLevel[]> {
