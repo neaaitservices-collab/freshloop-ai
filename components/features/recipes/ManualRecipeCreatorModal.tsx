@@ -14,8 +14,10 @@ import {
 } from '@/lib/domains/manufacturing/recipeDepartmentPricing';
 import {
   formatBomIngredientOptionLabel,
+  ingredientLineQuantityIssues,
   mergeAndPreselectBomIngredients,
   type BomIngredientOption,
+  type IngredientLineIssue,
 } from '@/lib/domains/manufacturing/bomIngredientOptions';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
 
@@ -132,6 +134,7 @@ export function ManualRecipeCreatorModal({
   const [recipeReady, setRecipeReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [quantityIssues, setQuantityIssues] = useState<readonly IngredientLineIssue[]>([]);
 
   const isEditMode = Boolean(editRecipeId);
 
@@ -143,6 +146,7 @@ export function ManualRecipeCreatorModal({
 
     let cancelled = false;
     setErrorMsg(null);
+    setQuantityIssues([]);
     setRecipeReady(false);
     setProducts([]);
     setLoadingProducts(true);
@@ -280,15 +284,18 @@ export function ManualRecipeCreatorModal({
   }, [products, lines]);
 
   const handleAddLine = () => {
+    setQuantityIssues([]);
     setLines((prev) => [...prev, { productId: '', quantity: 1, unit: 'LBS' }]);
   };
 
   const handleRemoveLine = (index: number) => {
+    setQuantityIssues([]);
     setLines((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleLineProductChange = (index: number, productId: string) => {
     setErrorMsg(null);
+    setQuantityIssues([]);
     const chosen = products.find((p) => p.id === productId);
     setLines((prev) =>
       prev.map((line, idx) =>
@@ -304,6 +311,7 @@ export function ManualRecipeCreatorModal({
   };
 
   const handleLineQtyChange = (index: number, val: string) => {
+    setQuantityIssues([]);
     const num = val === '' ? '' : parseFloat(val);
     setLines((prev) =>
       prev.map((line, idx) => (idx === index ? { ...line, quantity: num } : line))
@@ -352,17 +360,27 @@ export function ManualRecipeCreatorModal({
       return;
     }
 
-    const validIngredients = lines.flatMap((line, index) => {
-      const selected = optionView.lines[index];
-      if (!selected?.resolvable || typeof line.quantity !== 'number' || line.quantity <= 0) {
-        return [];
-      }
-      return [{ productId: selected.productId, quantity: line.quantity, unit: line.unit }];
-    });
-
-    if (validIngredients.length === 0) {
-      setErrorMsg('Add at least one ingredient with a quantity greater than zero.');
+    const quantityProblems = ingredientLineQuantityIssues(lines);
+    if (quantityProblems.length > 0) {
+      setQuantityIssues(quantityProblems);
+      setErrorMsg(quantityProblems[0]?.message ?? 'Enter a quantity greater than zero.');
       return;
+    }
+    setQuantityIssues([]);
+
+    const validIngredients: { productId: string; quantity: number; unit: string }[] = [];
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const selected = optionView.lines[index];
+      if (!line || !selected?.resolvable || typeof line.quantity !== 'number' || line.quantity <= 0) {
+        setErrorMsg('Select an ingredient for each line before saving.');
+        return;
+      }
+      validIngredients.push({
+        productId: selected.productId,
+        quantity: line.quantity,
+        unit: line.unit,
+      });
     }
 
     const optionalNumber = (value: number | ''): number | undefined =>
@@ -725,10 +743,18 @@ export function ManualRecipeCreatorModal({
                           min="0.01"
                           placeholder="Qty"
                           aria-label={`Quantity ${index + 1}`}
+                          aria-invalid={quantityIssues.some((issue) => issue.index === index)}
                           value={line.quantity}
                           onChange={(e) => handleLineQtyChange(index, e.target.value)}
                           className="min-h-11 text-xs"
                         />
+                        {quantityIssues
+                          .filter((issue) => issue.index === index)
+                          .map((issue) => (
+                            <span key={issue.index} className="font-semibold text-rose-300">
+                              {issue.message}
+                            </span>
+                          ))}
                       </label>
 
                       <div className="grid gap-1">

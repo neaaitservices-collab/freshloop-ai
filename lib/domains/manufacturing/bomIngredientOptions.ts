@@ -95,6 +95,62 @@ export type SubmittedBomIngredient = {
   unit: string;
 };
 
+export type PreservedBomLine = {
+  ingredientProductId: string;
+  allowVariance: boolean;
+  notes: string | null;
+};
+
+/**
+ * When a BOM is rewritten, keep notes and allowVariance on lines whose product
+ * did not change. A new product gets the schema defaults.
+ */
+export function carryUnchangedBomFields<T extends { productId: string }>(
+  existing: readonly PreservedBomLine[],
+  submitted: readonly T[],
+): Array<T & { allowVariance?: boolean; notes?: string | null }> {
+  const byProduct = new Map(existing.map((line) => [line.ingredientProductId, line]));
+  return submitted.map((item) => {
+    const prior = byProduct.get(item.productId);
+    if (!prior) return { ...item };
+    return {
+      ...item,
+      allowVariance: prior.allowVariance,
+      notes: prior.notes,
+    };
+  });
+}
+
+export type IngredientQuantityLine = {
+  quantity: number | '';
+};
+
+export type IngredientLineIssue = {
+  index: number;
+  message: string;
+};
+
+/** Lines the save must keep on screen. Blank, zero, and invalid quantities are named, not dropped. */
+export function ingredientLineQuantityIssues(
+  lines: readonly IngredientQuantityLine[],
+): IngredientLineIssue[] {
+  const issues: IngredientLineIssue[] = [];
+  for (const [index, line] of lines.entries()) {
+    const quantity = line.quantity;
+    const invalid =
+      quantity === '' ||
+      typeof quantity !== 'number' ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0;
+    if (!invalid) continue;
+    issues.push({
+      index,
+      message: `Line ${index + 1} needs a quantity greater than zero.`,
+    });
+  }
+  return issues;
+}
+
 /** True when a save would rewrite the same product, quantity, and unit on every line. */
 export function bomLinesMatchSubmission(
   existing: readonly StoredBomLine[],

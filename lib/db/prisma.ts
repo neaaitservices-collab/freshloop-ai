@@ -105,6 +105,17 @@ function getPrismaClient(): PrismaClient {
 }
 
 /**
+ * The running client is loaded with `createRequire`, so a Prisma error it throws
+ * is not always `instanceof` the ESM `Prisma` import. This checks the same class.
+ */
+export function isLivePrismaKnownRequestError(
+  error: unknown,
+): error is { code: string; meta?: unknown } {
+  const { Prisma } = loadPrismaModule();
+  return error instanceof Prisma.PrismaClientKnownRequestError;
+}
+
+/**
  * Lazy proxy so dev HMR cannot keep a stale client missing newly generated models.
  * Raw queries rebuild nested SQL fragments with this client's constructor. The
  * loader drops the module cache when Prisma generates, so a fragment built from

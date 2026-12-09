@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { InventoryLocation, type UnitType } from '@prisma/client';
 import { PATCH } from '@/app/api/recipes/[id]/route';
+import { POST } from '@/app/api/recipes/route';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import {
@@ -13,6 +15,7 @@ import {
   loadPrepIngredientOptions,
   resolveInventoryStoreId,
 } from '@/lib/domains/manufacturing/prepIngredientOptions';
+import { UNKNOWN_INGREDIENT_MESSAGE } from '@/lib/domains/manufacturing/recipeIngredientError';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 const hasDb = canRunDbIntegrationTests();
@@ -409,4 +412,235 @@ test('saving a loaded BOM with no edits leaves the lines byte-identical', { skip
     select: BOM_COLUMNS,
   });
   assert.deepEqual(after, before);
+});
+
+test('an unknown ingredient product is a 400 on create and update', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+
+  const stamp = `bom-missing-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const missingId = randomUUID();
+  const output = await prisma.product.create({
+    data: {
+      name: `Missing Output ${stamp}`,
+      department: 'DELI_KITCHEN',
+      standardCost: 5,
+      retailPrice: 12,
+      unitType: 'UNIT',
+      isManufactured: true,
+    },
+  });
+  const lemons = await prisma.product.create({
+    data: {
+      name: `Missing Lemons ${stamp}`,
+      department: 'PRODUCE',
+      standardCost: 2,
+      retailPrice: 4,
+      unitType: 'UNIT',
+    },
+  });
+  const productIds = [output.id, lemons.id];
+  const recipe = await prisma.recipe.create({
+    data: {
+      name: `Missing Recipe ${stamp}`,
+      category: 'Soup',
+      outputProductId: output.id,
+      yieldPortions: 4,
+      targetRetailPrice: 12,
+      laborHours: 0,
+      packagingCostPerUnit: 0,
+      instructions: '',
+      bomLines: {
+        create: {
+          ingredientProductId: lemons.id,
+          quantityRequired: 1,
+          unit: 'UNIT',
+          allowVariance: false,
+          notes: 'stay',
+        },
+      },
+    },
+  });
+
+  t.after(async () => {
+    setKitchenStaffTestAuth(null);
+    await prisma.recipeBOM.deleteMany({ where: { recipeId: recipe.id } });
+    await prisma.recipe.deleteMany({ where: { id: recipe.id } });
+    await prisma.recipe.deleteMany({ where: { name: `Created ${stamp}` } });
+    await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+    await prisma.product.deleteMany({ where: { name: `Created ${stamp}` } });
+  });
+
+  const before = await prisma.recipeBOM.findMany({
+    where: { recipeId: recipe.id },
+    select: BOM_COLUMNS,
+  });
+
+  setKitchenStaffTestAuth(async () => ({
+    id: `chef-missing-${stamp}`,
+    name: 'Prep Chef',
+    email: `chef-missing-${stamp}@example.com`,
+    role: 'DELI_CHEF',
+    position: 'Kitchen',
+    hourlyRate: null,
+  }));
+
+  const patched = await PATCH(
+    new NextRequest(`http://localhost/api/recipes/${recipe.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: `Missing Recipe ${stamp}`,
+        department: 'DELI_KITCHEN',
+        yieldPortions: 4,
+        ingredients: [{ productId: missingId, quantity: 1, unit: 'UNIT' }],
+      }),
+    }),
+    { params: Promise.resolve({ id: recipe.id }) },
+  );
+  const patchBody = (await patched.json()) as { success?: boolean; error?: string };
+  assert.equal(patched.status, 400, patchBody.error ?? JSON.stringify(patchBody));
+  assert.equal(patchBody.error, UNKNOWN_INGREDIENT_MESSAGE);
+  assert.deepEqual(
+    await prisma.recipeBOM.findMany({ where: { recipeId: recipe.id }, select: BOM_COLUMNS }),
+    before,
+  );
+
+  const created = await POST(
+    new NextRequest('http://localhost/api/recipes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: `Created ${stamp}`,
+        department: 'DELI_KITCHEN',
+        yieldPortions: 4,
+        ingredients: [{ productId: missingId, quantity: 1, unit: 'UNIT' }],
+      }),
+    }),
+  );
+  const createBody = (await created.json()) as { success?: boolean; error?: string };
+  assert.equal(created.status, 400, createBody.error ?? JSON.stringify(createBody));
+  assert.equal(createBody.error, UNKNOWN_INGREDIENT_MESSAGE);
+  assert.equal(await prisma.recipe.count({ where: { name: `Created ${stamp}` } }), 0);
+});
+
+test('a real BOM edit keeps notes and allowVariance for an unchanged product', { skip: !hasDb }, async (t) => {
+  if (!(await connectOrSkip(t))) return;
+
+  const stamp = `bom-notes-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const output = await prisma.product.create({
+    data: {
+      name: `Notes Output ${stamp}`,
+      department: 'DELI_KITCHEN',
+      standardCost: 5,
+      retailPrice: 12,
+      unitType: 'UNIT',
+      isManufactured: true,
+    },
+  });
+  const lemons = await prisma.product.create({
+    data: {
+      name: `Notes Lemons ${stamp}`,
+      department: 'PRODUCE',
+      standardCost: 2,
+      retailPrice: 4,
+      unitType: 'UNIT',
+    },
+  });
+  const butter = await prisma.product.create({
+    data: {
+      name: `Notes Butter ${stamp}`,
+      department: 'DAIRY',
+      standardCost: 4,
+      retailPrice: 8,
+      unitType: 'UNIT',
+    },
+  });
+  const productIds = [output.id, lemons.id, butter.id];
+  const recipe = await prisma.recipe.create({
+    data: {
+      name: `Notes Recipe ${stamp}`,
+      category: 'Soup',
+      outputProductId: output.id,
+      yieldPortions: 4,
+      targetRetailPrice: 12,
+      laborHours: 0.5,
+      laborRate: 17.6,
+      packagingCostPerUnit: 0,
+      instructions: 'Keep.',
+      bomLines: {
+        create: {
+          ingredientProductId: lemons.id,
+          quantityRequired: 1,
+          unit: 'UNIT',
+          allowVariance: false,
+          notes: 'keep-lemons',
+        },
+      },
+    },
+  });
+
+  t.after(async () => {
+    setKitchenStaffTestAuth(null);
+    await prisma.recipeBOM.deleteMany({ where: { recipeId: recipe.id } });
+    await prisma.recipe.deleteMany({ where: { id: recipe.id } });
+    await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+  });
+
+  const before = await prisma.recipeBOM.findMany({
+    where: { recipeId: recipe.id },
+    select: BOM_COLUMNS,
+  });
+  assert.equal(before.length, 1);
+
+  setKitchenStaffTestAuth(async () => ({
+    id: `chef-notes-${stamp}`,
+    name: 'Prep Chef',
+    email: `chef-notes-${stamp}@example.com`,
+    role: 'DELI_CHEF',
+    position: 'Kitchen',
+    hourlyRate: null,
+  }));
+
+  const response = await PATCH(
+    new NextRequest(`http://localhost/api/recipes/${recipe.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: `Notes Recipe ${stamp}`,
+        category: 'Soup',
+        department: 'DELI_KITCHEN',
+        yieldPortions: 4,
+        outputUnit: 'UNIT',
+        targetRetailPrice: 12,
+        instructions: 'Keep.',
+        laborHours: 0.5,
+        laborRate: 17.6,
+        packagingCostPerUnit: 0,
+        ingredients: [
+          { productId: lemons.id, quantity: 4, unit: 'UNIT' },
+          { productId: butter.id, quantity: 1, unit: 'UNIT' },
+        ],
+      }),
+    }),
+    { params: Promise.resolve({ id: recipe.id }) },
+  );
+  const body = (await response.json()) as { success?: boolean; error?: string };
+  assert.equal(response.status, 200, body.error ?? JSON.stringify(body));
+
+  const after = await prisma.recipeBOM.findMany({
+    where: { recipeId: recipe.id },
+    select: BOM_COLUMNS,
+  });
+  const lemon = after.find((line) => line.ingredientProductId === lemons.id);
+  const butterLine = after.find((line) => line.ingredientProductId === butter.id);
+  assert.equal(after.length, 2);
+  assert.ok(lemon);
+  assert.equal(lemon.quantityRequired, 4);
+  assert.equal(lemon.allowVariance, false);
+  assert.equal(lemon.notes, 'keep-lemons');
+  assert.notEqual(lemon.id, before[0]?.id);
+  assert.ok(butterLine);
+  assert.equal(butterLine.quantityRequired, 1);
+  assert.equal(butterLine.allowVariance, true);
+  assert.equal(butterLine.notes, null);
 });
