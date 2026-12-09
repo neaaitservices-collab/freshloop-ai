@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Package, PlayCircle, CheckCircle2, Send, Ban } from 'lucide-react';
+import { useRole } from '@/components/auth/RoleProvider';
+import { MANAGER_ROLES } from '@/lib/auth/permissions';
 import { notifyInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
@@ -44,6 +46,8 @@ export function ProductionBatchKitchenSection({
   canExecuteBom,
   className,
 }: ProductionBatchKitchenSectionProps) {
+  const { activeUser } = useRole();
+  const canVoidBatch = activeUser != null && MANAGER_ROLES.includes(activeUser.role);
   const recipes = useMemo(
     () => (manufacturingCatalog ?? []).filter((r) => !r.readOnly && !r.fallback),
     [manufacturingCatalog]
@@ -150,7 +154,8 @@ export function ProductionBatchKitchenSection({
   };
 
   const handlePost = async () => {
-    if (!operationId || !selectedRecipeId) return;
+    if (!operationId || !selectedRecipeId || batchActionLock.current) return;
+    batchActionLock.current = true;
     setLoading(true);
     setError(null);
     setListError(null);
@@ -169,6 +174,7 @@ export function ProductionBatchKitchenSection({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not post batch');
     } finally {
+      batchActionLock.current = false;
       setLoading(false);
     }
   };
@@ -179,6 +185,7 @@ export function ProductionBatchKitchenSection({
     fallback: string
   ) => {
     if (!canExecuteBom || batchActionLock.current) return;
+    if (action === 'void' && !canVoidBatch) return;
     batchActionLock.current = true;
     setPendingBatch({ id: batchId, action });
     setError(null);
@@ -354,22 +361,24 @@ export function ProductionBatchKitchenSection({
                         )}
                         Post to ledger
                       </button>
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 rounded border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-                        onClick={() => void runBatchAction(b.id, 'void', 'Could not cancel batch')}
-                        disabled={busy}
-                      >
-                        {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Ban className="h-3 w-3" />
-                        )}
-                        Cancel
-                      </button>
+                      {canVoidBatch ? (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                          onClick={() => void runBatchAction(b.id, 'void', 'Could not cancel batch')}
+                          disabled={busy}
+                        >
+                          {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Ban className="h-3 w-3" />
+                          )}
+                          Cancel
+                        </button>
+                      ) : null}
                     </>
                   ) : null}
-                  {b.status === 'posted' ? (
+                  {b.status === 'posted' && canVoidBatch ? (
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 rounded border border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
