@@ -4,10 +4,7 @@ import test from 'node:test';
 import { InventoryLocation, TransactionType } from '@prisma/client';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { executeManufacturingBatch } from '@/lib/domains/manufacturing/executeBatch';
-import {
-  PACKAGING_PRODUCT_UNKNOWN_WARNING,
-  computeScaledBatchCost,
-} from '@/lib/domains/manufacturing/batchCost';
+import { computeScaledBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import { suggestRecipeRetailPrices } from '@/lib/domains/manufacturing/recipeDepartmentPricing';
 import { formatCadDigits, roundCadUnitCost } from '@/lib/utils/money';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
@@ -180,13 +177,11 @@ test('output txn and lot store the loaded unit cost at the recipe labor rate', {
   assert.equal(output[0]?.unitCostAtTime, 1.9283);
   assert.equal(posted.outcome.result.unit_output_cost, 1.9283);
   assert.equal(posted.outcome.result.total_batch_cost, 19.283);
-  assert.equal(posted.outcome.result.packaging_cost_warning, PACKAGING_PRODUCT_UNKNOWN_WARNING);
   const outputNotes = output[0]?.notes ?? '';
   assert.equal(outputNotes.includes(formatCadDigits(1.9283, 4)), true);
   assert.equal(outputNotes.includes(formatCadDigits(INGREDIENT_TOTAL, 4)), true);
   assert.equal(outputNotes.includes(formatCadDigits(expected.laborCost, 4)), true);
   assert.equal(outputNotes.includes(formatCadDigits(expected.packagingCost, 4)), true);
-  assert.equal(outputNotes.includes(PACKAGING_PRODUCT_UNKNOWN_WARNING), true);
 
   const lot = await prisma.inventoryLot.findFirst({
     where: { receiveTransactionId: output[0]?.id },
@@ -345,7 +340,6 @@ test('a zero loaded unit cost leaves catalog standardCost in place', {
     enforceStockCheck: true,
   });
   assert.equal(outcome.result.unit_output_cost, 0);
-  assert.equal(outcome.result.packaging_cost_warning, null);
 
   const finished = await prisma.product.findUnique({
     where: { id: outputProduct.id },

@@ -20,7 +20,7 @@ import {
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { suggestRecipeRetailPrices } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { resolveExecutionLaborRate } from '@/lib/auth/staffHourlyRate';
-import { computeScaledBatchCost, resolvePackagingAddOn } from '@/lib/domains/manufacturing/batchCost';
+import { computeScaledBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import {
   isFallbackRecipeId,
   type FallbackRecipeCatalogEntry,
@@ -45,14 +45,10 @@ function productionOutputNotes(input: {
   laborCost: number;
   packagingCost: number;
   staffNotes?: string;
-  packagingWarning: string | null;
 }): string {
   const staffNotes = input.staffNotes?.trim() ?? '';
-  const detail =
-    staffNotes.length > 0
-      ? staffNotes
-      : `Production output ${input.batchOutput} "${input.outputName}" → Deli at loaded unit cost ${formatCadDigits(input.unitCost, 4)} (ingredients ${formatCadDigits(input.ingredientCost, 4)}; labor ${formatCadDigits(input.laborCost, 4)}; packaging ${formatCadDigits(input.packagingCost, 4)} capitalized on this row)`;
-  return input.packagingWarning ? `${detail} ${input.packagingWarning}` : detail;
+  if (staffNotes.length > 0) return staffNotes;
+  return `Production output ${input.batchOutput} "${input.outputName}" → Deli at loaded unit cost ${formatCadDigits(input.unitCost, 4)} (ingredients ${formatCadDigits(input.ingredientCost, 4)}; labor ${formatCadDigits(input.laborCost, 4)}; packaging ${formatCadDigits(input.packagingCost, 4)} capitalized on this row)`;
 }
 
 function weightedFifoUnitCost(
@@ -128,8 +124,6 @@ export interface ManufacturingExecutionResult {
   unit_output_cost: number;
   target_retail_price: number;
   projected_gross_margin_pct: number;
-  /** Set when packaging might already be a BOM line and no packaging product id exists. */
-  packaging_cost_warning: string | null;
   ingredients_consumed: ManufacturedIngredientConsumption[];
   output_transaction: InventoryTransaction;
   executed_by_staff_id: string;
@@ -583,12 +577,7 @@ export async function executeManufacturingBatch(
     input.staffId,
     resolvedRecipe.laborRatePerHour ?? recipeLaborRateFromDb
   );
-  const packagingGuard = resolvePackagingAddOn({
-    packagingCostPerUnit: resolvedRecipe.packagingCostPerUnit ?? recipePackagingPerUnit,
-    packagingProductId: null,
-    bomProductIds: resolvedRecipe.bomItems.map((item) => item.ingredientProductId),
-  });
-  const packagingFromFallback = packagingGuard.packagingCostPerUnit;
+  const packagingFromFallback = resolvedRecipe.packagingCostPerUnit ?? recipePackagingPerUnit;
   const outputPack = normalizeProductPackFields({
     receivePackSize: dbRecipe.outputProduct.receivePackSize,
     splitFactor: dbRecipe.outputProduct.splitFactor,
@@ -801,7 +790,6 @@ export async function executeManufacturingBatch(
             laborCost: fifoCostBreakdown.laborCost,
             packagingCost: fifoCostBreakdown.packagingCost,
             staffNotes: resolved.notes,
-            packagingWarning: packagingGuard.warning,
           }),
         },
       });
@@ -868,7 +856,6 @@ export async function executeManufacturingBatch(
         unit_output_cost: postedUnitOutputCost,
         target_retail_price: recipeForBatch.targetRetailPrice,
         projected_gross_margin_pct: projectedGrossMarginPct,
-        packaging_cost_warning: packagingGuard.warning,
         ingredients_consumed: consumptionPlan.map((item, idx) => ({
           ingredient_product_id: item.ingredientProductId,
           ingredient_name: item.ingredientName,

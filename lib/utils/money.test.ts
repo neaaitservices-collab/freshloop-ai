@@ -54,6 +54,11 @@ test('formatCad uses en-CA CAD and a dash for missing money', () => {
   assert.equal(formatCad(Number.NaN), '—');
   assert.equal(formatCadDigits(12, 0), '$12');
   assert.equal(formatCadDigits(1.9283, 4), '$1.9283');
+  assert.equal(formatCadDigits(1.92835, 4), '$1.9284');
+  assert.equal(formatCadDigits(-1.92835, 4), '-$1.9284');
+  assert.equal(formatCadDigits(-1.5, 4), '-$1.5000');
+  assert.equal(formatCadDigits(-0.483, 4), '-$0.4830');
+  assert.equal(formatCad(-1.9283), '-$1.93');
   assert.equal(formatCadDigits(0.483, 4), '$0.4830');
   assert.equal(formatCadDigits(8.8, 4), '$8.8000');
   assert.equal(formatCadDigits(10, 4), '$10.0000');
