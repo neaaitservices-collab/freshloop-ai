@@ -20,7 +20,7 @@ import {
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { suggestRecipeRetailPrices } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { resolveExecutionLaborRate } from '@/lib/auth/staffHourlyRate';
-import { computeScaledBatchCost } from '@/lib/domains/manufacturing/batchCost';
+import { computeScaledBatchCost, resolvePackagingAddOn } from '@/lib/domains/manufacturing/batchCost';
 import {
   isFallbackRecipeId,
   type FallbackRecipeCatalogEntry,
@@ -31,10 +31,29 @@ import {
 import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayloadHash';
 import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
 import { ProductionBatchStateError } from '@/lib/domains/manufacturing/productionBatchLifecycle';
+import { formatCadDigits } from '@/lib/utils/money';
 
 const LOC_DELI = 'Deli_Grab_N_Go' as InventoryLocation;
 const TX_PRODUCTION_CONSUME = 'Production_Consume' as TransactionType;
 const TX_PRODUCTION_OUTPUT = 'Production_Output' as TransactionType;
+
+function productionOutputNotes(input: {
+  batchOutput: number;
+  outputName: string;
+  unitCost: number;
+  ingredientCost: number;
+  laborCost: number;
+  packagingCost: number;
+  staffNotes?: string;
+  packagingWarning: string | null;
+}): string {
+  const staffNotes = input.staffNotes?.trim() ?? '';
+  const detail =
+    staffNotes.length > 0
+      ? staffNotes
+      : `Production output ${input.batchOutput} "${input.outputName}" → Deli at loaded unit cost ${formatCadDigits(input.unitCost, 4)} (ingredients ${formatCadDigits(input.ingredientCost, 4)}; labor ${formatCadDigits(input.laborCost, 4)}; packaging ${formatCadDigits(input.packagingCost, 4)} capitalized on this row)`;
+  return input.packagingWarning ? `${detail} ${input.packagingWarning}` : detail;
+}
 
 function weightedFifoUnitCost(
   allocations: Array<{ qty: number; unitCost: number }>,
@@ -109,6 +128,8 @@ export interface ManufacturingExecutionResult {
   unit_output_cost: number;
   target_retail_price: number;
   projected_gross_margin_pct: number;
+  /** Set when packaging might already be a BOM line and no packaging product id exists. */
+  packaging_cost_warning: string | null;
   ingredients_consumed: ManufacturedIngredientConsumption[];
   output_transaction: InventoryTransaction;
   executed_by_staff_id: string;
@@ -562,7 +583,12 @@ export async function executeManufacturingBatch(
     input.staffId,
     resolvedRecipe.laborRatePerHour ?? recipeLaborRateFromDb
   );
-  const packagingFromFallback = resolvedRecipe.packagingCostPerUnit ?? recipePackagingPerUnit;
+  const packagingGuard = resolvePackagingAddOn({
+    packagingCostPerUnit: resolvedRecipe.packagingCostPerUnit ?? recipePackagingPerUnit,
+    packagingProductId: null,
+    bomProductIds: resolvedRecipe.bomItems.map((item) => item.ingredientProductId),
+  });
+  const packagingFromFallback = packagingGuard.packagingCostPerUnit;
   const outputPack = normalizeProductPackFields({
     receivePackSize: dbRecipe.outputProduct.receivePackSize,
     splitFactor: dbRecipe.outputProduct.splitFactor,
@@ -767,9 +793,16 @@ export async function executeManufacturingBatch(
           unitCostAtTime: postedUnitOutputCost,
           referenceId: batchReferenceId,
           expirationDate,
-          notes:
-            resolved.notes ||
-            `Production output ${batchOutput} "${recipeForBatch.outputProductName}" → Deli at loaded unit cost $${postedUnitOutputCost.toFixed(4)} (ingredients $${ingredientBatchCost.toFixed(4)}; labor $${fifoCostBreakdown.laborCost.toFixed(4)}; packaging $${fifoCostBreakdown.packagingCost.toFixed(4)} capitalized on this row)`,
+          notes: productionOutputNotes({
+            batchOutput,
+            outputName: recipeForBatch.outputProductName,
+            unitCost: postedUnitOutputCost,
+            ingredientCost: ingredientBatchCost,
+            laborCost: fifoCostBreakdown.laborCost,
+            packagingCost: fifoCostBreakdown.packagingCost,
+            staffNotes: resolved.notes,
+            packagingWarning: packagingGuard.warning,
+          }),
         },
       });
       await createLotOnReceive(tx, {
@@ -796,7 +829,8 @@ export async function executeManufacturingBatch(
           catalogActive: true,
           department: outputDepartment,
           ...departmentIdColumns(outputDepartment, departmentIds),
-          standardCost: postedUnitOutputCost,
+          // A zero unit cost would make the 35% and 40% floors (cost / 0.65 and cost / 0.60) $0.
+          ...(postedUnitOutputCost > 0 ? { standardCost: postedUnitOutputCost } : {}),
           ...(syncedRetailPrice !== undefined
             ? {
                 retailPrice: syncedRetailPrice,
@@ -834,6 +868,7 @@ export async function executeManufacturingBatch(
         unit_output_cost: postedUnitOutputCost,
         target_retail_price: recipeForBatch.targetRetailPrice,
         projected_gross_margin_pct: projectedGrossMarginPct,
+        packaging_cost_warning: packagingGuard.warning,
         ingredients_consumed: consumptionPlan.map((item, idx) => ({
           ingredient_product_id: item.ingredientProductId,
           ingredient_name: item.ingredientName,

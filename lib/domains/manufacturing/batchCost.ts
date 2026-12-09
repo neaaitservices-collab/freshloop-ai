@@ -108,6 +108,32 @@ export function computeRecipeBatchCost(input: RecipeBatchCostInput): RecipeBatch
   };
 }
 
+/**
+ * Recipes store a per-unit packaging amount and do not name a packaging product.
+ * A BOM line can be skipped as packaging only when that product id is known.
+ * Otherwise a positive packaging amount is kept and a warning is returned.
+ */
+export const PACKAGING_PRODUCT_UNKNOWN_WARNING =
+  'Packaging may also be a BOM ingredient. This recipe does not name a packaging product, so the per-unit packaging cost was kept.';
+
+export function resolvePackagingAddOn(input: {
+  packagingCostPerUnit: number;
+  packagingProductId?: string | null;
+  bomProductIds: readonly string[];
+}): { packagingCostPerUnit: number; warning: string | null } {
+  const perUnit = roundCadUnitCost(
+    Number.isFinite(input.packagingCostPerUnit) ? Math.max(0, input.packagingCostPerUnit) : 0
+  );
+  const packagingProductId = input.packagingProductId?.trim() ?? '';
+  if (packagingProductId.length > 0 && input.bomProductIds.includes(packagingProductId)) {
+    return { packagingCostPerUnit: 0, warning: null };
+  }
+  if (perUnit > 0 && packagingProductId.length === 0) {
+    return { packagingCostPerUnit: perUnit, warning: PACKAGING_PRODUCT_UNKNOWN_WARNING };
+  }
+  return { packagingCostPerUnit: perUnit, warning: null };
+}
+
 /** Scale labor with batch size; packaging follows actual output units. */
 export function computeScaledBatchCost(
   base: Omit<RecipeBatchCostInput, 'yieldUnits'> & {

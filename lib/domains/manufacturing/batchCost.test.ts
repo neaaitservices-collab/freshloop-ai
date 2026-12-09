@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  PACKAGING_PRODUCT_UNKNOWN_WARNING,
   STANDARD_COST_FALLBACK_NOTE,
   computeScaledBatchCost,
   ingredientUsesStandardCostFallback,
+  resolvePackagingAddOn,
 } from '@/lib/domains/manufacturing/batchCost';
 import { DEFAULT_LABOR_RATE_NOTE } from '@/lib/domains/manufacturing/resolveLaborRate';
 
@@ -22,6 +24,49 @@ test('loaded unit cost matches the production example', () => {
   assert.equal(cost.packagingCost, 10);
   assert.equal(cost.totalBatchCost, 19.283);
   assert.equal(cost.unitCost, 1.9283);
+});
+
+test('a known packaging product on the BOM drops the per-unit packaging add-on', () => {
+  const guarded = resolvePackagingAddOn({
+    packagingCostPerUnit: 1,
+    packagingProductId: 'tub',
+    bomProductIds: ['bananas', 'tub'],
+  });
+  assert.equal(guarded.packagingCostPerUnit, 0);
+  assert.equal(guarded.warning, null);
+  const cost = computeScaledBatchCost({
+    ingredientCost: 0.483 + 10,
+    laborHours: 0.5,
+    laborRatePerHour: 17.6,
+    packagingCostPerUnit: guarded.packagingCostPerUnit,
+    standardYield: 10,
+    actualBatchOutput: 10,
+  });
+  assert.equal(cost.packagingCost, 0);
+  assert.equal(cost.totalBatchCost, 19.283);
+});
+
+test('an unnamed packaging product keeps the add-on and warns', () => {
+  const guarded = resolvePackagingAddOn({
+    packagingCostPerUnit: 1,
+    packagingProductId: null,
+    bomProductIds: ['bananas', 'tub'],
+  });
+  assert.equal(guarded.packagingCostPerUnit, 1);
+  assert.equal(guarded.warning, PACKAGING_PRODUCT_UNKNOWN_WARNING);
+  const namedElsewhere = resolvePackagingAddOn({
+    packagingCostPerUnit: 1,
+    packagingProductId: 'lid',
+    bomProductIds: ['bananas', 'tub'],
+  });
+  assert.equal(namedElsewhere.packagingCostPerUnit, 1);
+  assert.equal(namedElsewhere.warning, null);
+  const noPackaging = resolvePackagingAddOn({
+    packagingCostPerUnit: 0,
+    bomProductIds: ['bananas'],
+  });
+  assert.equal(noPackaging.packagingCostPerUnit, 0);
+  assert.equal(noPackaging.warning, null);
 });
 
 test('scaled batch breakdown adds up to the total and the unit cost', () => {
