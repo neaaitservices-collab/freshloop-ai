@@ -1,7 +1,9 @@
 /**
  * Batch cost math aligned with Brynn's Sheets:
  * Total = ingredients + (laborHours × laborRate) + (packagingPerUnit × yieldUnits)
+ * The unit cost is that total divided by yield, rounded once to 4 decimal places.
  */
+import { roundCadUnitCost } from '@/lib/utils/money';
 
 /** Catalog stand-in when an ingredient has no moving average and no standardCost. */
 export const STANDARD_COST_FALLBACK_USD = 2;
@@ -81,16 +83,16 @@ function costFlags(input: {
 }
 
 export function computeRecipeBatchCost(input: RecipeBatchCostInput): RecipeBatchCostBreakdown {
-  const ingredientCost = Number(Math.max(0, input.ingredientCost).toFixed(4));
+  const ingredientCost = roundCadUnitCost(Math.max(0, input.ingredientCost));
   const laborHours = Math.max(0, input.laborHours);
   const laborRate = Math.max(0, input.laborRatePerHour);
   const packagingPerUnit = Math.max(0, input.packagingCostPerUnit);
   const yieldUnits = Math.max(0, input.yieldUnits);
 
-  const laborCost = Number((laborHours * laborRate).toFixed(4));
-  const packagingCost = Number((packagingPerUnit * yieldUnits).toFixed(4));
-  const totalBatchCost = Number((ingredientCost + laborCost + packagingCost).toFixed(4));
-  const unitCost = yieldUnits > 0 ? Number((totalBatchCost / yieldUnits).toFixed(4)) : 0;
+  const laborCost = roundCadUnitCost(laborHours * laborRate);
+  const packagingCost = roundCadUnitCost(packagingPerUnit * yieldUnits);
+  const totalBatchCost = roundCadUnitCost(ingredientCost + laborCost + packagingCost);
+  const unitCost = yieldUnits > 0 ? roundCadUnitCost(totalBatchCost / yieldUnits) : 0;
 
   return {
     ingredientCost,

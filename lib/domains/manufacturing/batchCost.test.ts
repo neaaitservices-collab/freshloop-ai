@@ -8,6 +8,22 @@ import {
 } from '@/lib/domains/manufacturing/batchCost';
 import { DEFAULT_LABOR_RATE_NOTE } from '@/lib/domains/manufacturing/resolveLaborRate';
 
+test('loaded unit cost matches the production example', () => {
+  const cost = computeScaledBatchCost({
+    ingredientCost: 0.483,
+    laborHours: 0.5,
+    laborRatePerHour: 17.6,
+    packagingCostPerUnit: 1,
+    standardYield: 10,
+    actualBatchOutput: 10,
+  });
+  assert.equal(cost.ingredientCost, 0.483);
+  assert.equal(cost.laborCost, 8.8);
+  assert.equal(cost.packagingCost, 10);
+  assert.equal(cost.totalBatchCost, 19.283);
+  assert.equal(cost.unitCost, 1.9283);
+});
+
 test('scaled batch breakdown adds up to the total and the unit cost', () => {
   const cost = computeScaledBatchCost({
     ingredientCost: 1.13,

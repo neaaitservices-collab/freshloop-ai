@@ -351,7 +351,7 @@ model StoreSetting {
   costGuardrailVariancePct  Float    @default(20.0)
   /// Absolute percent change that records a supplier PRICE_CHANGE activity.
   priceChangeThresholdPct   Float    @default(8)
-  /// Brynn's Sheets default (e.g. $17.60/hr) when Recipe.laborRate is null.
+  /// Store labor rate when the recipe has no labor rate and the posting staff member has none.
   defaultLaborRatePerHour   Float    @default(17.6) @map("Default_Labor_Rate_Per_Hour")
   /// Default par (cases) for new SKUs and any item with alert level 0 — drives Orders low-stock.
   defaultParCases           Int      @default(2) @map("default_par_cases")
@@ -374,7 +374,7 @@ model User {
   passwordHash  String?
   position      String
   role          Role      @default(FLOOR_STAFF)
-  /// Employee hourly wage for BOM / batch labor costing (falls back to store default when null).
+  /// Employee hourly wage. Batch labor uses this only when the recipe has no labor rate.
   hourlyRate    Float?    @map("hourly_rate_per_hour")
   /// Bumped when the password changes or the account is deactivated. JWTs must carry the same value.
   credentialVersion Int   @default(0) @map("credential_version")

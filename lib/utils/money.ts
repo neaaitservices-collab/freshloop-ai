@@ -15,6 +15,15 @@ export function roundCad(dollars: number): number {
   return fromCents(toCents(dollars));
 }
 
+/**
+ * Ledger unit costs are stored at 4 decimal places (finer than a cent).
+ * Round a CAD amount once, at the end of a cost formula.
+ */
+export function roundCadUnitCost(dollars: number): number {
+  if (!Number.isFinite(dollars)) return 0;
+  return Number(dollars.toFixed(4));
+}
+
 const cadMoney = new Intl.NumberFormat('en-CA', {
   style: 'currency',
   currency: 'CAD',

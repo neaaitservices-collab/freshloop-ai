@@ -44,7 +44,10 @@ export async function setStaffHourlyRate(
   return normalizeHourlyRate(user.hourlyRate);
 }
 
-/** Resolved labor rate for a manufacturing batch executed by `userId`. */
+/**
+ * Labor rate for a batch posted by `userId`.
+ * Recipe rate wins. The staff wage is used only when the recipe has no rate.
+ */
 export async function resolveExecutionLaborRate(
   userId: string,
   recipeLaborRate?: number | null
