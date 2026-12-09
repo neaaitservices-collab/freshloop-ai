@@ -84,12 +84,18 @@ export async function confirmProductionBatch(input: {
   if (row.status === ManufacturingOperationStatus.posted || row.status === ManufacturingOperationStatus.void) {
     throw new ProductionBatchStateError('This batch can no longer be confirmed.', 'BATCH_LOCKED', 409);
   }
-  if (row.staffId && row.staffId !== input.staffId.trim()) {
+  const staffId = input.staffId.trim();
+  if (row.staffId && row.staffId !== staffId) {
     throw new ProductionBatchStateError('Another staff member started this batch.', 'BATCH_OWNER', 409);
   }
   const payloadHash = manufacturingPayloadHash(input.payload);
-  const updated = await prisma.manufacturingOperation.update({
-    where: { id: operationId },
+  const confirmed = await prisma.manufacturingOperation.updateMany({
+    where: {
+      id: operationId,
+      status: {
+        in: [ManufacturingOperationStatus.draft, ManufacturingOperationStatus.confirmed],
+      },
+    },
     data: {
       status: ManufacturingOperationStatus.confirmed,
       payloadHash,
@@ -98,9 +104,11 @@ export async function confirmProductionBatch(input: {
         payload: input.payload,
       } as unknown as Prisma.InputJsonValue,
     },
-    select: { id: true, status: true },
   });
-  return { operationId: updated.id, status: updated.status };
+  if (confirmed.count === 0) {
+    throw new ProductionBatchStateError('This batch can no longer be confirmed.', 'BATCH_LOCKED', 409);
+  }
+  return { operationId, status: ManufacturingOperationStatus.confirmed };
 }
 
 export async function voidProductionBatch(operationId: string, staffId: string): Promise<void> {
