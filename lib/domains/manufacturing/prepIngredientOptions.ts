@@ -35,8 +35,7 @@ function positiveQty(value: number | null | undefined): number {
 }
 
 /**
- * Ingredients with positive on-hand or an open lot at the prep location
- * `inventoryLocationForDepartment` assigns to the recipe's output department.
+ * Ingredients with positive on-hand or an open lot at `Kitchen_Prep`.
  * Does not load the rest of the catalog. `includeProductIds` are added even at 0.
  * A `storeId` other than this database's store returns no rows.
  */

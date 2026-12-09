@@ -39,21 +39,10 @@ export function assertValidProductionOutputDepartment(department: Department): v
   }
 }
 
-/** Stock location where ingredients for a department are consumed during production. */
+/** Stock location where batch production consumes ingredients (always kitchen prep). */
 export function inventoryLocationForDepartment(department: Department): InventoryLocation {
-  switch (department) {
-    case Department.DELI_KITCHEN:
-    case Department.PRODUCE:
-      return InventoryLocation.Kitchen_Prep;
-    case Department.DAIRY:
-    case Department.BAKERY:
-    case Department.PANTRY:
-    case Department.GROCERY:
-    case Department.BEER_ALCOHOL:
-      return InventoryLocation.Main_Storage;
-    default:
-      throw new DepartmentPrepLocationError(String(department));
-  }
+  resolveDepartment(department);
+  return InventoryLocation.Kitchen_Prep;
 }
 
 /** Locations `inventoryLocationForDepartment` can return. Derived from that mapping. */

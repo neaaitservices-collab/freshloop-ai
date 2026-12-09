@@ -7,24 +7,23 @@ import {
   inventoryLocationForDepartment,
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 
-const EXPECTED: Record<Department, InventoryLocation> = {
-  [Department.PRODUCE]: InventoryLocation.Kitchen_Prep,
-  [Department.DELI_KITCHEN]: InventoryLocation.Kitchen_Prep,
-  [Department.DAIRY]: InventoryLocation.Main_Storage,
-  [Department.BAKERY]: InventoryLocation.Main_Storage,
-  [Department.PANTRY]: InventoryLocation.Main_Storage,
-  [Department.GROCERY]: InventoryLocation.Main_Storage,
-  [Department.BEER_ALCOHOL]: InventoryLocation.Main_Storage,
-};
-
-test('each department resolves to its current prep location', () => {
+test('every catalog department consumes batch ingredients from kitchen prep', () => {
   for (const department of Object.values(Department)) {
     assert.equal(
       inventoryLocationForDepartment(department),
-      EXPECTED[department],
+      InventoryLocation.Kitchen_Prep,
       department
     );
   }
+});
+
+test('dairy and deli prep availability read kitchen prep on-hand', () => {
+  const onHand = {
+    [InventoryLocation.Kitchen_Prep]: 6,
+    [InventoryLocation.Main_Storage]: 99,
+  } as const;
+  assert.equal(departmentPrepAvailability(Department.DAIRY, onHand).onHand, 6);
+  assert.equal(departmentPrepAvailability(Department.DELI_KITCHEN, onHand).onHand, 6);
 });
 
 test('an unmapped department surfaces through prep availability', () => {

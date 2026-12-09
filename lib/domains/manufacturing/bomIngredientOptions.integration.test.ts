@@ -208,12 +208,10 @@ test('prep ingredient options are only products stocked at the department prep l
   });
   const groceryIds = new Set(grocery.options.map((row) => row.id));
   const storageOption = grocery.options.find((row) => row.id === storageOnly.id);
-  assert.equal(grocery.location, InventoryLocation.Main_Storage);
-  assert.ok(storageOption);
-  assert.equal(storageOption.prepOnHand, 4);
-  assert.equal(storageOption.prepLocationName, 'Main Storage');
-  assert.equal(groceryIds.has(butter.id), false);
-  assert.equal(groceryIds.has(lotsOnly.id), false);
+  assert.equal(grocery.location, InventoryLocation.Kitchen_Prep);
+  assert.equal(storageOption, undefined);
+  assert.equal(groceryIds.has(butter.id), true);
+  assert.equal(groceryIds.has(lotsOnly.id), true);
   assert.equal(groceryIds.has(floorOnly.id), false);
 
   const otherStore = await loadPrepIngredientOptions({

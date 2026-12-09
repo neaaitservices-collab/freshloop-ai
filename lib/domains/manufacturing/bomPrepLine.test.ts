@@ -6,16 +6,16 @@ import { formatBomIngredientNeedLine } from '@/lib/domains/manufacturing/bomPrep
 import { departmentPrepAvailability } from '@/lib/domains/manufacturing/departmentStockLocation';
 
 const QTY = {
-  [InventoryLocation.Kitchen_Prep]: 0,
+  [InventoryLocation.Kitchen_Prep]: 3,
   [InventoryLocation.Main_Storage]: 4,
   [InventoryLocation.Retail_Floor]: 88,
 } as const;
 
-test('produce on-hand is kitchen prep, grocery on-hand is main storage', () => {
+test('on-hand for any department is kitchen prep', () => {
   const produce = departmentPrepAvailability(Department.PRODUCE, QTY);
   assert.equal(produce.location, InventoryLocation.Kitchen_Prep);
   assert.equal(produce.locationName, 'Kitchen Prep');
-  assert.equal(produce.onHand, 0);
+  assert.equal(produce.onHand, 3);
   assert.equal(
     formatBomIngredientNeedLine({
       neededQty: 1,
@@ -24,12 +24,12 @@ test('produce on-hand is kitchen prep, grocery on-hand is main storage', () => {
       onHand: produce.onHand,
       unitCost: 2,
     }),
-    'Needs 1 UNIT · On hand at Kitchen Prep: 0 · $2.00/unit'
+    'Needs 1 UNIT · On hand at Kitchen Prep: 3 · $2.00/unit'
   );
 
   const grocery = departmentPrepAvailability(Department.GROCERY, QTY);
-  assert.equal(grocery.location, InventoryLocation.Main_Storage);
-  assert.equal(grocery.onHand, 4);
+  assert.equal(grocery.location, InventoryLocation.Kitchen_Prep);
+  assert.equal(grocery.onHand, 3);
   assert.equal(
     formatBomIngredientNeedLine({
       neededQty: 1,
@@ -38,8 +38,12 @@ test('produce on-hand is kitchen prep, grocery on-hand is main storage', () => {
       onHand: grocery.onHand,
       unitCost: 2.5,
     }),
-    'Needs 1 LBS · On hand at Main Storage: 4 · $2.50/unit'
+    'Needs 1 LBS · On hand at Kitchen Prep: 3 · $2.50/unit'
   );
+
+  const dairy = departmentPrepAvailability(Department.DAIRY, QTY);
+  assert.equal(dairy.location, InventoryLocation.Kitchen_Prep);
+  assert.equal(dairy.onHand, 3);
 });
 
 test('deli prep on-hand follows the same kitchen location as produce', () => {
