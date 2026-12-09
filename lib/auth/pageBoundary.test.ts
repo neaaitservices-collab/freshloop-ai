@@ -5,10 +5,10 @@ import test from 'node:test';
 /** Guard must appear before the sensitive call inside the same async function. */
 const boundaries: Array<[string, string]> = [
   ['app/orders/page.tsx', 'loadOrdersBuyList('],
-  ['app/receive/page.tsx', 'listReceivingDeliveryLogs('],
-  ['app/inventory/page.tsx', 'getStockLevels('],
-  ['app/inventory/floor/page.tsx', 'getStockLevels('],
-  ['app/admin/page.tsx', 'getAdminStoreStatsBundle('],
+  ['app/receive/page.tsx', 'loadReceivePageBootstrapRsc('],
+  ['app/inventory/page.tsx', 'getStockLevelsRsc('],
+  ['app/inventory/floor/page.tsx', 'getStockLevelsRsc('],
+  ['app/admin/page.tsx', 'getAdminStoreStatsBundleRsc('],
   ['app/admin/settings/page.tsx', 'getPlatformSettings('],
   ['app/admin/executive/page.tsx', 'permanentRedirect('],
   ['app/admin/suppliers/page.tsx', 'listSuppliers('],

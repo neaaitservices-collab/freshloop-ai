@@ -1,13 +1,21 @@
-import { ReceiveScreen } from '@/components/features/receive/ReceiveScreen';
+import { Suspense } from 'react';
+import { ReceiveScreen, ReceiveScreenSkeleton } from '@/components/features/receive/ReceiveScreen';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
-import { loadOpenInvoiceScan } from '@/lib/domains/receiving/openInvoiceScanStore';
-import { listReceivingDeliveryLogs } from '@/lib/domains/receiving/receivingDeliveries';
+import { loadReceivePageBootstrapRsc } from '@/lib/domains/serverDataCache';
 
 export const dynamic = 'force-dynamic';
 
+async function LiveReceive({ actorId }: { actorId: string }) {
+  await guardFreshPage('/receive');
+  const { initial, openScan } = await loadReceivePageBootstrapRsc(actorId);
+  return <ReceiveScreen initial={initial} openScan={openScan} />;
+}
+
 export default async function ReceivePage() {
   const actor = await guardFreshPage('/receive');
-  const initial = await listReceivingDeliveryLogs();
-  const openScan = await loadOpenInvoiceScan(actor.id);
-  return <ReceiveScreen initial={initial} openScan={openScan} />;
+  return (
+    <Suspense fallback={<ReceiveScreenSkeleton />}>
+      <LiveReceive actorId={actor.id} />
+    </Suspense>
+  );
 }

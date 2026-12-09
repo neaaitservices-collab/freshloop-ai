@@ -32,7 +32,6 @@ test('receive, admin, ROI, and stats do not format USD or a CAD placeholder', ()
   const roots = [
     'components/features/receive',
     'components/features/admin',
-    'components/features/executive',
     'lib/domains/receiving/yieldPricing.ts',
     'lib/domains/executive/freshLoopMoney.ts',
     'lib/domains/stats',

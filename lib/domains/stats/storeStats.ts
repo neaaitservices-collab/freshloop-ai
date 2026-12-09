@@ -6,7 +6,7 @@ import {
 } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentRefState } from '@/lib/domains/catalog/departmentRefStore';
 import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
-import { calculateRealTimeWastePct } from '@/lib/domains/inventory/ledger';
+import { getCachedRealTimeWastePctBounded } from '@/lib/domains/inventory/ledger';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { belowParSkus, isBelowPar, outOfStockSkus } from '@/lib/domains/inventory/lowStock';
 import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
@@ -210,6 +210,13 @@ function wasteKpiOptions(transferRange?: StoreInstantRange | null) {
   return halfOpenWasteBounds(transferRange);
 }
 
+function loadAdminWasteKpi(transferRange?: StoreInstantRange | null) {
+  const bounds = wasteKpiOptions(transferRange);
+  if (bounds) return getCachedRealTimeWastePctBounded(bounds);
+  return getCachedRealTimeWastePctBounded(null);
+}
+
+
 /** Admin dashboard: inventory/chart stats + live waste KPI in one round-trip. */
 export async function getAdminStoreStatsBundle(
   transferRange?: StoreInstantRange | null
@@ -219,7 +226,7 @@ export async function getAdminStoreStatsBundle(
 }> {
   const [baseStats, wasteKpi] = await Promise.all([
     getStoreStats(transferRange),
-    calculateRealTimeWastePct(wasteKpiOptions(transferRange)),
+    loadAdminWasteKpi(transferRange),
   ]);
   return { stats: applyWasteKpiToStoreStats(baseStats, wasteKpi), wasteKpi };
 }

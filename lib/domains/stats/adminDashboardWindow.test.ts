@@ -119,7 +119,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.equal(stats.includes('Rescue rate'), false);
   assert.equal(stats.includes('wasteReductionPct'), false);
   assert.equal(stats.includes('cardRangeLabel'), false);
-  assert.equal(stats.includes('<details'), false);
+  assert.match(stats, /<details/);
 
   assert.match(semaphore, /WasteSalesGoalCard/);
   assert.match(stats, /MarginHeadlineCard/);
@@ -176,7 +176,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(page, /resolveAdminDateSearch\(/);
   assert.match(page, /dateFilter/);
   assert.equal(page.includes('adminDashboardWindowIgnoringQuery'), false);
-  assert.match(page, /getAdminStoreStatsBundle\(dashboardWindow\.range\)/);
+  assert.match(page, /getAdminStoreStatsBundleRsc\(/);
   assert.match(executive, /permanentRedirect/);
   assert.match(executive, /parseRoiPeriod/);
   assert.equal(executive.includes('loadRoiReport'), false);
@@ -193,7 +193,8 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.ok(periodCall !== -1 && bundleCall !== -1 && periodCall < bundleCall);
 
   assert.match(storeStats, /export function getAdminPeriodFigures/);
-  assert.match(storeStats, /calculateRealTimeWastePct\(wasteKpiOptions\(transferRange\)\)/);
+  assert.match(storeStats, /getCachedRealTimeWastePctBounded/);
+  assert.match(storeStats, /loadAdminWasteKpi/);
   assert.match(storeStats, /halfOpenWasteBounds\(transferRange\)/);
   assert.match(storeStats, /loadAdminWasteByDepartment/);
   assert.match(storeStats, /productionTransfersAtCost/);

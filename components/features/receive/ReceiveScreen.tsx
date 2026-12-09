@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { YieldPricingDashboard } from '@/components/features/receive/YieldPricingDashboard';
-import { InvoicePageScanSheet } from '@/components/features/receive/InvoicePageScanSheet';
+import { LazyInvoicePageScanSheet } from '@/components/modals/lazyModals';
 import { SupplierSelect } from '@/components/features/suppliers/SupplierSelect';
 import { PageMain } from '@/components/ui/layout';
 import { Button } from '@/components/ui/Button';
@@ -477,7 +477,7 @@ export function ReceiveScreen({
           />
         </div>
       </PageMain>
-      <InvoicePageScanSheet
+      <LazyInvoicePageScanSheet
         open={invoiceOpen}
         onClose={() => setInvoiceOpen(false)}
         suppliers={suppliers}
@@ -490,6 +490,20 @@ export function ReceiveScreen({
         onSupplierCreated={rememberSupplier}
       />
     </>
+  );
+}
+
+function ReceiveSkeletonBlock({ className }: { className: string }) {
+  return <div className={`animate-pulse ${className}`} />;
+}
+
+export function ReceiveScreenSkeleton() {
+  return (
+    <PageMain className="bg-slate-950 py-4 sm:py-8" aria-busy="true" aria-label="Receive loading">
+      <ReceiveSkeletonBlock className="h-24 rounded-2xl border border-slate-800 bg-slate-900/50" />
+      <ReceiveSkeletonBlock className="mt-4 h-40 rounded-2xl border border-slate-800 bg-slate-900/40" />
+      <ReceiveSkeletonBlock className="mt-4 h-96 rounded-2xl border border-slate-800 bg-slate-900/40" />
+    </PageMain>
   );
 }
 

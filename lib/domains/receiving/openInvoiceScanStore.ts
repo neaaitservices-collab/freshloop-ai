@@ -26,8 +26,7 @@ export async function loadOpenInvoiceScan(
     });
     const row = pickOpenInvoiceScan(rows, staffId, now);
     return row ? invoiceResultFromStoredDraft(row) : null;
-  } catch (error) {
-    console.error('[loadOpenInvoiceScan]', error);
+  } catch {
     return null;
   }
 }
