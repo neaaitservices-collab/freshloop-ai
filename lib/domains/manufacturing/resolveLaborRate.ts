@@ -1,3 +1,5 @@
+import { roundCadUnitCost } from '@/lib/utils/money';
+
 const DEFAULT_LABOR_RATE = 17.6;
 
 export const DEFAULT_LABOR_RATE_NOTE = 'Default labor rate';
@@ -8,17 +10,22 @@ export interface ResolvedLaborRate {
   isDefault: boolean;
 }
 
-/** Labor $/hr for batch costing: operator wage → recipe rate → store default → $17.60. */
+/**
+ * Labor $/hr for batch costing.
+ * The recipe rate is used when one is set.
+ * The posting staff member's wage is the fallback only when the recipe has no
+ * positive rate. After that, the store default, then the $17.60 stand-in.
+ */
 export function resolveLaborRate(input: {
   staffHourlyRate?: number | null;
   recipeLaborRate?: number | null;
   storeDefaultLaborRate?: number | null;
 }): ResolvedLaborRate {
-  const staff = finitePositive(input.staffHourlyRate);
-  if (staff != null) return { ratePerHour: staff, isDefault: false };
-
   const recipe = finitePositive(input.recipeLaborRate);
   if (recipe != null) return { ratePerHour: recipe, isDefault: false };
+
+  const staff = finitePositive(input.staffHourlyRate);
+  if (staff != null) return { ratePerHour: staff, isDefault: false };
 
   const store = finitePositive(input.storeDefaultLaborRate);
   if (store != null) return { ratePerHour: store, isDefault: true };
@@ -37,5 +44,5 @@ export function resolveLaborRatePerHour(input: {
 function finitePositive(value: unknown): number | null {
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n) || n <= 0) return null;
-  return Number(n.toFixed(4));
+  return roundCadUnitCost(n);
 }

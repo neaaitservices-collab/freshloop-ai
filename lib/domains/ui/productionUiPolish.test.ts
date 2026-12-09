@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { InventoryLocation } from '@prisma/client';
+import { ledgerLocationName } from '@/lib/domains/inventory/ledgerLocationName';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import { batchActionLabel } from '@/lib/domains/manufacturing/batchActionLabel';
 import { navItemsForRole } from '@/lib/navigation/navItems';
@@ -136,12 +138,23 @@ test('phone nav omits Voice when there is no handler', () => {
   assert.equal(bar.some((item) => item.id === 'voice'), false);
 });
 
-test('location labels are display-only and production locations share one name', () => {
+test('location labels are display-only and deli is not called Production', () => {
+  assert.equal(locationLabel('External_Vendor'), 'Vendor');
+  assert.equal(locationLabel('Main_Storage'), 'Storage');
   assert.equal(locationLabel('Retail_Floor'), 'Sales floor');
   assert.equal(locationLabel('Kitchen_Prep'), 'Production');
-  assert.equal(locationLabel('Deli_Grab_N_Go'), 'Production');
+  assert.equal(locationLabel('Deli_Grab_N_Go'), 'Deli Grab & Go');
+  assert.equal(locationLabel('Customer_Out'), 'Sold');
   assert.equal(locationLabel('Waste_Bin'), 'Waste');
   assert.equal(locationLabel('Retail_Floor').includes('_'), false);
+  assert.equal(locationLabel('Deli_Grab_N_Go').includes('Production'), false);
+  assert.equal(ledgerLocationName(InventoryLocation.Deli_Grab_N_Go), 'Deli Grab & Go');
+  assert.equal(ledgerLocationName(InventoryLocation.Kitchen_Prep), 'Kitchen Prep');
+  assert.equal(ledgerLocationName(InventoryLocation.Main_Storage), 'Main Storage');
+  assert.equal(ledgerLocationName(InventoryLocation.Retail_Floor), 'Retail Floor');
+  assert.equal(ledgerLocationName(InventoryLocation.External_Vendor), 'External Vendor');
+  assert.equal(ledgerLocationName(InventoryLocation.Customer_Out), 'Customer Out');
+  assert.equal(ledgerLocationName(InventoryLocation.Waste_Bin), 'Waste Bin');
 });
 
 test('execute-batch footer uses a plain Make label', () => {
