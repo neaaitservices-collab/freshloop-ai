@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db/prisma';
 import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
-import { InventoryLedgerError, getMovingAverageCost } from '@/lib/domains/inventory/ledger';
+import { InventoryLedgerError, getMovingAverageCostMap } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import {
   ledgerQtyCasesFields,
@@ -12,7 +12,14 @@ import {
   productYieldSnapshot,
   signedCaseDeltaFromSellableQty,
 } from '@/lib/domains/inventory/stock';
-import { LotAllocationError, consumeLotsFifo, createLotOnReceive } from '@/lib/domains/inventory/lots';
+import {
+  LotAllocationError,
+  consumeLotsFifo,
+  createLotOnReceive,
+  lockProductInventory,
+  openLotKey,
+  prefetchOpenLots,
+} from '@/lib/domains/inventory/lots';
 import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
 import {
   assertValidProductionOutputDepartment,
@@ -499,6 +506,17 @@ export async function executeManufacturingBatch(
     dbRecipe.bomLines.map((row) => [row.ingredientProductId, row.ingredientProduct])
   );
 
+  let macByProduct = new Map<string, number>();
+  try {
+    macByProduct = await getMovingAverageCostMap(
+      resolvedRecipe.bomItems.map((bomItem) => bomItem.ingredientProductId),
+      prisma,
+      { includePositiveInflowFallback: true }
+    );
+  } catch {
+    macByProduct = new Map();
+  }
+
   for (const bomItem of resolvedRecipe.bomItems) {
     const ingredientRow = ingredientById.get(bomItem.ingredientProductId);
     const scaledStandardQty = Number((bomItem.requiredQty * batchScaleRatio).toFixed(4));
@@ -516,12 +534,8 @@ export async function executeManufacturingBatch(
       : scaledStandardQty;
 
     let unitMovingAvgCost = bomItem.defaultMacCost;
-    try {
-      const dbMac = await getMovingAverageCost(bomItem.ingredientProductId);
-      if (dbMac > 0) unitMovingAvgCost = dbMac;
-    } catch {
-      // Keep seeded default MAC cost
-    }
+    const dbMac = macByProduct.get(bomItem.ingredientProductId);
+    if (dbMac != null && dbMac > 0) unitMovingAvgCost = dbMac;
 
     const sellableQty = ingredientRow
       ? sellableQtyFromBomQty({
@@ -696,6 +710,20 @@ export async function executeManufacturingBatch(
       const orderedPlan = [...consumptionPlan].sort((a, b) =>
         a.ingredientProductId.localeCompare(b.ingredientProductId)
       );
+      const lotKeys: Array<{ productId: string; location: InventoryLocation }> = [];
+      const seenLotKeys = new Set<string>();
+      for (const item of orderedPlan) {
+        const sellableQty = Number(Math.abs(item.actualSellableQty).toFixed(4));
+        if (!(sellableQty > 0)) continue;
+        const key = openLotKey(item.ingredientProductId, item.fromLocation);
+        if (seenLotKeys.has(key)) continue;
+        seenLotKeys.add(key);
+        lotKeys.push({ productId: item.ingredientProductId, location: item.fromLocation });
+      }
+      for (const key of lotKeys) {
+        await lockProductInventory(tx, key.productId, key.location);
+      }
+      const openLots = await prefetchOpenLots(tx, lotKeys);
       let fifoIngredientCost = 0;
       for (const item of orderedPlan) {
         const sellableQty = Number(Math.abs(item.actualSellableQty).toFixed(4));
@@ -706,6 +734,8 @@ export async function executeManufacturingBatch(
             location: item.fromLocation,
             qty: sellableQty,
             allowShort: false,
+            skipLock: true,
+            prefetchedLots: openLots.get(openLotKey(item.ingredientProductId, item.fromLocation)),
           });
           fifoUnit = weightedFifoUnitCost(allocations, item.unitMovingAvgCost);
         }

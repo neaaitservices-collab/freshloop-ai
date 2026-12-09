@@ -213,6 +213,66 @@ export async function createLotOnReceive(
   });
 }
 
+export type OpenLotRow = {
+  id: string;
+  productId: string;
+  location: InventoryLocation;
+  qtyRemaining: number;
+  unitCostAtTime: number;
+  expirationDate: Date | null;
+  receivedAt: Date;
+};
+
+export function openLotKey(productId: string, location: InventoryLocation): string {
+  return `${productId}:${location}`;
+}
+
+/** Counts inventoryLot.findMany calls inside FIFO consume and its prefetch. */
+let fifoOpenLotReads = 0;
+
+export function resetFifoOpenLotReads(): void {
+  fifoOpenLotReads = 0;
+}
+
+export function fifoOpenLotReadCount(): number {
+  return fifoOpenLotReads;
+}
+
+const OPEN_LOT_ORDER = [{ expirationDate: 'asc' as const }, { receivedAt: 'asc' as const }];
+
+/**
+ * One open-lot read for every product/location a batch will consume.
+ * Buckets stay in FIFO order (expiration, then receivedAt).
+ */
+export async function prefetchOpenLots(
+  tx: LotTx,
+  keys: ReadonlyArray<{ productId: string; location: InventoryLocation }>
+): Promise<Map<string, OpenLotRow[]>> {
+  const buckets = new Map<string, OpenLotRow[]>();
+  const unique: Array<{ productId: string; location: InventoryLocation }> = [];
+  for (const key of keys) {
+    const id = openLotKey(key.productId, key.location);
+    if (buckets.has(id)) continue;
+    buckets.set(id, []);
+    unique.push(key);
+  }
+  if (unique.length === 0) return buckets;
+
+  fifoOpenLotReads += 1;
+  const rows = await tx.inventoryLot.findMany({
+    where: {
+      qtyRemaining: { gt: 0 },
+      OR: unique.map((key) => ({ productId: key.productId, location: key.location })),
+    },
+    orderBy: OPEN_LOT_ORDER,
+  });
+  for (const row of rows) {
+    const bucket = buckets.get(openLotKey(row.productId, row.location));
+    if (bucket) bucket.push(row);
+  }
+  return buckets;
+}
+
 /**
  * Consume oldest lots first (expiration, then receivedAt).
  * Aligns lot quantity to ledger on-hand first so a partial lot table cannot
@@ -230,12 +290,21 @@ export async function consumeLotsFifo(
      */
     allowShort?: boolean;
     unitCost?: number;
+    /** Caller already locked this product at this location. */
+    skipLock?: boolean;
+    /**
+     * Open lots for this product and location, already FIFO ordered.
+     * Used when they still match the ledger. Alignment reloads this array in place.
+     */
+    prefetchedLots?: OpenLotRow[];
   }
 ): Promise<Array<{ lotId: string; qty: number; unitCost: number; expirationDate: Date | null }>> {
   let need = Number(Math.abs(input.qty).toFixed(4));
   if (!(need > 0)) return [];
 
-  await lockProductInventory(tx, input.productId, input.location);
+  if (!input.skipLock) {
+    await lockProductInventory(tx, input.productId, input.location);
+  }
   const snapshot = await readLocationStockSnapshot(tx, input.productId, input.location);
   const onHand = Math.max(0, snapshot.onHand);
   if (input.allowShort) {
@@ -253,6 +322,8 @@ export async function consumeLotsFifo(
   const covered = snapshot.lotQty;
   const lotsMatchLedger = Math.abs(covered - onHand) <= 0.0001;
   const lotsCoverNeed = covered + 0.0001 >= need;
+  const cached = input.prefetchedLots;
+  let lots: OpenLotRow[];
   if (!(lotsMatchLedger && lotsCoverNeed)) {
     await alignLotsToLedger(tx, {
       productId: input.productId,
@@ -260,16 +331,34 @@ export async function consumeLotsFifo(
       unitCost: input.unitCost,
       skipLock: true,
     });
+    fifoOpenLotReads += 1;
+    const fresh = await tx.inventoryLot.findMany({
+      where: {
+        productId: input.productId,
+        location: input.location,
+        qtyRemaining: { gt: 0 },
+      },
+      orderBy: OPEN_LOT_ORDER,
+    });
+    if (cached) {
+      cached.splice(0, cached.length, ...fresh);
+      lots = cached;
+    } else {
+      lots = fresh;
+    }
+  } else if (cached) {
+    lots = cached;
+  } else {
+    fifoOpenLotReads += 1;
+    lots = await tx.inventoryLot.findMany({
+      where: {
+        productId: input.productId,
+        location: input.location,
+        qtyRemaining: { gt: 0 },
+      },
+      orderBy: OPEN_LOT_ORDER,
+    });
   }
-
-  const lots = await tx.inventoryLot.findMany({
-    where: {
-      productId: input.productId,
-      location: input.location,
-      qtyRemaining: { gt: 0 },
-    },
-    orderBy: [{ expirationDate: 'asc' }, { receivedAt: 'asc' }],
-  });
 
   let remaining = need;
   const allocations: Array<{
@@ -298,6 +387,7 @@ export async function consumeLotsFifo(
       unitCost: lot.unitCostAtTime,
       expirationDate: lot.expirationDate,
     });
+    lot.qtyRemaining = Number((lot.qtyRemaining - take).toFixed(4));
     remaining = Number((remaining - take).toFixed(4));
   }
 
