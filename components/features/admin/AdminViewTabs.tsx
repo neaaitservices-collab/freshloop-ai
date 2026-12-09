@@ -7,7 +7,6 @@ import { cn } from '@/lib/utils/cn';
 
 const TABS = [
   { href: '/admin', label: 'Overview' },
-  { href: '/admin/executive', label: 'ROI' },
   { href: '/admin/suppliers', label: 'Suppliers' },
   { href: '/admin/departments', label: 'Departments' },
   { href: '/admin/sales-import', label: 'Sales CSV' },
@@ -16,7 +15,6 @@ const TABS = [
 export type AdminViewHref = (typeof TABS)[number]['href'];
 
 export function isAdminViewTabActive(pathname: string, href: AdminViewHref): boolean {
-  if (href === '/admin/executive') return pathname.startsWith('/admin/executive');
   if (href === '/admin/suppliers') return pathname.startsWith('/admin/suppliers');
   if (href === '/admin/departments') return pathname.startsWith('/admin/departments');
   if (href === '/admin/sales-import') return pathname.startsWith('/admin/sales-import');
@@ -35,9 +33,9 @@ export function pushAdminView(push: (href: string) => void, href: string): void 
 
 const DATE_KEYS = ['preset', 'from', 'to'] as const;
 
-/** Overview and ROI keep the shared date query. Other admin tabs do not. */
+/** Overview keeps the shared date query. Other admin tabs do not. */
 export function adminViewHref(href: string, params: { get(name: string): string | null }): string {
-  if (href !== '/admin' && href !== '/admin/executive') return href;
+  if (href !== '/admin') return href;
   const next = new URLSearchParams();
   for (const key of DATE_KEYS) {
     const value = params.get(key);

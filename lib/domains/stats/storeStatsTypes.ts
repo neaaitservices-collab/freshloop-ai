@@ -44,8 +44,10 @@ export interface AdminPeriodFigures {
   sales: number | null;
   /** Rescue → Kitchen_Prep at unit cost in this range. */
   productionTransfersAtCost: number;
-  /** Single-day ranges only; scrap $ is folded into Kitchen. */
+  /** Department waste totals for the selected range; scrap $ is folded into Kitchen. */
   wasteByDepartment: DepartmentWasteRow[];
+  marginPct: number | null;
+  marginSales: number;
 }
 
 export interface StoreStats {

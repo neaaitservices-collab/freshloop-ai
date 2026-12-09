@@ -105,7 +105,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(stats, /Inventory value/);
   assert.match(stats, /On hand now/);
   assert.match(stats, /Waste % of stock handled/);
-  assert.match(stats, /Today's waste \$ by department/);
+  assert.match(stats, /Waste by department/);
   assert.equal(stats.includes('Scraps'), false);
   assert.match(stats, /Sales/);
   assert.match(stats, /Subtracted from main inventory/);
@@ -122,6 +122,8 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.equal(stats.includes('<details'), false);
 
   assert.match(semaphore, /WasteSalesGoalCard/);
+  assert.match(stats, /MarginHeadlineCard/);
+  assert.match(figures, /<details/);
   assert.match(semaphore, /Waste vs sales/);
   assert.match(semaphore, /targetWastePct/);
   assert.equal(semaphore.includes('CONTROL_LOST_GOAL'), false);
@@ -156,9 +158,11 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(periodClient, /productionTransfersAtCost/);
   assert.match(filter, /aria-label="Stats range"/);
   assert.match(filter, /Today/);
-  assert.match(filter, /Last 7 days/);
+  assert.match(filter, /7 days/);
+  assert.match(filter, /30 days/);
+  assert.match(filter, /90 days/);
   assert.match(filter, /Month to date/);
-  assert.match(filter, /Last month/);
+  assert.equal(filter.includes('Last month'), false);
   assert.match(filter, /Custom/);
   assert.match(filter, /InvoiceDateField/);
   assert.match(filter, /Suspense/);
@@ -173,9 +177,9 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(page, /dateFilter/);
   assert.equal(page.includes('adminDashboardWindowIgnoringQuery'), false);
   assert.match(page, /getAdminStoreStatsBundle\(dashboardWindow\.range\)/);
-  assert.match(executive, /loadRoiReport\(/);
-  assert.match(executive, /parseRoiPeriod\(/);
-  assert.equal(executive.includes('getAdminStoreStatsBundle'), false);
+  assert.match(executive, /permanentRedirect/);
+  assert.match(executive, /parseRoiPeriod/);
+  assert.equal(executive.includes('loadRoiReport'), false);
   assert.equal(page.includes('presetRange'), false);
   assert.equal(page.includes('statsRangeQuerySchema'), false);
   assert.equal(page.includes('rangeError'), false);
@@ -239,31 +243,19 @@ test('the scorecard renders waste goal, inventory, sales, rescued, and stock han
       rescued: 1032,
       inventoryValue: 5533.6,
       sales: 400,
-      wastePct: 2.2,
-      targetWastePct: 2.5,
       wastePctStockHandled: 3.1,
       totalWasteValue: 200,
-      showTodayWasteByDept: true,
-      wasteByDepartment: [
-        { id: 'produce', label: 'Produce', dollars: 12 },
-        { id: 'kitchen', label: 'Kitchen', dollars: 39 },
-      ],
     })
   );
-  assert.match(html, /Waste vs sales/);
-  assert.match(html, /2\.2% · ≤ 2\.5%/);
-  assert.match(html, /On goal/);
   assert.match(html, /Inventory value/);
   assert.match(html, /Waste % of stock handled/);
   assert.match(html, /3\.1%/);
-  assert.ok(html.includes('waste $ by department'));
-  assert.match(html, /\$39\.00/);
+  assert.equal(html.includes('Ledger waste ÷ sales'), false);
   assert.equal(html.includes('Control'), false);
   assert.equal(html.includes('Lost'), false);
   assert.equal(html.includes('Scraps'), false);
   assert.match(html, /Rescued/);
   assert.match(html, /\$1,032/);
-  assert.match(html, /Ledger waste ÷ sales/);
 
   const pending = renderToStaticMarkup(
     createElement(WasteSalesGoalCard, { wastePct: null, targetWastePct: 2.5, pending: true })

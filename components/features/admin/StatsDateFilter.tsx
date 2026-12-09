@@ -14,9 +14,10 @@ import { cn } from '@/lib/utils/cn';
 
 const CHIP_LABELS: Record<AdminDatePreset, string> = {
   today: 'Today',
-  last7: 'Last 7 days',
+  last7: '7 days',
+  last30: '30 days',
+  last90: '90 days',
   mtd: 'Month to date',
-  lastMonth: 'Last month',
 };
 
 function StatsDateFilter() {

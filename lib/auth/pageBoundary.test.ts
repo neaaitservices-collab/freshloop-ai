@@ -10,7 +10,7 @@ const boundaries: Array<[string, string]> = [
   ['app/inventory/floor/page.tsx', 'getStockLevels('],
   ['app/admin/page.tsx', 'getAdminStoreStatsBundle('],
   ['app/admin/settings/page.tsx', 'getPlatformSettings('],
-  ['app/admin/executive/page.tsx', 'loadRoiReport('],
+  ['app/admin/executive/page.tsx', 'permanentRedirect('],
   ['app/admin/suppliers/page.tsx', 'listSuppliers('],
   ['app/admin/departments/page.tsx', 'loadAdminDepartments('],
   ['app/admin/invoices/page.tsx', 'listAdminInvoices('],

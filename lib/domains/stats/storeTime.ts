@@ -170,10 +170,20 @@ export function calendarMonthContaining(ymd: string): { from: string; to: string
 }
 
 /** day/week/month stay for older links. Chips use today/last7/mtd/lastMonth. */
-export const STORE_RANGE_PRESETS = ['day', 'week', 'month', 'today', 'last7', 'mtd', 'lastMonth'] as const;
+export const STORE_RANGE_PRESETS = [
+  'day',
+  'week',
+  'month',
+  'today',
+  'last7',
+  'last30',
+  'last90',
+  'mtd',
+  'lastMonth',
+] as const;
 export type StoreRangePreset = (typeof STORE_RANGE_PRESETS)[number];
 
-export const ADMIN_DATE_PRESETS = ['today', 'last7', 'mtd', 'lastMonth'] as const;
+export const ADMIN_DATE_PRESETS = ['today', 'last7', 'last30', 'last90', 'mtd'] as const;
 export type AdminDatePreset = (typeof ADMIN_DATE_PRESETS)[number];
 export const DEFAULT_ADMIN_DATE_PRESET: AdminDatePreset = 'mtd';
 
@@ -188,6 +198,8 @@ export function presetRange(preset: StoreRangePreset, now = new Date()): { from:
   if (preset === 'day' || preset === 'today') return { from: today, to: today };
   if (preset === 'week') return sundayWeekContaining(today);
   if (preset === 'last7') return { from: addCalendarDays(today, -6), to: today };
+  if (preset === 'last30') return { from: addCalendarDays(today, -29), to: today };
+  if (preset === 'last90') return { from: addCalendarDays(today, -89), to: today };
   if (preset === 'lastMonth') return previousCalendarMonth(today);
   if (preset === 'mtd') {
     const [year, month] = today.split('-').map(Number);

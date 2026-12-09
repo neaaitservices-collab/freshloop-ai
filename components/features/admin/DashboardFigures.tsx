@@ -67,7 +67,7 @@ function DepartmentAlertList({
   const rows = alerts.filter((row) => row.low > 0 || row.expiring > 0);
   return (
     <DashboardCard className="p-4" aria-label="Alerts">
-      <h2 className="text-base font-black text-slate-50">Alerts</h2>
+      <h2 className="text-base font-black text-slate-50">Department alerts</h2>
       {!known ? (
         <div className="mt-3 h-8 animate-pulse rounded-lg bg-slate-800" />
       ) : rows.length === 0 ? (
@@ -226,7 +226,14 @@ export function DashboardFigures({
         inventoryValue={inventoryValue}
         refreshing={statsRefreshing}
       />
-      <DepartmentAlertList alerts={alerts} known={alertsKnown} />
+      <details className="group rounded-2xl border border-slate-800/90 bg-slate-900/80">
+        <summary className="min-h-11 cursor-pointer list-none px-4 py-3 text-base font-black text-slate-50 marker:content-none">
+          Alerts
+        </summary>
+        <div className="border-t border-slate-800 px-4 pb-2 pt-1">
+          <DepartmentAlertList alerts={alerts} known={alertsKnown} />
+        </div>
+      </details>
     </section>
   );
 }

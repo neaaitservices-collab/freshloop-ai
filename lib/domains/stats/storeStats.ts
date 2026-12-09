@@ -23,7 +23,7 @@ import {
   loadAdminWasteByDepartment,
   loadProductionTransfersAtCost,
 } from '@/lib/domains/stats/adminWasteByDepartment';
-import { isSingleStoreDay } from '@/lib/domains/stats/storeTime';
+import { loadAdminSalesMargin } from '@/lib/domains/stats/adminSalesMargin';
 import {
   formatCardRangeLabel,
   formatRangeLabel,
@@ -412,17 +412,16 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment] =
+  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment, margin] =
     await Promise.all([
       loadPeriodRescueTotals(range),
       loadPeriodScrapTotals(range, scrapInputs),
       loadPeriodSales(range),
       loadProductionTransfersAtCost(range),
-      isSingleStoreDay(range)
-        ? loadAdminWasteByDepartment(range).then((rows) =>
-            rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
-          )
-        : Promise.resolve([]),
+      loadAdminWasteByDepartment(range).then((rows) =>
+        rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
+      ),
+      loadAdminSalesMargin(range),
     ]);
   return {
     rescuedValue: money(rescue.rescued),
@@ -432,6 +431,8 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     sales,
     productionTransfersAtCost: money(productionTransfersAtCost),
     wasteByDepartment,
+    marginPct: margin.marginPct,
+    marginSales: margin.marginSales,
   };
 }
 

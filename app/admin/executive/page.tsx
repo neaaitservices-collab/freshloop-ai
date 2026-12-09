@@ -1,27 +1,14 @@
-import { Suspense } from 'react';
-import { redirect } from 'next/navigation';
-import { ExecutiveDashboard, ExecutiveDashboardSkeleton } from '@/components/features/executive/ExecutiveDashboard';
-import { ExecutiveDashboardShell } from '@/components/features/executive/ExecutiveDashboardShell';
-import { AuthError } from '@/lib/auth/session';
+import { permanentRedirect } from 'next/navigation';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
-import { loadRoiReport } from '@/lib/domains/executive/loadRoiReport';
 import { parseRoiPeriod } from '@/lib/domains/executive/roiPeriod';
 
-export const dynamic = 'force-dynamic';
+const PERIOD_TO_PRESET = {
+  '30d': 'last30',
+  '90d': 'last90',
+  mtd: 'mtd',
+} as const;
 
-async function LiveExecutiveDashboard({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  await guardFreshPage('/admin/executive');
-  const params = await searchParams;
-  const report = await loadRoiReport(parseRoiPeriod(params.period)).catch((error: unknown) => {
-    if (error instanceof AuthError && error.status === 403) redirect('/admin');
-    throw error;
-  });
-  return <ExecutiveDashboard report={report} />;
-}
+export const dynamic = 'force-dynamic';
 
 export default async function ExecutiveAnalyticsPage({
   searchParams,
@@ -29,11 +16,7 @@ export default async function ExecutiveAnalyticsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await guardFreshPage('/admin/executive');
-  return (
-    <ExecutiveDashboardShell>
-      <Suspense fallback={<ExecutiveDashboardSkeleton />}>
-        <LiveExecutiveDashboard searchParams={searchParams} />
-      </Suspense>
-    </ExecutiveDashboardShell>
-  );
+  const params = await searchParams;
+  const preset = PERIOD_TO_PRESET[parseRoiPeriod(params.period)];
+  permanentRedirect(`/admin?preset=${preset}`);
 }

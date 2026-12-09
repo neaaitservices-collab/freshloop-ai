@@ -87,16 +87,13 @@ test('a custom range caps from and to at the store today', () => {
   assert.equal(past.to, '2026-11-10');
 });
 
-test('overview and ROI links keep the date query', () => {
+test('overview links keep the date query', () => {
   const preset = new URLSearchParams('preset=last7&other=1');
   assert.equal(adminViewHref('/admin', preset), '/admin?preset=last7');
-  assert.equal(adminViewHref('/admin/executive', preset), '/admin/executive?preset=last7');
+  assert.equal(adminViewHref('/admin/executive', preset), '/admin/executive');
   assert.equal(adminViewHref('/admin/suppliers', preset), '/admin/suppliers');
   const custom = new URLSearchParams('from=2026-11-01&to=2026-11-18');
-  assert.equal(
-    adminViewHref('/admin/executive', custom),
-    '/admin/executive?from=2026-11-01&to=2026-11-18'
-  );
+  assert.equal(adminViewHref('/admin/executive', custom), '/admin/executive');
   assert.equal(adminViewHref('/admin', custom), '/admin?from=2026-11-01&to=2026-11-18');
   assert.equal(adminViewHref('/admin/departments', custom), '/admin/departments');
 });

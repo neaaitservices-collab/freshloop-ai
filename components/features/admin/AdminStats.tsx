@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { WasteSalesGoalCard } from '@/components/features/admin/WasteSemaphoreCard';
+import { MarginHeadlineCard } from '@/components/features/admin/MarginHeadlineCard';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import { subscribeKpiUpdated } from '@/lib/domains/stats/kpiEvents';
@@ -74,7 +75,7 @@ function Row({
   );
 }
 
-function TodayWasteByDepartment({
+export function WasteByDepartmentTable({
   rows,
   pending,
 }: {
@@ -82,37 +83,31 @@ function TodayWasteByDepartment({
   pending: boolean;
 }) {
   if (pending || rows == null) {
-    return (
-      <Row
-        label="Today's waste $ by department"
-        detail="Discard and scrap at cost"
-        value={<Pulse />}
-      />
-    );
+    return <div className="mt-3 h-16 animate-pulse rounded-lg bg-slate-800" aria-hidden />;
   }
   if (rows.length === 0) {
-    return (
-      <Row
-        label="Today's waste $ by department"
-        detail="Discard and scrap at cost"
-        value="—"
-      />
-    );
+    return <p className="mt-3 text-sm text-slate-400">No department waste in this range.</p>;
   }
   return (
-    <div className="border-t border-slate-800 py-3.5">
-      <p className="text-[13px] font-bold text-slate-300">Today's waste $ by department</p>
-      <p className="pt-0.5 text-xs font-semibold text-slate-500">Scrap folds into Kitchen</p>
-      <ul className="mt-2 space-y-1.5">
-        {rows.map((row) => (
-          <li key={row.id} className="flex items-center justify-between gap-3 text-sm">
-            <span className="font-semibold text-slate-400">{row.label}</span>
-            <span className="font-mono font-bold tabular-nums text-slate-100">
-              {formatScoreMoney(row.dollars, 2)}
-            </span>
-          </li>
-        ))}
-      </ul>
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full min-w-[16rem] text-left text-sm">
+        <thead>
+          <tr className="text-xs uppercase tracking-wider text-slate-500">
+            <th className="py-2 pr-3 font-bold">Department</th>
+            <th className="py-2 font-bold text-right">Waste</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id} className="border-t border-slate-800">
+              <td className="py-3 pr-3 font-semibold text-slate-100">{row.label}</td>
+              <td className="py-3 text-right font-mono font-bold tabular-nums text-slate-100">
+                {formatScoreMoney(row.dollars, 2)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -122,12 +117,7 @@ export function StatsScorecardRows({
   inventoryValue,
   sales,
   periodPending,
-  wastePct = null,
-  wastePctPending = false,
-  targetWastePct = 2.5,
   wastePctStockHandled = null,
-  wasteByDepartment = null,
-  showTodayWasteByDept = false,
   totalWasteValue = null,
 }: {
   rescued: number | null;
@@ -135,21 +125,11 @@ export function StatsScorecardRows({
   inventoryValue: number | null;
   sales: number | null;
   periodPending: boolean;
-  wastePct?: number | null;
-  wastePctPending?: boolean;
-  targetWastePct?: number;
   wastePctStockHandled?: number | null;
-  wasteByDepartment?: DepartmentWasteRow[] | null;
-  showTodayWasteByDept?: boolean;
   totalWasteValue?: number | null;
 }) {
   return (
     <div>
-      <WasteSalesGoalCard
-        wastePct={wastePctPending ? null : wastePct}
-        targetWastePct={targetWastePct}
-        pending={wastePctPending || periodPending}
-      />
       <Row
         label="Inventory value"
         detail="On hand now"
@@ -161,26 +141,14 @@ export function StatsScorecardRows({
         value={periodPending ? <Pulse /> : sales == null ? ledgerMoneyLabel(sales) : formatScoreMoney(sales, 2)}
       />
       <Row
-        label="Waste"
-        detail="Ledger waste ÷ sales"
-        value={wastePctPending ? <Pulse /> : officialWastePctLabel(wastePct)}
-      />
-      <Row
         label="Waste % of stock handled"
         detail={
           totalWasteValue != null
             ? `${formatScoreMoney(totalWasteValue, 2)} waste ÷ on-hand + transfers at cost`
             : 'Waste $ ÷ (on-hand at cost + transfers to production at cost)'
         }
-        value={
-          wastePctPending || periodPending
-            ? <Pulse />
-            : officialWastePctLabel(wastePctStockHandled)
-        }
+        value={periodPending ? <Pulse /> : officialWastePctLabel(wastePctStockHandled)}
       />
-      {showTodayWasteByDept ? (
-        <TodayWasteByDepartment rows={wasteByDepartment} pending={periodPending} />
-      ) : null}
       <div className="border-t border-slate-800 pb-2 pt-3">
         <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued</p>
         <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
@@ -305,42 +273,71 @@ function AdminStatsLive({
           visibleFigures?.productionTransfersAtCost ?? 0
         );
 
+  const periodPending = visibleFigures == null;
+  const wastePctPending = wastePctPendingForRange(preset, wasteRangeId);
+  const wastePct = scorecardWastePct(wasteKpi, stats?.wastePct);
+
   return (
-    <DashboardCard className="p-4" aria-label="Stats" aria-busy={showingSameChip || undefined}>
-      <header className="flex items-start justify-between gap-3 pb-1">
-        <div>
-          <h2 className="pt-1 text-base font-black text-slate-50">Stats</h2>
-          {showingSameChip ? (
-            <p className="text-xs font-semibold text-slate-500" role="status">
-              Updating
-            </p>
-          ) : null}
-        </div>
-      </header>
+    <div className="space-y-4" aria-busy={showingSameChip || undefined}>
       {error ? (
         <p
           role="alert"
-          className="mb-2 rounded-xl border border-rose-900/50 bg-rose-950/30 px-3 py-2 text-sm font-semibold text-rose-100"
+          className="rounded-xl border border-rose-900/50 bg-rose-950/30 px-3 py-2 text-sm font-semibold text-rose-100"
         >
           {error}
         </p>
       ) : null}
-      <div className={cn(showingSameChip && 'opacity-80')}>
-        <StatsScorecardRows
-          periodPending={visibleFigures == null}
-          rescued={visibleFigures?.rescuedValue ?? null}
-          inventoryValue={onHand}
-          sales={visibleFigures?.sales ?? null}
-          wastePct={scorecardWastePct(wasteKpi, stats?.wastePct)}
-          wastePctPending={wastePctPendingForRange(preset, wasteRangeId)}
-          targetWastePct={targetWastePct}
-          wastePctStockHandled={wastePctStockHandled}
-          wasteByDepartment={visibleFigures?.wasteByDepartment ?? null}
-          showTodayWasteByDept={preset === 'today'}
-          totalWasteValue={wasteDollars}
-        />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <DashboardCard className="p-0" aria-label="Waste vs sales">
+          <WasteSalesGoalCard
+            wastePct={wastePctPending ? null : wastePct}
+            targetWastePct={targetWastePct}
+            pending={wastePctPending || periodPending}
+          />
+        </DashboardCard>
+        <DashboardCard className="p-0" aria-label="Margin">
+          <MarginHeadlineCard
+            marginPct={visibleFigures?.marginPct ?? null}
+            marginSales={visibleFigures?.marginSales ?? null}
+            pending={periodPending}
+          />
+        </DashboardCard>
       </div>
-    </DashboardCard>
+      <DashboardCard className="p-4" aria-label="Stats">
+        <header className="flex items-start justify-between gap-3 pb-1">
+          <div>
+            <h2 className="pt-1 text-base font-black text-slate-50">Stats</h2>
+            {showingSameChip ? (
+              <p className="text-xs font-semibold text-slate-500" role="status">
+                Updating
+              </p>
+            ) : null}
+          </div>
+        </header>
+        <div className={cn(showingSameChip && 'opacity-80')}>
+          <StatsScorecardRows
+            periodPending={periodPending}
+            rescued={visibleFigures?.rescuedValue ?? null}
+            inventoryValue={onHand}
+            sales={visibleFigures?.sales ?? null}
+            wastePctStockHandled={wastePctStockHandled}
+            totalWasteValue={wasteDollars}
+          />
+        </div>
+      </DashboardCard>
+      <details className="group rounded-2xl border border-slate-800/90 bg-slate-900/80">
+        <summary className="min-h-11 cursor-pointer list-none px-4 py-3 text-base font-black text-slate-50 marker:content-none">
+          Waste by department
+        </summary>
+        <div className="border-t border-slate-800 px-4 pb-4 pt-1">
+          <p className="text-xs font-semibold text-slate-500">Discard and scrap at cost. Scrap folds into Kitchen.</p>
+          <WasteByDepartmentTable
+            rows={visibleFigures?.wasteByDepartment ?? null}
+            pending={periodPending}
+          />
+        </div>
+      </details>
+    </div>
   );
 }
 

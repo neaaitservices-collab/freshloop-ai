@@ -2,7 +2,6 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { SettingsForm } from '@/components/features/admin/AccountPage';
-import { FreshloopCostPanel } from '@/components/features/admin/FreshloopCostPanel';
 import { UserManagementTable } from '@/components/features/admin/UserManagementTable';
 import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
@@ -41,12 +40,6 @@ export default async function AdminStoreSettingsPage() {
       <Suspense fallback={<SettingsForm settings={null} layout="page" />}>
         <LiveSettings />
       </Suspense>
-
-      {user.role === 'ADMIN' ? (
-        <section className="mt-8">
-          <FreshloopCostPanel />
-        </section>
-      ) : null}
 
       <section className="mt-8">
         <UnitsCatalogPanel />

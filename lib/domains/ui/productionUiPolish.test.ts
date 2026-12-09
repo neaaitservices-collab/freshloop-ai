@@ -72,10 +72,10 @@ test('phone polish screens use at least 12px text', () => {
   }
 });
 
-test('admin views are inline tabs for Overview, ROI, Suppliers, Departments, and Sales CSV', () => {
+test('admin views are inline tabs for Overview, Suppliers, Departments, and Sales CSV', () => {
   assert.equal(selectedAdminViewHref('/admin'), '/admin');
-  assert.equal(selectedAdminViewHref('/admin/executive'), '/admin/executive');
-  assert.equal(selectedAdminViewHref('/admin/executive/detail'), '/admin/executive');
+  assert.equal(selectedAdminViewHref('/admin/executive'), '');
+  assert.equal(selectedAdminViewHref('/admin/executive/detail'), '');
   assert.equal(selectedAdminViewHref('/admin/suppliers'), '/admin/suppliers');
   assert.equal(selectedAdminViewHref('/admin/departments'), '/admin/departments');
   assert.equal(selectedAdminViewHref('/admin/sales-import'), '/admin/sales-import');
@@ -91,13 +91,11 @@ test('admin views are inline tabs for Overview, ROI, Suppliers, Departments, and
   pushAdminView(push, '/admin');
   pushAdminView(push, '/admin/suppliers');
   pushAdminView(push, '/production');
-  pushAdminView(push, '/admin/executive');
   pushAdminView(push, '/admin/departments');
   pushAdminView(push, '/admin/sales-import');
   assert.deepEqual(pushed, [
     '/admin',
     '/admin/suppliers',
-    '/admin/executive',
     '/admin/departments',
     '/admin/sales-import',
   ]);
@@ -106,7 +104,8 @@ test('admin views are inline tabs for Overview, ROI, Suppliers, Departments, and
   assert.equal(views.includes('<select'), false);
   assert.equal(views.includes('Operations'), false);
   assert.match(views, /Overview/);
-  assert.match(views, /ROI/);
+  assert.equal(views.includes('/admin/executive'), false);
+  assert.equal(views.includes('ROI'), false);
   assert.match(views, /Suppliers/);
   assert.match(views, /Departments/);
   assert.match(views, /Sales CSV/);
