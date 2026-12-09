@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   bomLinesMatchSubmission,
+  carryUnchangedBomFields,
   formatBomIngredientOptionLabel,
+  ingredientLineQuantityIssues,
   mergeAndPreselectBomIngredients,
   type BomIngredientOption,
 } from '@/lib/domains/manufacturing/bomIngredientOptions';
@@ -127,5 +129,48 @@ test('unchanged BOM submissions match product, quantity, and unit', () => {
       { productId: 'herb', quantity: 2.5, unit: 'LBS' },
     ]),
     false,
+  );
+});
+
+test('blank and zero quantities name the line instead of being dropped', () => {
+  assert.deepEqual(
+    ingredientLineQuantityIssues([
+      { quantity: 2 },
+      { quantity: '' },
+      { quantity: 0 },
+      { quantity: -1 },
+    ]),
+    [
+      { index: 1, message: 'Line 2 needs a quantity greater than zero.' },
+      { index: 2, message: 'Line 3 needs a quantity greater than zero.' },
+      { index: 3, message: 'Line 4 needs a quantity greater than zero.' },
+    ],
+  );
+  assert.deepEqual(ingredientLineQuantityIssues([{ quantity: 0.5 }]), []);
+  assert.equal(ingredientLineQuantityIssues([{ quantity: Number.NaN }])[0]?.index, 0);
+});
+
+test('a rewritten BOM keeps notes and allowVariance only for an unchanged product', () => {
+  assert.deepEqual(
+    carryUnchangedBomFields(
+      [
+        { ingredientProductId: 'lemons', allowVariance: false, notes: 'keep-lemons' },
+        { ingredientProductId: 'herb', allowVariance: true, notes: 'keep-herb' },
+      ],
+      [
+        { productId: 'lemons', quantity: 4, unit: 'UNIT' },
+        { productId: 'butter', quantity: 1, unit: 'UNIT' },
+      ],
+    ),
+    [
+      {
+        productId: 'lemons',
+        quantity: 4,
+        unit: 'UNIT',
+        allowVariance: false,
+        notes: 'keep-lemons',
+      },
+      { productId: 'butter', quantity: 1, unit: 'UNIT' },
+    ],
   );
 });

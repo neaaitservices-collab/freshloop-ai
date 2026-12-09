@@ -110,6 +110,17 @@ function getPrismaClient(): PrismaClient {
  * loader drops the module cache when Prisma generates, so a fragment built from
  * the imported `Prisma.sql` is a different class and would be bound as a value.
  */
+/**
+ * The running client is loaded with `createRequire`, so a Prisma error it throws
+ * is not always `instanceof` the ESM `Prisma` import. This checks the same class.
+ */
+export function isLivePrismaKnownRequestError(
+  error: unknown,
+): error is { code: string; meta?: unknown } {
+  const { Prisma } = loadPrismaModule();
+  return error instanceof Prisma.PrismaClientKnownRequestError;
+}
+
 export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
   get(_target, prop) {
     const client = getPrismaClient();

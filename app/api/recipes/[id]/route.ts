@@ -14,7 +14,11 @@ import {
   RecipeDepartmentError,
 } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { UnitType } from '@prisma/client';
-import { bomLinesMatchSubmission } from '@/lib/domains/manufacturing/bomIngredientOptions';
+import { bomLinesMatchSubmission, carryUnchangedBomFields } from '@/lib/domains/manufacturing/bomIngredientOptions';
+import {
+  isUnknownIngredientForeignKey,
+  UNKNOWN_INGREDIENT_MESSAGE,
+} from '@/lib/domains/manufacturing/recipeIngredientError';
 
 export const dynamic = 'force-dynamic';
 
@@ -136,9 +140,16 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
       const existingBom = await tx.recipeBOM.findMany({
         where: { recipeId: id },
-        select: { ingredientProductId: true, quantityRequired: true, unit: true },
+        select: {
+          ingredientProductId: true,
+          quantityRequired: true,
+          unit: true,
+          allowVariance: true,
+          notes: true,
+        },
       });
       const keepExistingBom = bomLinesMatchSubmission(existingBom, submittedIngredients);
+      const rewrittenLines = carryUnchangedBomFields(existingBom, submittedIngredients);
       if (!keepExistingBom) {
         await tx.recipeBOM.deleteMany({ where: { recipeId: id } });
       }
@@ -159,10 +170,12 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
             ? {}
             : {
                 bomLines: {
-                  create: submittedIngredients.map((item) => ({
+                  create: rewrittenLines.map((item) => ({
                     ingredientProductId: item.productId,
                     quantityRequired: item.quantity,
                     unit: item.unit,
+                    ...(item.allowVariance !== undefined ? { allowVariance: item.allowVariance } : {}),
+                    ...(item.notes !== undefined ? { notes: item.notes } : {}),
                   })),
                 },
               }),
@@ -195,6 +208,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (authRes) return authRes;
     if (error instanceof RecipeDepartmentError) {
       return apiError(error.message, error.statusCode);
+    }
+    if (isUnknownIngredientForeignKey(error)) {
+      return apiError(UNKNOWN_INGREDIENT_MESSAGE, 400);
     }
     console.error('Failed to update recipe:', error);
     return apiErrorFromUnknown(error, 'Could not update recipe.');

@@ -15,6 +15,10 @@ import {
   normalizeRecipeDepartment,
   RecipeDepartmentError,
 } from '@/lib/domains/manufacturing/recipeCatalogProduct';
+import {
+  isUnknownIngredientForeignKey,
+  UNKNOWN_INGREDIENT_MESSAGE,
+} from '@/lib/domains/manufacturing/recipeIngredientError';
 
 export const dynamic = 'force-dynamic';
 
@@ -180,6 +184,9 @@ export async function POST(req: NextRequest) {
     if (authRes) return authRes;
     if (error instanceof RecipeDepartmentError) {
       return apiError(error.message, error.statusCode);
+    }
+    if (isUnknownIngredientForeignKey(error)) {
+      return apiError(UNKNOWN_INGREDIENT_MESSAGE, 400);
     }
     console.error('Failed to create custom recipe:', error);
     return apiErrorFromUnknown(error, 'Could not save recipe.');
