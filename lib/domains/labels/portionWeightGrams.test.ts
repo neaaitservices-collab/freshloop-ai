@@ -19,6 +19,14 @@ test('parsePortionWeightGrams reads g, kg, and oz phrasing', () => {
   assert.equal(parsePortionWeightGrams('4 portions'), null);
 });
 
+test('parsePortionWeightGrams uses 453.592 g/lb and 28.3495 g/oz when the catalog factor is missing', () => {
+  const missingCatalog = () => null;
+  assert.equal(parsePortionWeightGrams('1 lb loaf', missingCatalog), 453.592);
+  assert.equal(parsePortionWeightGrams('2 lbs', missingCatalog), 2 * 453.592);
+  assert.equal(parsePortionWeightGrams('1 oz', missingCatalog), 28.3495);
+  assert.equal(parsePortionWeightGrams('4 ounces', missingCatalog), 4 * 28.3495);
+});
+
 test('parsePortionWeightGrams converts lb and oz with the store unit catalog', () => {
   const lbToGrams = requireCatalogGrams('lb');
   const ozToGrams = requireCatalogGrams('oz');

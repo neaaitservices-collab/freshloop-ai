@@ -51,7 +51,6 @@ test('sample preview recipe supports unit price toggle', () => {
 });
 
 test('lb and oz portion weights show a per-100 g unit price', () => {
-  const lbGrams = requireCatalogGrams('lb');
   const ozGrams = requireCatalogGrams('oz');
   const lbLine = deliLabelUnitPriceLine({
     targetRetailPrice: 9.08,
@@ -59,9 +58,7 @@ test('lb and oz portion weights show a per-100 g unit price', () => {
     portionSize: '2 lb loaf',
     estimatedYield: '1 loaf',
   });
-  const lbAmount = formatDeliUnitPricePer100gCad(9.08, 2 * lbGrams);
-  assert.equal(typeof lbAmount, 'string');
-  assert.equal(lbLine, `$${lbAmount} / 100 g`);
+  assert.equal(lbLine, '$1.00 / 100 g');
 
   const ozLine = deliLabelUnitPriceLine({
     targetRetailPrice: 3.5,

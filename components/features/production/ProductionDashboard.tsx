@@ -217,7 +217,10 @@ function ProductionDashboardContent({
   }, [applyBootstrap, fetchRecipes, initialBootstrap, refreshWasteKpi]);
 
   const scrollToCatalog = useCallback(() => {
-    catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (catalogRef.current) {
+      catalogRef.current.open = true;
+      catalogRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }, []);
 
   const handleBulkPrintDeliLabels = useCallback((items: RecipeFusionResult[]) => {
@@ -303,6 +306,14 @@ function ProductionDashboardContent({
                 setProductionRecipeId(r.id);
                 setProductionOpen(true);
               }}
+              onEditRecipe={
+                canEditBom
+                  ? (recipe) => {
+                      setEditRecipeId(recipe.id);
+                      setIsCreateRecipeModalOpen(true);
+                    }
+                  : undefined
+              }
               className={cn(!sectionVisibility.showRecipeCatalog && 'hidden lg:block')}
             />
           </div>

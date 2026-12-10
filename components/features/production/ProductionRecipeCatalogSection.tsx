@@ -21,6 +21,7 @@ export type ProductionRecipeCatalogSectionProps = {
   canExecuteBom: boolean;
   onOpenDeliModal?: (recipe: RecipeFusionResult) => void;
   onExecuteBatch: (recipe: RecipeFusionResult) => void;
+  onEditRecipe?: (recipe: RecipeFusionResult) => void;
   loadError?: string | null;
   className?: string;
 };
@@ -39,6 +40,7 @@ export const ProductionRecipeCatalogSection = forwardRef<
     canExecuteBom,
     onOpenDeliModal,
     onExecuteBatch,
+    onEditRecipe,
     loadError = null,
     className,
   },
@@ -134,6 +136,7 @@ export const ProductionRecipeCatalogSection = forwardRef<
               recipe={recipe}
               onOpenDeliModal={onOpenDeliModal}
               onExecuteBatch={canExecuteBom ? onExecuteBatch : undefined}
+              onEditRecipe={onEditRecipe}
             />
           ))}
         </div>

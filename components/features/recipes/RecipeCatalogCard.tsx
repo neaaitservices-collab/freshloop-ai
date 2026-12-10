@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   ChefHat,
+  Pencil,
   Printer,
 } from 'lucide-react';
 
@@ -17,6 +18,7 @@ export interface RecipeCatalogCardProps {
   recipe: RecipeFusionResult;
   onOpenDeliModal?: (recipe: RecipeFusionResult) => void;
   onExecuteBatch?: (recipe: RecipeFusionResult) => void;
+  onEditRecipe?: (recipe: RecipeFusionResult) => void;
 }
 
 /** Saved production recipe: margin, retail, ingredients, and batch actions. */
@@ -24,6 +26,7 @@ export function RecipeCatalogCard({
   recipe,
   onOpenDeliModal,
   onExecuteBatch,
+  onEditRecipe,
 }: RecipeCatalogCardProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -164,6 +167,18 @@ export function RecipeCatalogCard({
         </button>
 
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {onEditRecipe ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-11 w-full text-xs"
+              onClick={() => onEditRecipe(recipe)}
+            >
+              <Pencil className="h-4 w-4" />
+              Edit
+            </Button>
+          ) : null}
+
           {onExecuteBatch ? (
             <Button
               type="button"

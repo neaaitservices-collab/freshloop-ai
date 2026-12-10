@@ -63,6 +63,9 @@ test('catalog header scrolls to the recipe catalog section', () => {
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
   assert.match(dashboard, /scrollToCatalog/);
   assert.match(dashboard, /onScrollToCatalog={scrollToCatalog}/);
+  assert.match(dashboard, /if \(catalogRef\.current\)/);
+  assert.match(dashboard, /catalogRef\.current\.open = true/);
+  assert.match(dashboard, /catalogRef\.current\.scrollIntoView/);
   assert.match(dashboard, /ProductionRecipeCatalogSection/);
   assert.match(dashboard, /ref={catalogRef}/);
 });
