@@ -35,9 +35,9 @@ test('unexplained loss overview metric returns null when count query throws', { 
 
   const delegate = prisma.countSession as { findFirst: typeof prisma.countSession.findFirst };
   const originalFindFirst = delegate.findFirst.bind(delegate);
-  delegate.findFirst = async () => {
+  delegate.findFirst = (async () => {
     throw new Error('count_sessions missing');
-  };
+  }) as unknown as typeof delegate.findFirst;
   t.after(() => {
     delegate.findFirst = originalFindFirst;
   });
