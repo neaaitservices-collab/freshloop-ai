@@ -1,5 +1,6 @@
 import type { RecipeFusionResult } from '@/lib/types';
 import { computeRecipeBatchCost } from '@/lib/domains/manufacturing/batchCost';
+import { parsePortionWeightGrams } from '@/lib/domains/labels/portionWeightGrams';
 
 export type DbRecipeForCard = {
   id: string;
@@ -7,6 +8,7 @@ export type DbRecipeForCard = {
   category?: string | null;
   targetRetailPrice?: number | null;
   yieldPortions?: number;
+  portionSize?: string | null;
   laborHours?: number | null;
   laborRate?: number | null;
   packagingCostPerUnit?: number | null;
@@ -60,6 +62,8 @@ export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResul
       )
     : 0;
   const yieldPortions = Math.max(0, r.yieldPortions ?? 0);
+  const portionSize = r.portionSize?.trim() || null;
+  const portionWeightGrams = parsePortionWeightGrams(portionSize);
   const retail = marginInputs ? Number(r.targetRetailPrice) : 0;
   const batch = computeRecipeBatchCost({
     ingredientCost,
@@ -88,6 +92,8 @@ export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResul
       estimatedCost:
         line.quantityRequired * Number(line.ingredientProduct?.standardCost ?? 0),
     })),
+    portionSize,
+    portionWeightGrams,
     estimatedYield: yieldPortions ? `${yieldPortions} portions` : '—',
     estimatedCost: batch.totalBatchCost,
     targetRetailPrice: retail,

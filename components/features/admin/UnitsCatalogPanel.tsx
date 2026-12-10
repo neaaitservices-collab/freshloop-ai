@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import type { UnitDimension } from '@prisma/client';
 
@@ -148,33 +149,44 @@ export function UnitsCatalogPanel() {
       >
         Add unit
       </button>
-      <ul className="mt-4 divide-y divide-slate-800 text-sm">
-        {(units ?? []).map((unit) => (
-          <li key={unit.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <span className={unit.archived ? 'text-slate-500 line-through' : 'text-slate-100'}>
-              {unit.name} ({unit.abbreviation}) · {unit.dimension} · {unit.factorToBase}
-            </span>
-            <span className="flex gap-2">
-              {!unit.archived ? (
+      <details className="group mt-4 rounded-xl border border-slate-800 bg-slate-950/50">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 marker:content-none [&::-webkit-details-marker]:hidden">
+          <span className="text-sm font-black text-slate-100">
+            Units ({units?.length ?? 0})
+          </span>
+          <ChevronDown
+            className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180"
+            aria-hidden
+          />
+        </summary>
+        <ul className="divide-y divide-slate-800 border-t border-slate-800 px-4 text-sm">
+          {(units ?? []).map((unit) => (
+            <li key={unit.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className={unit.archived ? 'text-slate-500 line-through' : 'text-slate-100'}>
+                {unit.name} ({unit.abbreviation}) · {unit.dimension} · {unit.factorToBase}
+              </span>
+              <span className="flex gap-2">
+                {!unit.archived ? (
+                  <button
+                    type="button"
+                    className="min-h-9 rounded-lg border border-slate-700 px-3 text-xs font-bold"
+                    onClick={() => void archiveUnit(unit.id)}
+                  >
+                    Archive
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className="min-h-9 rounded-lg border border-slate-700 px-3 text-xs font-bold"
-                  onClick={() => void archiveUnit(unit.id)}
+                  className="min-h-9 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
+                  onClick={() => void deleteUnit(unit.id)}
                 >
-                  Archive
+                  Delete
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="min-h-9 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
-                onClick={() => void deleteUnit(unit.id)}
-              >
-                Delete
-              </button>
-            </span>
-          </li>
-        ))}
-      </ul>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </details>
     </DashboardCard>
   );
 }

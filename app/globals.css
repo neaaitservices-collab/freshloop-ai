@@ -60,6 +60,7 @@ body {
     box-shadow: none;
     margin: 0 auto;
     max-width: 100%;
+    width: auto !important;
     page-break-inside: avoid;
   }
 }

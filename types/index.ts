@@ -124,6 +124,10 @@ export interface RecipeFusionResult {
   category: 'Soup' | 'Salad / Panzanella' | 'Parfait / Dessert' | 'Prepared Hot Meal' | 'Bakery / Bread';
   outputDepartment?: string;
   ingredientsUsed: RecipeIngredient[];
+  /** Human-readable portion size from recipe master (e.g. "310 g tub"). */
+  portionSize?: string | null;
+  /** Portion weight in grams when known from portion size or yield copy. */
+  portionWeightGrams?: number | null;
   estimatedYield: string;
   estimatedCost: number;
   targetRetailPrice: number;
