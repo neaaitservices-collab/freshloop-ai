@@ -29,9 +29,7 @@ test('label logo routes require admin', async () => {
       new NextRequest('http://localhost/api/admin/settings/label-logo', { method: 'POST' })
     );
     setAdminStaffTestAuth(async () => user(role));
-    const blockedDelete = await DELETE(
-      new NextRequest('http://localhost/api/admin/settings/label-logo', { method: 'DELETE' })
-    );
+    const blockedDelete = await DELETE();
     if (role !== 'ADMIN') {
       assert.equal(blockedPost.status, 403, `POST ${role}`);
       assert.equal(blockedDelete.status, 403, `DELETE ${role}`);

@@ -1,10 +1,15 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { RecipeFusionResult } from '@/lib/types';
 import { Printer, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
+import { DeliLabelSurface } from '@/components/features/labels/DeliLabelSurface';
+import {
+  DEFAULT_STORE_LABEL_SETTINGS,
+  type StoreLabelSettingsResponse,
+} from '@/lib/domains/labels/labelSettingsTypes';
 
 export interface DeliLabelModalProps {
   isOpen: boolean;
@@ -12,10 +17,17 @@ export interface DeliLabelModalProps {
   recipe: RecipeFusionResult | null;
 }
 
+const PRINT_STYLE_ID = 'deli-label-print-page';
+
 /**
  * Thermal-style deli tag preview. Only `.deli-label-print-surface` is visible when printing.
  */
 export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps) {
+  const [labelSettings, setLabelSettings] = useState<StoreLabelSettingsResponse>({
+    ...DEFAULT_STORE_LABEL_SETTINGS,
+    logoSignedUrl: null,
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -25,13 +37,31 @@ export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps)
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
-  if (!recipe) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/admin/settings/labels');
+        const json = (await res.json()) as {
+          success?: boolean;
+          settings?: StoreLabelSettingsResponse;
+        };
+        if (!cancelled && res.ok && json.success && json.settings) {
+          setLabelSettings(json.settings);
+        }
+      } catch {
+        if (!cancelled) {
+          setLabelSettings({ ...DEFAULT_STORE_LABEL_SETTINGS, logoSignedUrl: null });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
-  const packedDate = new Date().toISOString().split('T')[0];
-  const allergenLine =
-    recipe.allergens && recipe.allergens.length > 0
-      ? recipe.allergens.join(', ')
-      : 'None declared';
+  if (!recipe) return null;
 
   const handlePrint = () => {
     window.print();
@@ -45,7 +75,7 @@ export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps)
       panelClassName="deli-label-modal-root max-w-md rounded-t-2xl border-slate-800 bg-slate-950 sm:rounded-2xl"
       overlayClassName="no-print bg-black/85 p-0 sm:p-4"
     >
-        <ModalHeader className="no-print border-slate-800 px-4 py-3">
+      <ModalHeader className="no-print border-slate-800 px-4 py-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
@@ -64,62 +94,26 @@ export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps)
             <X className="h-5 w-5" />
           </button>
         </div>
-        </ModalHeader>
+      </ModalHeader>
 
-        <ModalBody className="p-4 sm:p-5">
-          <div
-            className="deli-label-print-surface mx-auto w-full max-w-[320px] rounded-sm border-2 border-black bg-white p-4 font-mono text-black shadow-none"
-            data-print-label
-          >
-            <div className="border-b-2 border-black pb-2 text-center">
-              <p className="text-[10px] font-black uppercase tracking-[0.2em]">FreshLoop Deli</p>
-              <p className="text-[9px] font-bold uppercase">Production rescue · grab & go</p>
-            </div>
+      <ModalBody className="p-4 sm:p-5">
+        <DeliLabelSurface
+          recipe={recipe}
+          settings={labelSettings}
+          printStyleId={PRINT_STYLE_ID}
+          className="mx-auto w-full max-w-[320px]"
+        />
+      </ModalBody>
 
-            <h3 className="mt-3 text-base font-black uppercase leading-tight">{recipe.recipeName}</h3>
-            <p className="mt-1 text-[10px] font-bold uppercase text-neutral-700">{recipe.category}</p>
-
-            <div className="mt-4 flex items-end justify-between border-y-2 border-black py-2">
-              <div>
-                <p className="text-[9px] font-bold uppercase">Portion</p>
-                <p className="text-[11px] font-bold leading-snug">{recipe.estimatedYield}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-[9px] font-bold uppercase">Price</p>
-                <p className="text-3xl font-black leading-none">
-                  ${recipe.targetRetailPrice.toFixed(2)}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-3 space-y-2 text-[10px] leading-snug">
-              <p>
-                <span className="font-black uppercase">Ingredients: </span>
-                {recipe.ingredientsUsed.map((i) => i.name).join(', ')}
-              </p>
-              <p className="border border-black px-2 py-1 font-black uppercase">
-                Contains: {allergenLine}
-              </p>
-              <p className="text-[9px]">
-                Packed {packedDate} · Margin {recipe.grossMarginPct.toFixed(0)}% · PLU FL-DELI
-              </p>
-            </div>
-
-            <div className="mt-3 border-t border-black pt-2 text-center text-[11px] font-black tracking-widest">
-              ||| |||| | ||| |||| |
-            </div>
-          </div>
-        </ModalBody>
-
-        <ModalFooter className="no-print flex gap-2 border-slate-800 p-4">
-          <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
-            Close
-          </Button>
-          <Button type="button" variant="primary" className="flex-1" onClick={handlePrint}>
-            <Printer className="h-4 w-4" />
-            Print tag
-          </Button>
-        </ModalFooter>
+      <ModalFooter className="no-print flex gap-2 border-slate-800 p-4">
+        <Button type="button" variant="secondary" className="flex-1" onClick={onClose}>
+          Close
+        </Button>
+        <Button type="button" variant="primary" className="flex-1" onClick={handlePrint}>
+          <Printer className="h-4 w-4" />
+          Print tag
+        </Button>
+      </ModalFooter>
     </ModalShell>
   );
 }

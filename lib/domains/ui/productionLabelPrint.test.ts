@@ -30,6 +30,13 @@ test('production label printing is wired through lazy modals and the BOM panel',
   const lazy = readFileSync('components/modals/lazyModals.tsx', 'utf8');
   assert.match(lazy, /LazyDeliLabelRecipePickerModal/);
   assert.match(lazy, /DeliLabelRecipePickerModal/);
+  assert.match(lazy, /LazyDeliLabelModal/);
+  assert.match(lazy, /dynamic\(/);
+
+  const deliModal = readFileSync('components/features/recipes/DeliLabelModal.tsx', 'utf8');
+  assert.match(deliModal, /DeliLabelSurface/);
+  assert.match(deliModal, /\/api\/admin\/settings\/labels/);
+  assert.match(deliModal, /deli-label-print-page/);
 
   const buyList = readFileSync('components/features/orders/BuyList.tsx', 'utf8');
   assert.match(buyList, /Print order PDF/);
