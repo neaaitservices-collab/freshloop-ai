@@ -14,6 +14,8 @@ const FIGURES = {
   sales: 20,
   productionTransfersAtCost: 40,
   wasteByDepartment: [] as const,
+  marginPct: 32.5,
+  marginSales: 400,
 };
 
 function jsonResponse(period: object, status = 200) {

@@ -125,6 +125,11 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
         })
         .filter((item): item is NonNullable<typeof item> => item != null)
     : [];
+  const marginSales = Number(row.marginSales ?? 0);
+  const marginPct = row.marginPct == null ? null : Number(row.marginPct);
+  if (!Number.isFinite(marginSales) || (marginPct != null && !Number.isFinite(marginPct))) {
+    return null;
+  }
   return {
     rescuedValue,
     lostValue,
@@ -133,6 +138,8 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
     sales,
     productionTransfersAtCost,
     wasteByDepartment,
+    marginPct,
+    marginSales,
   };
 }
 

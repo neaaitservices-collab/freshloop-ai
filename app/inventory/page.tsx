@@ -3,20 +3,26 @@ import { InventoryRoute } from '@/components/features/inventory/InventoryRoute';
 import { CaseBoard } from '@/components/features/inventory/CaseBoard';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
-import {
-  normalizePullSensitivityDays,
-  type PullSensitivityDays,
-} from '@/lib/domains/inventory/pullSensitivity';
-import { getStockLevels } from '@/lib/domains/inventory/stock';
-import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
+import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
+import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettings';
+import { getPlatformSettingsRsc, getStockLevelsRsc } from '@/lib/domains/serverDataCache';
 import { isManager } from '@/lib/utils/roles';
 
 export const dynamic = 'force-dynamic';
 
-async function LiveInventory({ storePullDays }: { storePullDays: PullSensitivityDays }) {
-  const user = await guardFreshPage('/inventory');
-  const levels = await getStockLevels();
-  if (isManager(user.role)) {
+const skeletonPullDays = normalizePullSensitivityDays(PLATFORM_DEFAULTS.pullSensitivityDays);
+
+async function LiveInventory({
+  settingsPromise,
+  isManagerRole,
+}: {
+  settingsPromise: ReturnType<typeof getPlatformSettingsRsc>;
+  isManagerRole: boolean;
+}) {
+  await guardFreshPage('/inventory');
+  const [settings, levels] = await Promise.all([settingsPromise, getStockLevelsRsc()]);
+  const storePullDays = normalizePullSensitivityDays(settings.pullSensitivityDays);
+  if (isManagerRole) {
     return <CaseBoard levels={levels} showReceipt storePullDays={storePullDays} />;
   }
   return <InventoryRoute levels={levels} storePullDays={storePullDays} />;
@@ -24,22 +30,20 @@ async function LiveInventory({ storePullDays }: { storePullDays: PullSensitivity
 
 export default async function InventoryPage() {
   const user = await guardFreshPage('/inventory');
-  const storePullDays = normalizePullSensitivityDays(
-    (await getPlatformSettings()).pullSensitivityDays
-  );
+  const settingsPromise = getPlatformSettingsRsc();
   return (
     <>
       <FreshSessionSync user={user} />
       <Suspense
         fallback={
           isManager(user.role) ? (
-            <CaseBoard levels={null} showReceipt storePullDays={storePullDays} />
+            <CaseBoard levels={null} showReceipt storePullDays={skeletonPullDays} />
           ) : (
-            <InventoryRoute levels={null} storePullDays={storePullDays} />
+            <InventoryRoute levels={null} storePullDays={skeletonPullDays} />
           )
         }
       >
-        <LiveInventory storePullDays={storePullDays} />
+        <LiveInventory settingsPromise={settingsPromise} isManagerRole={isManager(user.role)} />
       </Suspense>
     </>
   );

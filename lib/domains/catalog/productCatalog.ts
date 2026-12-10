@@ -30,7 +30,7 @@ export async function searchActiveCatalog(
   });
 }
 
-/** Live product catalog for OCR/voice matching (no in-memory demo fallback). */
+/** Live product catalog for OCR matching (no in-memory demo fallback). */
 export async function loadProductCatalog(): Promise<CatalogProductRow[]> {
   const dbProducts = await prisma.product.findMany({
     where: { isManufactured: false, catalogActive: true },

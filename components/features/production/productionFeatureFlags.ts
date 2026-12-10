@@ -1,2 +1,2 @@
-/** Re-enable when thermal/deli label printing is ready for production floor. */
-export const PRODUCTION_DELI_LABEL_PRINT_ENABLED = false;
+/** Thermal/deli label printing on the production floor. */
+export const PRODUCTION_DELI_LABEL_PRINT_ENABLED = true;

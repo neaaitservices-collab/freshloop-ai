@@ -47,8 +47,6 @@ test('missing ledger money is a dash and a counted zero stays zero', () => {
       inventoryValue: null,
       sales: null,
       periodPending: false,
-      wastePct: null,
-      wastePctPending: false,
       totalWasteValue: null,
     })
   );

@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, ChefHat, MoreHorizontal, Plus } from 'lucide-react';
+import React from 'react';
+import { BookOpen, ChefHat, Plus, Printer } from 'lucide-react';
 import type { ProductionBomSummary } from '@/components/features/production/ProductionBomKpiBadges';
 import { ProductionMobileSectionNav } from '@/components/features/production/ProductionMobileSectionNav';
 import type { ProductionMobileSection } from '@/components/features/production/ProductionMobileSectionNav';
@@ -16,73 +16,13 @@ export type ProductionDashboardHeaderProps = {
   onNewBom: () => void;
   onExecuteBatch: () => void;
   onScrollToCatalog: () => void;
+  onPrintLabels?: () => void;
+  labelPrintEnabled?: boolean;
   syncing?: boolean;
   wasteKpiRefreshError?: string | null;
 };
 
 const actionClass = 'min-h-11 shrink-0 snap-start whitespace-nowrap px-3 text-xs sm:px-4';
-
-const menuItemClass =
-  'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-bold text-slate-100 hover:bg-slate-800 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
-
-function ProductionMoreActions({ onScrollToCatalog }: { onScrollToCatalog: () => void }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const menuId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  return (
-    <div ref={rootRef} className="relative shrink-0 sm:hidden">
-      <Button
-        type="button"
-        variant="secondary"
-        className="min-h-11 min-w-11 px-3 text-xs font-bold"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-label="More production actions"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <MoreHorizontal className="h-4 w-4" aria-hidden />
-        More
-      </Button>
-      {open ? (
-        <div
-          id={menuId}
-          role="group"
-          aria-label="More production actions"
-          className="absolute right-0 z-50 mt-1 w-52 rounded-xl border border-slate-700 bg-slate-950 p-1 shadow-2xl"
-        >
-          <button
-            type="button"
-            className={menuItemClass}
-            onClick={() => {
-              setOpen(false);
-              onScrollToCatalog();
-            }}
-          >
-            <BookOpen className="h-4 w-4" aria-hidden />
-            Catalog
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 export function ProductionDashboardHeader({
   bomSummary,
@@ -93,10 +33,11 @@ export function ProductionDashboardHeader({
   onNewBom,
   onExecuteBatch,
   onScrollToCatalog,
+  onPrintLabels,
+  labelPrintEnabled = false,
   syncing = false,
   wasteKpiRefreshError = null,
 }: ProductionDashboardHeaderProps) {
-  const parkSecondary = canEditBom || canExecuteBom;
   const changeSection = (section: ProductionMobileSection) => {
     onMobileSectionChange(section);
     if (window.matchMedia('(max-width: 1023px)').matches) {
@@ -144,19 +85,27 @@ export function ProductionDashboardHeader({
                   Execute batch
                 </Button>
               ) : null}
+              {labelPrintEnabled && onPrintLabels ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className={`${actionClass} border-emerald-500/35 bg-emerald-500/10 font-bold text-emerald-200`}
+                  onClick={onPrintLabels}
+                >
+                  <Printer className="h-4 w-4" aria-hidden />
+                  Print labels
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
-                className={`${actionClass} font-bold lg:hidden ${parkSecondary ? 'hidden sm:inline-flex' : ''}`}
+                className={`${actionClass} font-bold`}
                 onClick={onScrollToCatalog}
               >
                 <BookOpen className="h-4 w-4" aria-hidden />
                 Catalog
               </Button>
             </div>
-            {parkSecondary ? (
-              <ProductionMoreActions onScrollToCatalog={onScrollToCatalog} />
-            ) : null}
           </div>
         </div>
         {syncing ? (

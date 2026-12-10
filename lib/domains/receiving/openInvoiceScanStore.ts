@@ -1,3 +1,4 @@
+import { logServerError } from '@/lib/domains/ai/apiError';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import {
   invoiceResultFromStoredDraft,
@@ -27,7 +28,7 @@ export async function loadOpenInvoiceScan(
     const row = pickOpenInvoiceScan(rows, staffId, now);
     return row ? invoiceResultFromStoredDraft(row) : null;
   } catch (error) {
-    console.error('[loadOpenInvoiceScan]', error);
+    logServerError('loadOpenInvoiceScan', error, { staffId });
     return null;
   }
 }

@@ -42,7 +42,7 @@ export function WasteSalesGoalCard({
 
   return (
     <div
-      className="flex items-start justify-between gap-3 border-t border-slate-800 py-3.5"
+      className="flex items-start justify-between gap-3 px-4 py-3.5"
       aria-label={`Waste traffic light. ${status}. Sales waste goal ${goalText}.`}
     >
       <div>

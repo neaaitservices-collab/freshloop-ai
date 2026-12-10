@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Mail, Plus, Printer, Search } from 'lucide-react';
-import { PoEmailPanel } from '@/components/features/orders/PoEmailPanel';
+import { LazyPoEmailPanel } from '@/components/modals/lazyModals';
 import { PurchaseOrderHistory } from '@/components/features/orders/PurchaseOrderHistory';
 import { usePurchaseOrders } from '@/components/features/orders/usePurchaseOrders';
 import {
@@ -180,6 +180,7 @@ export function BuyList({
   forecastRef.current = forecast;
   const forecastTouched = useRef(false);
   const forecastRequest = useRef(0);
+  const [forecastSyncing, setForecastSyncing] = useState(false);
 
   const {
     orders: purchaseOrders,
@@ -251,6 +252,7 @@ export function BuyList({
 
   const replaceFromBuyList = useCallback((controls: ForecastControls) => {
     const requestId = ++forecastRequest.current;
+    setForecastSyncing(true);
     void pullBuyList(controls)
       .then((next) => {
         if (requestId !== forecastRequest.current) return;
@@ -261,7 +263,9 @@ export function BuyList({
         if (requestId !== forecastRequest.current) return;
         const message = err instanceof Error ? err.message : 'Could not sync order list.';
         setLevelSyncWarning(message);
-        console.error('[freshloop] BuyList syncFromServer', err);
+      })
+      .finally(() => {
+        if (requestId === forecastRequest.current) setForecastSyncing(false);
       });
   }, []);
 
@@ -821,11 +825,11 @@ export function BuyList({
             <Button
               variant="primary"
               className="text-xs"
-              disabled={!historyReady || forecastLines.length === 0}
+              disabled={!historyReady || forecastSyncing || forecastLines.length === 0}
               onClick={approveAllForecasted}
             >
               <Check className="h-3.5 w-3.5" />
-              Approve forecasted POs
+              {forecastSyncing ? 'Syncing list…' : 'Approve forecasted POs'}
             </Button>
             <Button
               variant="success"
@@ -1001,7 +1005,7 @@ export function BuyList({
                 </CardBody>
               </Card>
               {drafts.length > 0 ? (
-                <PoEmailPanel
+                <LazyPoEmailPanel
                   drafts={drafts}
                   activeIndex={activeDraftIndex}
                   onActiveIndex={setDraftIndex}

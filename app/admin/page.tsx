@@ -8,7 +8,10 @@ import { DashboardFigures, DashboardFiguresSkeleton } from '@/components/feature
 import { PageMain } from '@/components/ui/layout';
 import { adminPeriodRequest, resolveAdminDateSearch } from '@/lib/domains/stats/adminDateRange';
 import { periodRequestId } from '@/lib/domains/stats/adminPeriodClient';
-import { getAdminStoreStatsBundle } from '@/lib/domains/stats/storeStats';
+import {
+  adminStatsRangeCacheKey,
+  getAdminStoreStatsBundleRsc,
+} from '@/lib/domains/serverDataCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +23,9 @@ async function LiveFigures({
   await guardFreshPage('/admin');
   const search = await searchParams;
   const dashboardWindow = resolveAdminDateSearch(search);
-  const { stats, wasteKpi } = await getAdminStoreStatsBundle(dashboardWindow.range);
+  const { stats, wasteKpi } = await getAdminStoreStatsBundleRsc(
+    adminStatsRangeCacheKey(dashboardWindow.range)
+  );
   return (
     <DashboardFigures
       stats={stats}

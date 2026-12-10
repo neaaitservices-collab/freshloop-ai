@@ -6,7 +6,7 @@ import {
 } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentRefState } from '@/lib/domains/catalog/departmentRefStore';
 import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
-import { calculateRealTimeWastePct } from '@/lib/domains/inventory/ledger';
+import { getCachedRealTimeWastePctBounded } from '@/lib/domains/inventory/ledger';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { belowParSkus, isBelowPar, outOfStockSkus } from '@/lib/domains/inventory/lowStock';
 import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
@@ -23,7 +23,7 @@ import {
   loadAdminWasteByDepartment,
   loadProductionTransfersAtCost,
 } from '@/lib/domains/stats/adminWasteByDepartment';
-import { isSingleStoreDay } from '@/lib/domains/stats/storeTime';
+import { loadAdminSalesMargin } from '@/lib/domains/stats/adminSalesMargin';
 import {
   formatCardRangeLabel,
   formatRangeLabel,
@@ -210,6 +210,13 @@ function wasteKpiOptions(transferRange?: StoreInstantRange | null) {
   return halfOpenWasteBounds(transferRange);
 }
 
+function loadAdminWasteKpi(transferRange?: StoreInstantRange | null) {
+  const bounds = wasteKpiOptions(transferRange);
+  if (bounds) return getCachedRealTimeWastePctBounded(bounds);
+  return getCachedRealTimeWastePctBounded(null);
+}
+
+
 /** Admin dashboard: inventory/chart stats + live waste KPI in one round-trip. */
 export async function getAdminStoreStatsBundle(
   transferRange?: StoreInstantRange | null
@@ -219,7 +226,7 @@ export async function getAdminStoreStatsBundle(
 }> {
   const [baseStats, wasteKpi] = await Promise.all([
     getStoreStats(transferRange),
-    calculateRealTimeWastePct(wasteKpiOptions(transferRange)),
+    loadAdminWasteKpi(transferRange),
   ]);
   return { stats: applyWasteKpiToStoreStats(baseStats, wasteKpi), wasteKpi };
 }
@@ -412,17 +419,16 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment] =
+  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment, margin] =
     await Promise.all([
       loadPeriodRescueTotals(range),
       loadPeriodScrapTotals(range, scrapInputs),
       loadPeriodSales(range),
       loadProductionTransfersAtCost(range),
-      isSingleStoreDay(range)
-        ? loadAdminWasteByDepartment(range).then((rows) =>
-            rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
-          )
-        : Promise.resolve([]),
+      loadAdminWasteByDepartment(range).then((rows) =>
+        rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
+      ),
+      loadAdminSalesMargin(range),
     ]);
   return {
     rescuedValue: money(rescue.rescued),
@@ -432,6 +438,8 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     sales,
     productionTransfersAtCost: money(productionTransfersAtCost),
     wasteByDepartment,
+    marginPct: margin.marginPct,
+    marginSales: margin.marginSales,
   };
 }
 

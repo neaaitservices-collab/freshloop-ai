@@ -2,6 +2,13 @@
 
 FreshLoop uses **Prisma + PostgreSQL** (not Supabase client). Apply migrations with `npx prisma migrate deploy` in production.
 
+## Migration `20261209183000_platform_page_load_indexes`
+
+| Index | Rationale |
+|-------|-----------|
+| `receiving_deliveries(created_at DESC)` | Posted delivery strip on `/receive` (`listReceivingDeliveryLogs`). |
+| `invoice_ocr_drafts(staff_id, created_at DESC) WHERE consumed_at IS NULL` | `loadOpenInvoiceScan` per clerk. |
+
 ## Migration `20261107200000_perf_indexes_expand`
 
 | Index | Rationale |
@@ -41,5 +48,6 @@ CREATE INDEX IF NOT EXISTS "recipes_status_idx" ON "recipes"("status");
 - **Platform settings**: 30s via `getPlatformSettings()`.
 - **On-hand lookup** (`GET /api/inventory/on-hand`): cached catalog names + targeted `ILIKE` prefix search before fuzzy match.
 - **Recipe list** (`GET /api/recipes`): slim `select` + 45s `getRecipeListBundle()` cache (shared fields with production bootstrap).
-- **RSC dedupe** (`lib/domains/serverDataCache.ts`): React `cache()` on stock levels, buy list, bootstrap within one render pass.
+- **RSC dedupe** (`lib/domains/serverDataCache.ts`): React `cache()` on stock levels, buy list, production bootstrap, platform settings, receive bootstrap, and admin stats within one render pass.
+- **Waste KPI bounds** (`getCachedRealTimeWastePctBounded`): 30s TTL per half-open window used by `getAdminStoreStatsBundle`.
 - **`GET /api/inventory`**: `getCachedRealTimeWastePct()` when no live scrap bucket preview param.

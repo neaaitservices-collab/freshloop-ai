@@ -993,6 +993,19 @@ export function getCachedRealTimeWastePct(): Promise<WasteKpiReport> {
   );
 }
 
+type WasteKpiBounds = { startDate: Date; endDate: Date; endExclusive: true };
+
+/** Bounded waste KPI (30s TTL per half-open window). Omit bounds for the default lookback. */
+export function getCachedRealTimeWastePctBounded(
+  bounds?: WasteKpiBounds | null
+): Promise<WasteKpiReport> {
+  if (!bounds) return getCachedRealTimeWastePct();
+  const key = `waste-kpi-${bounds.startDate.toISOString()}-${bounds.endDate.toISOString()}`;
+  return rememberLedgerRead(wasteKpiCache, key, WASTE_KPI_CACHE_MS, () =>
+    calculateRealTimeWastePct(bounds)
+  );
+}
+
 /** Double-entry stock move when admin merges duplicate catalog SKUs (per location). */
 export async function transferOnHandForCatalogMerge(
   tx: Prisma.TransactionClient,
