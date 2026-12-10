@@ -14,4 +14,7 @@ test('DeliLabelSurface and settings panel wire preview and print dimensions', ()
   assert.match(panel, /SAMPLE_DELI_LABEL_RECIPE/);
   assert.match(panel, /Save label format/);
   assert.match(panel, /activeUser\?\.role === 'ADMIN'/);
+
+  const entry = readFileSync('components/features/admin/LabelSettingsEntryCard.tsx', 'utf8');
+  assert.match(entry, /LazyLabelSettingsModal/);
 });

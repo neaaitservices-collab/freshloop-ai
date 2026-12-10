@@ -36,6 +36,9 @@ type InvoiceScanSheetProps = ComponentProps<
 type PoEmailPanelProps = ComponentProps<
   typeof import('@/components/features/orders/PoEmailPanel').PoEmailPanel
 >;
+type LabelSettingsModalProps = ComponentProps<
+  typeof import('@/components/features/admin/LabelSettingsModal').LabelSettingsModal
+>;
 
 const InvoiceUploadModalDynamic = dynamic<InvoiceProps>(
   () =>
@@ -88,6 +91,12 @@ const DeliLabelRecipePickerModalDynamic = dynamic<DeliLabelPickerProps>(
   { ssr: false }
 );
 
+const LabelSettingsModalDynamic = dynamic<LabelSettingsModalProps>(
+  () =>
+    import('@/components/features/admin/LabelSettingsModal').then((m) => m.LabelSettingsModal),
+  { ssr: false }
+);
+
 function withModalSuspense<P extends object>(Component: React.ComponentType<P>) {
   return function LazyModalWithSuspense(props: P) {
     return (
@@ -105,3 +114,4 @@ export const LazyManualRecipeCreatorModal = withModalSuspense(ManualRecipeCreato
 export const LazyRecipeProductionModal = withModalSuspense(RecipeProductionModalDynamic);
 export const LazyDeliLabelModal = withModalSuspense(DeliLabelModalDynamic);
 export const LazyDeliLabelRecipePickerModal = withModalSuspense(DeliLabelRecipePickerModalDynamic);
+export const LazyLabelSettingsModal = withModalSuspense(LabelSettingsModalDynamic);

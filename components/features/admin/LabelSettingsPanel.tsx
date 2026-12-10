@@ -15,6 +15,11 @@ import {
   type StoreLabelSettingsResponse,
 } from '@/lib/domains/labels/labelSettingsTypes';
 
+function labelSettingsSnapshot(settings: StoreLabelSettingsResponse): string {
+  const { logoSignedUrl: _signed, ...body } = settings;
+  return JSON.stringify(body);
+}
+
 const TOGGLE_FIELDS: { key: keyof StoreLabelSettingsResponse; label: string }[] = [
   { key: 'showName', label: 'Product name & category' },
   { key: 'showPrice', label: 'Retail price' },
@@ -27,12 +32,21 @@ const TOGGLE_FIELDS: { key: keyof StoreLabelSettingsResponse; label: string }[] 
   { key: 'showBarcode', label: 'Barcode bars' },
 ];
 
-export function LabelSettingsPanel() {
+export function LabelSettingsPanel({
+  layout = 'embedded',
+  onDirtyChange,
+  onSaved,
+}: {
+  layout?: 'embedded' | 'modal';
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: () => void;
+}) {
   const { activeUser } = useRole();
   const isAdmin = activeUser?.role === 'ADMIN';
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [draft, setDraft] = useState<StoreLabelSettingsResponse | null>(null);
+  const [baseline, setBaseline] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [logoBusy, setLogoBusy] = useState(false);
@@ -51,13 +65,18 @@ export function LabelSettingsPanel() {
       };
       if (!res.ok || !json.success || !json.settings) {
         setError(json.error ?? 'Label settings could not be loaded.');
-        setDraft({ ...DEFAULT_STORE_LABEL_SETTINGS, logoSignedUrl: null });
+        const fallback = { ...DEFAULT_STORE_LABEL_SETTINGS, logoSignedUrl: null };
+        setDraft(fallback);
+        setBaseline(labelSettingsSnapshot(fallback));
         return;
       }
       setDraft(json.settings);
+      setBaseline(labelSettingsSnapshot(json.settings));
     } catch {
       setError('Label settings could not be loaded.');
-      setDraft({ ...DEFAULT_STORE_LABEL_SETTINGS, logoSignedUrl: null });
+      const fallback = { ...DEFAULT_STORE_LABEL_SETTINGS, logoSignedUrl: null };
+      setDraft(fallback);
+      setBaseline(labelSettingsSnapshot(fallback));
     } finally {
       setLoading(false);
     }
@@ -66,6 +85,14 @@ export function LabelSettingsPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!draft || !baseline) {
+      onDirtyChange?.(false);
+      return;
+    }
+    onDirtyChange?.(labelSettingsSnapshot(draft) !== baseline);
+  }, [draft, baseline, onDirtyChange]);
 
   const patchDraft = (patch: Partial<StoreLabelSettingsResponse>) => {
     setDraft((current) => (current ? { ...current, ...patch } : current));
@@ -94,7 +121,9 @@ export function LabelSettingsPanel() {
         return;
       }
       setDraft(json.settings);
+      setBaseline(labelSettingsSnapshot(json.settings));
       setMessage('Label format saved.');
+      onSaved?.();
     } catch {
       setError('Label settings could not be saved.');
     } finally {
@@ -121,6 +150,7 @@ export function LabelSettingsPanel() {
         return;
       }
       setDraft(json.settings);
+      setBaseline(labelSettingsSnapshot(json.settings));
       setMessage('Store logo updated.');
     } catch {
       setError('Logo could not be uploaded.');
@@ -146,6 +176,7 @@ export function LabelSettingsPanel() {
         return;
       }
       setDraft(json.settings);
+      setBaseline(labelSettingsSnapshot(json.settings));
       setMessage('Store logo removed.');
     } catch {
       setError('Logo could not be removed.');
@@ -155,23 +186,17 @@ export function LabelSettingsPanel() {
   };
 
   if (loading && !draft) {
-    return <p className="mt-4 text-sm text-zinc-400">Loading label settings…</p>;
+    return <p className="text-sm text-zinc-400">Loading label settings…</p>;
   }
 
   if (!draft) return null;
 
-  return (
-    <section id="labels" className="mt-10 scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-      <h2 className="text-lg font-black text-white">Labels</h2>
-      <p className="mt-1 text-sm text-slate-400">
-        Deli tag size, fields, and store logo for production printing. Times are America/Toronto; prices
-        in CAD.
-      </p>
+  const formBody = (
+    <>
+      {error ? <p className="text-sm font-semibold text-rose-400">{error}</p> : null}
+      {message ? <p className="text-sm font-semibold text-emerald-400">{message}</p> : null}
 
-      {error ? <p className="mt-3 text-sm font-semibold text-rose-400">{error}</p> : null}
-      {message ? <p className="mt-3 text-sm font-semibold text-emerald-400">{message}</p> : null}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className={layout === 'modal' ? 'grid gap-6 lg:grid-cols-2' : 'mt-6 grid gap-6 lg:grid-cols-2'}>
         <div className="space-y-4">
           <fieldset className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
             <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
@@ -379,6 +404,21 @@ export function LabelSettingsPanel() {
           </div>
         </div>
       </div>
+    </>
+  );
+
+  if (layout === 'modal') {
+    return formBody;
+  }
+
+  return (
+    <section id="labels" className="mt-10 scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+      <h2 className="text-lg font-black text-white">Labels</h2>
+      <p className="mt-1 text-sm text-slate-400">
+        Deli tag size, fields, and store logo for production printing. Times are America/Toronto; prices
+        in CAD.
+      </p>
+      {formBody}
     </section>
   );
 }
