@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronRight, Pencil, Plus, Search } from 'lucide-react';
 import type { SupplierRecord } from '@/lib/domains/suppliers/suppliers';
 import { SupplierActivityPanel } from '@/components/features/suppliers/SupplierActivityPanel';
+import { SupplierPriceListPanel } from '@/components/features/suppliers/SupplierPriceListPanel';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils/cn';
@@ -273,6 +274,7 @@ export function SupplierDirectory({
                   <DetailValue>{formatSupplierDate(detail.updatedAt)}</DetailValue>
                 </div>
               </dl>
+              <SupplierPriceListPanel supplierId={detail.id} role={actorRole} />
               <SupplierActivityPanel supplierId={detail.id} role={actorRole} />
             </ModalBody>
             <ModalFooter className="flex gap-3">

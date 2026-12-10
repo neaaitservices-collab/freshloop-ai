@@ -13,6 +13,7 @@ import {
   isStrictlyOlder,
   type TimelineCursor,
 } from '@/lib/domains/suppliers/supplierActivityCursor';
+import { ABOVE_PRICE_LIST_NOTE } from '@/lib/domains/suppliers/abovePriceList';
 import {
   ACTIVITY_PAGE_SIZE,
   ACTIVITY_TYPE_LABELS,
@@ -165,16 +166,19 @@ function changePct(oldCost: number | null, newCost: number | null): string | nul
 }
 
 export function presentActivity(row: ActivityRecord): SupplierTimelineItem {
+  const aboveList = row.type === 'PRICE_CHANGE' && row.note === ABOVE_PRICE_LIST_NOTE;
   const costs =
     row.type === 'PRICE_CHANGE'
       ? joinDetail([
           row.productName,
           money(row.oldCost) && money(row.newCost) ? `${money(row.oldCost)} → ${money(row.newCost)}` : null,
           changePct(row.oldCost, row.newCost),
+          aboveList && row.amount != null ? `Overcharge ${money(row.amount)}` : null,
         ])
       : null;
   const detail = joinDetail([
     costs,
+    aboveList ? ABOVE_PRICE_LIST_NOTE : null,
     row.type === 'CREDIT' ? money(row.amount) : null,
     row.reason ? CREDIT_REASON_LABELS[row.reason] : null,
     row.creditStatus === 'OPEN' ? 'Open' : row.creditStatus === 'RECEIVED' ? 'Received' : null,

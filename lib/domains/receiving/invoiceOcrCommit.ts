@@ -33,6 +33,7 @@ import {
   loadPreConfirmUnitCosts,
   recordInvoicePriceChangeActivities,
 } from '@/lib/domains/suppliers/invoicePriceChangeActivity';
+import { recordAbovePriceListActivities } from '@/lib/domains/suppliers/invoiceAbovePriceListActivity';
 import { type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
@@ -1095,6 +1096,16 @@ export async function commitInvoiceOcrReceipts(input: {
           }
         }
 
+        const packUnitCost = (post: (typeof posts)[number]) => {
+          const sellable =
+            post.packSize > 0 && post.splitFactor > 0 ? post.packSize / post.splitFactor : 1;
+          return sellable > 0 ? post.caseCost / sellable : post.caseCost;
+        };
+        const sellableQty = (post: (typeof posts)[number]) => {
+          const sellable =
+            post.packSize > 0 && post.splitFactor > 0 ? post.packSize / post.splitFactor : 1;
+          return post.casesReceived * sellable;
+        };
         await recordInvoicePriceChangeActivities({
           tx,
           supplierId,
@@ -1103,11 +1114,17 @@ export async function commitInvoiceOcrReceipts(input: {
           actorId: input.staffId,
           posts,
           costBefore,
-          packUnitCost: (post) => {
-            const sellable =
-              post.packSize > 0 && post.splitFactor > 0 ? post.packSize / post.splitFactor : 1;
-            return sellable > 0 ? post.caseCost / sellable : post.caseCost;
-          },
+          packUnitCost,
+        });
+        await recordAbovePriceListActivities({
+          tx,
+          supplierId,
+          vendorInvoiceId: invoiceId,
+          invoiceRef: meta?.invoiceNumber ?? null,
+          actorId: input.staffId,
+          posts,
+          packUnitCost,
+          lineQty: sellableQty,
         });
 
         if (createdHeader && invoiceId) {

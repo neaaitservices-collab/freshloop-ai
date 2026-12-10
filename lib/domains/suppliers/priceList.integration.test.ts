@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { NextRequest } from 'next/server';
+import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
+import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
+import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { prisma } from '@/lib/db/prisma';
+import { ABOVE_PRICE_LIST_NOTE } from '@/lib/domains/suppliers/abovePriceList';
+import { PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+import { POST as uploadPriceList } from '@/app/api/admin/suppliers/[id]/price-lists/route';
+import { POST as checkInvoice } from '@/app/api/admin/suppliers/[id]/price-lists/check-invoice/route';
+
+const hasDb = canRunDbIntegrationTests();
+
+function user(role: AuthSessionUser['role'], id: string): AuthSessionUser {
+  return {
+    id,
+    name: role,
+    email: `${id}@example.com`,
+    role,
+    position: 'Staff',
+    hourlyRate: null,
+  };
+}
+
+test('price list upload activates and flags above-list invoice cost', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+    await prisma.supplierPriceList.count();
+  } catch {
+    t.skip('Database unreachable or price list migration not applied.');
+    return;
+  }
+
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const managerId = `mgr-pl-${stamp}`;
+  const supplier = await prisma.supplier.create({ data: { name: `PL supplier ${stamp}` } });
+  const product = await prisma.product.create({
+    data: {
+      name: `PL product ${stamp}`,
+      department: 'PRODUCE',
+      unitType: 'UNIT',
+      standardCost: 1,
+      retailPrice: 3,
+      catalogActive: true,
+      barcode: `BC-${stamp}`,
+    },
+  });
+
+  t.after(async () => {
+    setManagerStaffTestAuth(null);
+    setReceivingStaffTestAuth(null);
+    await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
+    await prisma.supplierPriceListLine.deleteMany({ where: { list: { supplierId: supplier.id } } }).catch(() => undefined);
+    await prisma.supplierPriceList.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
+    await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+  });
+
+  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  const csv = `Supplier SKU,Product name,Pack,Unit cost,Unit\nBC-${stamp},${product.name},case,2.00,units\n`;
+  const uploadRes = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'upload', fileName: 'list.csv', csvText: csv }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  const uploaded = (await uploadRes.json()) as { success?: boolean; list?: { id: string; lines: Array<{ productId: string | null }> } };
+  assert.equal(uploadRes.status, 200);
+  assert.equal(uploaded.success, true);
+  assert.equal(uploaded.list?.lines[0]?.productId, product.id);
+
+  const activateRes = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'activate', listId: uploaded.list?.id, fileName: 'list.csv' }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(activateRes.status, 200);
+
+  const superseded = await prisma.supplierPriceList.count({
+    where: { supplierId: supplier.id, status: 'SUPERSEDED' },
+  });
+  assert.equal(superseded, 0);
+
+  setReceivingStaffTestAuth(async () => user('RECEIVING_CLERK', `clerk-${stamp}`));
+  const checkRes = await checkInvoice(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists/check-invoice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lines: [{ productId: product.id, quantity: 10, invoiceUnitCost: 2.2 }],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  const check = (await checkRes.json()) as {
+    alerts?: Array<{ overcharge: number }>;
+  };
+  assert.equal(checkRes.status, 200);
+  assert.equal(check.alerts?.[0]?.overcharge, 2);
+
+  assert.ok(PRICE_LIST_TEMPLATE_CSV.includes('Supplier SKU'));
+  assert.equal(ABOVE_PRICE_LIST_NOTE, 'Above price list');
+});

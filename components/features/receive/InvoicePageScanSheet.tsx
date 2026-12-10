@@ -194,6 +194,17 @@ export function InvoicePageScanSheet({
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
+  const [aboveListAlerts, setAboveListAlerts] = useState<
+    Array<{
+      productId: string;
+      productName: string;
+      listUnitCost: number;
+      invoiceUnitCost: number;
+      quantity: number;
+      overcharge: number;
+    }>
+  >([]);
+  const [creditPendingId, setCreditPendingId] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState(false);
   const [supplierBaseline, setSupplierBaseline] = useState<{
     lines: ReviewLine[];
@@ -757,6 +768,55 @@ export function InvoicePageScanSheet({
     });
   };
 
+  useEffect(() => {
+    if (!open || step !== 'review' || !supplierId || !view?.lines.length) {
+      setAboveListAlerts([]);
+      return;
+    }
+    let cancelled = false;
+    const payload = {
+      lines: view.lines
+        .map((line, index) => {
+          const facts = factsForLine(line, lineEdits[index]);
+          const productId = lineEdits[index]?.productId ?? line.productId ?? undefined;
+          const unitCost =
+            typeof lineEdits[index]?.unitCost === 'number' ? lineEdits[index].unitCost : line.unitCost;
+          if (!productId || unitCost == null || unitCost <= 0) return null;
+          return {
+            productId: String(productId),
+            supplierCode: line.supplierCode ?? undefined,
+            lineName: line.name,
+            quantity: facts.quantity ?? line.quantity ?? 0,
+            invoiceUnitCost: unitCost,
+          };
+        })
+        .filter((row): row is NonNullable<typeof row> => row != null),
+    };
+    if (payload.lines.length === 0) {
+      setAboveListAlerts([]);
+      return;
+    }
+    void fetch(`/api/admin/suppliers/${supplierId}/price-lists/check-invoice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .then(async (response) => {
+        const json = (await response.json()) as {
+          success?: boolean;
+          alerts?: typeof aboveListAlerts;
+        };
+        if (cancelled || !response.ok || !json.success || !json.alerts) return;
+        setAboveListAlerts(json.alerts);
+      })
+      .catch(() => {
+        if (!cancelled) setAboveListAlerts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, step, supplierId, view, lineEdits]);
+
   if (!open) return null;
 
   const chips = view?.pages ?? [];
@@ -777,6 +837,36 @@ export function InvoicePageScanSheet({
     invoiceDateNeedsConfirm: view?.invoiceDateNeedsConfirm === true,
     dateConfirmed,
   });
+
+  const createAboveListCredit = async (alert: (typeof aboveListAlerts)[number]) => {
+    if (!supplierId || !manager) return;
+    setCreditPendingId(alert.productId);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/suppliers/${supplierId}/activity`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'CREDIT',
+          amount: alert.overcharge,
+          invoiceRef: view?.invoiceNumber?.trim() || 'Invoice',
+          reason: 'PRICING',
+          note: `Above price list — ${alert.productName}`,
+        }),
+      });
+      const json = (await response.json()) as { success?: boolean; error?: string };
+      if (!response.ok || !json.success) {
+        setError(json.error || 'Credit could not be created.');
+        return;
+      }
+      setAboveListAlerts((current) => current.filter((row) => row.productId !== alert.productId));
+    } catch {
+      setError('Credit could not be created.');
+    } finally {
+      setCreditPendingId(null);
+    }
+  };
+
   const signoff = view ? needsManagerSignoff(view) : false;
   const showOverride = view
     ? showManagerOverride({
@@ -1454,6 +1544,30 @@ export function InvoicePageScanSheet({
             ) : null}
             {step === 'review' ? (
               <>
+                {aboveListAlerts.length > 0 ? (
+                  <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-100">Above price list</p>
+                    {aboveListAlerts.map((alert) => (
+                      <div key={alert.productId} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-amber-50">
+                          {alert.productName}: {formatCad(alert.invoiceUnitCost)} vs list {formatCad(alert.listUnitCost)}{' '}
+                          · overcharge {formatCad(alert.overcharge)}
+                        </p>
+                        {manager ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="min-h-10 shrink-0"
+                            disabled={creditPendingId === alert.productId}
+                            onClick={() => void createAboveListCredit(alert)}
+                          >
+                            Create credit
+                          </Button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 {priceBlocked ? (
                   <p className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
                     Enter a unit price on each Check line. A manager can mark a line not stocked with a reason.
