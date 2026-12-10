@@ -13,6 +13,8 @@ import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
 import type { AdminPeriodFigures, DepartmentAlert, StoreStats } from '@/lib/domains/stats/storeStatsTypes';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import { logServerError } from '@/lib/domains/ai/apiError';
+import { unexplainedLossSinceLastApprovedCount } from '@/lib/domains/inventory/countSessions/lossReport';
 import { rescueRatePct } from '@/lib/domains/stats/rescueCards';
 import {
   scrapBucketInputsFromSettings,
@@ -46,6 +48,19 @@ export type {
 
 function money(value: number): number {
   return Number(value.toFixed(2));
+}
+
+/** Overview metric: log failures and surface null so /admin can render "—". */
+export async function loadSafeOverviewCount(
+  scope: string,
+  load: () => Promise<number>
+): Promise<number | null> {
+  try {
+    return await load();
+  } catch (error) {
+    logServerError(scope, error);
+    return null;
+  }
 }
 
 interface RangeDayTotal {
@@ -474,7 +489,7 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
   const cardBounds = transferRange ?? torontoRange(rolling.from, rolling.to);
   const departmentState = await loadDepartmentRefState();
 
-  const [products, stockLevels, expirations, setting, pendingCredits, rescueTotals] =
+  const [products, stockLevels, expirations, setting, pendingCredits, rescueTotals, unexplainedLossLastCount] =
     await Promise.all([
     loadStatProducts(departmentState.ready),
     getStockLevels(),
@@ -487,10 +502,15 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
       ORDER BY "Product_ID", "timestamp" DESC
     `,
     findLatestStoreSetting(),
-    prisma.receivingDisposition.count({
-      where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
-    }),
+    loadSafeOverviewCount('store-stats.pending-approvals', () =>
+      prisma.receivingDisposition.count({
+        where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
+      })
+    ),
     loadPeriodRescueTotals(cardBounds),
+    loadSafeOverviewCount('store-stats.unexplained-loss-last-count', () =>
+      unexplainedLossSinceLastApprovedCount()
+    ),
   ]);
 
   const levelById = new Map(stockLevels.map((row) => [row.productId, row]));
@@ -584,6 +604,7 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
     lowCount: belowParSkus(stockLevels).length,
     outOfStockCount: outOfStockSkus(stockLevels).length,
     pendingApprovalsCount: pendingCredits,
+    unexplainedLossLastCount,
     rescueVsDiscard: [
       { name: 'Production transfers', units: Number(cardTotals.rescueUnits.toFixed(2)) },
       { name: 'Discard', units: Number(cardTotals.discardUnits.toFixed(2)) },

@@ -10,6 +10,7 @@ import {
   CREDIT_REASONS,
   canReceiveCredit,
   canVoidActivity,
+  filterTimelineItems,
   manualActivityTypesForRole,
   type ActivityFilter,
   type ActivityType,
@@ -118,7 +119,7 @@ export function SupplierActivityPanel({
     setError(null);
     setItems([]);
     setNextCursor(null);
-    void readActivityPage(supplierId, filter, null)
+    void readActivityPage(supplierId, 'all', null)
       .then((page) => {
         if (cancelled) return;
         setItems(page.items);
@@ -135,11 +136,13 @@ export function SupplierActivityPanel({
     return () => {
       cancelled = true;
     };
-  }, [supplierId, filter]);
+  }, [supplierId]);
+
+  const visibleItems = filterTimelineItems(items, filter);
 
   const reload = async () => {
     setError(null);
-    const page = await readActivityPage(supplierId, filter, null);
+    const page = await readActivityPage(supplierId, 'all', null);
     setItems(page.items);
     setNextCursor(page.nextCursor);
     setOpenCredits(page.openCredits);
@@ -150,7 +153,7 @@ export function SupplierActivityPanel({
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await readActivityPage(supplierId, filter, nextCursor);
+      const page = await readActivityPage(supplierId, 'all', nextCursor);
       setItems((current) => {
         const seen = new Set(current.map((item) => `${item.kind}:${item.id}`));
         return [...current, ...page.items.filter((item) => !seen.has(`${item.kind}:${item.id}`))];
@@ -428,13 +431,13 @@ export function SupplierActivityPanel({
         <p className="mt-3 text-sm text-slate-500" role="status">
           Loading activity…
         </p>
-      ) : items.length === 0 ? (
+      ) : visibleItems.length === 0 ? (
         <p className="mt-3 text-sm text-slate-500" role="status">
           No activity yet.
         </p>
       ) : (
         <ul role="list" className="mt-3 space-y-2">
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const showReceive =
               canReceiveCredit(role) &&
               !item.readOnly &&

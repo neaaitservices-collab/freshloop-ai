@@ -1,0 +1,59 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { authErrorResponse } from '@/lib/auth/http';
+import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { isManager } from '@/lib/utils/roles';
+import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import {
+  approveCountSession,
+  getCountSessionDetail,
+  submitCountSession,
+} from '@/lib/domains/inventory/countSessions/countSessions';
+import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
+import { countSessionIdSchema } from '@/lib/security/schemas/countSessions';
+import { z } from 'zod';
+
+export const dynamic = 'force-dynamic';
+
+const actionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('submit') }).strict(),
+  z.object({ action: z.literal('approve') }).strict(),
+]);
+
+type RouteParams = { params: Promise<{ id: string }> };
+
+export async function GET(_req: NextRequest, { params }: RouteParams) {
+  try {
+    const actor = await requireOperationalStaff();
+    const { id } = await params;
+    const sessionId = countSessionIdSchema.parse(id);
+    const hideExpected = !isManager(actor.role);
+    const detail = await getCountSessionDetail({ sessionId, hideExpected });
+    return NextResponse.json({ success: true, ...detail });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Could not load count session.');
+  }
+}
+
+export async function PATCH(req: NextRequest, { params }: RouteParams) {
+  try {
+    const actor = await requireManagerStaff();
+    const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
+    if (limited) return limited;
+    const { id } = await params;
+    const sessionId = countSessionIdSchema.parse(id);
+    const body = await parseJsonBody(req, actionSchema);
+    if (body.action === 'submit') {
+      const session = await submitCountSession({ sessionId, actorId: actor.id });
+      return NextResponse.json({ success: true, session });
+    }
+    const result = await approveCountSession({ sessionId, actorId: actor.id });
+    return NextResponse.json({ success: true, ...result });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Could not update count session.');
+  }
+}

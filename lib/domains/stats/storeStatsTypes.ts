@@ -70,8 +70,10 @@ export interface StoreStats {
   lowCount: number;
   /** Empty shelf on the same catalog. Not included in lowCount. */
   outOfStockCount: number;
-  /** Vendor credits / invoice dispositions awaiting manager review. */
-  pendingApprovalsCount: number;
+  /** Vendor credits / invoice dispositions awaiting manager review. Null when the query failed. */
+  pendingApprovalsCount: number | null;
+  /** COUNT_LOSS dollars since the latest approved physical count. Null when the query failed. */
+  unexplainedLossLastCount: number | null;
   rescueVsDiscard: RescueSlice[];
   revenueDays: RevenueDay[];
   /** Last 7 days — single source for rescue/discard chart (units + retail $). */

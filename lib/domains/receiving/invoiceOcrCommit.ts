@@ -29,6 +29,11 @@ import {
 } from '@/lib/domains/receiving/receivingLogPost';
 import { productYieldSnapshot } from '@/lib/domains/inventory/stock';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
+import {
+  loadPreConfirmUnitCosts,
+  recordInvoicePriceChangeActivities,
+} from '@/lib/domains/suppliers/invoicePriceChangeActivity';
+import { recordAbovePriceListActivities } from '@/lib/domains/suppliers/invoiceAbovePriceListActivity';
 import { type OcrQuantityKind } from '@/lib/domains/receiving/invoiceUnitKind';
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
@@ -1026,6 +1031,10 @@ export async function commitInvoiceOcrReceipts(input: {
           post.productId = productId;
           post.packSize = newCatalogPack(item);
         }
+        const productIdsForCosts = posts
+          .map((post) => post.productId?.trim())
+          .filter((id): id is string => Boolean(id));
+        const costBefore = await loadPreConfirmUnitCosts(tx, productIdsForCosts);
         const settled = await postInvoiceReceiptBatch(tx, posts, {
           staffId: input.staffId,
           supplierName,
@@ -1086,6 +1095,37 @@ export async function commitInvoiceOcrReceipts(input: {
             createdHeader = true;
           }
         }
+
+        const packUnitCost = (post: (typeof posts)[number]) => {
+          const sellable =
+            post.packSize > 0 && post.splitFactor > 0 ? post.packSize / post.splitFactor : 1;
+          return sellable > 0 ? post.caseCost / sellable : post.caseCost;
+        };
+        const sellableQty = (post: (typeof posts)[number]) => {
+          const sellable =
+            post.packSize > 0 && post.splitFactor > 0 ? post.packSize / post.splitFactor : 1;
+          return post.casesReceived * sellable;
+        };
+        await recordInvoicePriceChangeActivities({
+          tx,
+          supplierId,
+          vendorInvoiceId: invoiceId,
+          invoiceRef: meta?.invoiceNumber ?? null,
+          actorId: input.staffId,
+          posts,
+          costBefore,
+          packUnitCost,
+        });
+        await recordAbovePriceListActivities({
+          tx,
+          supplierId,
+          vendorInvoiceId: invoiceId,
+          invoiceRef: meta?.invoiceNumber ?? null,
+          actorId: input.staffId,
+          posts,
+          packUnitCost,
+          lineQty: sellableQty,
+        });
 
         if (createdHeader && invoiceId) {
           const departmentIds = await loadDepartmentCodeMap(tx);

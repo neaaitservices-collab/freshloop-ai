@@ -2,7 +2,7 @@ import { formatCad } from '@/lib/utils/money';
 import type { RoleName } from '@/lib/utils/roles';
 
 /** Rows kept in memory for one timeline page. */
-export const ACTIVITY_PAGE_SIZE = 20;
+export const ACTIVITY_PAGE_SIZE = 50;
 
 export const ACTIVITY_FILTERS = ['all', 'price', 'credits', 'alerts'] as const;
 
@@ -104,4 +104,25 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function isSafeRecordId(value: string): boolean {
   return ID_PATTERN.test(value);
+}
+
+const ALERT_ACTIVITY_TYPES: ActivityType[] = ['SHORT_SHIP', 'QUALITY_REJECT', 'LATE_DELIVERY'];
+
+/** Client-side chip filter for a full timeline page already loaded with filter=all. */
+export function filterTimelineItems(
+  items: SupplierTimelineItem[],
+  filter: ActivityFilter
+): SupplierTimelineItem[] {
+  if (filter === 'all') return items;
+  if (filter === 'price') {
+    return items.filter((item) => item.kind === 'priceVariance' || item.activityType === 'PRICE_CHANGE');
+  }
+  if (filter === 'credits') {
+    return items.filter((item) => item.activityType === 'CREDIT');
+  }
+  return items.filter(
+    (item) =>
+      item.kind === 'quality' ||
+      (item.activityType != null && ALERT_ACTIVITY_TYPES.includes(item.activityType))
+  );
 }

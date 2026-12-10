@@ -4,6 +4,7 @@ import { runSupplierActivity, type ActivityRecord, type QualityRecord, type Supp
 import { decodeCursor, isStrictlyOlder } from '@/lib/domains/suppliers/supplierActivityCursor';
 import {
   ACTIVITY_PAGE_SIZE,
+  filterTimelineItems,
   openCreditsLabel,
   type ActivityType,
   type SupplierTimelineItem,
@@ -173,7 +174,7 @@ test('open credits label counts dollars and rows', () => {
 });
 
 test('timeline pages newest first and does not copy price or quality logs', async () => {
-  const activities = Array.from({ length: 22 }, (_, index) =>
+  const activities = Array.from({ length: 55 }, (_, index) =>
     activity({
       id: `id-${String(index).padStart(3, '0')}`,
       type: 'NOTE',
@@ -228,7 +229,7 @@ test('timeline pages newest first and does not copy price or quality logs', asyn
         scannedUnitCost: 4,
         benchmarkCost: 3,
         variancePct: 33.3,
-        createdAt: at(40),
+        createdAt: at(100),
       },
     ],
     qualities: [
@@ -574,4 +575,40 @@ test('a bad cursor or unknown supplier does not write a row', async () => {
   assert.equal(activities.length, 0);
   const badType = 'DELETE' as ActivityType;
   assert.equal(badType === 'NOTE', false);
+});
+
+test('filterTimelineItems applies client-side chips', () => {
+  const items: SupplierTimelineItem[] = [
+    {
+      id: 'a1',
+      kind: 'activity',
+      readOnly: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      title: 'Price change',
+      detail: '',
+      activityType: 'PRICE_CHANGE',
+      source: 'AUTO',
+      creditStatus: null,
+      amount: null,
+      voidedAt: null,
+      voidReason: null,
+    },
+    {
+      id: 'c1',
+      kind: 'activity',
+      readOnly: false,
+      createdAt: '2026-01-01T00:01:00.000Z',
+      title: 'Credit',
+      detail: '',
+      activityType: 'CREDIT',
+      source: 'MANUAL',
+      creditStatus: 'OPEN',
+      amount: 5,
+      voidedAt: null,
+      voidReason: null,
+    },
+  ];
+  assert.equal(filterTimelineItems(items, 'price').length, 1);
+  assert.equal(filterTimelineItems(items, 'credits').length, 1);
+  assert.equal(filterTimelineItems(items, 'all').length, 2);
 });

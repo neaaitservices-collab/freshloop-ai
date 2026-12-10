@@ -1,8 +1,13 @@
 import { prisma } from '@/lib/domains/inventory/ledger';
+import { markCreditReceivedForDisposition } from '@/lib/domains/suppliers/receivingDispositionCredit';
 import {
   recordReceivingDispositionAnalytics,
   resolveSupplierIdForProductName,
 } from '@/lib/domains/suppliers/analyticsPersistence';
+import {
+  dispositionCreditAmount,
+  upsertOpenCreditForDisposition,
+} from '@/lib/domains/suppliers/receivingDispositionCredit';
 
 export type ReceivingDispositionReason = 'NOT_RECEIVED' | 'REMOVED';
 export type ReceivingDispositionStatus = 'PENDING_CREDIT' | 'RESOLVED';
@@ -69,6 +74,7 @@ export async function createReceivingDisposition(input: {
   reason: ReceivingDispositionReason;
   supplierId?: string | null;
   note?: string | null;
+  actorId?: string | null;
 }): Promise<ReceivingDispositionRow> {
   const isRemoved = input.reason === 'REMOVED';
   const supplierId =
@@ -104,7 +110,17 @@ export async function createReceivingDisposition(input: {
     itemName: input.itemName,
     reason: input.reason,
   }).catch(() => undefined);
-  return toRow(row);
+  const mapped = toRow(row);
+  if (input.reason === 'NOT_RECEIVED' && supplierId) {
+    await upsertOpenCreditForDisposition({
+      dispositionId: row.id,
+      supplierId,
+      amount: dispositionCreditAmount(mapped),
+      invoiceRef: row.externalLogId,
+      actorId: input.actorId?.trim() || 'system',
+    });
+  }
+  return mapped;
 }
 
 export async function resolveVendorCredit(id: string): Promise<ReceivingDispositionRow | null> {
@@ -113,6 +129,7 @@ export async function resolveVendorCredit(id: string): Promise<ReceivingDisposit
       where: { id },
       data: { status: 'RESOLVED', resolvedAt: new Date() },
     });
+    await markCreditReceivedForDisposition(id);
     return toRow(row);
   } catch {
     return null;

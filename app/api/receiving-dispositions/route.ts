@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
       caseCost: body.caseCost,
       reason: body.reason,
       note: body.note ?? null,
+      actorId: actor.id,
     });
 
     const [pendingCredits, hiddenLogIds] = await Promise.all([
