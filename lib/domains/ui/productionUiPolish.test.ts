@@ -54,6 +54,7 @@ const PHONE_POLISH_FILES = [
   'components/features/inventory/SubInventoryTransferBar.tsx',
   'components/features/inventory/SubInventoryTransferList.tsx',
   'components/features/operations/VolumetricScrapForm.tsx',
+  'components/features/production/ProductionActiveBomPanel.tsx',
   'components/features/production/ProductionBomKpiBadges.tsx',
   'components/features/production/ProductionDashboard.tsx',
   'components/features/production/ProductionDashboardHeader.tsx',
@@ -200,9 +201,10 @@ test('production header drops duplicate recipe stats and keeps 44px actions', ()
   assert.equal(header.includes('Grab-n-Go Labels'), false);
 
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
-  assert.equal(dashboard.includes('ProductionActiveBomPanel'), false);
+  assert.match(dashboard, /ProductionActiveBomPanel/);
   assert.equal(dashboard.includes('ProductionBomSection'), false);
   assert.equal(dashboard.includes('Active BOM in Production'), false);
+  assert.match(dashboard, /setEditRecipeId\(recipe\.id\)/);
   assert.match(dashboard, /onExecuteBatch=\{/);
   assert.match(dashboard, /onScrollToCatalog=\{scrollToCatalog\}/);
   assert.match(dashboard, /ProductionRecipeCatalogSection/);
