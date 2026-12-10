@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
 
 export default function InventoryCountsPage() {
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
@@ -48,7 +49,10 @@ export default function InventoryCountsPage() {
       <Link href="/inventory" className="text-sm font-semibold text-emerald-300">
         ← Inventory
       </Link>
-      <h1 className="text-xl font-black text-white">Physical counts</h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-black text-white">Physical counts</h1>
+        <CountDueBadge />
+      </div>
       {error ? <p className="text-sm text-rose-300">{error}</p> : null}
       <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
         <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Location</label>
