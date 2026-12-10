@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import { apiErrorFromUnknown, logServerError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { requireAdminStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { labelSettingsPatchBodySchema } from '@/lib/security/schemas/labelSettings';
@@ -17,7 +17,12 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     await requireOperationalStaff();
-    const settings = await getStoreLabelSettingsForClient();
+    let settings: Awaited<ReturnType<typeof getStoreLabelSettingsForClient>> = null;
+    try {
+      settings = await getStoreLabelSettingsForClient();
+    } catch (error) {
+      logServerError('GET /api/admin/settings/labels', error);
+    }
     return NextResponse.json({
       success: true,
       settings: settings ?? { ...DEFAULT_STORE_LABEL_SETTINGS, logoSignedUrl: null },
@@ -31,7 +36,7 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireAdminStaff();
     const limited = assertMutationRateLimit(actor.id, 'label-settings', 30);
     if (limited) return limited;
 

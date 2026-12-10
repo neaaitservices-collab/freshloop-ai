@@ -1,5 +1,6 @@
 import 'server-only';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { logServerError } from '@/lib/domains/ai/apiError';
 
 export const STORE_LOGOS_BUCKET = 'store-logos';
 const SIGNED_URL_SECONDS = 60 * 30;
@@ -46,11 +47,20 @@ export async function deleteStoreLogo(path: string): Promise<{ ok: true } | { er
 
 export async function createStoreLogoSignedUrl(path: string | null): Promise<string | null> {
   if (!path) return null;
-  const client = supabaseAdmin();
-  if (!client) return null;
-  const { data, error } = await client.storage
-    .from(STORE_LOGOS_BUCKET)
-    .createSignedUrl(path, SIGNED_URL_SECONDS);
-  if (error || !data?.signedUrl) return null;
-  return data.signedUrl;
+  try {
+    const client = supabaseAdmin();
+    if (!client) return null;
+    const { data, error } = await client.storage
+      .from(STORE_LOGOS_BUCKET)
+      .createSignedUrl(path, SIGNED_URL_SECONDS);
+    if (error) {
+      logServerError('store-logo.createSignedUrl', error, { path });
+      return null;
+    }
+    if (!data?.signedUrl) return null;
+    return data.signedUrl;
+  } catch (error) {
+    logServerError('store-logo.createSignedUrl', error, { path });
+    return null;
+  }
 }

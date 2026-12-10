@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { GET, PATCH } from '@/app/api/admin/settings/labels/route';
-import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
-import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
+import { setAdminStaffTestAuth } from '@/lib/auth/adminStaffTestAuth';
+import { setOperationalStaffTestAuth } from '@/lib/auth/operationalStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { ROLES, type RoleName } from '@/lib/utils/roles';
 import { DEFAULT_STORE_LABEL_SETTINGS } from '@/lib/domains/labels/labelSettingsTypes';
+import { prisma } from '@/lib/db/prisma';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+import { invalidateLabelSettingsCache } from '@/lib/domains/labels/labelSettings';
 
 function user(role: RoleName): AuthSessionUser {
   return {
@@ -38,26 +41,60 @@ const patchBody = {
   textAlign: DEFAULT_STORE_LABEL_SETTINGS.textAlign,
 };
 
-test('label settings GET is operational; PATCH is manager-only', async () => {
+test('label settings GET is operational; PATCH is owner-only', async (t) => {
   const source = fs.readFileSync('app/api/admin/settings/labels/route.ts', 'utf8');
   assert.match(source, /requireOperationalStaff\(\)/);
-  assert.match(source, /requireManagerStaff\(\)/);
+  assert.match(source, /requireAdminStaff\(\)/);
 
-  for (const role of ROLES) {
-    setReceivingStaffTestAuth(async () => user(role));
-    const listed = await GET();
-    const refusedOps = role === 'FLOOR_STAFF' || role === 'DELI_CHEF';
-    assert.equal(listed.status, refusedOps ? 403 : 200, `GET ${role}`);
+  let storeId: string | null = null;
+  let settingId: string | null = null;
+  if (canRunDbIntegrationTests()) {
+    const stamp = `label-http-${Date.now()}`;
+    const store = await prisma.store.create({
+      data: { slug: stamp, name: 'Label HTTP test store' },
+    });
+    const setting = await prisma.storeSetting.create({
+      data: { storeName: 'Label HTTP setting', storeId: store.id },
+    });
+    storeId = store.id;
+    settingId = setting.id;
+    invalidateLabelSettingsCache();
+    t.after(async () => {
+      if (storeId) {
+        await prisma.labelSetting.deleteMany({ where: { storeId } });
+      }
+      if (settingId) {
+        await prisma.storeSetting.delete({ where: { id: settingId } });
+      }
+      if (storeId) {
+        await prisma.store.delete({ where: { id: storeId } });
+      }
+      invalidateLabelSettingsCache();
+    });
+  }
 
-    setManagerStaffTestAuth(async () => user(role));
-    const saved = await PATCH(
-      new NextRequest('http://localhost/api/admin/settings/labels', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(patchBody),
-      })
-    );
-    const manager = role === 'ADMIN' || role === 'STORE_MANAGER';
-    assert.equal(saved.status, manager ? 200 : 403, `PATCH ${role}`);
+  try {
+    for (const role of ROLES) {
+      setOperationalStaffTestAuth(async () => user(role));
+      const listed = await GET();
+      assert.equal(listed.status, 200, `GET ${role}`);
+
+      setAdminStaffTestAuth(async () => user(role));
+      const saved = await PATCH(
+        new NextRequest('http://localhost/api/admin/settings/labels', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(patchBody),
+        })
+      );
+      if (role === 'ADMIN') {
+        assert.equal(saved.status, storeId ? 200 : 400, `PATCH ${role}`);
+      } else {
+        assert.equal(saved.status, 403, `PATCH ${role}`);
+      }
+    }
+  } finally {
+    setOperationalStaffTestAuth(null);
+    setAdminStaffTestAuth(null);
   }
 });

@@ -15,11 +15,25 @@ test('label settings persist per store and default to legacy layout', async (t) 
     return;
   }
 
-  const store = await prisma.store.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true } });
-  assert.ok(store, 'seed store required');
+  const stamp = `label-settings-${Date.now()}`;
+  const store = await prisma.store.create({
+    data: { slug: stamp, name: 'Label settings integration store' },
+  });
+  const setting = await prisma.storeSetting.create({
+    data: {
+      storeName: 'Label integration setting',
+      storeId: store.id,
+    },
+  });
 
-  await prisma.labelSetting.deleteMany({ where: { storeId: store.id } });
   invalidateLabelSettingsCache();
+
+  t.after(async () => {
+    await prisma.labelSetting.deleteMany({ where: { storeId: store.id } });
+    await prisma.storeSetting.delete({ where: { id: setting.id } });
+    await prisma.store.delete({ where: { id: store.id } });
+    invalidateLabelSettingsCache();
+  });
 
   const baseline = await getStoreLabelSettings();
   assert.ok(baseline);
@@ -39,9 +53,4 @@ test('label settings persist per store and default to legacy layout', async (t) 
   const loaded = await getStoreLabelSettings();
   assert.equal(loaded?.showBarcode, false);
   assert.equal(loaded?.showBatch, true);
-
-  t.after(async () => {
-    await prisma.labelSetting.deleteMany({ where: { storeId: store.id } });
-    invalidateLabelSettingsCache();
-  });
 });

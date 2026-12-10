@@ -31,7 +31,8 @@ test('production label printing is wired through lazy modals and the BOM panel',
   assert.match(lazy, /LazyDeliLabelRecipePickerModal/);
   assert.match(lazy, /DeliLabelRecipePickerModal/);
   assert.match(lazy, /LazyDeliLabelModal/);
-  assert.match(lazy, /dynamic\(/);
+  assert.match(lazy, /DeliLabelModalDynamic = dynamic</);
+  assert.match(lazy, /import\('@\/components\/features\/recipes\/DeliLabelModal'\)/);
 
   const deliModal = readFileSync('components/features/recipes/DeliLabelModal.tsx', 'utf8');
   assert.match(deliModal, /DeliLabelSurface/);

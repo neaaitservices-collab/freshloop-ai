@@ -6,6 +6,7 @@ import {
   type StoreLabelSettingsResponse,
 } from '@/lib/domains/labels/labelSettingsTypes';
 import { mapLabelSettingRow } from '@/lib/domains/labels/parseLabelSettings';
+import { logServerError } from '@/lib/domains/ai/apiError';
 import { createStoreLogoSignedUrl } from '@/lib/domains/labels/storeLogoStorage';
 
 const LABEL_SETTINGS_CACHE_MS = 15_000;
@@ -22,10 +23,16 @@ async function loadForStore(storeId: string): Promise<StoreLabelSettings> {
 }
 
 async function withSignedLogo(settings: StoreLabelSettings): Promise<StoreLabelSettingsResponse> {
-  const logoSignedUrl = settings.logoPath
-    ? await createStoreLogoSignedUrl(settings.logoPath)
-    : null;
-  return { ...settings, logoSignedUrl };
+  if (!settings.logoPath) {
+    return { ...settings, logoSignedUrl: null };
+  }
+  try {
+    const logoSignedUrl = await createStoreLogoSignedUrl(settings.logoPath);
+    return { ...settings, logoSignedUrl };
+  } catch (error) {
+    logServerError('label-settings.signed-logo-url', error, { logoPath: settings.logoPath });
+    return { ...settings, logoSignedUrl: null };
+  }
 }
 
 export async function getStoreLabelSettingsForClient(): Promise<StoreLabelSettingsResponse | null> {

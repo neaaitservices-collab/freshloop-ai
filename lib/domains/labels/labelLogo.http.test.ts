@@ -19,20 +19,28 @@ function user(role: RoleName): AuthSessionUser {
   };
 }
 
-test('label logo routes require admin', async () => {
+test('label logo routes require owner before reading upload body', async () => {
   const source = fs.readFileSync('app/api/admin/settings/label-logo/route.ts', 'utf8');
-  assert.match(source, /requireAdminStaff\(\)/);
+  const postBody = source.slice(source.indexOf('export async function POST'));
+  const formIdx = postBody.indexOf('formData');
+  const authIdx = postBody.indexOf('requireAdminStaff');
+  assert.ok(authIdx >= 0 && formIdx > authIdx, 'requireAdminStaff must run before formData');
 
-  for (const role of ROLES) {
-    setManagerStaffTestAuth(async () => user(role));
-    const blockedPost = await POST(
-      new NextRequest('http://localhost/api/admin/settings/label-logo', { method: 'POST' })
-    );
-    setAdminStaffTestAuth(async () => user(role));
-    const blockedDelete = await DELETE();
-    if (role !== 'ADMIN') {
-      assert.equal(blockedPost.status, 403, `POST ${role}`);
-      assert.equal(blockedDelete.status, 403, `DELETE ${role}`);
+  try {
+    for (const role of ROLES) {
+      setManagerStaffTestAuth(null);
+      setAdminStaffTestAuth(async () => user(role));
+      const blockedPost = await POST(
+        new NextRequest('http://localhost/api/admin/settings/label-logo', { method: 'POST' })
+      );
+      const blockedDelete = await DELETE();
+      if (role !== 'ADMIN') {
+        assert.equal(blockedPost.status, 403, `POST ${role}`);
+        assert.equal(blockedDelete.status, 403, `DELETE ${role}`);
+      }
     }
+  } finally {
+    setManagerStaffTestAuth(null);
+    setAdminStaffTestAuth(null);
   }
 });
