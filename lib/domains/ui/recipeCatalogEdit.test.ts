@@ -50,6 +50,7 @@ function installDom(): () => void {
   globalThis.HTMLElement = view.HTMLElement;
   globalThis.Node = view.Node;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // Restore the DOM after the click so later tests in this process keep their own document.
   return () => {
     globalThis.window = previousWindow;
     globalThis.document = previousDocument;
