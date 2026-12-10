@@ -262,7 +262,14 @@ export const supplierActivityDb: SupplierActivityDb = {
       },
       data: { creditStatus: 'RECEIVED', resolvedAt },
     });
-    return finishConditionalUpdate(supplierId, activityId, updated.count);
+    const result = await finishConditionalUpdate(supplierId, activityId, updated.count);
+    if (result.outcome === 'updated') {
+      const { resolveDispositionFromCreditNote } = await import(
+        '@/lib/domains/suppliers/receivingDispositionCredit'
+      );
+      await resolveDispositionFromCreditNote(result.row.note);
+    }
+    return result;
   },
   async voidActivity({ supplierId, activityId, voidedAt, voidReason }) {
     const updated = await prisma.supplierActivity.updateMany({
