@@ -1,0 +1,83 @@
+import { prisma } from '@/lib/db/prisma';
+import { resolveInventoryStoreId } from '@/lib/domains/manufacturing/prepIngredientOptions';
+import {
+  DEFAULT_STORE_LABEL_SETTINGS,
+  type StoreLabelSettings,
+} from '@/lib/domains/labels/labelSettingsTypes';
+import { mapLabelSettingRow } from '@/lib/domains/labels/parseLabelSettings';
+
+const LABEL_SETTINGS_CACHE_MS = 15_000;
+let cached: { at: number; storeId: string; value: Promise<StoreLabelSettings> } | null = null;
+
+export function invalidateLabelSettingsCache(): void {
+  cached = null;
+}
+
+async function loadForStore(storeId: string): Promise<StoreLabelSettings> {
+  const row = await prisma.labelSetting.findUnique({ where: { storeId } });
+  if (!row) return { ...DEFAULT_STORE_LABEL_SETTINGS };
+  return mapLabelSettingRow(row);
+}
+
+export async function getStoreLabelSettings(): Promise<StoreLabelSettings | null> {
+  const storeId = await resolveInventoryStoreId();
+  if (!storeId) return null;
+
+  const now = Date.now();
+  if (cached && cached.storeId === storeId && now - cached.at < LABEL_SETTINGS_CACHE_MS) {
+    return cached.value;
+  }
+  const value = loadForStore(storeId);
+  cached = { at: now, storeId, value };
+  return value;
+}
+
+export async function saveStoreLabelSettings(patch: StoreLabelSettings): Promise<StoreLabelSettings | null> {
+  const storeId = await resolveInventoryStoreId();
+  if (!storeId) return null;
+
+  const existing = await prisma.labelSetting.findUnique({
+    where: { storeId },
+    select: { logoPath: true },
+  });
+
+  const data = {
+    sizePreset: patch.sizePreset,
+    customWidthMm: patch.customWidthMm,
+    customHeightMm: patch.customHeightMm,
+    showName: patch.showName,
+    showPrice: patch.showPrice,
+    showUnitPrice: patch.showUnitPrice,
+    showIngredients: patch.showIngredients,
+    showAllergens: patch.showAllergens,
+    showMadeOn: patch.showMadeOn,
+    showBestBefore: patch.showBestBefore,
+    showBatch: patch.showBatch,
+    showBarcode: patch.showBarcode,
+    logoPosition: patch.logoPosition,
+    fontScale: patch.fontScale,
+    textAlign: patch.textAlign,
+    logoPath: existing?.logoPath ?? patch.logoPath,
+  };
+
+  await prisma.labelSetting.upsert({
+    where: { storeId },
+    create: { storeId, ...data },
+    update: data,
+  });
+  invalidateLabelSettingsCache();
+  return loadForStore(storeId);
+}
+
+export async function updateStoreLogoPath(logoPath: string | null): Promise<StoreLabelSettings | null> {
+  const storeId = await resolveInventoryStoreId();
+  if (!storeId) return null;
+
+  await prisma.labelSetting.upsert({
+    where: { storeId },
+    create: { storeId, logoPath },
+    update: { logoPath },
+  });
+  invalidateLabelSettingsCache();
+  return loadForStore(storeId);
+}

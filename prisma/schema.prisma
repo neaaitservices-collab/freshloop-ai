@@ -276,8 +276,9 @@ model Store {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  settings   StoreSetting[]
-  laborWeeks StoreLaborWeek[]
+  settings      StoreSetting[]
+  laborWeeks    StoreLaborWeek[]
+  labelSettings LabelSetting?
 
   @@map("stores")
 }
@@ -363,6 +364,31 @@ model StoreSetting {
   @@index([updatedAt])
   @@index([storeId])
   @@map("store_settings")
+}
+
+model LabelSetting {
+  id              String   @id @default(uuid())
+  storeId         String   @unique @map("store_id")
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  logoPath        String?  @map("logo_path")
+  sizePreset      String   @default("3x2") @map("size_preset")
+  customWidthMm   Float?   @map("custom_width_mm")
+  customHeightMm  Float?   @map("custom_height_mm")
+  showName        Boolean  @default(true) @map("show_name")
+  showPrice       Boolean  @default(true) @map("show_price")
+  showUnitPrice   Boolean  @default(false) @map("show_unit_price")
+  showIngredients Boolean  @default(true) @map("show_ingredients")
+  showAllergens   Boolean  @default(true) @map("show_allergens")
+  showMadeOn      Boolean  @default(true) @map("show_made_on")
+  showBestBefore  Boolean  @default(false) @map("show_best_before")
+  showBatch       Boolean  @default(false) @map("show_batch")
+  showBarcode     Boolean  @default(true) @map("show_barcode")
+  logoPosition    String   @default("none") @map("logo_position")
+  fontScale       String   @default("md") @map("font_scale")
+  textAlign       String   @default("center") @map("text_align")
+  updatedAt       DateTime @updatedAt
+
+  @@map("label_settings")
 }
 
 model User {
