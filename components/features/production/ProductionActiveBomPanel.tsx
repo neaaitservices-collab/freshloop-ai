@@ -12,7 +12,6 @@ import { ArrowDown, ArrowUp, ChefHat, Printer, UtensilsCrossed } from 'lucide-re
 import type { RecipeFusionResult } from '@/lib/types';
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
 import { manufacturingCatalogIsReadOnly } from '@/lib/domains/manufacturing/fallbackRecipes';
-import type { ProductionBomSummary } from '@/components/features/production/ProductionBomKpiBadges';
 import { Button } from '@/components/ui/Button';
 import { ScrollTable } from '@/components/ui/layout';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
@@ -36,18 +35,12 @@ interface ProductionActiveBomPanelProps {
   recipes: RecipeFusionResult[];
   onPrintDeliLabel?: (recipe: RecipeFusionResult) => void;
   onEditRecipe: (recipe: RecipeFusionResult) => void;
-  hideExecutiveSummary?: boolean;
-  onSummaryChange?: (summary: ProductionBomSummary) => void;
-  dense?: boolean;
   /** Managers/admins see Edit. Kitchen staff see read-only rows. */
   canEditRecipes?: boolean;
   /** Hydrated from `/api/production/bootstrap` to skip mount `GET /api/manufacturing`. */
   initialManufacturingCatalog?: KitchenRecipeDefinition[] | null;
-  /** Wide main column vs omitted (legacy `dense` still tightens table padding). */
-  layout?: 'wide' | 'compact';
   onCreateBom?: () => void;
   loadError?: string | null;
-  summaryLoading?: boolean;
   onManufacturingReadOnlyChange?: (readOnly: boolean) => void;
   className?: string;
 }
@@ -177,19 +170,13 @@ export const ProductionActiveBomPanel = forwardRef<
   recipes,
   onPrintDeliLabel,
   onEditRecipe,
-  hideExecutiveSummary = false,
-  onSummaryChange,
-  dense = false,
-  layout = 'wide',
   canEditRecipes = true,
   initialManufacturingCatalog = null,
   onCreateBom,
   loadError = null,
-  summaryLoading = false,
   onManufacturingReadOnlyChange,
   className,
 }, ref) {
-  const isCompactLayout = layout === 'compact' || dense;
   const [sortKey, setSortKey] = useState<BomSortKey>('status');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -334,10 +321,6 @@ export const ProductionActiveBomPanel = forwardRef<
     return { totalRecipes, belowPar, totalYield, avgMargin };
   }, [rows]);
 
-  useEffect(() => {
-    onSummaryChange?.(summary);
-  }, [summary, onSummaryChange]);
-
   const allVisibleSelected =
     rows.length > 0 && rows.every((r) => selectedIds.has(r.recipe.id));
   const toggleAll = useCallback(() => {
@@ -397,41 +380,35 @@ export const ProductionActiveBomPanel = forwardRef<
         </div>
       ) : null}
 
-      {!hideExecutiveSummary ? (
-        <div className="grid grid-cols-2 gap-px border-b border-slate-800/90 bg-slate-800/90">
-          {[
-            { label: 'Total recipes', value: String(summary.totalRecipes), tone: 'text-white' },
-            {
-              label: 'Below par / needs prep',
-              value: String(summary.belowPar),
-              tone: summary.belowPar > 0 ? 'text-rose-400' : 'text-slate-300',
-            },
-            {
-              label: 'Total projected yield',
-              value: `${summary.totalYield} portions`,
-              tone: 'text-emerald-300',
-            },
-            {
-              label: 'Avg. margin',
-              value: `${summary.avgMargin.toFixed(1)}%`,
-              tone: 'text-emerald-400',
-            },
-          ].map((item) => (
-            <div key={item.label} className="min-w-0 bg-slate-950/90 px-4 py-3 sm:px-5 sm:py-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                {item.label}
-              </p>
-              {summaryLoading ? (
-                <div className="mt-2 h-6 w-16 animate-pulse rounded bg-slate-800" />
-              ) : (
-                <p className={cn('mt-1 font-mono text-lg font-black tabular-nums', item.tone)}>
-                  {item.value}
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <div className="grid grid-cols-2 gap-px border-b border-slate-800/90 bg-slate-800/90">
+        {[
+          { label: 'Total recipes', value: String(summary.totalRecipes), tone: 'text-white' },
+          {
+            label: 'Below par / needs prep',
+            value: String(summary.belowPar),
+            tone: summary.belowPar > 0 ? 'text-rose-400' : 'text-slate-300',
+          },
+          {
+            label: 'Total projected yield',
+            value: `${summary.totalYield} portions`,
+            tone: 'text-emerald-300',
+          },
+          {
+            label: 'Avg. margin',
+            value: `${summary.avgMargin.toFixed(1)}%`,
+            tone: 'text-emerald-400',
+          },
+        ].map((item) => (
+          <div key={item.label} className="min-w-0 bg-slate-950/90 px-4 py-3 sm:px-5 sm:py-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              {item.label}
+            </p>
+            <p className={cn('mt-1 font-mono text-lg font-black tabular-nums', item.tone)}>
+              {item.value}
+            </p>
+          </div>
+        ))}
+      </div>
 
       {/* Table */}
       {rows.length === 0 ? (
@@ -467,10 +444,7 @@ export const ProductionActiveBomPanel = forwardRef<
       ) : (
         <>
         <ul
-          className={cn(
-            'divide-y divide-slate-800/80',
-            isCompactLayout ? 'block' : 'lg:hidden'
-          )}
+          className="divide-y divide-slate-800/80 lg:hidden"
         >
           {rows.map(({ recipe, portions, status, retailTotal }) => (
             <li
@@ -545,7 +519,7 @@ export const ProductionActiveBomPanel = forwardRef<
             </li>
           ))}
         </ul>
-        <ScrollTable className={cn(isCompactLayout ? 'hidden' : 'hidden lg:block')}>
+        <ScrollTable className="hidden lg:block">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-slate-800 bg-slate-950/80 text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -615,7 +589,7 @@ export const ProductionActiveBomPanel = forwardRef<
                   onClick={canEditRecipes ? () => onEditRecipe(recipe) : undefined}
                 >
                   <td
-                    className={cn('px-3', dense ? 'py-2' : 'px-4 py-4 sm:px-6')}
+                    className="px-4 py-4 sm:px-6"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <input
@@ -627,10 +601,7 @@ export const ProductionActiveBomPanel = forwardRef<
                     />
                   </td>
                   <td
-                    className={cn(
-                      'max-w-[240px] sm:max-w-md',
-                      dense ? 'px-3 py-2' : 'px-4 py-4 sm:px-6'
-                    )}
+                    className="max-w-[240px] px-4 py-4 sm:max-w-md sm:px-6"
                   >
                     <div className="flex flex-col gap-1">
                       <span
@@ -646,7 +617,7 @@ export const ProductionActiveBomPanel = forwardRef<
                       </span>
                     </div>
                   </td>
-                  <td className={cn('px-3', dense ? 'py-2' : 'py-4')}>
+                  <td className="px-3 py-4">
                     <StatusBadge status={status} />
                   </td>
                   <td className="px-4 py-4 text-right">
