@@ -14,9 +14,11 @@ test('production label printing is wired through lazy modals, the header, and th
   assert.match(dashboard, /PRODUCTION_DELI_LABEL_PRINT_ENABLED \? handlePrintLabelsRequest/);
   assert.match(dashboard, /onOpenDeliModal=\{/);
   assert.match(dashboard, /setSelectedDeliRecipe/);
-  assert.equal(dashboard.includes('ProductionActiveBomPanel'), false);
+  assert.match(dashboard, /ProductionActiveBomPanel/);
   assert.equal(dashboard.includes('ProductionBomSection'), false);
-  assert.equal(dashboard.includes('bomPrintRef'), false);
+  assert.match(dashboard, /bomPrintRef/);
+  assert.match(dashboard, /getSelectedRecipes\(\)/);
+  assert.match(dashboard, /handleBulkPrintDeliLabels\(selected\)/);
   assert.equal(dashboard.includes('Active BOM in Production'), false);
 
   const header = readFileSync('components/features/production/ProductionDashboardHeader.tsx', 'utf8');

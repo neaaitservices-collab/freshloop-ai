@@ -306,7 +306,7 @@ model StoreLaborWeek {
   hoursSaved       Decimal  @map("hours_saved") @db.Decimal(10, 2)
   hourlyRateCents  Int      @map("hourly_rate_cents")
   createdById      String?  @map("created_by")
-  createdAt        DateTime @default(now()) @map("created_at")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@unique([storeId, weekStart])
   @@index([storeId, weekStart])
@@ -348,7 +348,7 @@ model InventoryTransaction {
   @@index([transactionType, timestamp])
   @@index([transactionType, toLocation, timestamp])
   @@index([fromLocation, toLocation])
-  @@index([productId, fromLocation, toLocation])
+  @@index([productId, fromLocation, toLocation], map: "Inventory_Transactions_Product_ID_From_To_idx")
   @@index([productId, toLocation])
   @@index([referenceId])
   @@index([expirationDate])
@@ -384,7 +384,7 @@ model StoreSetting {
   lastMonthlyFullCountAt    DateTime? @map("last_monthly_full_count_at")
   updatedAt                 DateTime @updatedAt
 
-  @@index([updatedAt])
+  @@index([updatedAt(sort: Desc)], map: "store_settings_updatedAt_idx")
   @@index([storeId])
   @@map("store_settings")
 }
@@ -757,7 +757,7 @@ model PriceVarianceLog {
   product           Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
   vendorInvoiceId   String?       @map("vendor_invoice_id")
   vendorInvoice     VendorInvoice? @relation(fields: [vendorInvoiceId], references: [id], onDelete: SetNull)
-  itemName          String
+  itemName          String        @map("item_name")
   scannedUnitCost   Float         @map("scanned_unit_cost")
   benchmarkCost     Float         @map("benchmark_cost")
   variancePct       Float         @map("variance_pct")
@@ -781,7 +781,7 @@ model SupplierQualityEvent {
   vendorInvoiceId        String?  @map("vendor_invoice_id")
   receivingDispositionId String?               @map("receiving_disposition_id")
   receivingDisposition   ReceivingDisposition? @relation(fields: [receivingDispositionId], references: [id], onDelete: SetNull)
-  itemName               String?
+  itemName               String?               @map("item_name")
   metadata               Json?
   createdAt              DateTime              @default(now()) @map("created_at")
 
@@ -949,8 +949,9 @@ model InvoiceOcrDraft {
   createdAt  DateTime  @default(now()) @map("created_at")
 
   @@index([expiresAt])
-  // Partial index in migration: WHERE consumed_at IS NULL (see 20261209183000_platform_page_load_indexes).
-  @@index([staffId, createdAt(sort: Desc)], map: "invoice_ocr_drafts_staff_open_idx")
+  // Open-scan partial index (staff_id, created_at DESC) WHERE consumed_at IS NULL
+  // lives only in migration 20261209183000_platform_page_load_indexes.
+  // Prisma cannot represent that partial index. `prisma migrate dev` must never run against a DB with data.
   @@map("invoice_ocr_drafts")
 }
 
@@ -986,7 +987,7 @@ model SupplierInvoiceDocument {
   lineAliases        SupplierInvoiceLineAlias[]
   events             SupplierInvoiceEvent[]
 
-  @@unique([supplierId, invoiceKey, invoiceDateKey])
+  @@unique([supplierId, invoiceKey, invoiceDateKey], map: "supplier_invoice_documents_supplier_id_invoice_key_invoice_date")
   @@index([supplierId, invoiceKeyCompact])
   @@index([supplierId])
   @@map("supplier_invoice_documents")
@@ -994,7 +995,7 @@ model SupplierInvoiceDocument {
 
 /// Line identity is assigned once. Printed text aligns rescans; catalog match does not.
 model SupplierInvoiceLine {
-  id         String                  @id @default(uuid())
+  id         String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
   documentId String                  @map("document_id")
   document   SupplierInvoiceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
   printedKey String                  @map("printed_key")
@@ -1049,7 +1050,7 @@ model SupplierInvoiceLineAlias {
   actorId    String                  @map("actor_id")
   createdAt  DateTime                @default(now()) @map("created_at")
 
-  @@unique([documentId, printedKey, occurrence])
+  @@unique([documentId, printedKey, occurrence], map: "supplier_invoice_line_aliases_document_id_printed_key_occurrenc")
   @@index([lineId])
   @@map("supplier_invoice_line_aliases")
 }
@@ -1090,7 +1091,7 @@ model ReceivingDelivery {
   productName      String   @map("product_name")
   createdAt        DateTime @default(now()) @map("created_at")
 
-  @@index([createdAt])
+  @@index([createdAt(sort: Desc)], map: "receiving_deliveries_created_at_idx")
   @@map("receiving_deliveries")
 }
 

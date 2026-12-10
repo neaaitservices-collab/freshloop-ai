@@ -22,7 +22,8 @@ export type ProductionDashboardHeaderProps = {
   wasteKpiRefreshError?: string | null;
 };
 
-const actionClass = 'min-h-11 shrink-0 snap-start whitespace-nowrap px-3 text-xs sm:px-4';
+const actionClass =
+  'box-border min-h-11 h-auto w-full min-w-0 flex-col items-center justify-center gap-1 overflow-hidden whitespace-normal break-words px-1 py-2 text-center text-xs leading-tight sm:w-auto sm:flex-row sm:gap-2 sm:overflow-visible sm:whitespace-nowrap sm:px-4';
 
 export function ProductionDashboardHeader({
   mobileSection,
@@ -56,11 +57,11 @@ export function ProductionDashboardHeader({
               Production Dashboard
             </h1>
           </div>
-          <div className="flex min-w-0 items-start gap-2 lg:max-w-xl lg:justify-end">
+          <div className="min-w-0 lg:max-w-xl lg:justify-end">
             <div
               role="toolbar"
               aria-label="Production actions"
-              className="-mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:thin] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
+              className="grid w-full min-w-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:justify-end"
             >
               {canEditBom ? (
                 <Button
@@ -69,8 +70,8 @@ export function ProductionDashboardHeader({
                   className={`${actionClass} border-emerald-500/40 bg-slate-950 font-bold text-emerald-300`}
                   onClick={onNewBom}
                 >
-                  <Plus className="h-4 w-4 text-emerald-400" aria-hidden />
-                  New BOM
+                  <Plus className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />
+                  <span className="max-w-full">New BOM</span>
                 </Button>
               ) : null}
               {canExecuteBom ? (
@@ -80,8 +81,8 @@ export function ProductionDashboardHeader({
                   className={`${actionClass} border-amber-500/40 bg-amber-400/90 font-black text-slate-950`}
                   onClick={onExecuteBatch}
                 >
-                  <ChefHat className="h-4 w-4" aria-hidden />
-                  Execute batch
+                  <ChefHat className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="max-w-full">Execute batch</span>
                 </Button>
               ) : null}
               {labelPrintEnabled && onPrintLabels ? (
@@ -91,18 +92,18 @@ export function ProductionDashboardHeader({
                   className={`${actionClass} border-emerald-500/35 bg-emerald-500/10 font-bold text-emerald-200`}
                   onClick={onPrintLabels}
                 >
-                  <Printer className="h-4 w-4" aria-hidden />
-                  Print labels
+                  <Printer className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="max-w-full">Print labels</span>
                 </Button>
               ) : null}
               <Button
                 type="button"
                 variant="secondary"
-                className={`${actionClass} font-bold`}
+                className={`${actionClass} hidden font-bold sm:inline-flex`}
                 onClick={onScrollToCatalog}
               >
-                <BookOpen className="h-4 w-4" aria-hidden />
-                Catalog
+                <BookOpen className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="max-w-full">Catalog</span>
               </Button>
             </div>
           </div>
