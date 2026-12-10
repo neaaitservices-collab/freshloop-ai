@@ -8,6 +8,19 @@ import {
   saveStoreLabelSettings,
 } from '@/lib/domains/labels/labelSettings';
 import { DEFAULT_STORE_LABEL_SETTINGS } from '@/lib/domains/labels/labelSettingsTypes';
+import { resolveInventoryStoreId } from '@/lib/domains/manufacturing/prepIngredientOptions';
+
+async function pinActiveStore(settingId: string): Promise<string> {
+  const bumped = await prisma.storeSetting.update({
+    where: { id: settingId },
+    data: { updatedAt: new Date() },
+    select: { storeId: true },
+  });
+  if (!bumped.storeId) {
+    throw new Error('integration store setting is missing storeId');
+  }
+  return bumped.storeId;
+}
 
 test('label settings persist per store and default to legacy layout', async (t) => {
   if (!canRunDbIntegrationTests()) {
@@ -35,11 +48,17 @@ test('label settings persist per store and default to legacy layout', async (t) 
     invalidateLabelSettingsCache();
   });
 
+  await pinActiveStore(setting.id);
+  invalidateLabelSettingsCache();
+  assert.equal(await resolveInventoryStoreId(), store.id);
+
   const baseline = await getStoreLabelSettings();
   assert.ok(baseline);
   assert.equal(baseline!.showBarcode, DEFAULT_STORE_LABEL_SETTINGS.showBarcode);
   assert.equal(baseline!.sizePreset, DEFAULT_STORE_LABEL_SETTINGS.sizePreset);
 
+  await pinActiveStore(setting.id);
+  invalidateLabelSettingsCache();
   const saved = await saveStoreLabelSettings({
     ...DEFAULT_STORE_LABEL_SETTINGS,
     showBarcode: false,
@@ -49,6 +68,7 @@ test('label settings persist per store and default to legacy layout', async (t) 
   assert.equal(saved!.showBarcode, false);
   assert.equal(saved!.showBatch, true);
 
+  await pinActiveStore(setting.id);
   invalidateLabelSettingsCache();
   const loaded = await getStoreLabelSettings();
   assert.equal(loaded?.showBarcode, false);

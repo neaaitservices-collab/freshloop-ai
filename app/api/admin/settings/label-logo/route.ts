@@ -5,14 +5,12 @@ import { requireAdminStaff } from '@/lib/auth/guardRoute';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { resolveInventoryStoreId } from '@/lib/domains/manufacturing/prepIngredientOptions';
 import { validateLogoUpload } from '@/lib/domains/labels/logoValidation';
-import {
-  deleteStoreLogo,
-  uploadStoreLogo,
-} from '@/lib/domains/labels/storeLogoStorage';
+import { deleteStoreLogo } from '@/lib/domains/labels/storeLogoStorage';
 import {
   getStoreLabelSettingsForClient,
   updateStoreLogoPath,
 } from '@/lib/domains/labels/labelSettings';
+import { replaceStoreLogoUpload } from '@/lib/domains/labels/replaceStoreLogo';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,23 +37,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: checked.error }, { status: 400 });
     }
 
-    const existing = await getStoreLabelSettingsForClient();
-    if (existing?.logoPath) {
-      await deleteStoreLogo(existing.logoPath);
+    const replaced = await replaceStoreLogoUpload(storeId, checked.ok);
+    if ('error' in replaced) {
+      return NextResponse.json({ success: false, error: replaced.error }, { status: 502 });
     }
 
-    const uploaded = await uploadStoreLogo(
-      storeId,
-      checked.ok.buffer,
-      checked.ok.contentType,
-      checked.ok.extension
-    );
-    if ('error' in uploaded) {
-      return NextResponse.json({ success: false, error: uploaded.error }, { status: 502 });
-    }
-
-    const settings = await updateStoreLogoPath(uploaded.path);
-    return NextResponse.json({ success: true, settings });
+    return NextResponse.json({ success: true, settings: replaced.settings });
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

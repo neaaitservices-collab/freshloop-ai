@@ -6,6 +6,7 @@ import { Printer, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { DeliLabelSurface } from '@/components/features/labels/DeliLabelSurface';
+import { isLegacyLabelPreset } from '@/lib/domains/labels/labelPresets';
 import {
   DEFAULT_STORE_LABEL_SETTINGS,
   type StoreLabelSettingsResponse,
@@ -63,6 +64,8 @@ export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps)
 
   if (!recipe) return null;
 
+  const legacyLayout = isLegacyLabelPreset(labelSettings);
+
   const handlePrint = () => {
     window.print();
   };
@@ -100,8 +103,8 @@ export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps)
         <DeliLabelSurface
           recipe={recipe}
           settings={labelSettings}
-          printStyleId={PRINT_STYLE_ID}
-          className="mx-auto w-full max-w-[320px]"
+          printStyleId={legacyLayout ? undefined : PRINT_STYLE_ID}
+          className={legacyLayout ? 'mx-auto w-full max-w-[320px]' : 'mx-auto'}
         />
       </ModalBody>
 

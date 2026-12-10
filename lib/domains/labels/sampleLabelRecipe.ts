@@ -25,6 +25,8 @@ export const SAMPLE_DELI_LABEL_RECIPE: RecipeFusionResult = {
       estimatedCost: 2.4,
     },
   ],
+  portionSize: '~310 g',
+  portionWeightGrams: 310,
   estimatedYield: '8 portions · ~310 g each',
   estimatedCost: 9.7,
   targetRetailPrice: 7.99,

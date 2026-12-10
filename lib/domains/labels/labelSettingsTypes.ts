@@ -1,4 +1,5 @@
 export const LABEL_SIZE_PRESETS = [
+  'legacy',
   '2x1',
   '2.25x1.25',
   '3x2',
@@ -44,7 +45,7 @@ export type StoreLabelSettingsResponse = StoreLabelSettings & {
 
 export const DEFAULT_STORE_LABEL_SETTINGS: StoreLabelSettings = {
   logoPath: null,
-  sizePreset: '3x2',
+  sizePreset: 'legacy',
   customWidthMm: null,
   customHeightMm: null,
   showName: true,

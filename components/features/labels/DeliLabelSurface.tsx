@@ -2,7 +2,8 @@
 
 import type { RecipeFusionResult } from '@/lib/types';
 import type { StoreLabelSettingsResponse } from '@/lib/domains/labels/labelSettingsTypes';
-import { labelDimensionsMm } from '@/lib/domains/labels/labelPresets';
+import { labelDimensionsMm, isLegacyLabelPreset } from '@/lib/domains/labels/labelPresets';
+import { deliLabelUnitPriceLine } from '@/lib/domains/labels/deliLabelUnitPrice';
 import { bestBeforeToronto, packedDateToronto } from '@/lib/domains/labels/labelDates';
 import { cn } from '@/lib/utils/cn';
 
@@ -36,12 +37,13 @@ export function DeliLabelSurface({
   recipe: RecipeFusionResult;
   settings: StoreLabelSettingsResponse;
   className?: string;
-  /** When set, injects @page size for this label (used by the print modal). */
+  /** When set, injects @page size for sized presets (used by the print modal). */
   printStyleId?: string;
 }) {
   const packedDate = packedDateToronto();
   const bestBefore = bestBeforeToronto(packedDate);
-  const { widthMm, heightMm } = labelDimensionsMm(settings);
+  const legacy = isLegacyLabelPreset(settings);
+  const dimensions = labelDimensionsMm(settings);
   const scale = FONT_SCALE[settings.fontScale];
   const align = settings.textAlign;
   const allergenLine =
@@ -52,29 +54,38 @@ export function DeliLabelSurface({
   const showLogo =
     settings.logoPosition !== 'none' && settings.logoSignedUrl && settings.logoSignedUrl.length > 0;
 
+  const unitPriceLine = deliLabelUnitPriceLine(recipe);
+  const showUnitPriceRow = settings.showUnitPrice && unitPriceLine != null;
+
+  const pageCss =
+    printStyleId && dimensions
+      ? `@media print { @page { size: ${dimensions.widthMm}mm ${dimensions.heightMm}mm; margin: 4mm; } }`
+      : null;
+
   return (
     <>
-      {printStyleId ? (
-        <style
-          id={printStyleId}
-          dangerouslySetInnerHTML={{
-            __html: `@media print { @page { size: ${widthMm}mm ${heightMm}mm; margin: 4mm; } }`,
-          }}
-        />
+      {pageCss ? (
+        <style id={printStyleId} dangerouslySetInnerHTML={{ __html: pageCss }} />
       ) : null}
       <div
         className={cn(
           'deli-label-print-surface rounded-sm border-2 border-black bg-white p-4 font-mono text-black shadow-none',
+          legacy && 'w-full max-w-[320px]',
           className
         )}
         style={{
-          width: `${widthMm}mm`,
-          minHeight: `${heightMm}mm`,
+          ...(dimensions
+            ? {
+                width: `${dimensions.widthMm}mm`,
+                minHeight: `${dimensions.heightMm}mm`,
+              }
+            : {}),
           textAlign: align,
         }}
         data-print-label
-        data-label-width-mm={widthMm}
-        data-label-height-mm={heightMm}
+        data-label-width-mm={dimensions?.widthMm ?? undefined}
+        data-label-height-mm={dimensions?.heightMm ?? undefined}
+        data-label-legacy={legacy ? 'true' : undefined}
       >
         {showLogo ? (
           <div
@@ -106,15 +117,13 @@ export function DeliLabelSurface({
           </>
         ) : null}
 
-        {settings.showPrice || settings.showUnitPrice ? (
+        {settings.showPrice || showUnitPriceRow ? (
           <div className="mt-4 flex items-end justify-between border-y-2 border-black py-2">
             <div>
               <p className={cn('font-bold uppercase', scale.body)}>Portion</p>
               <p className={cn('font-bold leading-snug', scale.body)}>{recipe.estimatedYield}</p>
-              {settings.showUnitPrice ? (
-                <p className={cn('mt-1 font-bold', scale.body)}>
-                  Unit ${(recipe.targetRetailPrice / 8).toFixed(2)} CAD
-                </p>
+              {showUnitPriceRow ? (
+                <p className={cn('mt-1 font-bold', scale.body)}>{unitPriceLine} CAD</p>
               ) : null}
             </div>
             <div className={cn('text-right', !settings.showPrice && 'hidden')}>

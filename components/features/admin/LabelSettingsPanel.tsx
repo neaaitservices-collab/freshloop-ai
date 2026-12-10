@@ -5,7 +5,9 @@ import { ImageIcon, Loader2, Trash2, Upload } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { DeliLabelSurface } from '@/components/features/labels/DeliLabelSurface';
 import { Button } from '@/components/ui/Button';
+import { cn } from '@/lib/utils/cn';
 import { SAMPLE_DELI_LABEL_RECIPE } from '@/lib/domains/labels/sampleLabelRecipe';
+import { canShowDeliUnitPrice } from '@/lib/domains/labels/deliLabelUnitPrice';
 import {
   DEFAULT_STORE_LABEL_SETTINGS,
   LABEL_FONT_SCALES,
@@ -23,7 +25,7 @@ function labelSettingsSnapshot(settings: StoreLabelSettingsResponse): string {
 const TOGGLE_FIELDS: { key: keyof StoreLabelSettingsResponse; label: string }[] = [
   { key: 'showName', label: 'Product name & category' },
   { key: 'showPrice', label: 'Retail price' },
-  { key: 'showUnitPrice', label: 'Unit price (per portion)' },
+  { key: 'showUnitPrice', label: 'Unit price (per 100 g)' },
   { key: 'showIngredients', label: 'Ingredients list' },
   { key: 'showAllergens', label: 'Allergens' },
   { key: 'showMadeOn', label: 'Packed date & margin line' },
@@ -93,6 +95,9 @@ export function LabelSettingsPanel({
     }
     onDirtyChange?.(labelSettingsSnapshot(draft) !== baseline);
   }, [draft, baseline, onDirtyChange]);
+
+  const previewRecipe = SAMPLE_DELI_LABEL_RECIPE;
+  const unitPriceAvailable = canShowDeliUnitPrice(previewRecipe);
 
   const patchDraft = (patch: Partial<StoreLabelSettingsResponse>) => {
     setDraft((current) => (current ? { ...current, ...patch } : current));
@@ -263,9 +268,11 @@ export function LabelSettingsPanel({
               >
                 {LABEL_SIZE_PRESETS.map((preset) => (
                   <option key={preset} value={preset}>
-                    {preset === 'custom'
-                      ? 'Custom (mm)'
-                      : `${preset.replace('x', '" × ')}"`}
+                    {preset === 'legacy'
+                      ? 'Standard (legacy)'
+                      : preset === 'custom'
+                        ? 'Custom (mm)'
+                        : `${preset.replace('x', '" × ')}"`}
                   </option>
                 ))}
               </select>
@@ -371,19 +378,35 @@ export function LabelSettingsPanel({
               Fields on tag
             </legend>
             <ul className="mt-2 space-y-2">
-              {TOGGLE_FIELDS.map(({ key, label }) => (
-                <li key={key}>
-                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(draft[key])}
-                      onChange={(e) => patchDraft({ [key]: e.target.checked } as Partial<StoreLabelSettingsResponse>)}
-                      className="h-4 w-4 rounded border-slate-600"
-                    />
-                    {label}
-                  </label>
-                </li>
-              ))}
+              {TOGGLE_FIELDS.map(({ key, label }) => {
+                const disabled = key === 'showUnitPrice' && !unitPriceAvailable;
+                return (
+                  <li key={key}>
+                    <label
+                      className={cn(
+                        'flex min-h-11 items-center gap-3 text-sm',
+                        disabled ? 'cursor-not-allowed text-slate-500' : 'cursor-pointer text-slate-200'
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft[key])}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          patchDraft({ [key]: e.target.checked } as Partial<StoreLabelSettingsResponse>)
+                        }
+                        className="h-4 w-4 rounded border-slate-600 disabled:opacity-40"
+                      />
+                      {label}
+                    </label>
+                    {disabled ? (
+                      <p className="ml-7 text-xs text-slate-500">
+                        Add portion weight on the recipe to show price per 100 g.
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </fieldset>
 

@@ -25,6 +25,7 @@ test('label logo routes require owner before reading upload body', async () => {
   const formIdx = postBody.indexOf('formData');
   const authIdx = postBody.indexOf('requireAdminStaff');
   assert.ok(authIdx >= 0 && formIdx > authIdx, 'requireAdminStaff must run before formData');
+  assert.match(postBody, /replaceStoreLogoUpload/);
 
   try {
     for (const role of ROLES) {
