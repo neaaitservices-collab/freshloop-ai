@@ -35,6 +35,9 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const managerId = `mgr-pl-${stamp}`;
+  const store = await prisma.store.create({
+    data: { slug: `pl-store-${stamp}`, name: `Price list test store ${stamp}` },
+  });
   const supplier = await prisma.supplier.create({ data: { name: `PL supplier ${stamp}` } });
   const product = await prisma.product.create({
     data: {
@@ -56,6 +59,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
     await prisma.supplierPriceList.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
     await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));

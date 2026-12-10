@@ -128,6 +128,7 @@ export function StatsScorecardRows({
   periodPending: boolean;
   wastePctStockHandled?: number | null;
   totalWasteValue?: number | null;
+  /** Undefined while stats are loading; null when the metric could not be loaded. */
   unexplainedLossLastCount?: number | null;
 }) {
   return (
@@ -146,8 +147,10 @@ export function StatsScorecardRows({
         label="Unexplained loss (last count)"
         detail="COUNT_LOSS since the latest approved session"
         value={
-          unexplainedLossLastCount == null ? (
+          unexplainedLossLastCount === undefined ? (
             <Pulse />
+          ) : unexplainedLossLastCount === null ? (
+            '—'
           ) : (
             formatScoreMoney(unexplainedLossLastCount, 2)
           )
@@ -335,7 +338,7 @@ function AdminStatsLive({
             sales={visibleFigures?.sales ?? null}
             wastePctStockHandled={wastePctStockHandled}
             totalWasteValue={wasteDollars}
-            unexplainedLossLastCount={stats?.unexplainedLossLastCount ?? null}
+            unexplainedLossLastCount={stats ? stats.unexplainedLossLastCount : undefined}
           />
         </div>
       </DashboardCard>

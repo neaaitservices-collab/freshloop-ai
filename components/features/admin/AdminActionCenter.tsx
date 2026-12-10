@@ -26,7 +26,7 @@ export function AdminActionCenter({
   /** When false, avoid “Loading…” flicker while silent KPI refresh runs. */
   showLoadingPlaceholders?: boolean;
 }) {
-  const pending = stats?.pendingApprovalsCount ?? 0;
+  const pending = stats?.pendingApprovalsCount;
   const lowCount = stats?.lowCount ?? 0;
   const outOfStockCount = stats?.outOfStockCount ?? 0;
   const awaitingStats = stats === null && showLoadingPlaceholders;
@@ -55,6 +55,8 @@ export function AdminActionCenter({
               <p className="mt-1 text-sm leading-snug text-slate-200">
                 {awaitingStats ? (
                   'Loading…'
+                ) : pending == null ? (
+                  <>Pending approvals unavailable.</>
                 ) : pending > 0 ? (
                   <>
                     <span className="font-mono text-lg font-black tabular-nums text-white">
