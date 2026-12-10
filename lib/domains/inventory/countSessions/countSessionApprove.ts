@@ -10,6 +10,7 @@ import {
 } from '@/lib/domains/inventory/stock';
 import { countLineVarianceUnits } from '@/lib/domains/inventory/countSessions/countVariance';
 import { buildCountReviewLines } from '@/lib/domains/inventory/countSessions/countVariance';
+import { touchCycleCountTimestampsOnApprove } from '@/lib/domains/inventory/countSessions/cycleCountDue';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
 
@@ -147,33 +148,22 @@ export async function approveCountSession(input: {
   sessionId: string;
   actorId: string;
 }): Promise<{ approved: boolean; idempotent: boolean }> {
-  const session = await prisma.countSession.findUnique({
+  const peek = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
-    include: {
-      lines: {
-        include: { product: { select: { id: true, name: true, barcode: true } } },
-      },
-    },
+    select: { id: true, status: true },
   });
-  if (!session) {
+  if (!peek) {
     throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
   }
-  if (session.status === 'APPROVED') {
+  if (peek.status === 'APPROVED') {
     return { approved: true, idempotent: true };
   }
-  if (session.status !== 'SUBMITTED') {
-    throw new InventoryLedgerError(
-      'Only submitted counts can be approved.',
-      'COUNT_STATUS',
-      409
-    );
-  }
 
-  const idempotencyKey = `COUNT-APPROVE-${session.id}`;
+  const idempotencyKey = `COUNT-APPROVE-${input.sessionId}`;
   const existingKey = await prisma.ledgerIdempotencyKey.findUnique({ where: { key: idempotencyKey } });
   if (existingKey) {
     await prisma.countSession.update({
-      where: { id: session.id },
+      where: { id: input.sessionId },
       data: { status: 'APPROVED', approvedBy: input.actorId, approvedAt: new Date() },
     });
     return { approved: true, idempotent: true };
@@ -185,29 +175,58 @@ export async function approveCountSession(input: {
   });
   const thresholdPct = setting?.countVarianceThresholdPct ?? 10;
   const thresholdCad = setting?.countVarianceThresholdCad ?? 25;
-  const reviewLines = buildCountReviewLines(
-    session.lines.map((line) => ({
-      id: line.id,
-      sessionId: line.sessionId,
-      productId: line.productId,
-      productName: line.product.name,
-      barcode: line.product.barcode,
-      location: line.location,
-      countedQty: line.countedQty,
-      unit: line.unit,
-      countedAt: line.countedAt.toISOString(),
-      countedBy: line.countedBy,
-      expectedQtyAtCount: line.expectedQtyAtCount,
-      unitCostAtCount: line.unitCostAtCount,
-      reasonCode: line.reasonCode,
-      reasonNote: line.reasonNote,
-      recountRequested: line.recountRequested,
-      pendingVendorCredit: line.pendingVendorCredit,
-    })),
-    { thresholdPct, thresholdCad }
-  );
+
+  let idempotent = false;
 
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT id FROM count_sessions WHERE id = ${input.sessionId} FOR UPDATE
+    `;
+    const session = await tx.countSession.findUnique({
+      where: { id: input.sessionId },
+      include: {
+        lines: {
+          include: { product: { select: { id: true, name: true, barcode: true } } },
+        },
+      },
+    });
+    if (!session) {
+      throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
+    }
+    if (session.status === 'APPROVED') {
+      idempotent = true;
+      return;
+    }
+    if (session.status !== 'SUBMITTED') {
+      throw new InventoryLedgerError(
+        'Only submitted counts can be approved.',
+        'COUNT_STATUS',
+        409
+      );
+    }
+
+    const reviewLines = buildCountReviewLines(
+      session.lines.map((line) => ({
+        id: line.id,
+        sessionId: line.sessionId,
+        productId: line.productId,
+        productName: line.product.name,
+        barcode: line.product.barcode,
+        location: line.location,
+        countedQty: line.countedQty,
+        unit: line.unit,
+        countedAt: line.countedAt.toISOString(),
+        countedBy: line.countedBy,
+        expectedQtyAtCount: line.expectedQtyAtCount,
+        unitCostAtCount: line.unitCostAtCount,
+        reasonCode: line.reasonCode,
+        reasonNote: line.reasonNote,
+        recountRequested: line.recountRequested,
+        pendingVendorCredit: line.pendingVendorCredit,
+      })),
+      { thresholdPct, thresholdCad }
+    );
+
     await tx.ledgerIdempotencyKey.create({ data: { key: idempotencyKey } });
     for (const line of reviewLines) {
       const variance = countLineVarianceUnits(line);
@@ -236,15 +255,25 @@ export async function approveCountSession(input: {
         });
       }
     }
+    const approvedAt = new Date();
     await tx.countSession.update({
       where: { id: session.id },
       data: {
         status: 'APPROVED',
         approvedBy: input.actorId,
-        approvedAt: new Date(),
+        approvedAt,
       },
     });
+    await touchCycleCountTimestampsOnApprove(tx, {
+      approvedAt,
+      scopeLocation: session.scopeLocation,
+      scopeDepartment: session.scopeDepartment,
+    });
   }, LEDGER_WRITE_TX);
+
+  if (idempotent) {
+    return { approved: true, idempotent: true };
+  }
 
   invalidateInventoryCaches();
   return { approved: true, idempotent: false };

@@ -852,6 +852,7 @@ model SupplierActivity {
 
   @@index([supplierId, createdAt])
   @@index([supplierId, type, creditStatus])
+  // Partial unique: supplier_activities_auto_price_change_idempotency_key (migration 20261210240200).
   @@map("supplier_activities")
 }
 

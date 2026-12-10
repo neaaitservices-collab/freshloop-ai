@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { convertUnitCostBetweenMeasures } from '@/lib/domains/inventory/countSessions/countUnitConversion';
 
 export const ABOVE_PRICE_LIST_NOTE = 'Above price list';
 
@@ -28,6 +29,7 @@ export type AbovePriceListLineInput = {
   lineName?: string | null;
   quantity: number;
   invoiceUnitCost: number;
+  invoiceUnit?: string | null;
 };
 
 export type AbovePriceListAlert = {
@@ -44,62 +46,97 @@ type ListLine = {
   supplierSku: string | null;
   rawName: string;
   unitCost: number;
+  unit: string;
+};
+
+type ListCostRow = {
+  unitCost: number;
+  unit: string;
 };
 
 function lineCostMap(lines: ListLine[]): {
-  byProduct: Map<string, number>;
-  bySku: Map<string, number>;
-  byName: Map<string, number>;
+  byProduct: Map<string, ListCostRow>;
+  bySku: Map<string, ListCostRow>;
+  byName: Map<string, ListCostRow>;
 } {
-  const byProduct = new Map<string, number>();
-  const bySku = new Map<string, number>();
-  const byName = new Map<string, number>();
+  const byProduct = new Map<string, ListCostRow>();
+  const bySku = new Map<string, ListCostRow>();
+  const byName = new Map<string, ListCostRow>();
+  const row = (line: ListLine): ListCostRow => ({ unitCost: line.unitCost, unit: line.unit });
   for (const line of lines) {
-    if (line.productId) byProduct.set(line.productId, line.unitCost);
+    if (line.productId) byProduct.set(line.productId, row(line));
     const sku = line.supplierSku?.trim().toUpperCase();
-    if (sku) bySku.set(sku, line.unitCost);
+    if (sku) bySku.set(sku, row(line));
     const name = line.rawName.trim().toLowerCase();
-    if (name) byName.set(name, line.unitCost);
+    if (name) byName.set(name, row(line));
   }
   return { byProduct, bySku, byName };
+}
+
+function invoiceUnitCostInListUnit(
+  invoiceUnitCost: number,
+  invoiceUnit: string | undefined | null,
+  listUnit: string
+): number | null {
+  const quotedUnit = invoiceUnit?.trim() || listUnit;
+  return convertUnitCostBetweenMeasures(invoiceUnitCost, quotedUnit, listUnit);
 }
 
 export function resolveListUnitCost(
   input: AbovePriceListLineInput,
   lines: ListLine[],
   productNameById: Map<string, string>
-): { listUnitCost: number; productId: string; productName: string } | null {
+): { listUnitCost: number; productId: string; productName: string; listUnit: string } | null {
   const maps = lineCostMap(lines);
   const productId = input.productId?.trim();
-  if (productId && maps.byProduct.has(productId)) {
+  const pick = (row: ListCostRow) => {
+    const invoiceComparable = invoiceUnitCostInListUnit(
+      input.invoiceUnitCost,
+      input.invoiceUnit,
+      row.unit
+    );
+    if (invoiceComparable == null) return null;
     return {
-      listUnitCost: maps.byProduct.get(productId)!,
+      listUnitCost: row.unitCost,
+      listUnit: row.unit,
+      invoiceUnitCost: invoiceComparable,
+    };
+  };
+
+  if (productId && maps.byProduct.has(productId)) {
+    const compared = pick(maps.byProduct.get(productId)!);
+    if (!compared) return null;
+    return {
+      listUnitCost: compared.listUnitCost,
       productId,
       productName: productNameById.get(productId) ?? productId,
+      listUnit: compared.listUnit,
     };
   }
   const sku = input.supplierCode?.trim().toUpperCase();
   if (sku && maps.bySku.has(sku)) {
-    const listUnitCost = maps.bySku.get(sku)!;
+    const compared = pick(maps.bySku.get(sku)!);
+    if (!compared) return null;
     const name = input.lineName?.trim() || sku;
     if (productId) {
-      return { listUnitCost, productId, productName: productNameById.get(productId) ?? name };
+      return {
+        listUnitCost: compared.listUnitCost,
+        productId,
+        productName: productNameById.get(productId) ?? name,
+        listUnit: compared.listUnit,
+      };
     }
     return null;
   }
   const nameKey = input.lineName?.trim().toLowerCase();
   if (nameKey && maps.byName.has(nameKey) && productId) {
+    const compared = pick(maps.byName.get(nameKey)!);
+    if (!compared) return null;
     return {
-      listUnitCost: maps.byName.get(nameKey)!,
+      listUnitCost: compared.listUnitCost,
       productId,
       productName: productNameById.get(productId) ?? input.lineName!.trim(),
-    };
-  }
-  if (productId && maps.byProduct.has(productId)) {
-    return {
-      listUnitCost: maps.byProduct.get(productId)!,
-      productId,
-      productName: productNameById.get(productId) ?? productId,
+      listUnit: compared.listUnit,
     };
   }
   return null;
@@ -114,10 +151,16 @@ export function computeAbovePriceListAlerts(input: {
   for (const line of input.lines) {
     const resolved = resolveListUnitCost(line, input.listLines, input.productNames);
     if (!resolved) continue;
-    if (!isAboveActiveListCost(line.invoiceUnitCost, resolved.listUnitCost)) continue;
+    const invoiceComparable = invoiceUnitCostInListUnit(
+      line.invoiceUnitCost,
+      line.invoiceUnit,
+      resolved.listUnit
+    );
+    if (invoiceComparable == null) continue;
+    if (!isAboveActiveListCost(invoiceComparable, resolved.listUnitCost)) continue;
     const overcharge = aboveListOvercharge({
       quantity: line.quantity,
-      invoiceUnitCost: line.invoiceUnitCost,
+      invoiceUnitCost: invoiceComparable,
       listUnitCost: resolved.listUnitCost,
     });
     if (overcharge <= 0) continue;
@@ -125,7 +168,7 @@ export function computeAbovePriceListAlerts(input: {
       productId: resolved.productId,
       productName: resolved.productName,
       listUnitCost: resolved.listUnitCost,
-      invoiceUnitCost: line.invoiceUnitCost,
+      invoiceUnitCost: invoiceComparable,
       quantity: line.quantity,
       overcharge,
     });
@@ -140,7 +183,11 @@ export async function loadActivePriceListLines(
   try {
     const list = await db.supplierPriceList.findFirst({
       where: { supplierId, status: 'ACTIVE' },
-      include: { lines: { select: { productId: true, supplierSku: true, rawName: true, unitCost: true } } },
+      include: {
+        lines: {
+          select: { productId: true, supplierSku: true, rawName: true, unitCost: true, unit: true },
+        },
+      },
       orderBy: { effectiveFrom: 'desc' },
     });
     return list?.lines ?? [];

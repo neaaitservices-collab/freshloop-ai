@@ -18,10 +18,23 @@ test('aboveListOvercharge multiplies qty by unit delta', () => {
 
 test('computeAbovePriceListAlerts matches on product id', () => {
   const alerts = computeAbovePriceListAlerts({
-    listLines: [{ productId: 'p1', supplierSku: null, rawName: 'Tomatoes', unitCost: 2 }],
+    listLines: [
+      { productId: 'p1', supplierSku: null, rawName: 'Tomatoes', unitCost: 2, unit: 'units' },
+    ],
     productNames: new Map([['p1', 'Tomatoes']]),
-    lines: [{ productId: 'p1', quantity: 5, invoiceUnitCost: 2.5 }],
+    lines: [{ productId: 'p1', quantity: 5, invoiceUnitCost: 2.5, invoiceUnit: 'units' }],
   });
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0]?.overcharge, 2.5);
+});
+
+test('computeAbovePriceListAlerts converts invoice unit to list unit', () => {
+  const alerts = computeAbovePriceListAlerts({
+    listLines: [
+      { productId: 'p1', supplierSku: null, rawName: 'Flour', unitCost: 1, unit: 'lb' },
+    ],
+    productNames: new Map([['p1', 'Flour']]),
+    lines: [{ productId: 'p1', quantity: 1, invoiceUnitCost: 2.204, invoiceUnit: 'kg' }],
+  });
+  assert.equal(alerts.length, 0);
 });

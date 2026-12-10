@@ -112,8 +112,7 @@ test('supplier activity timeline on a local scratch database', { skip: !hasScrat
   assert.equal(secondResponse.status, 200);
   const ids = [...(first.items ?? []), ...(second.items ?? [])].map((item) => `${item.kind}:${item.id}`);
   assert.equal(new Set(ids).size, ids.length);
-  assert.ok(ids.length >= 50);
-  assert.ok(ids.length <= before + 2);
+  assert.equal(ids.length, before + 2);
   assert.equal(second.nextCursor ?? null, null);
 
   const priceResponse = await GET(

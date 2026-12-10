@@ -69,6 +69,22 @@ export function convertCountedQtyToBase(input: {
   return Number((qty * factor).toFixed(4));
 }
 
+/** Express `unitCost` per `toUnit` when it is quoted per `fromUnit`. */
+export function convertUnitCostBetweenMeasures(
+  unitCost: number,
+  fromUnit: string,
+  toUnit: string
+): number | null {
+  if (!Number.isFinite(unitCost)) return null;
+  const from = canonicalYieldUnit(fromUnit);
+  const to = canonicalYieldUnit(toUnit);
+  if (!from || !to) return null;
+  if (from === to) return Number(unitCost.toFixed(6));
+  const factor = conversionFactor(from, to);
+  if (factor == null) return null;
+  return Number((unitCost / factor).toFixed(6));
+}
+
 export function productSellableBaseUnit(input: {
   yieldMeasureUnit: string | null;
   packMeasureUnit: string | null;

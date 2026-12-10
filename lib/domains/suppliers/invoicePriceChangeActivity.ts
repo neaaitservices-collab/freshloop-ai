@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type { ReceivingLogPostInput } from '@/lib/domains/receiving/receivingLogPost';
 import { unitCostVariancePct } from '@/lib/domains/receiving/receiveUnitMath';
 import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
@@ -47,28 +48,28 @@ export async function recordInvoicePriceChangeActivities(input: {
     if (oldCost == null) continue;
     const variance = unitCostVariancePct(newCost, oldCost);
     if (variance === null || variance < threshold) continue;
-    const existing = await input.tx.supplierActivity.findFirst({
-      where: {
-        supplierId: input.supplierId,
-        productId,
-        type: 'PRICE_CHANGE',
-        source: 'AUTO',
-        vendorInvoiceId: input.vendorInvoiceId,
-      },
-    });
-    if (existing) continue;
-    await input.tx.supplierActivity.create({
-      data: {
-        supplierId: input.supplierId,
-        type: 'PRICE_CHANGE',
-        source: 'AUTO',
-        productId,
-        vendorInvoiceId: input.vendorInvoiceId,
-        invoiceRef: input.invoiceRef,
-        oldCost,
-        newCost,
-        actorId: input.actorId,
-      },
-    });
+    try {
+      await input.tx.supplierActivity.create({
+        data: {
+          supplierId: input.supplierId,
+          type: 'PRICE_CHANGE',
+          source: 'AUTO',
+          productId,
+          vendorInvoiceId: input.vendorInvoiceId,
+          invoiceRef: input.invoiceRef,
+          oldCost,
+          newCost,
+          actorId: input.actorId,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        continue;
+      }
+      throw error;
+    }
   }
 }

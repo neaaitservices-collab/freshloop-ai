@@ -11,13 +11,16 @@ import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
 
-const lineSchema = z.object({
-  productId: z.string().trim().min(1).optional(),
-  supplierCode: z.string().trim().max(64).optional(),
-  lineName: z.string().trim().max(200).optional(),
-  quantity: z.number().finite().nonnegative(),
-  invoiceUnitCost: z.number().finite().nonnegative(),
-});
+const lineSchema = z
+  .object({
+    productId: z.string().trim().min(1).optional(),
+    supplierCode: z.string().trim().max(64).optional(),
+    lineName: z.string().trim().max(200).optional(),
+    quantity: z.number().finite().nonnegative(),
+    invoiceUnitCost: z.number().finite().nonnegative(),
+    invoiceUnit: z.string().trim().min(1).max(32).optional(),
+  })
+  .strict();
 
 const bodySchema = z
   .object({

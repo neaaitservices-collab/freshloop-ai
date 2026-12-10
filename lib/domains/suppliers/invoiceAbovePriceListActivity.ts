@@ -46,6 +46,11 @@ export async function recordAbovePriceListActivities(input: {
         lineName: post.itemName ?? null,
         quantity: input.lineQty(post),
         invoiceUnitCost: input.packUnitCost(post),
+        invoiceUnit:
+          post.yieldUnitAbbrev?.trim() ||
+          post.packUnitAbbrev?.trim() ||
+          post.originalUnitAbbrev?.trim() ||
+          'units',
       })),
   });
 

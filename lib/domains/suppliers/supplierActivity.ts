@@ -33,6 +33,7 @@ import {
 } from '@/lib/domains/suppliers/supplierActivityModel';
 
 const FETCH_LIMIT = ACTIVITY_PAGE_SIZE + 1;
+const TIMELINE_MERGE_CAP = 500;
 
 const ALERT_TYPES: ActivityType[] = ['SHORT_SHIP', 'QUALITY_REJECT', 'LATE_DELIVERY'];
 
@@ -334,15 +335,28 @@ async function listTimeline(
 ): Promise<SupplierActivityResult> {
   const includeVariance = filter === 'all' || filter === 'price';
   const includeQuality = filter === 'all' || filter === 'alerts';
+  const unifiedTimeline = filter === 'all';
   const [activities, variances, qualities, credits] = await Promise.all([
     db.listActivities({
       supplierId,
       types: typesForFilter(filter),
-      cursor,
-      limit: FETCH_LIMIT,
+      cursor: unifiedTimeline ? null : cursor,
+      limit: unifiedTimeline ? TIMELINE_MERGE_CAP : FETCH_LIMIT,
     }),
-    includeVariance ? db.listVariances({ supplierId, cursor, limit: FETCH_LIMIT }) : Promise.resolve([]),
-    includeQuality ? db.listQuality({ supplierId, cursor, limit: FETCH_LIMIT }) : Promise.resolve([]),
+    includeVariance
+      ? db.listVariances({
+          supplierId,
+          cursor: unifiedTimeline ? null : cursor,
+          limit: unifiedTimeline ? TIMELINE_MERGE_CAP : FETCH_LIMIT,
+        })
+      : Promise.resolve([]),
+    includeQuality
+      ? db.listQuality({
+          supplierId,
+          cursor: unifiedTimeline ? null : cursor,
+          limit: unifiedTimeline ? TIMELINE_MERGE_CAP : FETCH_LIMIT,
+        })
+      : Promise.resolve([]),
     db.openCredits(supplierId),
   ]);
   const older = (createdAt: Date, id: string, kind: TimelineKind) =>

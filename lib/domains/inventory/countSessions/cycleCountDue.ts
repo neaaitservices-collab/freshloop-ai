@@ -1,8 +1,11 @@
 import { prisma } from '@/lib/db/prisma';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
+import type { Department, InventoryLocation } from '@prisma/client';
+import { addCalendarDays, torontoToday, torontoYmd } from '@/lib/domains/stats/storeTime';
+import type { LotTx } from '@/lib/domains/inventory/lots';
 
-const WEEK_MS = 7 * 86_400_000;
-const MONTH_MS = 30 * 86_400_000;
+export const WEEKLY_CYCLE_COUNT_CALENDAR_DAYS = 7;
+export const MONTHLY_FULL_COUNT_CALENDAR_DAYS = 30;
 
 export type CycleCountDue = {
   due: boolean;
@@ -11,7 +14,24 @@ export type CycleCountDue = {
   monthlyDue: boolean;
 };
 
-export async function loadCycleCountDue(): Promise<CycleCountDue> {
+export function isCycleCountDue(
+  lastAt: Date | null | undefined,
+  intervalCalendarDays: number,
+  todayYmd: string
+): boolean {
+  if (!lastAt) return true;
+  const dueYmd = addCalendarDays(torontoYmd(lastAt), intervalCalendarDays);
+  return todayYmd >= dueYmd;
+}
+
+export function isFullCountSession(input: {
+  scopeLocation: InventoryLocation | null;
+  scopeDepartment: Department | null;
+}): boolean {
+  return input.scopeLocation == null && input.scopeDepartment == null;
+}
+
+export async function loadCycleCountDue(now = new Date()): Promise<CycleCountDue> {
   const setting = await prisma.storeSetting.findFirst({
     orderBy: { updatedAt: 'desc' },
     select: {
@@ -21,15 +41,13 @@ export async function loadCycleCountDue(): Promise<CycleCountDue> {
       lastMonthlyFullCountAt: true,
     },
   });
-  const now = Date.now();
+  const today = torontoToday(now);
   const weeklyDue =
     setting?.weeklyCycleCountEnabled !== false &&
-    (!setting?.lastWeeklyCycleCountAt ||
-      now - setting.lastWeeklyCycleCountAt.getTime() >= WEEK_MS);
+    isCycleCountDue(setting?.lastWeeklyCycleCountAt, WEEKLY_CYCLE_COUNT_CALENDAR_DAYS, today);
   const monthlyDue =
     setting?.monthlyFullCountEnabled !== false &&
-    (!setting?.lastMonthlyFullCountAt ||
-      now - setting.lastMonthlyFullCountAt.getTime() >= MONTH_MS);
+    isCycleCountDue(setting?.lastMonthlyFullCountAt, MONTHLY_FULL_COUNT_CALENDAR_DAYS, today);
 
   if (!weeklyDue && !monthlyDue) {
     return { due: false, label: '', weeklyDue: false, monthlyDue: false };
@@ -43,6 +61,31 @@ export async function loadCycleCountDue(): Promise<CycleCountDue> {
     weeklyDue,
     monthlyDue,
   };
+}
+
+export async function touchCycleCountTimestampsOnApprove(
+  tx: LotTx,
+  input: {
+    approvedAt: Date;
+    scopeLocation: InventoryLocation | null;
+    scopeDepartment: Department | null;
+  }
+): Promise<void> {
+  const setting = await tx.storeSetting.findFirst({
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
+  });
+  if (!setting) return;
+  const data: { lastWeeklyCycleCountAt: Date; lastMonthlyFullCountAt?: Date } = {
+    lastWeeklyCycleCountAt: input.approvedAt,
+  };
+  if (isFullCountSession(input)) {
+    data.lastMonthlyFullCountAt = input.approvedAt;
+  }
+  await tx.storeSetting.update({
+    where: { id: setting.id },
+    data,
+  });
 }
 
 /** Top-N catalog SKUs by on-hand × unit cost for weekly cycle prompts. */
