@@ -56,8 +56,7 @@ export async function recordInvoicePriceChangeActivities(input: {
     if (oldCost == null) continue;
     const variance = unitCostVariancePct(newCost, oldCost);
     if (variance === null || variance < threshold) continue;
-    const savepoint = `record_invoice_price_change_${productId.replace(/-/g, '')}`;
-    await input.tx.$executeRawUnsafe(`SAVEPOINT "${savepoint}"`);
+    await input.tx.$executeRaw`SAVEPOINT record_invoice_price_change`;
     try {
       await input.tx.supplierActivity.create({
         data: {
@@ -72,10 +71,10 @@ export async function recordInvoicePriceChangeActivities(input: {
           actorId: input.actorId,
         },
       });
-      await input.tx.$executeRawUnsafe(`RELEASE SAVEPOINT "${savepoint}"`);
+      await input.tx.$executeRaw`RELEASE SAVEPOINT record_invoice_price_change`;
     } catch (error) {
       if (isAutoPriceChangeUniqueViolation(error)) {
-        await input.tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT "${savepoint}"`);
+        await input.tx.$executeRaw`ROLLBACK TO SAVEPOINT record_invoice_price_change`;
         continue;
       }
       throw error;

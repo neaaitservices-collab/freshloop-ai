@@ -274,3 +274,110 @@ test('supplier activity timeline on a local scratch database', { skip: !hasScrat
   );
   assert.equal(cross.status, 404);
 });
+
+test('supplier activity timeline pages every mixed row past 500', { skip: !hasScratchDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const supplier = await prisma.supplier.create({
+    data: { name: `Activity deep page ${stamp}` },
+  });
+  t.after(async () => {
+    setReceivingStaffTestAuth(null);
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+  });
+
+  const shared = new Date(Date.UTC(2026, 5, 15, 12, 0, 0));
+  const tieCount = 70;
+  const activityCount = 220;
+  const varianceCount = 200;
+  const qualityCount = 180;
+  const atFor = (index: number) =>
+    index < tieCount ? shared : new Date(shared.getTime() - (index + 1) * 1000);
+
+  await prisma.supplierActivity.createMany({
+    data: Array.from({ length: activityCount }, (_, index) => ({
+      supplierId: supplier.id,
+      type: 'NOTE' as const,
+      note: `deep ${index}`,
+      source: 'MANUAL' as const,
+      actorId: 'seed',
+      createdAt: atFor(index),
+    })),
+  });
+  await prisma.$executeRaw`
+    INSERT INTO price_variance_logs (
+      id, supplier_id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, threshold_pct, source, created_at
+    )
+    SELECT
+      'var-' || ${stamp} || '-' || lpad(i::text, 4, '0'),
+      ${supplier.id},
+      'Item ' || i,
+      4, 3, 33.3, 8, 'RECEIVING',
+      CASE
+        WHEN i < ${tieCount} THEN ${shared}
+        ELSE ${shared} - ((i + 1) * interval '1 second')
+      END
+    FROM generate_series(0, ${varianceCount - 1}) AS i
+  `;
+  await prisma.$executeRaw`
+    INSERT INTO supplier_quality_events (
+      id, supplier_id, event_type, item_name, created_at
+    )
+    SELECT
+      'qual-' || ${stamp} || '-' || lpad(i::text, 4, '0'),
+      ${supplier.id},
+      'ARRIVAL_SPOILAGE',
+      'Berry ' || i,
+      CASE
+        WHEN i < ${tieCount} THEN ${shared}
+        ELSE ${shared} - ((i + 1) * interval '1 second')
+      END
+    FROM generate_series(0, ${qualityCount - 1}) AS i
+  `;
+
+  const [activityRows, varianceRows, qualityRows] = await Promise.all([
+    prisma.supplierActivity.findMany({ where: { supplierId: supplier.id }, select: { id: true } }),
+    prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM price_variance_logs WHERE supplier_id = ${supplier.id}
+    `,
+    prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM supplier_quality_events WHERE supplier_id = ${supplier.id}
+    `,
+  ]);
+  const expected = new Set<string>([
+    ...activityRows.map((row) => `activity:${row.id}`),
+    ...varianceRows.map((row) => `priceVariance:${row.id}`),
+    ...qualityRows.map((row) => `quality:${row.id}`),
+  ]);
+  assert.ok(expected.size > 500);
+  assert.equal(expected.size, activityCount + varianceCount + qualityCount);
+
+  setReceivingStaffTestAuth(async () => user('RECEIVING_CLERK', `clerk-deep-${stamp}`));
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 40; page += 1) {
+    const url = cursor
+      ? `http://localhost/api/admin/suppliers/${supplier.id}/activity?filter=all&cursor=${encodeURIComponent(cursor)}`
+      : `http://localhost/api/admin/suppliers/${supplier.id}/activity?filter=all`;
+    const response = await GET(new NextRequest(url), { params: Promise.resolve({ id: supplier.id }) });
+    const body = (await response.json()) as { items?: SupplierTimelineItem[]; nextCursor?: string | null };
+    assert.equal(response.status, 200);
+    const items = body.items ?? [];
+    if (page === 0) assert.equal(items.length, 50);
+    seen.push(...items.map((item) => `${item.kind}:${item.id}`));
+    cursor = body.nextCursor ?? null;
+    if (!cursor) break;
+    assert.ok(page < 39);
+  }
+
+  assert.equal(cursor, null);
+  assert.equal(new Set(seen).size, seen.length);
+  assert.equal(seen.length, expected.size);
+  for (const id of expected) assert.equal(seen.includes(id), true);
+});

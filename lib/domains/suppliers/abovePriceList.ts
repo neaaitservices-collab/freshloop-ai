@@ -186,9 +186,10 @@ export async function loadActivePriceListLines(
       include: {
         lines: {
           select: { productId: true, supplierSku: true, rawName: true, unitCost: true, unit: true },
+          orderBy: { id: 'asc' },
         },
       },
-      orderBy: { effectiveFrom: 'desc' },
+      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
     });
     return list?.lines ?? [];
   } catch (error) {

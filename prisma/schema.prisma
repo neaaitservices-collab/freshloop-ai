@@ -852,7 +852,9 @@ model SupplierActivity {
 
   @@index([supplierId, createdAt])
   @@index([supplierId, type, creditStatus])
-  // Partial unique: supplier_activities_auto_price_change_idempotency_key (migration 20261210240200).
+  // PRICE_CHANGE expression index (supplier_id, product_id, COALESCE(vendor_invoice_id, id))
+  // lives only in migration 20261210240200_supplier_activity_price_change_idempotency.
+  // Prisma cannot represent that COALESCE index. `prisma migrate dev` must never run against a DB with data.
   @@map("supplier_activities")
 }
 

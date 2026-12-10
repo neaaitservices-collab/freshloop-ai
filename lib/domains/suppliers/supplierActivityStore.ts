@@ -22,7 +22,8 @@ const activityInclude = {
 
 type ActivityRow = Prisma.SupplierActivityGetPayload<{ include: typeof activityInclude }>;
 
-function cursorWhere(kind: TimelineKind, cursor: TimelineCursor | null) {
+/** createdAt <= cursor time. Same-timestamp rows stay when this kind sorts older; isStrictlyOlder settles those ties. */
+function cursorWhere(kind: TimelineKind, cursor: TimelineCursor | null): Prisma.SupplierActivityWhereInput {
   if (!cursor) return {};
   const at = new Date(cursor.at);
   const rank = kindRank(kind);
@@ -30,8 +31,25 @@ function cursorWhere(kind: TimelineKind, cursor: TimelineCursor | null) {
   if (rank > cursorRank) return { createdAt: { lt: at } };
   if (rank < cursorRank) return { createdAt: { lte: at } };
   return {
-    OR: [{ createdAt: { lt: at } }, { AND: [{ createdAt: at }, { id: { lt: cursor.id } }] }],
+    AND: [
+      { createdAt: { lte: at } },
+      { OR: [{ createdAt: { lt: at } }, { AND: [{ createdAt: at }, { id: { lt: cursor.id } }] }] },
+    ],
   };
+}
+
+function olderThanCursor(kind: TimelineKind, cursor: TimelineCursor): Prisma.Sql {
+  const at = new Date(cursor.at);
+  const rank = kindRank(kind);
+  const cursorRank = kindRank(cursor.kind);
+  return Prisma.sql`
+    created_at <= ${at}
+    AND (
+      created_at < ${at}
+      OR ${rank} < ${cursorRank}
+      OR (${rank} = ${cursorRank} AND id < ${cursor.id})
+    )
+  `;
 }
 
 function mapActivity(row: ActivityRow): ActivityRecord {
@@ -83,10 +101,7 @@ async function readVarianceRows(
   cursor: TimelineCursor | null,
   limit: number
 ): Promise<VarianceRecord[]> {
-  const at = cursor ? new Date(cursor.at) : null;
-  const rank = kindRank('priceVariance');
-  const cursorRank = cursor ? kindRank(cursor.kind) : rank;
-  const rows = !cursor || !at
+  const rows = !cursor
     ? await prisma.$queryRaw<VarianceSqlRow[]>`
         SELECT id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, created_at
         FROM price_variance_logs
@@ -94,30 +109,14 @@ async function readVarianceRows(
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
       `
-    : rank > cursorRank
-      ? await prisma.$queryRaw<VarianceSqlRow[]>`
-          SELECT id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, created_at
-          FROM price_variance_logs
-          WHERE supplier_id = ${supplierId} AND created_at < ${at}
-          ORDER BY created_at DESC, id DESC
-          LIMIT ${limit}
-        `
-      : rank < cursorRank
-        ? await prisma.$queryRaw<VarianceSqlRow[]>`
-            SELECT id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, created_at
-            FROM price_variance_logs
-            WHERE supplier_id = ${supplierId} AND created_at <= ${at}
-            ORDER BY created_at DESC, id DESC
-            LIMIT ${limit}
-          `
-        : await prisma.$queryRaw<VarianceSqlRow[]>`
-            SELECT id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, created_at
-            FROM price_variance_logs
-            WHERE supplier_id = ${supplierId}
-              AND (created_at < ${at} OR (created_at = ${at} AND id < ${cursor.id}))
-            ORDER BY created_at DESC, id DESC
-            LIMIT ${limit}
-          `;
+    : await prisma.$queryRaw<VarianceSqlRow[]>`
+        SELECT id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, created_at
+        FROM price_variance_logs
+        WHERE supplier_id = ${supplierId}
+          AND ${olderThanCursor('priceVariance', cursor)}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${limit}
+      `;
   return rows.map((row) => ({
     id: row.id,
     itemName: row.item_name,
@@ -133,10 +132,7 @@ async function readQualityRows(
   cursor: TimelineCursor | null,
   limit: number
 ): Promise<QualityRecord[]> {
-  const at = cursor ? new Date(cursor.at) : null;
-  const rank = kindRank('quality');
-  const cursorRank = cursor ? kindRank(cursor.kind) : rank;
-  const rows = !cursor || !at
+  const rows = !cursor
     ? await prisma.$queryRaw<QualitySqlRow[]>`
         SELECT id, event_type, item_name, created_at
         FROM supplier_quality_events
@@ -144,30 +140,14 @@ async function readQualityRows(
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
       `
-    : rank > cursorRank
-      ? await prisma.$queryRaw<QualitySqlRow[]>`
-          SELECT id, event_type, item_name, created_at
-          FROM supplier_quality_events
-          WHERE supplier_id = ${supplierId} AND created_at < ${at}
-          ORDER BY created_at DESC, id DESC
-          LIMIT ${limit}
-        `
-      : rank < cursorRank
-        ? await prisma.$queryRaw<QualitySqlRow[]>`
-            SELECT id, event_type, item_name, created_at
-            FROM supplier_quality_events
-            WHERE supplier_id = ${supplierId} AND created_at <= ${at}
-            ORDER BY created_at DESC, id DESC
-            LIMIT ${limit}
-          `
-        : await prisma.$queryRaw<QualitySqlRow[]>`
-            SELECT id, event_type, item_name, created_at
-            FROM supplier_quality_events
-            WHERE supplier_id = ${supplierId}
-              AND (created_at < ${at} OR (created_at = ${at} AND id < ${cursor.id}))
-            ORDER BY created_at DESC, id DESC
-            LIMIT ${limit}
-          `;
+    : await prisma.$queryRaw<QualitySqlRow[]>`
+        SELECT id, event_type, item_name, created_at
+        FROM supplier_quality_events
+        WHERE supplier_id = ${supplierId}
+          AND ${olderThanCursor('quality', cursor)}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${limit}
+      `;
   return rows.map((row) => ({
     id: row.id,
     eventType: row.event_type,
