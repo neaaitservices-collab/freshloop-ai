@@ -3,8 +3,10 @@ import { resolveInventoryStoreId } from '@/lib/domains/manufacturing/prepIngredi
 import {
   DEFAULT_STORE_LABEL_SETTINGS,
   type StoreLabelSettings,
+  type StoreLabelSettingsResponse,
 } from '@/lib/domains/labels/labelSettingsTypes';
 import { mapLabelSettingRow } from '@/lib/domains/labels/parseLabelSettings';
+import { createStoreLogoSignedUrl } from '@/lib/domains/labels/storeLogoStorage';
 
 const LABEL_SETTINGS_CACHE_MS = 15_000;
 let cached: { at: number; storeId: string; value: Promise<StoreLabelSettings> } | null = null;
@@ -17,6 +19,19 @@ async function loadForStore(storeId: string): Promise<StoreLabelSettings> {
   const row = await prisma.labelSetting.findUnique({ where: { storeId } });
   if (!row) return { ...DEFAULT_STORE_LABEL_SETTINGS };
   return mapLabelSettingRow(row);
+}
+
+async function withSignedLogo(settings: StoreLabelSettings): Promise<StoreLabelSettingsResponse> {
+  const logoSignedUrl = settings.logoPath
+    ? await createStoreLogoSignedUrl(settings.logoPath)
+    : null;
+  return { ...settings, logoSignedUrl };
+}
+
+export async function getStoreLabelSettingsForClient(): Promise<StoreLabelSettingsResponse | null> {
+  const settings = await getStoreLabelSettings();
+  if (!settings) return null;
+  return withSignedLogo(settings);
 }
 
 export async function getStoreLabelSettings(): Promise<StoreLabelSettings | null> {
@@ -32,7 +47,9 @@ export async function getStoreLabelSettings(): Promise<StoreLabelSettings | null
   return value;
 }
 
-export async function saveStoreLabelSettings(patch: StoreLabelSettings): Promise<StoreLabelSettings | null> {
+export async function saveStoreLabelSettings(
+  patch: StoreLabelSettings
+): Promise<StoreLabelSettingsResponse | null> {
   const storeId = await resolveInventoryStoreId();
   if (!storeId) return null;
 
@@ -66,10 +83,12 @@ export async function saveStoreLabelSettings(patch: StoreLabelSettings): Promise
     update: data,
   });
   invalidateLabelSettingsCache();
-  return loadForStore(storeId);
+  return withSignedLogo(await loadForStore(storeId));
 }
 
-export async function updateStoreLogoPath(logoPath: string | null): Promise<StoreLabelSettings | null> {
+export async function updateStoreLogoPath(
+  logoPath: string | null
+): Promise<StoreLabelSettingsResponse | null> {
   const storeId = await resolveInventoryStoreId();
   if (!storeId) return null;
 
@@ -79,5 +98,5 @@ export async function updateStoreLogoPath(logoPath: string | null): Promise<Stor
     update: { logoPath },
   });
   invalidateLabelSettingsCache();
-  return loadForStore(storeId);
+  return withSignedLogo(await loadForStore(storeId));
 }
