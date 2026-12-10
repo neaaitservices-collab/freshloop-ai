@@ -949,9 +949,9 @@ model InvoiceOcrDraft {
   createdAt  DateTime  @default(now()) @map("created_at")
 
   @@index([expiresAt])
-  // Partial index invoice_ocr_drafts_staff_open_idx (staff_id, created_at DESC)
-  // WHERE consumed_at IS NULL lives only in 20261209183000_platform_page_load_indexes.
-  // Prisma cannot represent that predicate, same as the PRICE_CHANGE expression index.
+  // Open-scan partial index (staff_id, created_at DESC) WHERE consumed_at IS NULL
+  // lives only in migration 20261209183000_platform_page_load_indexes.
+  // Prisma cannot represent that partial index. `prisma migrate dev` must never run against a DB with data.
   @@map("invoice_ocr_drafts")
 }
 
@@ -1092,7 +1092,6 @@ model ReceivingDelivery {
   createdAt        DateTime @default(now()) @map("created_at")
 
   @@index([createdAt(sort: Desc)], map: "receiving_deliveries_created_at_idx")
-  @@index([createdAt(sort: Desc)], map: "receiving_deliveries_store_created_desc_idx")
   @@map("receiving_deliveries")
 }
 
