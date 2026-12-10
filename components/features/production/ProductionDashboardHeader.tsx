@@ -2,13 +2,13 @@
 
 import React from 'react';
 import { BookOpen, ChefHat, Plus, Printer } from 'lucide-react';
-import type { ProductionBomSummary } from '@/components/features/production/ProductionBomKpiBadges';
-import { ProductionMobileSectionNav } from '@/components/features/production/ProductionMobileSectionNav';
-import type { ProductionMobileSection } from '@/components/features/production/ProductionMobileSectionNav';
+import {
+  ProductionMobileSectionNav,
+  type ProductionMobileSection,
+} from '@/components/features/production/ProductionMobileSectionNav';
 import { Button } from '@/components/ui/Button';
 
 export type ProductionDashboardHeaderProps = {
-  bomSummary: ProductionBomSummary;
   mobileSection: ProductionMobileSection;
   onMobileSectionChange: (section: ProductionMobileSection) => void;
   canEditBom: boolean;
@@ -25,7 +25,6 @@ export type ProductionDashboardHeaderProps = {
 const actionClass = 'min-h-11 shrink-0 snap-start whitespace-nowrap px-3 text-xs sm:px-4';
 
 export function ProductionDashboardHeader({
-  bomSummary,
   mobileSection,
   onMobileSectionChange,
   canEditBom,
@@ -119,11 +118,7 @@ export function ProductionDashboardHeader({
       </header>
 
       <div className="sticky top-14 z-30 -mx-3 border-b border-slate-800/80 bg-[#0b0f19]/95 px-3 pb-2 pt-1 backdrop-blur-md sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
-        <ProductionMobileSectionNav
-          active={mobileSection}
-          onChange={changeSection}
-          belowParCount={bomSummary.belowPar}
-        />
+        <ProductionMobileSectionNav active={mobileSection} onChange={changeSection} />
       </div>
     </>
   );

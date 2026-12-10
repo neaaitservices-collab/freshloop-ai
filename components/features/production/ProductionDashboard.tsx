@@ -6,18 +6,13 @@ import { CheckCircle2 } from 'lucide-react';
 import { stashInvoiceForReceiving } from '@/lib/domains/receiving/receivingBridge';
 import type { InvoiceOcrResult } from '@/lib/types';
 import { useRole } from '@/components/auth/RoleProvider';
-import {
-  type ProductionBomSummary,
-} from '@/components/features/production/ProductionBomKpiBadges';
 import { ProductionDashboardHeader } from '@/components/features/production/ProductionDashboardHeader';
-import { ProductionBomSection } from '@/components/features/production/ProductionBomSection';
 import { ProductionDashboardSidebar } from '@/components/features/production/ProductionDashboardSidebar';
 import { ProductionFloorTransfersSection } from '@/components/features/production/ProductionFloorTransfersSection';
 import { ProductionBatchKitchenSection } from '@/components/features/production/ProductionBatchKitchenSection';
 import { ProductionRecipeCatalogSection } from '@/components/features/production/ProductionRecipeCatalogSection';
 import {
   productionMobileVisibility,
-  type ProductionActiveBomPrintHandle,
   type RecipeCatalogCategory,
 } from '@/components/features/production/productionDashboardTypes';
 import { PageMain } from '@/components/ui/layout';
@@ -48,9 +43,7 @@ import {
 } from '@/lib/domains/stats/settingsEvents';
 import type { ProductionBatchExecutedSummary } from '@/components/features/recipes/RecipeProductionModal';
 import { Toast } from '@/components/ui/Toast';
-import {
-  type ProductionMobileSection,
-} from '@/components/features/production/ProductionMobileSectionNav';
+import { type ProductionMobileSection } from '@/components/features/production/ProductionMobileSectionNav';
 import { cn } from '@/lib/utils/cn';
 import {
   canEditProductionBom,
@@ -66,7 +59,6 @@ function ProductionDashboardContent({
 }) {
   const router = useRouter();
   const catalogRef = useRef<HTMLDetailsElement>(null);
-  const bomPrintRef = useRef<ProductionActiveBomPrintHandle>(null);
 
   const { activeUser } = useRole();
   const [manufacturingReadOnly, setManufacturingReadOnly] = useState(() =>
@@ -113,14 +105,7 @@ function ProductionDashboardContent({
   const [productionRecipeId, setProductionRecipeId] = useState<string | undefined>();
   const [batchToast, setBatchToast] = useState<string | null>(null);
   const [pullSensitivityDays, setPullSensitivityDays] = useState<PullSensitivityDays>(storePullDays);
-  const [bomSummary, setBomSummary] = useState<ProductionBomSummary>({
-    totalRecipes: 0,
-    belowPar: 0,
-    totalYield: 0,
-    avgMargin: 0,
-  });
   const [mobileSection, setMobileSection] = useState<ProductionMobileSection>('bom');
-  const [statsReady, setStatsReady] = useState(initialBootstrap != null);
   const sectionVisibility = productionMobileVisibility(mobileSection);
 
   const fetchRecipes = useCallback(async () => {
@@ -205,15 +190,12 @@ function ProductionDashboardContent({
               wasteKpi: json.wasteKpi,
               storeSettings: json.storeSettings,
             });
-            setStatsReady(true);
             return;
           }
           setRecipeLoadError(RECIPE_LOAD_ERROR);
-          setStatsReady(true);
         } catch {
           if (!cancelled) {
             setRecipeLoadError(RECIPE_LOAD_NETWORK_ERROR);
-            setStatsReady(true);
           }
         }
         if (cancelled) return;
@@ -235,7 +217,10 @@ function ProductionDashboardContent({
   }, [applyBootstrap, fetchRecipes, initialBootstrap, refreshWasteKpi]);
 
   const scrollToCatalog = useCallback(() => {
-    catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (catalogRef.current) {
+      catalogRef.current.open = true;
+      catalogRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }, []);
 
   const handleBulkPrintDeliLabels = useCallback((items: RecipeFusionResult[]) => {
@@ -245,13 +230,8 @@ function ProductionDashboardContent({
   }, []);
 
   const handlePrintLabelsRequest = useCallback(() => {
-    const selected = bomPrintRef.current?.getSelectedRecipes() ?? [];
-    if (selected.length > 0) {
-      handleBulkPrintDeliLabels(selected);
-      return;
-    }
     setLabelPickerOpen(true);
-  }, [handleBulkPrintDeliLabels]);
+  }, []);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0b0f19] font-sans text-slate-100 selection:bg-emerald-500">
@@ -267,7 +247,6 @@ function ProductionDashboardContent({
 
       <PageMain width="wide" className="relative w-full py-3 sm:py-5 sm:pb-8">
         <ProductionDashboardHeader
-          bomSummary={bomSummary}
           mobileSection={mobileSection}
           onMobileSectionChange={setMobileSection}
           canEditBom={canEditBom}
@@ -310,44 +289,6 @@ function ProductionDashboardContent({
               className={cn(!sectionVisibility.showFloorTransfers && 'hidden lg:block')}
             />
 
-            <ProductionBomSection
-              ref={bomPrintRef}
-              recipes={recipes}
-              manufacturingCatalog={manufacturingCatalog}
-              canEditBom={canEditBom}
-              canExecuteBom={canExecuteBom}
-              onSummaryChange={setBomSummary}
-              onExecuteProduction={() => {
-                setProductionRecipeId(undefined);
-                setProductionOpen(true);
-              }}
-              onEditRecipe={(r) => {
-                if (!canEditBom) return;
-                setEditRecipeId(r.id);
-                setIsCreateRecipeModalOpen(true);
-              }}
-              {...(PRODUCTION_DELI_LABEL_PRINT_ENABLED
-                ? {
-                    onPrintDeliLabel: setSelectedDeliRecipe,
-                    onBulkPrintDeliLabels: handleBulkPrintDeliLabels,
-                    onPrintLabelsClick: handlePrintLabelsRequest,
-                  }
-                : {})}
-              onBrowseAll={scrollToCatalog}
-              loadError={recipeLoadError}
-              summaryLoading={!statsReady}
-              onManufacturingReadOnlyChange={setManufacturingReadOnly}
-              onCreateBom={
-                canEditBom
-                  ? () => {
-                      setEditRecipeId(null);
-                      setIsCreateRecipeModalOpen(true);
-                    }
-                  : undefined
-              }
-              className={cn(!sectionVisibility.showBomPanel && 'hidden lg:block')}
-            />
-
             <ProductionRecipeCatalogSection
               ref={catalogRef}
               savedRecipeCount={savedRecipeCount}
@@ -365,6 +306,14 @@ function ProductionDashboardContent({
                 setProductionRecipeId(r.id);
                 setProductionOpen(true);
               }}
+              onEditRecipe={
+                canEditBom
+                  ? (recipe) => {
+                      setEditRecipeId(recipe.id);
+                      setIsCreateRecipeModalOpen(true);
+                    }
+                  : undefined
+              }
               className={cn(!sectionVisibility.showRecipeCatalog && 'hidden lg:block')}
             />
           </div>

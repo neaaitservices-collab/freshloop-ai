@@ -9,23 +9,19 @@ export type ProductionMobileSection = 'bom' | 'scrap' | 'floor';
 export function ProductionMobileSectionNav({
   active,
   onChange,
-  belowParCount,
 }: {
   active: ProductionMobileSection;
   onChange: (section: ProductionMobileSection) => void;
-  belowParCount: number;
 }) {
   const tabs: {
     id: ProductionMobileSection;
     label: string;
     icon: React.ReactNode;
-    alert?: boolean;
   }[] = [
     {
       id: 'bom',
       label: 'Recipes & BOM',
       icon: <ChefHat className="h-4 w-4 shrink-0" aria-hidden />,
-      alert: belowParCount > 0,
     },
     {
       id: 'scrap',
@@ -52,7 +48,7 @@ export function ProductionMobileSectionNav({
             type="button"
             onClick={() => onChange(tab.id)}
             className={cn(
-              'relative flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-2 text-xs font-bold leading-tight transition-colors',
+              'flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-2 text-xs font-bold leading-tight transition-colors',
               selected
                 ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-500/35'
                 : 'text-slate-400 hover:bg-slate-800/80 hover:text-slate-200'
@@ -61,12 +57,6 @@ export function ProductionMobileSectionNav({
           >
             {tab.icon}
             <span className="max-w-full truncate px-0.5">{tab.label}</span>
-            {tab.alert ? (
-              <span
-                className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-slate-900"
-                aria-label={`${belowParCount} below par`}
-              />
-            ) : null}
           </button>
         );
       })}
