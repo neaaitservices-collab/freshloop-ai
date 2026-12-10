@@ -34,6 +34,9 @@ test('blind count hides expected and snapshots ledger at count time', { skip: !h
   }
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const store = await prisma.store.create({
+    data: { slug: `count-store-${stamp}`, name: `Count test store ${stamp}` },
+  });
   const product = await prisma.product.create({
     data: {
       name: `Count scratch ${stamp}`,
@@ -65,6 +68,7 @@ test('blind count hides expected and snapshots ledger at count time', { skip: !h
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
     await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));

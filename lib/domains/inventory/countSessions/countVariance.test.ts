@@ -45,11 +45,21 @@ test('shouldRequestRecount uses percent and CAD thresholds', () => {
       thresholdPct: 10,
       thresholdCad: 25,
     }),
-    true
+    false
   );
   assert.equal(
     shouldRequestRecount({
       varianceUnits: -1,
+      varianceDollars: -25.01,
+      expectedQty: 10,
+      thresholdPct: 10,
+      thresholdCad: 25,
+    }),
+    true
+  );
+  assert.equal(
+    shouldRequestRecount({
+      varianceUnits: -1.1,
       varianceDollars: -2,
       expectedQty: 10,
       thresholdPct: 10,

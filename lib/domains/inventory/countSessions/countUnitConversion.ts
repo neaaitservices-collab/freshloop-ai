@@ -1,5 +1,38 @@
-import { conversionFactor, isYieldMeasureUnit } from '@/lib/domains/receiving/units';
+import {
+  conversionFactor,
+  isYieldMeasureUnit,
+  type YieldMeasureUnit,
+} from '@/lib/domains/receiving/units';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+
+const UNIT_ALIASES: Record<string, YieldMeasureUnit> = {
+  l: 'L',
+  liter: 'L',
+  litres: 'L',
+  lbs: 'lb',
+  pound: 'lb',
+  pounds: 'lb',
+  kilogram: 'kg',
+  kilograms: 'kg',
+  gram: 'g',
+  grams: 'g',
+  milliliter: 'ml',
+  milliliters: 'ml',
+  ounce: 'oz',
+  ounces: 'oz',
+  unit: 'units',
+  each: 'each',
+  pcs: 'units',
+  pc: 'units',
+};
+
+function canonicalYieldUnit(raw: string): YieldMeasureUnit | null {
+  const trimmed = raw.trim();
+  if (isYieldMeasureUnit(trimmed)) return trimmed;
+  const alias = UNIT_ALIASES[trimmed.toLowerCase()];
+  if (alias) return alias;
+  return null;
+}
 
 /** Convert a counted quantity in `fromUnit` to the product sellable base unit. */
 export function convertCountedQtyToBase(input: {
@@ -15,16 +48,16 @@ export function convertCountedQtyToBase(input: {
       400
     );
   }
-  const from = input.fromUnit.trim().toLowerCase();
-  const base = input.baseUnit.trim().toLowerCase();
-  if (from === base) return Number(qty.toFixed(4));
-  if (!isYieldMeasureUnit(from) || !isYieldMeasureUnit(base)) {
+  const from = canonicalYieldUnit(input.fromUnit);
+  const base = canonicalYieldUnit(input.baseUnit);
+  if (!from || !base) {
     throw new InventoryLedgerError(
       'Choose a unit from the store catalog.',
       'INVALID_COUNT_UNIT',
       400
     );
   }
+  if (from === base) return Number(qty.toFixed(4));
   const factor = conversionFactor(from, base);
   if (factor == null) {
     throw new InventoryLedgerError(

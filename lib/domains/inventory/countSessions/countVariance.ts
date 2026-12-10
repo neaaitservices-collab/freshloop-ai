@@ -40,12 +40,12 @@ export function shouldRequestRecount(input: {
   if (input.varianceUnits == null || input.varianceDollars == null || input.expectedQty == null) {
     return false;
   }
-  if (Math.abs(input.varianceDollars) >= input.thresholdCad) return true;
+  if (Math.abs(input.varianceDollars) > input.thresholdCad) return true;
   if (input.expectedQty <= 0) {
     return Math.abs(input.varianceUnits) > 0;
   }
   const pct = (Math.abs(input.varianceUnits) / input.expectedQty) * 100;
-  return pct >= input.thresholdPct;
+  return pct > input.thresholdPct;
 }
 
 export type CountReviewLine = CountLineView & {
