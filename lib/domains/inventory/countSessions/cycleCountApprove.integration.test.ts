@@ -51,10 +51,14 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
   });
   const staffId = `mgr-cycle-${stamp}`;
   const oldLast = new Date('2026-01-01T05:00:00.000Z');
-  const setting = await prisma.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' } });
-  if (setting) {
+  const existingSetting = await prisma.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' } });
+  if (existingSetting) {
     await prisma.storeSetting.update({
-      where: { id: setting.id },
+      where: { id: existingSetting.id },
+      data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
+    });
+  } else {
+    await prisma.storeSetting.create({
       data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
     });
   }
