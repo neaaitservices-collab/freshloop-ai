@@ -23,6 +23,8 @@ enum TransactionType {
   POS_Sale
   /// Count correction. Excluded from the waste KPI.
   Adjustment
+  COUNT_LOSS
+  COUNT_GAIN
   /// Manufacturing BOM consumption (negative qty / cases).
   Production_Consume
   /// Manufactured output into deli grab-n-go (positive qty / cases).
@@ -44,6 +46,15 @@ enum InventoryLocation {
   Deli_Grab_N_Go
   Customer_Out
   Waste_Bin
+  Unexplained_Loss
+  Count_Gain
+}
+
+enum CountSessionStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  CANCELLED
 }
 
 enum Department {
@@ -199,6 +210,8 @@ model Product {
   supplierActivities SupplierActivity[]
   productMatches     SupplierProductMatch[]
   outputManufacturingOperations ManufacturingOperation[] @relation("ManufacturingOutputProduct")
+  countLines                  CountLine[]
+  supplierPriceListLines      SupplierPriceListLine[]
 
   @@index([department])
   @@index([departmentId])
@@ -279,6 +292,8 @@ model Store {
   settings      StoreSetting[]
   laborWeeks    StoreLaborWeek[]
   labelSettings LabelSetting?
+  countSessions CountSession[]
+  supplierPriceLists SupplierPriceList[]
 
   @@map("stores")
 }
@@ -359,6 +374,14 @@ model StoreSetting {
   defaultParCases           Int      @default(2) @map("default_par_cases")
   /// FreshLoop subscription used in owner ROI payback. Null uses code default ($180).
   freshloopMonthlyCostCents Int?     @map("freshloop_monthly_cost_cents")
+  /// Flag count lines when |variance %| or $| exceeds these defaults (10% / $25).
+  countVarianceThresholdPct Float    @default(10) @map("count_variance_threshold_pct")
+  countVarianceThresholdCad Float    @default(25) @map("count_variance_threshold_cad")
+  cycleCountTopN            Int      @default(20) @map("cycle_count_top_n")
+  weeklyCycleCountEnabled   Boolean  @default(true) @map("weekly_cycle_count_enabled")
+  monthlyFullCountEnabled   Boolean  @default(true) @map("monthly_full_count_enabled")
+  lastWeeklyCycleCountAt    DateTime? @map("last_weekly_cycle_count_at")
+  lastMonthlyFullCountAt    DateTime? @map("last_monthly_full_count_at")
   updatedAt                 DateTime @updatedAt
 
   @@index([updatedAt])
@@ -572,8 +595,44 @@ model Supplier {
   activities             SupplierActivity[]
   purchaseOrderEmails    PurchaseOrderEmail[]
   productMatches         SupplierProductMatch[]
+  priceLists             SupplierPriceList[]
 
   @@map("suppliers")
+}
+
+model SupplierPriceList {
+  id             String                  @id @default(cuid())
+  storeId        String                  @map("store_id")
+  store          Store                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  supplierId     String                  @map("supplier_id")
+  supplier       Supplier                @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  effectiveFrom  DateTime                @map("effective_from")
+  uploadedBy     String                  @map("uploaded_by")
+  status         SupplierPriceListStatus @default(DRAFT)
+  sourceFileName String                  @map("source_file_name")
+  createdAt      DateTime                @default(now()) @map("created_at")
+  updatedAt      DateTime                @updatedAt @map("updated_at")
+  lines          SupplierPriceListLine[]
+
+  @@index([supplierId, status])
+  @@map("supplier_price_lists")
+}
+
+model SupplierPriceListLine {
+  id              String            @id @default(cuid())
+  listId          String            @map("list_id")
+  list            SupplierPriceList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  supplierSku     String?           @map("supplier_sku")
+  productId       String?           @map("product_id")
+  product         Product?          @relation(fields: [productId], references: [id], onDelete: SetNull)
+  rawName         String            @map("raw_name")
+  packDescription String?           @map("pack_description")
+  unitCost        Float             @map("unit_cost")
+  unit            String
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  @@index([listId])
+  @@map("supplier_price_list_lines")
 }
 
 /// A clerk-confirmed link: this supplier's code or printed line name is this product.
@@ -757,6 +816,12 @@ enum SupplierCreditReason {
   QUALITY
   PRICING
   OTHER
+}
+
+enum SupplierPriceListStatus {
+  DRAFT
+  ACTIVE
+  SUPERSEDED
 }
 
 /// One supplier timeline row. Existing price and quality logs stay in their own tables.
@@ -1028,6 +1093,53 @@ model ReceivingDelivery {
 
 /// One production run. Inserted in the same transaction as that run's ledger rows.
 /// `id` is the client operation id. A rolled-back batch deletes this row with the stock writes.
+model CountSession {
+  id               String             @id @default(cuid())
+  storeId          String             @map("store_id")
+  store            Store              @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  scopeLocation    InventoryLocation? @map("scope_location")
+  scopeDepartment  Department?        @map("scope_department")
+  status           CountSessionStatus @default(DRAFT)
+  startedBy        String             @map("started_by")
+  submittedBy      String?            @map("submitted_by")
+  approvedBy       String?            @map("approved_by")
+  startedAt        DateTime           @default(now()) @map("started_at")
+  submittedAt      DateTime?          @map("submitted_at")
+  approvedAt       DateTime?          @map("approved_at")
+  cancelledAt      DateTime?          @map("cancelled_at")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+  lines            CountLine[]
+
+  @@index([storeId, status, startedAt(sort: Desc)])
+  @@map("count_sessions")
+}
+
+model CountLine {
+  id                  String            @id @default(cuid())
+  sessionId           String            @map("session_id")
+  session             CountSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  productId           String            @map("product_id")
+  product             Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  location            InventoryLocation
+  countedQty          Float             @map("counted_qty")
+  unit                String
+  countedAt           DateTime          @default(now()) @map("counted_at")
+  countedBy           String            @map("counted_by")
+  expectedQtyAtCount  Float?            @map("expected_qty_at_count")
+  unitCostAtCount     Float             @map("unit_cost_at_count")
+  reasonCode          String?           @map("reason_code")
+  reasonNote          String?           @map("reason_note")
+  recountRequested    Boolean           @default(false) @map("recount_requested")
+  pendingVendorCredit Boolean           @default(false) @map("pending_vendor_credit")
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+
+  @@unique([sessionId, productId, location])
+  @@index([sessionId, countedAt])
+  @@map("count_lines")
+}
+
 model ManufacturingOperation {
   id               String                        @id
   payloadHash      String                        @map("payload_hash")

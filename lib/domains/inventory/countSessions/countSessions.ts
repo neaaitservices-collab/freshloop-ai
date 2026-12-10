@@ -1,0 +1,369 @@
+import {
+  CountSessionStatus,
+  Department,
+  InventoryLocation,
+  Prisma,
+} from '@prisma/client';
+import { prisma } from '@/lib/db/prisma';
+import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import {
+  getMovingAverageCost,
+  InventoryLedgerError,
+} from '@/lib/domains/inventory/ledger';
+import {
+  convertCountedQtyToBase,
+  productSellableBaseUnit,
+} from '@/lib/domains/inventory/countSessions/countUnitConversion';
+import { getStockAtTimestamp } from '@/lib/domains/inventory/countSessions/stockAtTimestamp';
+import type {
+  CountLineStaffView,
+  CountLineView,
+  CountSessionSummary,
+} from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import {
+  buildCountReviewLines,
+  COUNT_REASON_CODES,
+  type CountReasonCode,
+  type CountReviewLine,
+} from '@/lib/domains/inventory/countSessions/countVariance';
+import { approveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprove';
+
+const lineInclude = {
+  product: { select: { id: true, name: true, barcode: true } },
+} satisfies Prisma.CountLineInclude;
+
+type LineRow = Prisma.CountLineGetPayload<{ include: typeof lineInclude }>;
+
+function toSummary(row: {
+  id: string;
+  storeId: string;
+  scopeLocation: InventoryLocation | null;
+  scopeDepartment: Department | null;
+  status: CountSessionStatus;
+  startedBy: string;
+  submittedBy: string | null;
+  approvedBy: string | null;
+  startedAt: Date;
+  submittedAt: Date | null;
+  approvedAt: Date | null;
+  _count: { lines: number };
+}): CountSessionSummary {
+  return {
+    id: row.id,
+    storeId: row.storeId,
+    scopeLocation: row.scopeLocation,
+    scopeDepartment: row.scopeDepartment,
+    status: row.status,
+    startedBy: row.startedBy,
+    submittedBy: row.submittedBy,
+    approvedBy: row.approvedBy,
+    startedAt: row.startedAt.toISOString(),
+    submittedAt: row.submittedAt?.toISOString() ?? null,
+    approvedAt: row.approvedAt?.toISOString() ?? null,
+    lineCount: row._count.lines,
+  };
+}
+
+function toLineView(row: LineRow, hideExpected: boolean): CountLineView | CountLineStaffView {
+  const base = {
+    id: row.id,
+    sessionId: row.sessionId,
+    productId: row.productId,
+    productName: row.product.name,
+    barcode: row.product.barcode,
+    location: row.location,
+    countedQty: row.countedQty,
+    unit: row.unit,
+    countedAt: row.countedAt.toISOString(),
+    countedBy: row.countedBy,
+    unitCostAtCount: row.unitCostAtCount,
+    reasonCode: row.reasonCode,
+    reasonNote: row.reasonNote,
+    recountRequested: row.recountRequested,
+    pendingVendorCredit: row.pendingVendorCredit,
+  };
+  if (hideExpected) return base;
+  return { ...base, expectedQtyAtCount: row.expectedQtyAtCount };
+}
+
+function assertCountLocation(location: InventoryLocation): void {
+  if (!COUNT_LOCATIONS.includes(location)) {
+    throw new InventoryLedgerError(
+      'Counts are only supported in store stock locations.',
+      'INVALID_COUNT_LOCATION',
+      400
+    );
+  }
+}
+
+async function loadSessionOrThrow(sessionId: string) {
+  const session = await prisma.countSession.findUnique({
+    where: { id: sessionId },
+    include: { _count: { select: { lines: true } } },
+  });
+  if (!session) {
+    throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
+  }
+  return session;
+}
+
+async function productMatchesScope(
+  productId: string,
+  scopeDepartment: Department | null
+): Promise<{
+  id: string;
+  name: string;
+  barcode: string | null;
+  department: Department;
+  yieldMeasureUnit: string | null;
+  packMeasureUnit: string | null;
+  unitType: string;
+}> {
+  const product = await prisma.product.findUnique({
+    where: { id: productId },
+    select: {
+      id: true,
+      name: true,
+      barcode: true,
+      department: true,
+      yieldMeasureUnit: true,
+      packMeasureUnit: true,
+      unitType: true,
+    },
+  });
+  if (!product) {
+    throw new InventoryLedgerError('Product not found.', 'PRODUCT_NOT_FOUND', 404);
+  }
+  if (scopeDepartment && product.department !== scopeDepartment) {
+    throw new InventoryLedgerError(
+      'That product is outside the count department scope.',
+      'COUNT_SCOPE_MISMATCH',
+      400
+    );
+  }
+  return product;
+}
+
+async function resolveExpectedQty(input: {
+  productId: string;
+  location: InventoryLocation;
+  countedAt: Date;
+  pendingVendorCredit: boolean;
+}): Promise<number | null> {
+  if (input.pendingVendorCredit) return null;
+  return getStockAtTimestamp(input.productId, input.location, input.countedAt, prisma);
+}
+
+export async function createCountSession(input: {
+  actorId: string;
+  scopeLocation?: InventoryLocation | null;
+  scopeDepartment?: Department | null;
+}): Promise<CountSessionSummary> {
+  if (!input.scopeLocation && !input.scopeDepartment) {
+    throw new InventoryLedgerError(
+      'Choose a location and/or department for this count.',
+      'COUNT_SCOPE_REQUIRED',
+      400
+    );
+  }
+  if (input.scopeLocation) assertCountLocation(input.scopeLocation);
+  const storeId = await callerStoreId(prisma);
+  const row = await prisma.countSession.create({
+    data: {
+      storeId,
+      scopeLocation: input.scopeLocation ?? null,
+      scopeDepartment: input.scopeDepartment ?? null,
+      status: 'DRAFT',
+      startedBy: input.actorId,
+    },
+    include: { _count: { select: { lines: true } } },
+  });
+  return toSummary(row);
+}
+
+export async function listCountSessions(limit = 40): Promise<CountSessionSummary[]> {
+  const storeId = await callerStoreId(prisma);
+  const rows = await prisma.countSession.findMany({
+    where: { storeId },
+    orderBy: { startedAt: 'desc' },
+    take: limit,
+    include: { _count: { select: { lines: true } } },
+  });
+  return rows.map(toSummary);
+}
+
+export async function getCountSessionDetail(input: {
+  sessionId: string;
+  hideExpected: boolean;
+}): Promise<{ session: CountSessionSummary; lines: Array<CountLineView | CountLineStaffView> }> {
+  const session = await loadSessionOrThrow(input.sessionId);
+  const lines = await prisma.countLine.findMany({
+    where: { sessionId: input.sessionId },
+    include: lineInclude,
+    orderBy: { countedAt: 'desc' },
+  });
+  return {
+    session: toSummary({ ...session, _count: { lines: lines.length } }),
+    lines: lines.map((line) => toLineView(line, input.hideExpected)),
+  };
+}
+
+export async function upsertCountLine(input: {
+  sessionId: string;
+  actorId: string;
+  productId: string;
+  location: InventoryLocation;
+  quantity: number;
+  unit: string;
+  pendingVendorCredit?: boolean;
+  barcode?: string | null;
+}): Promise<CountLineStaffView> {
+  const session = await loadSessionOrThrow(input.sessionId);
+  if (session.status !== 'DRAFT') {
+    throw new InventoryLedgerError(
+      'This count is closed for data entry.',
+      'COUNT_SESSION_CLOSED',
+      409
+    );
+  }
+  assertCountLocation(input.location);
+  if (session.scopeLocation && input.location !== session.scopeLocation) {
+    throw new InventoryLedgerError(
+      'Count this product in the session location only.',
+      'COUNT_LOCATION_SCOPE',
+      400
+    );
+  }
+
+  const product = await productMatchesScope(input.productId, session.scopeDepartment);
+  if (input.barcode?.trim() && product.barcode && product.barcode !== input.barcode.trim()) {
+    throw new InventoryLedgerError('Barcode does not match this product.', 'BARCODE_MISMATCH', 409);
+  }
+
+  const baseUnit = productSellableBaseUnit({
+    yieldMeasureUnit: product.yieldMeasureUnit,
+    packMeasureUnit: product.packMeasureUnit,
+    unitType: String(product.unitType),
+  });
+  const countedQty = convertCountedQtyToBase({
+    quantity: input.quantity,
+    fromUnit: input.unit,
+    baseUnit,
+  });
+  const countedAt = new Date();
+  const unitCostAtCount = await getMovingAverageCost(product.id);
+  const pendingVendorCredit = input.pendingVendorCredit === true;
+  const expectedQtyAtCount = await resolveExpectedQty({
+    productId: product.id,
+    location: input.location,
+    countedAt,
+    pendingVendorCredit,
+  });
+
+  const row = await prisma.countLine.upsert({
+    where: {
+      sessionId_productId_location: {
+        sessionId: input.sessionId,
+        productId: product.id,
+        location: input.location,
+      },
+    },
+    create: {
+      sessionId: input.sessionId,
+      productId: product.id,
+      location: input.location,
+      countedQty,
+      unit: input.unit.trim(),
+      countedAt,
+      countedBy: input.actorId,
+      expectedQtyAtCount,
+      unitCostAtCount,
+      pendingVendorCredit,
+    },
+    update: {
+      countedQty,
+      unit: input.unit.trim(),
+      countedAt,
+      countedBy: input.actorId,
+      expectedQtyAtCount,
+      unitCostAtCount,
+      pendingVendorCredit,
+    },
+    include: lineInclude,
+  });
+  return toLineView(row, true) as CountLineStaffView;
+}
+
+export async function getCountSessionReview(sessionId: string): Promise<{
+  session: CountSessionSummary;
+  lines: CountReviewLine[];
+}> {
+  const detail = await getCountSessionDetail({ sessionId, hideExpected: false });
+  const setting = await prisma.storeSetting.findFirst({
+    orderBy: { updatedAt: 'desc' },
+    select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
+  });
+  const lines = buildCountReviewLines(detail.lines as CountLineView[], {
+    thresholdPct: setting?.countVarianceThresholdPct ?? 10,
+    thresholdCad: setting?.countVarianceThresholdCad ?? 25,
+  });
+  return { session: detail.session, lines };
+}
+
+export async function updateCountLineReview(input: {
+  sessionId: string;
+  lineId: string;
+  reasonCode?: CountReasonCode | null;
+  reasonNote?: string | null;
+  recountRequested?: boolean;
+}): Promise<CountReviewLine> {
+  const session = await loadSessionOrThrow(input.sessionId);
+  if (session.status !== 'SUBMITTED') {
+    throw new InventoryLedgerError(
+      'Review edits are only allowed on submitted counts.',
+      'COUNT_STATUS',
+      409
+    );
+  }
+  if (input.reasonCode && !COUNT_REASON_CODES.includes(input.reasonCode)) {
+    throw new InventoryLedgerError('Invalid reason code.', 'COUNT_REASON', 400);
+  }
+  const row = await prisma.countLine.update({
+    where: { id: input.lineId },
+    data: {
+      reasonCode: input.reasonCode ?? undefined,
+      reasonNote: input.reasonNote ?? undefined,
+      recountRequested: input.recountRequested,
+    },
+    include: lineInclude,
+  });
+  const review = await getCountSessionReview(input.sessionId);
+  const match = review.lines.find((line) => line.id === row.id);
+  if (!match) {
+    throw new InventoryLedgerError('Count line not found.', 'COUNT_LINE_NOT_FOUND', 404);
+  }
+  return match;
+}
+
+export { approveCountSession };
+
+export async function submitCountSession(input: {
+  sessionId: string;
+  actorId: string;
+}): Promise<CountSessionSummary> {
+  const session = await loadSessionOrThrow(input.sessionId);
+  if (session.status !== 'DRAFT') {
+    throw new InventoryLedgerError('Only draft counts can be submitted.', 'COUNT_STATUS', 409);
+  }
+  const row = await prisma.countSession.update({
+    where: { id: input.sessionId },
+    data: {
+      status: 'SUBMITTED',
+      submittedBy: input.actorId,
+      submittedAt: new Date(),
+    },
+    include: { _count: { select: { lines: true } } },
+  });
+  return toSummary(row);
+}
