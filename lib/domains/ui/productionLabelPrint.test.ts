@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-test('production label printing is wired through lazy modals and the BOM panel', () => {
+test('production label printing is wired through lazy modals, the header, and the recipe catalog', () => {
   const flags = readFileSync('components/features/production/productionFeatureFlags.ts', 'utf8');
   assert.equal(flags.includes('PRODUCTION_DELI_LABEL_PRINT_ENABLED = true'), true);
 
@@ -10,22 +10,37 @@ test('production label printing is wired through lazy modals and the BOM panel',
   assert.match(dashboard, /LazyDeliLabelModal/);
   assert.match(dashboard, /LazyDeliLabelRecipePickerModal/);
   assert.match(dashboard, /handlePrintLabelsRequest/);
-  assert.match(dashboard, /bomPrintRef/);
-  assert.match(dashboard, /onPrintLabelsClick: handlePrintLabelsRequest/);
-  assert.match(dashboard, /onPrintDeliLabel: setSelectedDeliRecipe/);
+  assert.match(dashboard, /onPrintLabels=\{/);
+  assert.match(dashboard, /PRODUCTION_DELI_LABEL_PRINT_ENABLED \? handlePrintLabelsRequest/);
+  assert.match(dashboard, /onOpenDeliModal=\{/);
+  assert.match(dashboard, /setSelectedDeliRecipe/);
+  assert.equal(dashboard.includes('ProductionActiveBomPanel'), false);
+  assert.equal(dashboard.includes('ProductionBomSection'), false);
+  assert.equal(dashboard.includes('bomPrintRef'), false);
+  assert.equal(dashboard.includes('Active BOM in Production'), false);
 
   const header = readFileSync('components/features/production/ProductionDashboardHeader.tsx', 'utf8');
   assert.match(header, /Print labels/);
+  assert.match(header, /onPrintLabels/);
   assert.match(header, /Catalog/);
+  assert.match(header, /Execute batch/);
   assert.equal(header.includes('More production actions'), false);
   assert.equal(header.includes('MoreHorizontal'), false);
   assert.equal(header.includes('ProductionMoreActions'), false);
+  assert.equal(header.includes('Active BOM in Production'), false);
 
-  const bom = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');
-  assert.match(bom, /Print labels/);
-  assert.match(bom, /onPrintLabelsClick/);
-  assert.match(bom, /getSelectedRecipes/);
-  assert.match(bom, /Print label for/);
+  const catalog = readFileSync(
+    'components/features/production/ProductionRecipeCatalogSection.tsx',
+    'utf8'
+  );
+  assert.match(catalog, /aria-label="Search recipe catalog"/);
+  assert.match(catalog, /onOpenDeliModal/);
+  assert.match(catalog, /onExecuteBatch/);
+  assert.match(catalog, /Full recipe catalog/);
+
+  const card = readFileSync('components/features/recipes/RecipeCatalogCard.tsx', 'utf8');
+  assert.match(card, /Print Deli Tag/);
+  assert.match(card, /Execute batch/);
 
   const lazy = readFileSync('components/modals/lazyModals.tsx', 'utf8');
   assert.match(lazy, /LazyDeliLabelRecipePickerModal/);

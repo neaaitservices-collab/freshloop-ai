@@ -84,25 +84,29 @@ test('execute path rejects fallback ids before a stock write, and the UI hides e
   }
   assert.match(modal, /!catalogUnavailable && selectedRecipe && !completedBatch/);
 
-  const panel = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');
-  assert.match(panel, /Recipes unavailable, retry/);
-  assert.match(panel, /canExecuteBatch && !catalogReadOnly/);
-  assert.match(panel, /summaryLoading \?/);
-  assert.match(panel, /onManufacturingReadOnlyChange/);
+  const header = readFileSync('components/features/production/ProductionDashboardHeader.tsx', 'utf8');
+  assert.match(header, /canExecuteBom \?/);
+  assert.match(header, /Execute batch/);
+  assert.equal(header.includes('Execute BOM'), false);
+
+  const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
+  assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role\) && !manufacturingReadOnly/);
+  assert.equal(dashboard.includes('ProductionActiveBomPanel'), false);
 });
 
-test('production BOM keeps loading skeletons and the read-only catalog callback', () => {
-  for (const file of [
-    'components/features/production/ProductionActiveBomPanel.tsx',
-    'components/features/production/ProductionDashboard.tsx',
-    'components/features/production/productionDashboardTypes.ts',
-  ]) {
-    const source = readFileSync(file, 'utf8');
-    assert.match(source, /summaryLoading/, file);
-    assert.match(source, /onManufacturingReadOnlyChange/, file);
-  }
+test('production execute stays hidden while the manufacturing catalog is read-only', () => {
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
-  assert.match(dashboard, /summaryLoading=\{!statsReady\}/);
-  assert.match(dashboard, /onManufacturingReadOnlyChange=\{setManufacturingReadOnly\}/);
+  assert.match(dashboard, /manufacturingCatalogIsReadOnly\(initialBootstrap\?\.manufacturingRecipes\)/);
+  assert.match(dashboard, /setManufacturingReadOnly\(manufacturingCatalogIsReadOnly\(nextCatalog\)\)/);
   assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role\) && !manufacturingReadOnly/);
+  assert.match(dashboard, /canExecuteBom=\{canExecuteBom\}/);
+  assert.equal(dashboard.includes('ProductionActiveBomPanel'), false);
+
+  const header = readFileSync('components/features/production/ProductionDashboardHeader.tsx', 'utf8');
+  assert.match(header, /\{canExecuteBom \? \(/);
+  assert.match(header, /Execute batch/);
+
+  const modal = readFileSync('components/features/recipes/RecipeProductionModal.tsx', 'utf8');
+  assert.match(modal, /Recipes unavailable, retry/);
+  assert.match(modal, />\s*Retry\s*</);
 });

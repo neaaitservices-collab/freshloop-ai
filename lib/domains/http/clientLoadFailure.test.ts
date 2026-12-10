@@ -39,10 +39,6 @@ test('failure screens use the load error instead of an empty-state claim', () =>
     path.join(process.cwd(), 'components/features/production/ProductionDashboard.tsx'),
     'utf8'
   );
-  const bom = fs.readFileSync(
-    path.join(process.cwd(), 'components/features/production/ProductionActiveBomPanel.tsx'),
-    'utf8'
-  );
   const catalog = fs.readFileSync(
     path.join(process.cwd(), 'components/features/production/ProductionRecipeCatalogSection.tsx'),
     'utf8'
@@ -63,8 +59,9 @@ test('failure screens use the load error instead of an empty-state claim', () =>
 
   assert.match(dashboard, /listLoadFailure\(bomRes\.ok, bomJson, 'recipes'/);
   assert.match(dashboard, /RECIPE_LOAD_NETWORK_ERROR/);
-  assert.match(bom, /loadError/);
-  assert.match(catalog, /loadError/);
+  assert.match(dashboard, /loadError=\{recipeLoadError\}/);
+  assert.match(catalog, /loadError && recipes\.length === 0/);
+  assert.match(catalog, /role="alert"/);
   assert.match(floor, /STOCK_REFRESH_NETWORK_ERROR/);
   assert.match(clerk, /STOCK_REFRESH_NETWORK_ERROR/);
   assert.match(roles, /STAFF_ROSTER_LOAD_ERROR/);

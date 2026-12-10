@@ -54,7 +54,6 @@ const PHONE_POLISH_FILES = [
   'components/features/inventory/SubInventoryTransferBar.tsx',
   'components/features/inventory/SubInventoryTransferList.tsx',
   'components/features/operations/VolumetricScrapForm.tsx',
-  'components/features/production/ProductionActiveBomPanel.tsx',
   'components/features/production/ProductionBomKpiBadges.tsx',
   'components/features/production/ProductionDashboard.tsx',
   'components/features/production/ProductionDashboardHeader.tsx',
@@ -157,9 +156,12 @@ test('execute-batch footer uses a plain Make label', () => {
   const modal = readFileSync('components/features/recipes/RecipeProductionModal.tsx', 'utf8');
   assert.match(modal, /batchActionLabel\(/);
   assert.equal(modal.includes('Execute batch (+'), false);
-  const bom = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');
-  assert.equal(bom.includes('Execute BOM'), false);
-  assert.match(bom, /Execute batch/);
+  const header = readFileSync('components/features/production/ProductionDashboardHeader.tsx', 'utf8');
+  assert.equal(header.includes('Execute BOM'), false);
+  assert.match(header, /Execute batch/);
+  const catalogCard = readFileSync('components/features/recipes/RecipeCatalogCard.tsx', 'utf8');
+  assert.equal(catalogCard.includes('Execute BOM'), false);
+  assert.match(catalogCard, /Execute batch/);
 });
 
 test('/operations is a guarded permanent redirect to production', () => {
@@ -194,12 +196,25 @@ test('production header drops duplicate recipe stats and keeps 44px actions', ()
   assert.match(header, /Print labels/);
   assert.equal(header.includes('More production actions'), false);
   assert.match(header, /min-h-11/);
+  assert.equal(header.includes('Active BOM in Production'), false);
+  assert.equal(header.includes('Grab-n-Go Labels'), false);
 
-  const bom = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');
-  assert.match(bom, /Total recipes/);
-  assert.match(bom, /Below par/);
-  assert.match(bom, /projected yield/i);
-  assert.match(bom, /Avg\. margin/);
+  const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
+  assert.equal(dashboard.includes('ProductionActiveBomPanel'), false);
+  assert.equal(dashboard.includes('ProductionBomSection'), false);
+  assert.equal(dashboard.includes('Active BOM in Production'), false);
+  assert.match(dashboard, /onExecuteBatch=\{/);
+  assert.match(dashboard, /onScrollToCatalog=\{scrollToCatalog\}/);
+  assert.match(dashboard, /ProductionRecipeCatalogSection/);
+
+  const catalog = readFileSync(
+    'components/features/production/ProductionRecipeCatalogSection.tsx',
+    'utf8'
+  );
+  assert.match(catalog, /aria-label="Search recipe catalog"/);
+  assert.match(catalog, /Full recipe catalog/);
+  assert.equal(catalog.includes('Total recipes'), false);
+  assert.equal(catalog.includes('Avg. margin'), false);
 });
 
 test('supplier directory uses tappable cards and a read-only detail dialog', () => {
