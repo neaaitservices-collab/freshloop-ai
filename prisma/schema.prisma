@@ -855,7 +855,8 @@ model InvoiceOcrDraft {
   createdAt  DateTime  @default(now()) @map("created_at")
 
   @@index([expiresAt])
-  @@index([staffId, createdAt])
+  // Partial index in migration: WHERE consumed_at IS NULL (see 20261209183000_platform_page_load_indexes).
+  @@index([staffId, createdAt(sort: Desc)], map: "invoice_ocr_drafts_staff_open_idx")
   @@map("invoice_ocr_drafts")
 }
 

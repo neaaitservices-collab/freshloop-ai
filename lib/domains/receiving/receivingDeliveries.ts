@@ -1,3 +1,4 @@
+import { logServerError } from '@/lib/domains/ai/apiError';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import type { ReceivingLog } from '@/lib/domains/receiving/yieldPricing';
 
@@ -70,7 +71,8 @@ export async function listReceivingDeliveryLogs(deps?: {
       logs: rows.map(receivingDeliveryToLog),
       warning: null,
     };
-  } catch {
+  } catch (error) {
+    logServerError('listReceivingDeliveryLogs', error);
     return {
       success: false,
       source: 'ledger',

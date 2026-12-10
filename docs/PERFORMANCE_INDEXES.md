@@ -8,7 +8,6 @@ FreshLoop uses **Prisma + PostgreSQL** (not Supabase client). Apply migrations w
 |-------|-----------|
 | `receiving_deliveries(created_at DESC)` | Posted delivery strip on `/receive` (`listReceivingDeliveryLogs`). |
 | `invoice_ocr_drafts(staff_id, created_at DESC) WHERE consumed_at IS NULL` | `loadOpenInvoiceScan` per clerk. |
-| `Inventory_Transactions(Product_ID, timestamp DESC) WHERE expiration_date IS NOT NULL` | Admin `DISTINCT ON` latest expiration per SKU. |
 
 ## Migration `20261107200000_perf_indexes_expand`
 
