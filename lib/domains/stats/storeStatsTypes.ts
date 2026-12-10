@@ -72,6 +72,8 @@ export interface StoreStats {
   outOfStockCount: number;
   /** Vendor credits / invoice dispositions awaiting manager review. */
   pendingApprovalsCount: number;
+  /** COUNT_LOSS dollars since the latest approved physical count. */
+  unexplainedLossLastCount: number;
   rescueVsDiscard: RescueSlice[];
   revenueDays: RevenueDay[];
   /** Last 7 days — single source for rescue/discard chart (units + retail $). */

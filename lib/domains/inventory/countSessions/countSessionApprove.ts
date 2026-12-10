@@ -1,0 +1,251 @@
+import { InventoryLocation, TransactionType } from '@prisma/client';
+import { prisma } from '@/lib/db/prisma';
+import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
+import { createLotOnReceive, consumeLotsFifo, type LotTx } from '@/lib/domains/inventory/lots';
+import {
+  ledgerQtyCasesFields,
+  normalizeProductPackFields,
+  signedCaseDeltaFromSellableQty,
+} from '@/lib/domains/inventory/stock';
+import { countLineVarianceUnits } from '@/lib/domains/inventory/countSessions/countVariance';
+import { buildCountReviewLines } from '@/lib/domains/inventory/countSessions/countVariance';
+
+const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
+
+async function postCountLossPair(
+  tx: LotTx,
+  input: {
+    productId: string;
+    staffId: string;
+    location: InventoryLocation;
+    qty: number;
+    unitCost: number;
+    referenceId: string;
+    countLineId: string;
+  }
+): Promise<void> {
+  const product = await tx.product.findUnique({
+    where: { id: input.productId },
+    select: {
+      receivePackSize: true,
+      splitFactor: true,
+      casePackSize: true,
+      yieldMeasureUnit: true,
+      packMeasureUnit: true,
+    },
+  });
+  if (!product) return;
+  const pack = normalizeProductPackFields(product);
+  const packUnit = product.yieldMeasureUnit ?? product.packMeasureUnit ?? 'units';
+  await consumeLotsFifo(tx, {
+    productId: input.productId,
+    location: input.location,
+    qty: input.qty,
+    unitCost: input.unitCost,
+  });
+  const outCase = signedCaseDeltaFromSellableQty(-input.qty, pack, packUnit);
+  const shared = {
+    productId: input.productId,
+    staffId: input.staffId,
+    unitCostAtTime: input.unitCost,
+    referenceId: input.referenceId,
+    fromLocation: input.location,
+    toLocation: InventoryLocation.Unexplained_Loss,
+    notes: `Count loss (line ${input.countLineId})`,
+  };
+  await tx.inventoryTransaction.create({
+    data: {
+      ...shared,
+      qtyChange: -input.qty,
+      ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
+      transactionType: TransactionType.COUNT_LOSS,
+    },
+  });
+  await tx.inventoryTransaction.create({
+    data: {
+      ...shared,
+      qtyChange: input.qty,
+      ...ledgerQtyCasesFields(
+        signedCaseDeltaFromSellableQty(input.qty, pack, packUnit).qtyCases,
+        signedCaseDeltaFromSellableQty(input.qty, pack, packUnit).snapshot
+      ),
+      transactionType: TransactionType.COUNT_LOSS,
+    },
+  });
+}
+
+async function postCountGainPair(
+  tx: LotTx,
+  input: {
+    productId: string;
+    staffId: string;
+    location: InventoryLocation;
+    qty: number;
+    unitCost: number;
+    referenceId: string;
+    countLineId: string;
+  }
+): Promise<void> {
+  const product = await tx.product.findUnique({
+    where: { id: input.productId },
+    select: {
+      receivePackSize: true,
+      splitFactor: true,
+      casePackSize: true,
+      yieldMeasureUnit: true,
+      packMeasureUnit: true,
+    },
+  });
+  if (!product) return;
+  const pack = normalizeProductPackFields(product);
+  const packUnit = product.yieldMeasureUnit ?? product.packMeasureUnit ?? 'units';
+  const gainRef = `${input.referenceId}-gain`;
+  const lossSide = signedCaseDeltaFromSellableQty(-input.qty, pack, packUnit);
+  const created = await tx.inventoryTransaction.create({
+    data: {
+      productId: input.productId,
+      staffId: input.staffId,
+      qtyChange: -input.qty,
+      ...ledgerQtyCasesFields(lossSide.qtyCases, lossSide.snapshot),
+      transactionType: TransactionType.COUNT_GAIN,
+      fromLocation: InventoryLocation.Count_Gain,
+      toLocation: input.location,
+      unitCostAtTime: input.unitCost,
+      referenceId: gainRef,
+      notes: `Count gain source (line ${input.countLineId})`,
+    },
+  });
+  await createLotOnReceive(tx, {
+    productId: input.productId,
+    location: input.location,
+    qty: input.qty,
+    unitCostAtTime: input.unitCost,
+    receiveReferenceId: gainRef,
+    receiveTransactionId: created.id,
+  });
+  await tx.inventoryTransaction.create({
+    data: {
+      productId: input.productId,
+      staffId: input.staffId,
+      qtyChange: input.qty,
+      ...ledgerQtyCasesFields(
+        signedCaseDeltaFromSellableQty(input.qty, pack, packUnit).qtyCases,
+        signedCaseDeltaFromSellableQty(input.qty, pack, packUnit).snapshot
+      ),
+      transactionType: TransactionType.COUNT_GAIN,
+      fromLocation: InventoryLocation.Count_Gain,
+      toLocation: input.location,
+      unitCostAtTime: input.unitCost,
+      referenceId: input.referenceId,
+      notes: `Count gain (line ${input.countLineId})`,
+    },
+  });
+}
+
+export async function approveCountSession(input: {
+  sessionId: string;
+  actorId: string;
+}): Promise<{ approved: boolean; idempotent: boolean }> {
+  const session = await prisma.countSession.findUnique({
+    where: { id: input.sessionId },
+    include: {
+      lines: {
+        include: { product: { select: { id: true, name: true, barcode: true } } },
+      },
+    },
+  });
+  if (!session) {
+    throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
+  }
+  if (session.status === 'APPROVED') {
+    return { approved: true, idempotent: true };
+  }
+  if (session.status !== 'SUBMITTED') {
+    throw new InventoryLedgerError(
+      'Only submitted counts can be approved.',
+      'COUNT_STATUS',
+      409
+    );
+  }
+
+  const idempotencyKey = `COUNT-APPROVE-${session.id}`;
+  const existingKey = await prisma.ledgerIdempotencyKey.findUnique({ where: { key: idempotencyKey } });
+  if (existingKey) {
+    await prisma.countSession.update({
+      where: { id: session.id },
+      data: { status: 'APPROVED', approvedBy: input.actorId, approvedAt: new Date() },
+    });
+    return { approved: true, idempotent: true };
+  }
+
+  const setting = await prisma.storeSetting.findFirst({
+    orderBy: { updatedAt: 'desc' },
+    select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
+  });
+  const thresholdPct = setting?.countVarianceThresholdPct ?? 10;
+  const thresholdCad = setting?.countVarianceThresholdCad ?? 25;
+  const reviewLines = buildCountReviewLines(
+    session.lines.map((line) => ({
+      id: line.id,
+      sessionId: line.sessionId,
+      productId: line.productId,
+      productName: line.product.name,
+      barcode: line.product.barcode,
+      location: line.location,
+      countedQty: line.countedQty,
+      unit: line.unit,
+      countedAt: line.countedAt.toISOString(),
+      countedBy: line.countedBy,
+      expectedQtyAtCount: line.expectedQtyAtCount,
+      unitCostAtCount: line.unitCostAtCount,
+      reasonCode: line.reasonCode,
+      reasonNote: line.reasonNote,
+      recountRequested: line.recountRequested,
+      pendingVendorCredit: line.pendingVendorCredit,
+    })),
+    { thresholdPct, thresholdCad }
+  );
+
+  await prisma.$transaction(async (tx) => {
+    await tx.ledgerIdempotencyKey.create({ data: { key: idempotencyKey } });
+    for (const line of reviewLines) {
+      const variance = countLineVarianceUnits(line);
+      if (variance == null || Math.abs(variance) < 0.0001) continue;
+      const qty = Math.abs(variance);
+      const referenceId = `COUNT-LINE-${line.id}`;
+      if (variance < 0) {
+        await postCountLossPair(tx, {
+          productId: line.productId,
+          staffId: input.actorId,
+          location: line.location,
+          qty,
+          unitCost: line.unitCostAtCount,
+          referenceId,
+          countLineId: line.id,
+        });
+      } else {
+        await postCountGainPair(tx, {
+          productId: line.productId,
+          staffId: input.actorId,
+          location: line.location,
+          qty,
+          unitCost: line.unitCostAtCount,
+          referenceId,
+          countLineId: line.id,
+        });
+      }
+    }
+    await tx.countSession.update({
+      where: { id: session.id },
+      data: {
+        status: 'APPROVED',
+        approvedBy: input.actorId,
+        approvedAt: new Date(),
+      },
+    });
+  }, LEDGER_WRITE_TX);
+
+  invalidateInventoryCaches();
+  return { approved: true, idempotent: false };
+}

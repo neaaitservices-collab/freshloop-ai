@@ -13,6 +13,7 @@ import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
 import type { AdminPeriodFigures, DepartmentAlert, StoreStats } from '@/lib/domains/stats/storeStatsTypes';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import { unexplainedLossSinceLastApprovedCount } from '@/lib/domains/inventory/countSessions/lossReport';
 import { rescueRatePct } from '@/lib/domains/stats/rescueCards';
 import {
   scrapBucketInputsFromSettings,
@@ -474,7 +475,7 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
   const cardBounds = transferRange ?? torontoRange(rolling.from, rolling.to);
   const departmentState = await loadDepartmentRefState();
 
-  const [products, stockLevels, expirations, setting, pendingCredits, rescueTotals] =
+  const [products, stockLevels, expirations, setting, pendingCredits, rescueTotals, unexplainedLossLastCount] =
     await Promise.all([
     loadStatProducts(departmentState.ready),
     getStockLevels(),
@@ -491,6 +492,7 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
       where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
     }),
     loadPeriodRescueTotals(cardBounds),
+    unexplainedLossSinceLastApprovedCount(),
   ]);
 
   const levelById = new Map(stockLevels.map((row) => [row.productId, row]));
@@ -584,6 +586,7 @@ async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise
     lowCount: belowParSkus(stockLevels).length,
     outOfStockCount: outOfStockSkus(stockLevels).length,
     pendingApprovalsCount: pendingCredits,
+    unexplainedLossLastCount,
     rescueVsDiscard: [
       { name: 'Production transfers', units: Number(cardTotals.rescueUnits.toFixed(2)) },
       { name: 'Discard', units: Number(cardTotals.discardUnits.toFixed(2)) },

@@ -119,6 +119,7 @@ export function StatsScorecardRows({
   periodPending,
   wastePctStockHandled = null,
   totalWasteValue = null,
+  unexplainedLossLastCount = null,
 }: {
   rescued: number | null;
   /** Live on-hand dollars. Not the date-range rescued or sales figure. */
@@ -127,6 +128,7 @@ export function StatsScorecardRows({
   periodPending: boolean;
   wastePctStockHandled?: number | null;
   totalWasteValue?: number | null;
+  unexplainedLossLastCount?: number | null;
 }) {
   return (
     <div>
@@ -139,6 +141,17 @@ export function StatsScorecardRows({
         label="Sales"
         detail="Subtracted from main inventory"
         value={periodPending ? <Pulse /> : sales == null ? ledgerMoneyLabel(sales) : formatScoreMoney(sales, 2)}
+      />
+      <Row
+        label="Unexplained loss (last count)"
+        detail="COUNT_LOSS since the latest approved session"
+        value={
+          unexplainedLossLastCount == null ? (
+            <Pulse />
+          ) : (
+            formatScoreMoney(unexplainedLossLastCount, 2)
+          )
+        }
       />
       <Row
         label="Waste % of stock handled"
@@ -322,6 +335,7 @@ function AdminStatsLive({
             sales={visibleFigures?.sales ?? null}
             wastePctStockHandled={wastePctStockHandled}
             totalWasteValue={wasteDollars}
+            unexplainedLossLastCount={stats?.unexplainedLossLastCount ?? null}
           />
         </div>
       </DashboardCard>
