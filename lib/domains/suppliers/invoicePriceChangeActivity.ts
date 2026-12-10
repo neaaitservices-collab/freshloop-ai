@@ -1,10 +1,18 @@
-import { Prisma } from '@prisma/client';
 import type { ReceivingLogPostInput } from '@/lib/domains/receiving/receivingLogPost';
 import { unitCostVariancePct } from '@/lib/domains/receiving/receiveUnitMath';
 import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 
 type ReceiptPost = ReceivingLogPostInput & { productId?: string };
+
+function isAutoPriceChangeUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: string }).code === 'P2002'
+  );
+}
 
 export async function loadPreConfirmUnitCosts(
   tx: LotTx,
@@ -48,6 +56,8 @@ export async function recordInvoicePriceChangeActivities(input: {
     if (oldCost == null) continue;
     const variance = unitCostVariancePct(newCost, oldCost);
     if (variance === null || variance < threshold) continue;
+    const savepoint = `record_invoice_price_change_${productId.replace(/-/g, '')}`;
+    await input.tx.$executeRawUnsafe(`SAVEPOINT "${savepoint}"`);
     try {
       await input.tx.supplierActivity.create({
         data: {
@@ -62,11 +72,10 @@ export async function recordInvoicePriceChangeActivities(input: {
           actorId: input.actorId,
         },
       });
+      await input.tx.$executeRawUnsafe(`RELEASE SAVEPOINT "${savepoint}"`);
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
+      if (isAutoPriceChangeUniqueViolation(error)) {
+        await input.tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT "${savepoint}"`);
         continue;
       }
       throw error;

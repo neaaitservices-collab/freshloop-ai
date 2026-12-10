@@ -71,21 +71,24 @@ export async function touchCycleCountTimestampsOnApprove(
     scopeDepartment: Department | null;
   }
 ): Promise<void> {
-  const setting = await tx.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
-    select: { id: true },
-  });
-  if (!setting) return;
   const data: { lastWeeklyCycleCountAt: Date; lastMonthlyFullCountAt?: Date } = {
     lastWeeklyCycleCountAt: input.approvedAt,
   };
   if (isFullCountSession(input)) {
     data.lastMonthlyFullCountAt = input.approvedAt;
   }
-  await tx.storeSetting.update({
-    where: { id: setting.id },
-    data,
+  const setting = await tx.storeSetting.findFirst({
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
   });
+  if (setting) {
+    await tx.storeSetting.update({
+      where: { id: setting.id },
+      data,
+    });
+    return;
+  }
+  await tx.storeSetting.create({ data });
 }
 
 /** Top-N catalog SKUs by on-hand × unit cost for weekly cycle prompts. */
