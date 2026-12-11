@@ -13,7 +13,13 @@ import { createSquareAdapter } from '@/lib/domains/pos/square/adapter';
 export async function syncSquareConnectionForStore(input: {
   storeId: string;
   staffId: string;
-}): Promise<{ posted: number; skippedUnmatched: number; alreadyPosted: number; refunds: number }> {
+}): Promise<{
+  posted: number;
+  skippedUnmatched: number;
+  alreadyPosted: number;
+  refunds: number;
+  failed: { externalOrderId: string; externalLineId: string; message: string }[];
+}> {
   const connection = await getStoreSquareConnection(input.storeId);
   if (!connection || connection.status !== 'CONNECTED' || !connection.encryptedAccessToken) {
     throw new Error('Square is not connected for this store.');

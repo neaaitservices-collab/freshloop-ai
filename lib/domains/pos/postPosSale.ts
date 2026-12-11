@@ -1,5 +1,6 @@
-import { InventoryLocation, TransactionType, type Prisma } from '@prisma/client';
+import { InventoryLocation, Prisma, TransactionType, type PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { logServerError } from '@/lib/domains/ai/apiError';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { lockProductInventory } from '@/lib/domains/inventory/lots';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
@@ -9,11 +10,27 @@ import { posConnectorLedgerKey } from '@/lib/domains/pos/idempotency';
 import type { PosSale } from '@/lib/domains/pos/types';
 import { upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
 
+export interface PosLinePostFailure {
+  externalOrderId: string;
+  externalLineId: string;
+  message: string;
+}
+
 export interface PostPosSalesResult {
   posted: number;
   skippedUnmatched: number;
   alreadyPosted: number;
   refunds: number;
+  failed: PosLinePostFailure[];
+}
+
+function isPosSaleImportUniqueConflict(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002' &&
+    (error.meta?.modelName === 'PosSaleImport' ||
+      String(error.meta?.target ?? '').includes('pos_sale_imports'))
+  );
 }
 
 async function recordPosRefund(input: {
@@ -73,67 +90,65 @@ export function netRecognizedRevenue(
   return Number((cents / 100).toFixed(2));
 }
 
-/** Post matched connector sales through recordProductSale; refunds reverse stock and revenue. */
-export async function postPosSales(input: {
-  connectionId: string;
-  provider: 'SQUARE';
-  storeId: string;
-  staffId: string;
-  sales: PosSale[];
-}): Promise<PostPosSalesResult> {
-  let posted = 0;
-  let alreadyPosted = 0;
-  let skippedUnmatched = 0;
-  let refunds = 0;
+type LineOutcome = 'posted' | 'refund' | 'duplicate' | 'unmatched';
 
-  for (const sale of input.sales) {
-    if (!sale.productId) {
-      skippedUnmatched += 1;
-      await prisma.$transaction(async (db) => {
-        await upsertUnmatchedItem(db, {
-          connectionId: input.connectionId,
-          externalItemId: sale.externalItemId,
-          name: sale.externalItemId,
-          sku: null,
-          productId: null,
-        });
+async function postOnePosLine(
+  db: PrismaClient,
+  input: {
+    connectionId: string;
+    provider: 'SQUARE';
+    staffId: string;
+    sale: PosSale;
+  }
+): Promise<LineOutcome> {
+  const { sale } = input;
+  if (!sale.productId) {
+    await db.$transaction(async (tx) => {
+      await upsertUnmatchedItem(tx, {
+        connectionId: input.connectionId,
+        externalItemId: sale.externalItemId,
+        name: sale.externalItemId,
+        sku: null,
+        productId: null,
       });
-      continue;
-    }
-
-    const ledgerKey = posConnectorLedgerKey({
-      provider: input.provider,
-      connectionId: input.connectionId,
-      externalOrderId: sale.externalOrderId,
-      externalLineId: sale.externalLineId,
-      isRefund: sale.isRefund,
     });
+    return 'unmatched';
+  }
 
-    const outcome = await prisma.$transaction(async (db) => {
-      const existingImport = await db.posSaleImport.findUnique({
-        where: {
-          connectionId_externalOrderId_externalLineId: {
-            connectionId: input.connectionId,
-            externalOrderId: sale.externalOrderId,
-            externalLineId: sale.externalLineId,
-          },
+  const ledgerKey = posConnectorLedgerKey({
+    provider: input.provider,
+    connectionId: input.connectionId,
+    externalOrderId: sale.externalOrderId,
+    externalLineId: sale.externalLineId,
+    isRefund: sale.isRefund,
+  });
+
+  return db.$transaction(async (tx) => {
+    const existingImport = await tx.posSaleImport.findUnique({
+      where: {
+        connectionId_externalOrderId_externalLineId: {
+          connectionId: input.connectionId,
+          externalOrderId: sale.externalOrderId,
+          externalLineId: sale.externalLineId,
         },
-      });
-      if (existingImport) return { kind: 'duplicate' as const };
+      },
+    });
+    if (existingImport) return 'duplicate';
 
-      if (sale.isRefund) {
-        const result = await recordPosRefund({
-          productId: sale.productId!,
-          quantity: sale.quantity,
-          lineRevenue: sale.lineRevenueCad,
-          staffId: input.staffId,
-          soldAt: sale.soldAt,
-          referenceId: ledgerKey,
-          idempotencyKey: ledgerKey,
-          db,
-        });
-        if (result === 'duplicate') return { kind: 'duplicate' as const };
-        await db.posSaleImport.create({
+    if (sale.isRefund) {
+      const result = await recordPosRefund({
+        productId: sale.productId!,
+        quantity: sale.quantity,
+        lineRevenue: sale.lineRevenueCad,
+        staffId: input.staffId,
+        soldAt: sale.soldAt,
+        referenceId: ledgerKey,
+        idempotencyKey: ledgerKey,
+        db: tx,
+      });
+      if (result === 'duplicate') return 'duplicate';
+      try {
+        await tx.posSaleImport.create({
           data: {
             connectionId: input.connectionId,
             externalOrderId: sale.externalOrderId,
@@ -141,21 +156,26 @@ export async function postPosSales(input: {
             postedAt: sale.soldAt,
           },
         });
-        return { kind: 'refund' as const };
+      } catch (error) {
+        if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+        throw error;
       }
+      return 'refund';
+    }
 
-      const recorded = await recordProductSale({
-        productId: sale.productId!,
-        quantity: sale.quantity,
-        staffId: input.staffId,
-        lineRevenue: sale.lineRevenueCad,
-        soldAt: sale.soldAt,
-        referenceId: ledgerKey,
-        idempotencyKey: ledgerKey,
-        db,
-      });
-      if (recorded.idempotent) return { kind: 'duplicate' as const };
-      await db.posSaleImport.create({
+    const recorded = await recordProductSale({
+      productId: sale.productId!,
+      quantity: sale.quantity,
+      staffId: input.staffId,
+      lineRevenue: sale.lineRevenueCad,
+      soldAt: sale.soldAt,
+      referenceId: ledgerKey,
+      idempotencyKey: ledgerKey,
+      db: tx,
+    });
+    if (recorded.idempotent) return 'duplicate';
+    try {
+      await tx.posSaleImport.create({
         data: {
           connectionId: input.connectionId,
           externalOrderId: sale.externalOrderId,
@@ -163,15 +183,63 @@ export async function postPosSales(input: {
           postedAt: sale.soldAt,
         },
       });
-      return { kind: 'sale' as const };
-    });
+    } catch (error) {
+      if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+      throw error;
+    }
+    return 'posted';
+  });
+}
 
-    if (outcome.kind === 'duplicate') alreadyPosted += 1;
-    else if (outcome.kind === 'refund') refunds += 1;
-    else posted += 1;
+/** Post matched connector sales through recordProductSale; refunds reverse stock and revenue. */
+export async function postPosSales(input: {
+  connectionId: string;
+  provider: 'SQUARE';
+  storeId: string;
+  staffId: string;
+  sales: PosSale[];
+  db?: PrismaClient;
+}): Promise<PostPosSalesResult> {
+  const client = input.db ?? prisma;
+  let posted = 0;
+  let alreadyPosted = 0;
+  let skippedUnmatched = 0;
+  let refunds = 0;
+  const failed: PosLinePostFailure[] = [];
+
+  for (const sale of input.sales) {
+    try {
+      const outcome = await postOnePosLine(client, {
+        connectionId: input.connectionId,
+        provider: input.provider,
+        staffId: input.staffId,
+        sale,
+      });
+      if (outcome === 'duplicate') alreadyPosted += 1;
+      else if (outcome === 'refund') refunds += 1;
+      else if (outcome === 'unmatched') skippedUnmatched += 1;
+      else posted += 1;
+    } catch (error) {
+      if (isPosSaleImportUniqueConflict(error)) {
+        alreadyPosted += 1;
+        continue;
+      }
+      const message = error instanceof Error ? error.message : 'This line was not posted.';
+      logServerError('postPosSales.line', error, {
+        connectionId: input.connectionId,
+        externalOrderId: sale.externalOrderId,
+        externalLineId: sale.externalLineId,
+        isRefund: sale.isRefund,
+      });
+      failed.push({
+        externalOrderId: sale.externalOrderId,
+        externalLineId: sale.externalLineId,
+        message,
+      });
+    }
   }
 
   if (posted > 0 || refunds > 0) invalidateInventoryCaches();
 
-  return { posted, skippedUnmatched, alreadyPosted, refunds };
+  return { posted, skippedUnmatched, alreadyPosted, refunds, failed };
 }

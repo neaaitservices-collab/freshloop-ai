@@ -2,11 +2,8 @@ import type { PosAdapter, PosCatalogItem, PosSyncWindow } from '@/lib/domains/po
 import type { PosSale } from '@/lib/domains/pos/types';
 import { STORE_TIME_ZONE } from '@/lib/domains/stats/storeTime';
 import { squareApiRequest, squareOAuthRequest } from '@/lib/domains/pos/square/http';
-
-interface SquareMoney {
-  amount?: number;
-  currency?: string;
-}
+import { fetchSquareActiveLocationIds, type SquareApiRequestFn } from '@/lib/domains/pos/square/locations';
+import { squareLineRevenueCad, squareRefundExternalLineId } from '@/lib/domains/pos/square/lineRevenue';
 
 interface SquareCatalogItemVariation {
   id?: string;
@@ -28,9 +25,14 @@ interface SquareOrderLineItem {
   catalog_object_id?: string;
   name?: string;
   quantity?: string;
-  total_money?: SquareMoney;
-  total_tax_money?: SquareMoney;
-  total_discount_money?: SquareMoney;
+  total_money?: { amount?: number; currency?: string };
+  total_tax_money?: { amount?: number; currency?: string };
+  total_discount_money?: { amount?: number; currency?: string };
+}
+
+interface SquareOrderRefund {
+  id?: string;
+  created_at?: string;
 }
 
 interface SquareOrder {
@@ -39,12 +41,7 @@ interface SquareOrder {
   created_at?: string;
   closed_at?: string;
   line_items?: SquareOrderLineItem[];
-  refunds?: { created_at?: string }[];
-}
-
-function moneyCad(money?: SquareMoney): number {
-  const amount = money?.amount ?? 0;
-  return Number((amount / 100).toFixed(2));
+  refunds?: SquareOrderRefund[];
 }
 
 function parseTorontoInstant(iso: string | undefined): Date {
@@ -59,22 +56,24 @@ export function mapSquareOrderLine(input: {
   productId: string | null;
   externalItemId: string;
   isRefund: boolean;
+  refundId?: string | null;
 }): PosSale | null {
   const qty = Number.parseFloat(input.line.quantity ?? '0');
   if (!Number.isFinite(qty) || qty <= 0) return null;
-  const gross = moneyCad(input.line.total_money);
-  const tax = moneyCad(input.line.total_tax_money);
-  const discount = moneyCad(input.line.total_discount_money);
-  const lineRevenueCad = Math.max(0, gross - tax - discount);
+  const lineRevenueCad = squareLineRevenueCad(input.line);
   const soldAt = parseTorontoInstant(input.order.closed_at ?? input.order.created_at);
   if (input.order.id == null || input.line.uid == null) return null;
+
+  const externalLineId = input.isRefund
+    ? squareRefundExternalLineId(input.line.uid, input.refundId)
+    : input.line.uid;
 
   return {
     storeId: input.storeId,
     productId: input.productId,
     externalItemId: input.externalItemId,
     externalOrderId: input.order.id,
-    externalLineId: input.line.uid,
+    externalLineId,
     quantity: qty,
     unitLabel: 'each',
     lineRevenueCad,
@@ -88,17 +87,19 @@ export function createSquareAdapter(input: {
   refreshToken: string | null;
   storeId: string;
   resolveProduct: (externalItemId: string, sku: string | null, barcode: string | null) => Promise<string | null>;
+  apiRequest?: SquareApiRequestFn;
 }): PosAdapter {
   let accessToken = input.accessToken;
   let refreshToken = input.refreshToken;
+  const request = input.apiRequest ?? squareApiRequest;
 
   return {
-    provider: 'SQUARE',
+    provider: 'SQUARE' as const,
     async listCatalogItems(): Promise<PosCatalogItem[]> {
       const out: PosCatalogItem[] = [];
       let cursor: string | undefined;
       do {
-        const payload = await squareApiRequest<{
+        const payload = await request<{
           objects?: SquareCatalogObject[];
           cursor?: string;
         }>({
@@ -136,12 +137,15 @@ export function createSquareAdapter(input: {
       return out;
     },
     async fetchSales(window: PosSyncWindow): Promise<PosSale[]> {
+      const locationIds = await fetchSquareActiveLocationIds(accessToken, request);
+      if (locationIds.length === 0) return [];
+
       const sales: PosSale[] = [];
       let cursor: string | undefined;
       const start = window.since?.toISOString();
       const end = window.until.toISOString();
       do {
-        const payload = await squareApiRequest<{
+        const payload = await request<{
           orders?: SquareOrder[];
           cursor?: string;
         }>({
@@ -149,7 +153,7 @@ export function createSquareAdapter(input: {
           path: '/v2/orders/search',
           accessToken,
           body: {
-            location_ids: [],
+            location_ids: locationIds,
             query: {
               filter: {
                 date_time_filter: {
@@ -180,7 +184,7 @@ export function createSquareAdapter(input: {
             });
             if (mapped) sales.push(mapped);
           }
-          if ((order.refunds?.length ?? 0) > 0) {
+          for (const refund of order.refunds ?? []) {
             for (const line of order.line_items ?? []) {
               const catalogId = line.catalog_object_id ?? line.uid ?? '';
               if (!catalogId) continue;
@@ -192,6 +196,7 @@ export function createSquareAdapter(input: {
                 productId,
                 externalItemId: catalogId,
                 isRefund: true,
+                refundId: refund.id,
               });
               if (mapped) sales.push(mapped);
             }
