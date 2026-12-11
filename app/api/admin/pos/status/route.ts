@@ -1,0 +1,38 @@
+import { NextResponse } from 'next/server';
+import { requireAdminStaff } from '@/lib/auth/guardRoute';
+import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
+import { serializePosStatus } from '@/lib/domains/pos/statusDto';
+import { prisma } from '@/lib/db/prisma';
+import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { handleApiRouteError } from '@/lib/domains/ai/apiError';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  try {
+    await requireAdminStaff();
+    const connection = await getCallerSquareConnection();
+    const storeId = await callerStoreId(prisma);
+    const unmatched = connection
+      ? await prisma.posItemMatch.findMany({
+          where: { connectionId: connection.id, productId: null },
+          orderBy: { updatedAt: 'desc' },
+          take: 200,
+          select: {
+            id: true,
+            externalItemId: true,
+            externalName: true,
+            externalSku: true,
+          },
+        })
+      : [];
+    return NextResponse.json({
+      success: true,
+      storeId,
+      ...serializePosStatus(connection),
+      unmatched,
+    });
+  } catch (error) {
+    return handleApiRouteError('GET /api/admin/pos/status', error, 'Could not load POS status.');
+  }
+}
