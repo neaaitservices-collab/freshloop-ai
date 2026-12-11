@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
+import { setAdminStaffTestAuth } from '@/lib/auth/adminStaffTestAuth';
 import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import { ABOVE_PRICE_LIST_NOTE } from '@/lib/domains/suppliers/abovePriceList';
-import { PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
+import { PRICE_LIST_NEEDS_REVIEW_UNIT, PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 import { POST as uploadPriceList } from '@/app/api/admin/suppliers/[id]/price-lists/route';
 import { POST as checkInvoice } from '@/app/api/admin/suppliers/[id]/price-lists/check-invoice/route';
@@ -34,7 +35,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
   }
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const managerId = `mgr-pl-${stamp}`;
+  const adminId = `admin-pl-${stamp}`;
   const store = await prisma.store.create({
     data: { slug: `pl-store-${stamp}`, name: `Price list test store ${stamp}` },
   });
@@ -52,6 +53,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
   });
 
   t.after(async () => {
+    setAdminStaffTestAuth(null);
     setManagerStaffTestAuth(null);
     setReceivingStaffTestAuth(null);
     await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
@@ -62,7 +64,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
     await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
-  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  setAdminStaffTestAuth(async () => user('ADMIN', adminId));
   const csv = `Supplier SKU,Product name,Pack,Unit cost,Unit\nBC-${stamp},${product.name},case,2.00,units\n`;
   const uploadRes = await uploadPriceList(
     new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
@@ -111,4 +113,78 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
 
   assert.ok(PRICE_LIST_TEMPLATE_CSV.includes('Supplier SKU'));
   assert.equal(ABOVE_PRICE_LIST_NOTE, 'Above price list');
+});
+
+test('flagged price list lines block activation until edited', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+    await prisma.supplierPriceList.count();
+  } catch {
+    t.skip('Database unreachable or price list migration not applied.');
+    return;
+  }
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const adminId = `admin-review-${stamp}`;
+  const store = await prisma.store.create({
+    data: { slug: `pl-review-${stamp}`, name: `Review block store ${stamp}` },
+  });
+  const supplier = await prisma.supplier.create({ data: { name: `Review supplier ${stamp}` } });
+  const list = await prisma.supplierPriceList.create({
+    data: {
+      storeId: store.id,
+      supplierId: supplier.id,
+      effectiveFrom: new Date(),
+      uploadedBy: adminId,
+      status: 'DRAFT',
+      sourceFileName: 'review.pdf',
+      lines: {
+        create: {
+          rawName: 'Needs eyes',
+          unitCost: 0,
+          unit: PRICE_LIST_NEEDS_REVIEW_UNIT,
+        },
+      },
+    },
+  });
+
+  t.after(async () => {
+    setAdminStaffTestAuth(null);
+    await prisma.supplierPriceListLine.deleteMany({ where: { listId: list.id } }).catch(() => undefined);
+    await prisma.supplierPriceList.delete({ where: { id: list.id } }).catch(() => undefined);
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
+  });
+
+  setAdminStaffTestAuth(async () => user('ADMIN', adminId));
+  const blocked = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'activate', listId: list.id, fileName: 'review.pdf' }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(blocked.status, 400);
+
+  const fixed = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'activate',
+        listId: list.id,
+        fileName: 'review.pdf',
+        lineEdits: [
+          {
+            lineId: (await prisma.supplierPriceListLine.findFirstOrThrow({ where: { listId: list.id } })).id,
+            rawName: 'Fixed name',
+            unitCost: 3.25,
+            unit: 'units',
+          },
+        ],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(fixed.status, 200);
 });
