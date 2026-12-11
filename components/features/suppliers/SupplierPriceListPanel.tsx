@@ -15,7 +15,7 @@ type PriceListSummary = {
   _count: { lines: number };
 };
 
-type PriceListLine = {
+export type PriceListLine = {
   id: string;
   supplierSku: string | null;
   rawName: string;
@@ -41,8 +41,65 @@ function canUploadPriceList(role: RoleName): boolean {
   return isManager(role);
 }
 
-function lineNeedsReview(line: PriceListLine): boolean {
+export function lineNeedsReview(line: PriceListLine): boolean {
   return line.unit === PRICE_LIST_NEEDS_REVIEW_UNIT;
+}
+
+const PREVIEW_MAX_OTHER_LINES = 40;
+
+/** Flagged rows are always listed first; non-flagged rows are capped separately. */
+export function buildPriceListPreviewDisplayLines(
+  lines: PriceListLine[],
+  reviewLineIds: ReadonlySet<string>,
+  excludedLineIds: ReadonlySet<string>,
+  options?: { maxOtherLines?: number }
+): PriceListLine[] {
+  const maxOtherLines = options?.maxOtherLines ?? PREVIEW_MAX_OTHER_LINES;
+  const visible = lines.filter((line) => !excludedLineIds.has(line.id));
+  const flagged = visible.filter((line) => reviewLineIds.has(line.id));
+  const others = visible.filter((line) => !reviewLineIds.has(line.id)).slice(0, maxOtherLines);
+  const seen = new Set<string>();
+  const ordered: PriceListLine[] = [];
+  for (const line of [...flagged, ...others]) {
+    if (seen.has(line.id)) continue;
+    seen.add(line.id);
+    ordered.push(line);
+  }
+  return ordered;
+}
+
+export function priceListPreviewHasUnresolvedReview(
+  isPdfPreview: boolean,
+  draftLines: PriceListLine[],
+  reviewLineIds: ReadonlySet<string>,
+  excludedLineIds: ReadonlySet<string>
+): boolean {
+  if (!isPdfPreview) return false;
+  return draftLines.some(
+    (line) =>
+      reviewLineIds.has(line.id) &&
+      !excludedLineIds.has(line.id) &&
+      (lineNeedsReview(line) ||
+        !line.rawName.trim() ||
+        !Number.isFinite(line.unitCost) ||
+        priceListUnitFieldDisplay(line, true).unitInvalid)
+  );
+}
+
+export function priceListUnitFieldDisplay(
+  line: PriceListLine,
+  flagged: boolean
+): { value: string; placeholder: string; unitInvalid: boolean } {
+  if (!flagged) {
+    return { value: line.unit, placeholder: '', unitInvalid: false };
+  }
+  if (line.unit === PRICE_LIST_NEEDS_REVIEW_UNIT) {
+    return { value: '', placeholder: 'Unit required', unitInvalid: true };
+  }
+  if (!line.unit.trim()) {
+    return { value: '', placeholder: 'Unit required', unitInvalid: true };
+  }
+  return { value: line.unit, placeholder: '', unitInvalid: false };
 }
 
 async function readFilePayload(file: File): Promise<{ fileName: string; csvText?: string; fileBase64?: string }> {
@@ -205,14 +262,19 @@ export function SupplierPriceListPanel({
   if (!viewer) return null;
 
   const active = lists.find((row) => row.status === 'ACTIVE');
-  const hasUnresolvedReview =
-    isPdfPreview &&
-    draftLines.some(
-      (line) =>
-        reviewLineIds.has(line.id) &&
-        !excludedLineIds.has(line.id) &&
-        (lineNeedsReview(line) || !line.rawName.trim() || !Number.isFinite(line.unitCost))
-    );
+  const hasUnresolvedReview = priceListPreviewHasUnresolvedReview(
+    isPdfPreview,
+    draftLines,
+    reviewLineIds,
+    excludedLineIds
+  );
+
+  const previewLines = buildPriceListPreviewDisplayLines(draftLines, reviewLineIds, excludedLineIds);
+  const hiddenOtherCount = Math.max(
+    0,
+    draftLines.filter((line) => !excludedLineIds.has(line.id) && !reviewLineIds.has(line.id)).length -
+      PREVIEW_MAX_OTHER_LINES
+  );
 
   return (
     <section className="mt-6 border-t border-slate-800 pt-4" aria-labelledby="supplier-price-list-heading">
@@ -272,12 +334,15 @@ export function SupplierPriceListPanel({
               ))}
             </ul>
           ) : null}
-          <ul className="max-h-64 space-y-2 overflow-y-auto text-sm">
-            {draftLines
-              .filter((line) => !excludedLineIds.has(line.id))
-              .slice(0, 40)
-              .map((line) => {
+          {isPdfPreview && reviewLineIds.size > 0 ? (
+            <p className="text-xs font-semibold text-amber-200">
+              All flagged lines are shown at the top — fix or exclude each before activating.
+            </p>
+          ) : null}
+          <ul className="max-h-96 space-y-2 overflow-y-auto text-sm">
+            {previewLines.map((line) => {
               const flagged = reviewLineIds.has(line.id);
+              const unitField = priceListUnitFieldDisplay(line, flagged);
               return (
                 <li
                   key={line.id}
@@ -309,8 +374,12 @@ export function SupplierPriceListPanel({
                       <label className="text-xs text-slate-400">
                         Unit
                         <input
-                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-2 text-sm text-white"
-                          value={line.unit === PRICE_LIST_NEEDS_REVIEW_UNIT ? 'units' : line.unit}
+                          className={`mt-1 w-full min-h-11 rounded-lg border bg-slate-900 px-2 text-sm text-white ${
+                            unitField.unitInvalid ? 'border-amber-500' : 'border-slate-700'
+                          }`}
+                          value={unitField.value}
+                          placeholder={unitField.placeholder}
+                          aria-invalid={unitField.unitInvalid}
                           onChange={(event) => updateDraftLine(line.id, { unit: event.target.value })}
                         />
                       </label>
@@ -351,6 +420,12 @@ export function SupplierPriceListPanel({
               );
             })}
           </ul>
+          {hiddenOtherCount > 0 ? (
+            <p className="text-xs text-slate-500">
+              Showing all flagged lines plus {PREVIEW_MAX_OTHER_LINES} other lines ({hiddenOtherCount} more not
+              shown).
+            </p>
+          ) : null}
           {excludedLineIds.size > 0 ? (
             <p className="text-xs text-slate-500">{excludedLineIds.size} line(s) excluded from this list.</p>
           ) : null}

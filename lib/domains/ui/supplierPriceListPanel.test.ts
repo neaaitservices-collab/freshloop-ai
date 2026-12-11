@@ -1,0 +1,1 @@
+import '../../../components/features/suppliers/SupplierPriceListPanel.test.ts';
