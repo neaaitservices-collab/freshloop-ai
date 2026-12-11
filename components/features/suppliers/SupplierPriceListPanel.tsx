@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { formatCad } from '@/lib/utils/money';
 import type { RoleName } from '@/lib/utils/roles';
+import { PRICE_LIST_NEEDS_REVIEW_UNIT } from '@/lib/domains/suppliers/priceListParse';
 
 type PriceListSummary = {
   id: string;
@@ -27,17 +28,26 @@ type PriceListLine = {
 
 type UploadPreview = {
   list: { id: string; lines: PriceListLine[] };
-  errors: Array<{ line: number; error?: string }>;
+  errors: Array<{ line: number; error?: string; needsReview?: boolean }>;
   matches: Array<{ line: number; productName: string | null; matchSource: string | null }>;
+  reviewBlocked?: boolean;
 };
 
-function canManagePriceList(role: RoleName): boolean {
+function canViewPriceList(role: RoleName): boolean {
   return role === 'ADMIN' || role === 'STORE_MANAGER';
+}
+
+function canUploadPriceList(role: RoleName): boolean {
+  return role === 'ADMIN';
+}
+
+function lineNeedsReview(line: PriceListLine): boolean {
+  return line.unit === PRICE_LIST_NEEDS_REVIEW_UNIT;
 }
 
 async function readFilePayload(file: File): Promise<{ fileName: string; csvText?: string; fileBase64?: string }> {
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+  if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.pdf')) {
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     let binary = '';
@@ -55,16 +65,19 @@ export function SupplierPriceListPanel({
   supplierId: string;
   role: RoleName;
 }) {
-  const manager = canManagePriceList(role);
+  const viewer = canViewPriceList(role);
+  const uploader = canUploadPriceList(role);
   const [lists, setLists] = useState<PriceListSummary[]>([]);
   const [preview, setPreview] = useState<UploadPreview | null>(null);
+  const [draftLines, setDraftLines] = useState<PriceListLine[]>([]);
+  const [reviewLineIds, setReviewLineIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refreshLists = useCallback(async () => {
-    if (!manager) {
+    if (!viewer) {
       setLoading(false);
       return;
     }
@@ -82,16 +95,28 @@ export function SupplierPriceListPanel({
     } finally {
       setLoading(false);
     }
-  }, [manager, supplierId]);
+  }, [viewer, supplierId]);
 
   useEffect(() => {
     void refreshLists();
   }, [refreshLists]);
 
+  useEffect(() => {
+    if (preview?.list.lines) {
+      setDraftLines(preview.list.lines.map((line) => ({ ...line })));
+      setReviewLineIds(
+        new Set(preview.list.lines.filter((line) => lineNeedsReview(line)).map((line) => line.id))
+      );
+    } else {
+      setDraftLines([]);
+      setReviewLineIds(new Set());
+    }
+  }, [preview]);
+
   const onFile = async (file: File | null) => {
-    if (!file || !manager) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setError('File must be 5 MB or smaller.');
+    if (!file || !uploader) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setError('File must be 10 MB or smaller.');
       return;
     }
     setUploading(true);
@@ -116,14 +141,30 @@ export function SupplierPriceListPanel({
     }
   };
 
+  const updateDraftLine = (lineId: string, patch: Partial<PriceListLine>) => {
+    setDraftLines((current) =>
+      current.map((line) => (line.id === lineId ? { ...line, ...patch } : line))
+    );
+  };
+
   const activate = async (listId: string) => {
     setActivating(true);
     setError(null);
     try {
+      const lineEdits = draftLines
+        .filter((line) => reviewLineIds.has(line.id))
+        .map((line) => ({
+          lineId: line.id,
+          rawName: line.rawName,
+          supplierSku: line.supplierSku,
+          packDescription: line.packDescription,
+          unitCost: line.unitCost,
+          unit: line.unit,
+        }));
       const response = await fetch(`/api/admin/suppliers/${supplierId}/price-lists`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'activate', listId }),
+        body: JSON.stringify({ action: 'activate', listId, lineEdits }),
       });
       const json = (await response.json()) as { success?: boolean; error?: string };
       if (!response.ok || !json.success) {
@@ -138,9 +179,12 @@ export function SupplierPriceListPanel({
     }
   };
 
-  if (!manager) return null;
+  if (!viewer) return null;
 
   const active = lists.find((row) => row.status === 'ACTIVE');
+  const hasUnresolvedReview = draftLines.some(
+    (line) => reviewLineIds.has(line.id) && (lineNeedsReview(line) || !line.rawName.trim())
+  );
 
   return (
     <section className="mt-6 border-t border-slate-800 pt-4" aria-labelledby="supplier-price-list-heading">
@@ -163,16 +207,20 @@ export function SupplierPriceListPanel({
           >
             Template
           </a>
-          <label className="min-h-11 cursor-pointer rounded-xl bg-emerald-400 px-4 py-2.5 text-center text-sm font-bold text-slate-950 hover:bg-emerald-300">
-            {uploading ? 'Uploading…' : 'Upload CSV/XLSX'}
-            <input
-              type="file"
-              accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              className="sr-only"
-              disabled={uploading}
-              onChange={(event) => void onFile(event.target.files?.[0] ?? null)}
-            />
-          </label>
+          {uploader ? (
+            <label className="min-h-11 cursor-pointer rounded-xl bg-emerald-400 px-4 py-2.5 text-center text-sm font-bold text-slate-950 hover:bg-emerald-300">
+              {uploading ? 'Uploading…' : 'Upload CSV/XLSX/PDF'}
+              <input
+                type="file"
+                accept=".csv,.xlsx,.xls,.pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
+                className="sr-only"
+                disabled={uploading}
+                onChange={(event) => void onFile(event.target.files?.[0] ?? null)}
+              />
+            </label>
+          ) : (
+            <p className="text-xs text-slate-500">Only the store owner can upload price lists.</p>
+          )}
         </div>
       </div>
 
@@ -193,28 +241,83 @@ export function SupplierPriceListPanel({
             <ul className="text-xs text-amber-200">
               {preview.errors.map((row) => (
                 <li key={row.line}>
-                  Line {row.line}: {row.error}
+                  Line {row.line}: {row.error ?? 'Needs review'}
                 </li>
               ))}
             </ul>
           ) : null}
-          <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
-            {preview.list.lines.slice(0, 40).map((line) => (
-              <li key={line.id} className="rounded-lg border border-slate-800 px-2 py-1.5">
-                <span className="font-semibold text-white">{line.rawName}</span>
-                <span className="text-slate-400"> · {formatCad(line.unitCost)}/{line.unit}</span>
-                <span className="block text-xs text-slate-500">
-                  {line.product?.name ? `Matched: ${line.product.name}` : 'Unmatched'}
-                </span>
-              </li>
-            ))}
+          <ul className="max-h-64 space-y-2 overflow-y-auto text-sm">
+            {draftLines.slice(0, 40).map((line) => {
+              const flagged = reviewLineIds.has(line.id);
+              return (
+                <li
+                  key={line.id}
+                  className={`rounded-lg border px-2 py-2 ${flagged ? 'border-amber-500/60 bg-amber-500/5' : 'border-slate-800'}`}
+                >
+                  {flagged ? (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <label className="text-xs text-slate-400">
+                        Product
+                        <input
+                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-2 text-sm text-white"
+                          value={line.rawName}
+                          onChange={(event) => updateDraftLine(line.id, { rawName: event.target.value })}
+                        />
+                      </label>
+                      <label className="text-xs text-slate-400">
+                        Unit cost (CAD)
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-2 font-mono text-sm text-white tabular-nums"
+                          value={line.unitCost}
+                          onChange={(event) =>
+                            updateDraftLine(line.id, { unitCost: Number(event.target.value) })
+                          }
+                        />
+                      </label>
+                      <label className="text-xs text-slate-400">
+                        Unit
+                        <input
+                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-2 text-sm text-white"
+                          value={line.unit === PRICE_LIST_NEEDS_REVIEW_UNIT ? 'units' : line.unit}
+                          onChange={(event) => updateDraftLine(line.id, { unit: event.target.value })}
+                        />
+                      </label>
+                      <label className="text-xs text-slate-400">
+                        Supplier SKU
+                        <input
+                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-2 text-sm text-white"
+                          value={line.supplierSku ?? ''}
+                          onChange={(event) =>
+                            updateDraftLine(line.id, { supplierSku: event.target.value || null })
+                          }
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-white">{line.rawName}</span>
+                      <span className="text-slate-400">
+                        {' '}
+                        · {formatCad(line.unitCost)}/{line.unit}
+                      </span>
+                    </>
+                  )}
+                  <span className="mt-1 block text-xs text-slate-500">
+                    {line.product?.name ? `Matched: ${line.product.name}` : 'Unmatched'}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               type="button"
               variant="success"
               className="min-h-11 flex-1"
-              disabled={activating}
+              disabled={activating || Boolean(hasUnresolvedReview)}
               onClick={() => void activate(preview.list.id)}
             >
               {activating ? 'Activating…' : 'Activate list'}
@@ -223,6 +326,9 @@ export function SupplierPriceListPanel({
               Dismiss
             </Button>
           </div>
+          {hasUnresolvedReview ? (
+            <p className="text-xs text-amber-200">Fix every highlighted line before activating.</p>
+          ) : null}
         </div>
       ) : null}
 
