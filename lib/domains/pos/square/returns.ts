@@ -40,7 +40,13 @@ export interface SquareOrderForPos {
   returns?: SquareOrderReturn[];
 }
 
-function orderInstant(order: SquareOrderForPos): Date {
+function orderSaleSoldAt(order: SquareOrderForPos): Date {
+  const iso = order.closed_at ?? order.created_at;
+  return iso ? new Date(iso) : new Date();
+}
+
+/** When a return has no `created_at`, use the order update time so refunds land on the correct day. */
+function orderRefundFallbackSoldAt(order: SquareOrderForPos): Date {
   const iso = order.updated_at ?? order.closed_at ?? order.created_at;
   return iso ? new Date(iso) : new Date();
 }
@@ -65,7 +71,7 @@ export function mapSquareSaleLine(input: {
     quantity: qty,
     unitLabel: 'each',
     lineRevenueCad: squareLineRevenueCad(input.line),
-    soldAt: orderInstant(input.order),
+    soldAt: orderSaleSoldAt(input.order),
     isRefund: false,
   };
 }
@@ -92,7 +98,7 @@ export function mapSquareReturnLineItem(input: {
     quantity: qty,
     unitLabel: 'each',
     lineRevenueCad: squareLineRevenueCad(input.returnLine),
-    soldAt: input.soldAt ?? orderInstant(input.order),
+    soldAt: input.soldAt ?? orderRefundFallbackSoldAt(input.order),
     isRefund: true,
     amountOnlyRefund: false,
   };
@@ -118,7 +124,7 @@ export function mapSquareAmountOnlyReturn(input: {
     quantity: 0,
     unitLabel: 'each',
     lineRevenueCad: amountCad,
-    soldAt: input.soldAt ?? orderInstant(input.order),
+    soldAt: input.soldAt ?? orderRefundFallbackSoldAt(input.order),
     isRefund: true,
     amountOnlyRefund: true,
   };
@@ -155,7 +161,9 @@ export async function collectSquareOrderPosSales(input: {
   for (const orderReturn of input.order.returns ?? []) {
     const returnUid = orderReturn.uid?.trim();
     if (!returnUid) continue;
-    const soldAt = orderReturn.created_at ? new Date(orderReturn.created_at) : orderInstant(input.order);
+    const soldAt = orderReturn.created_at
+      ? new Date(orderReturn.created_at)
+      : orderRefundFallbackSoldAt(input.order);
     const returnLines = orderReturn.return_line_items ?? [];
 
     if (returnLines.length === 0) {

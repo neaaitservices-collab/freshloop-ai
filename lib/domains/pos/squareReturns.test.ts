@@ -10,21 +10,42 @@ import {
   mapSquareAmountOnlyReturn,
 } from '@/lib/domains/pos/square/returns';
 
-test('sale lines prefer order updated_at so later returns are in the sync window', async () => {
+test('sale soldAt uses closed_at not updated_at when a refund updates the order on a later day', async () => {
+  const day1Closed = '2026-06-01T04:00:00Z';
+  const day2Updated = '2026-06-02T04:00:00Z';
+  const day2ReturnCreated = '2026-06-02T14:00:00Z';
+
   const lines = await collectSquareOrderPosSales({
     storeId: 'store-1',
     order: {
       id: 'ord-upd',
-      closed_at: '2026-06-01T10:00:00Z',
-      updated_at: '2026-07-01T10:00:00Z',
+      closed_at: day1Closed,
+      updated_at: day2Updated,
       line_items: [
         { uid: 'sale-line', catalog_object_id: 'cat-1', quantity: '1', total_money: { amount: 500 } },
       ],
-      returns: [],
+      returns: [
+        {
+          uid: 'ret-late',
+          created_at: day2ReturnCreated,
+          return_line_items: [
+            {
+              uid: 'ret-line',
+              catalog_object_id: 'cat-1',
+              quantity: '1',
+              total_money: { amount: 500 },
+            },
+          ],
+        },
+      ],
     },
     resolveProduct: async () => 'prod-1',
   });
-  assert.equal(lines[0]?.soldAt.toISOString(), '2026-07-01T10:00:00.000Z');
+
+  const sale = lines.find((row) => !row.isRefund);
+  const refund = lines.find((row) => row.isRefund);
+  assert.equal(sale?.soldAt.toISOString(), new Date(day1Closed).toISOString());
+  assert.equal(refund?.soldAt.toISOString(), new Date(day2ReturnCreated).toISOString());
 });
 
 test('partial return uses returned quantity only', async () => {
