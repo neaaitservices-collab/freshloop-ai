@@ -39,6 +39,9 @@ type PoEmailPanelProps = ComponentProps<
 type LabelSettingsModalProps = ComponentProps<
   typeof import('@/components/features/admin/LabelSettingsModal').LabelSettingsModal
 >;
+type PosConnectionModalProps = ComponentProps<
+  typeof import('@/components/features/admin/PosConnectionModal').PosConnectionModal
+>;
 
 const InvoiceUploadModalDynamic = dynamic<InvoiceProps>(
   () =>
@@ -97,6 +100,12 @@ const LabelSettingsModalDynamic = dynamic<LabelSettingsModalProps>(
   { ssr: false }
 );
 
+const PosConnectionModalDynamic = dynamic<PosConnectionModalProps>(
+  () =>
+    import('@/components/features/admin/PosConnectionModal').then((m) => m.PosConnectionModal),
+  { ssr: false }
+);
+
 function withModalSuspense<P extends object>(Component: React.ComponentType<P>) {
   return function LazyModalWithSuspense(props: P) {
     return (
@@ -115,3 +124,4 @@ export const LazyRecipeProductionModal = withModalSuspense(RecipeProductionModal
 export const LazyDeliLabelModal = withModalSuspense(DeliLabelModalDynamic);
 export const LazyDeliLabelRecipePickerModal = withModalSuspense(DeliLabelRecipePickerModalDynamic);
 export const LazyLabelSettingsModal = withModalSuspense(LabelSettingsModalDynamic);
+export const LazyPosConnectionModal = withModalSuspense(PosConnectionModalDynamic);

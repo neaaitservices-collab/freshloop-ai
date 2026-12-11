@@ -1,0 +1,314 @@
+import { InventoryLocation, Prisma, TransactionType, type PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db/prisma';
+import { logServerError } from '@/lib/domains/ai/apiError';
+import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
+import { lockProductInventory } from '@/lib/domains/inventory/lots';
+import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
+import { priceImportedLine } from '@/lib/domains/inventory/saleRevenue';
+import { recordProductSale, resolveSaleLocation } from '@/lib/domains/inventory/recordSale';
+import { posConnectorLedgerKey } from '@/lib/domains/pos/idempotency';
+import type { PosSale } from '@/lib/domains/pos/types';
+import { upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
+
+export interface PosLinePostFailure {
+  externalOrderId: string;
+  externalLineId: string;
+  message: string;
+}
+
+export interface PostPosSalesResult {
+  posted: number;
+  skippedUnmatched: number;
+  alreadyPosted: number;
+  refunds: number;
+  amountOnlyRefunds: number;
+  failed: PosLinePostFailure[];
+}
+
+function isPosSaleImportUniqueConflict(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002' &&
+    (error.meta?.modelName === 'PosSaleImport' ||
+      String(error.meta?.target ?? '').includes('pos_sale_imports'))
+  );
+}
+
+async function recordPosRefund(input: {
+  productId: string;
+  quantity: number;
+  lineRevenue: number;
+  staffId: string;
+  soldAt: Date;
+  referenceId: string;
+  idempotencyKey: string;
+  db: Prisma.TransactionClient;
+}): Promise<'posted' | 'duplicate'> {
+  const qty = Math.abs(input.quantity);
+  const product = await input.db.product.findUnique({ where: { id: input.productId } });
+  if (!product) throw new Error('Product not found.');
+  const location = resolveSaleLocation(product, 'floor');
+  const priced = priceImportedLine(qty, -Math.abs(input.lineRevenue));
+
+  try {
+    await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
+  } catch (error) {
+    if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+    throw error;
+  }
+
+  await lockProductInventory(input.db, product.id);
+  await input.db.inventoryTransaction.create({
+    data: {
+      productId: product.id,
+      staffId: input.staffId,
+      qtyChange: qty,
+      transactionType: TransactionType.Sale,
+      fromLocation: InventoryLocation.Customer_Out,
+      toLocation: location,
+      unitCostAtTime: Math.abs(priced.unitPrice),
+      realizedUnitPrice: priced.realizedUnitPrice,
+      realizedLineRevenue: priced.realizedLineRevenue,
+      referenceId: input.referenceId,
+      timestamp: input.soldAt,
+      notes: `POS refund (${qty} × $${Math.abs(priced.unitPrice).toFixed(2)})`,
+    },
+  });
+  return 'posted';
+}
+
+async function recordPosAmountOnlyRefund(input: {
+  staffId: string;
+  soldAt: Date;
+  referenceId: string;
+  idempotencyKey: string;
+  lineRevenue: number;
+  db: Prisma.TransactionClient;
+}): Promise<'posted' | 'duplicate'> {
+  try {
+    await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
+  } catch (error) {
+    if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+    throw error;
+  }
+
+  logServerError(
+    'pos.square.amountOnlyRefund',
+    new Error('Amount-only Square return recorded without inventory reversal.'),
+    {
+      referenceId: input.referenceId,
+      lineRevenueCad: input.lineRevenue,
+    }
+  );
+  return 'posted';
+}
+
+export function netRecognizedRevenue(
+  lines: { qtyChange: number; transactionType: string; realizedLineRevenue: number | null }[]
+): number {
+  let cents = 0;
+  for (const line of lines) {
+    if (line.transactionType !== 'Sale' && line.transactionType !== 'POS_Sale') continue;
+    if (typeof line.realizedLineRevenue !== 'number' || !Number.isFinite(line.realizedLineRevenue)) {
+      continue;
+    }
+    cents += Math.round(line.realizedLineRevenue * 100);
+  }
+  return Number((cents / 100).toFixed(2));
+}
+
+type LineOutcome = 'posted' | 'refund' | 'amount_only' | 'duplicate' | 'unmatched';
+
+async function postOnePosLine(
+  db: PrismaClient,
+  input: {
+    connectionId: string;
+    provider: 'SQUARE';
+    staffId: string;
+    sale: PosSale;
+  }
+): Promise<LineOutcome> {
+  const { sale } = input;
+
+  const ledgerKey = posConnectorLedgerKey({
+    provider: input.provider,
+    connectionId: input.connectionId,
+    externalOrderId: sale.externalOrderId,
+    externalLineId: sale.externalLineId,
+    isRefund: sale.isRefund,
+  });
+
+  if (sale.isRefund && sale.amountOnlyRefund) {
+    return db.$transaction(async (tx) => {
+      const existingImport = await tx.posSaleImport.findUnique({
+        where: {
+          connectionId_externalOrderId_externalLineId: {
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+          },
+        },
+      });
+      if (existingImport) return 'duplicate';
+
+      const result = await recordPosAmountOnlyRefund({
+        staffId: input.staffId,
+        soldAt: sale.soldAt,
+        referenceId: ledgerKey,
+        idempotencyKey: ledgerKey,
+        lineRevenue: sale.lineRevenueCad,
+        db: tx,
+      });
+      if (result === 'duplicate') return 'duplicate';
+      try {
+        await tx.posSaleImport.create({
+          data: {
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+            postedAt: sale.soldAt,
+          },
+        });
+      } catch (error) {
+        if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+        throw error;
+      }
+      return 'amount_only';
+    });
+  }
+
+  if (!sale.productId) {
+    await db.$transaction(async (tx) => {
+      await upsertUnmatchedItem(tx, {
+        connectionId: input.connectionId,
+        externalItemId: sale.externalItemId,
+        name: sale.externalItemId,
+        sku: null,
+        productId: null,
+      });
+    });
+    return 'unmatched';
+  }
+
+  return db.$transaction(async (tx) => {
+    const existingImport = await tx.posSaleImport.findUnique({
+      where: {
+        connectionId_externalOrderId_externalLineId: {
+          connectionId: input.connectionId,
+          externalOrderId: sale.externalOrderId,
+          externalLineId: sale.externalLineId,
+        },
+      },
+    });
+    if (existingImport) return 'duplicate';
+
+    if (sale.isRefund) {
+      const result = await recordPosRefund({
+        productId: sale.productId!,
+        quantity: sale.quantity,
+        lineRevenue: sale.lineRevenueCad,
+        staffId: input.staffId,
+        soldAt: sale.soldAt,
+        referenceId: ledgerKey,
+        idempotencyKey: ledgerKey,
+        db: tx,
+      });
+      if (result === 'duplicate') return 'duplicate';
+      try {
+        await tx.posSaleImport.create({
+          data: {
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+            postedAt: sale.soldAt,
+          },
+        });
+      } catch (error) {
+        if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+        throw error;
+      }
+      return 'refund';
+    }
+
+    const recorded = await recordProductSale({
+      productId: sale.productId!,
+      quantity: sale.quantity,
+      staffId: input.staffId,
+      lineRevenue: sale.lineRevenueCad,
+      soldAt: sale.soldAt,
+      referenceId: ledgerKey,
+      idempotencyKey: ledgerKey,
+      db: tx,
+    });
+    if (recorded.idempotent) return 'duplicate';
+    try {
+      await tx.posSaleImport.create({
+        data: {
+          connectionId: input.connectionId,
+          externalOrderId: sale.externalOrderId,
+          externalLineId: sale.externalLineId,
+          postedAt: sale.soldAt,
+        },
+      });
+    } catch (error) {
+      if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+      throw error;
+    }
+    return 'posted';
+  });
+}
+
+/** Post matched connector sales through recordProductSale; refunds reverse stock and revenue. */
+export async function postPosSales(input: {
+  connectionId: string;
+  provider: 'SQUARE';
+  storeId: string;
+  staffId: string;
+  sales: PosSale[];
+  db?: PrismaClient;
+}): Promise<PostPosSalesResult> {
+  const client = input.db ?? prisma;
+  let posted = 0;
+  let alreadyPosted = 0;
+  let skippedUnmatched = 0;
+  let refunds = 0;
+  let amountOnlyRefunds = 0;
+  const failed: PosLinePostFailure[] = [];
+
+  for (const sale of input.sales) {
+    try {
+      const outcome = await postOnePosLine(client, {
+        connectionId: input.connectionId,
+        provider: input.provider,
+        staffId: input.staffId,
+        sale,
+      });
+      if (outcome === 'duplicate') alreadyPosted += 1;
+      else if (outcome === 'refund') refunds += 1;
+      else if (outcome === 'amount_only') amountOnlyRefunds += 1;
+      else if (outcome === 'unmatched') skippedUnmatched += 1;
+      else posted += 1;
+    } catch (error) {
+      if (isPosSaleImportUniqueConflict(error)) {
+        alreadyPosted += 1;
+        continue;
+      }
+      const message = error instanceof Error ? error.message : 'This line was not posted.';
+      logServerError('postPosSales.line', error, {
+        connectionId: input.connectionId,
+        externalOrderId: sale.externalOrderId,
+        externalLineId: sale.externalLineId,
+        isRefund: sale.isRefund,
+      });
+      failed.push({
+        externalOrderId: sale.externalOrderId,
+        externalLineId: sale.externalLineId,
+        message,
+      });
+    }
+  }
+
+  if (posted > 0 || refunds > 0) invalidateInventoryCaches();
+
+  return { posted, skippedUnmatched, alreadyPosted, refunds, amountOnlyRefunds, failed };
+}

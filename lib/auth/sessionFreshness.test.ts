@@ -247,5 +247,6 @@ test('edge middleware does not authorize from a JWT role', () => {
   assert.deepEqual(decideEdgeAccess('/api/inventory/move', true), { type: 'continue' });
   assert.deepEqual(decideEdgeAccess('/api/health', false), { type: 'continue' });
   assert.deepEqual(decideEdgeAccess('/api/pos/webhook', false), { type: 'continue' });
+  assert.deepEqual(decideEdgeAccess('/api/cron/pos-sync', false), { type: 'continue' });
   assert.deepEqual(decideEdgeAccess('/login', true), { type: 'continue' });
 });

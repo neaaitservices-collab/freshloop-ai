@@ -212,6 +212,7 @@ model Product {
   outputManufacturingOperations ManufacturingOperation[] @relation("ManufacturingOutputProduct")
   countLines                  CountLine[]
   supplierPriceListLines      SupplierPriceListLine[]
+  posItemMatches              PosItemMatch[]
 
   @@index([department])
   @@index([departmentId])
@@ -281,6 +282,20 @@ model FloorBundlePromo {
   @@map("floor_bundle_promos")
 }
 
+enum PosProvider {
+  SQUARE
+  CLOVER
+  LIGHTSPEED
+  SHOPIFY
+}
+
+enum PosConnectionStatus {
+  PENDING
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
 model Store {
   id        String   @id @default(uuid())
   slug      String   @unique
@@ -294,6 +309,7 @@ model Store {
   labelSettings LabelSetting?
   countSessions CountSession[]
   supplierPriceLists SupplierPriceList[]
+  posConnections     PosConnection[]
 
   @@map("stores")
 }
@@ -576,6 +592,59 @@ model POSMapping {
   @@index([bundleId])
   @@index([externalSku, isActive])
   @@map("pos_mappings")
+}
+
+model PosConnection {
+  id                    String              @id @default(cuid())
+  storeId               String              @map("store_id")
+  store                 Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  provider              PosProvider
+  status                PosConnectionStatus @default(PENDING)
+  encryptedAccessToken  String?             @map("encrypted_access_token")
+  encryptedRefreshToken String?             @map("encrypted_refresh_token")
+  tokenExpiresAt        DateTime?           @map("token_expires_at") @db.Timestamptz(3)
+  merchantId            String?             @map("merchant_id")
+  lastSyncedAt          DateTime?           @map("last_synced_at") @db.Timestamptz(3)
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  itemMatches  PosItemMatch[]
+  saleImports  PosSaleImport[]
+
+  @@unique([storeId, provider])
+  @@index([storeId, status])
+  @@map("pos_connections")
+}
+
+model PosItemMatch {
+  id             String        @id @default(cuid())
+  connectionId   String        @map("connection_id")
+  connection     PosConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  externalItemId String        @map("external_item_id")
+  productId      String?       @map("product_id")
+  product        Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  externalName   String?       @map("external_name")
+  externalSku    String?       @map("external_sku")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([connectionId, externalItemId])
+  @@index([connectionId, productId])
+  @@map("pos_item_matches")
+}
+
+model PosSaleImport {
+  id              String        @id @default(cuid())
+  connectionId    String        @map("connection_id")
+  connection      PosConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  externalOrderId String        @map("external_order_id")
+  externalLineId  String        @map("external_line_id")
+  postedAt        DateTime      @map("posted_at") @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([connectionId, externalOrderId, externalLineId])
+  @@index([connectionId, postedAt])
+  @@map("pos_sale_imports")
 }
 
 model Supplier {
