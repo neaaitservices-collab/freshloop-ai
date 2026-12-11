@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { SettingsForm } from '@/components/features/admin/AccountPage';
 import { UserManagementTable } from '@/components/features/admin/UserManagementTable';
 import { LabelSettingsEntryCard } from '@/components/features/admin/LabelSettingsEntryCard';
+import { PosConnectionEntryCard } from '@/components/features/admin/PosConnectionEntryCard';
 import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
@@ -43,6 +44,8 @@ export default async function AdminStoreSettingsPage() {
       </Suspense>
 
       <LabelSettingsEntryCard />
+
+      <PosConnectionEntryCard />
 
       <section className="mt-8">
         <UnitsCatalogPanel />

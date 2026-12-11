@@ -1,0 +1,243 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { ModalBody, ModalHeader, ModalShell } from '@/components/ui/layout';
+
+type UnmatchedRow = {
+  id: string;
+  externalItemId: string;
+  externalName: string | null;
+  externalSku: string | null;
+};
+
+type PosStatus = {
+  square: {
+    status: string;
+    connected: boolean;
+    lastSyncedLabel: string | null;
+    merchantId: string | null;
+  };
+  comingSoon: readonly string[];
+  unmatched: UnmatchedRow[];
+};
+
+type CatalogHit = { id: string; name: string; barcode: string | null };
+
+export interface PosConnectionModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps) {
+  const router = useRouter();
+  const [status, setStatus] = useState<PosStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/pos/status', { cache: 'no-store' });
+      const json = (await res.json()) as PosStatus & { success?: boolean; error?: string };
+      if (!res.ok) throw new Error(json.error ?? 'Could not load POS status.');
+      setStatus(json);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load POS status.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) void refresh();
+  }, [isOpen, refresh]);
+
+  async function runSync() {
+    setSyncing(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/pos/sync', { method: 'POST' });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error ?? 'Sync failed.');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Sync failed.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function searchProducts(matchId: string, query: string) {
+    setPicker((prev) => ({ ...prev, [matchId]: { query, hits: prev[matchId]?.hits ?? [] } }));
+    if (!query.trim()) return;
+    const res = await fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(query.trim())}`, {
+      cache: 'no-store',
+    });
+    const json = (await res.json()) as { products?: CatalogHit[] };
+    setPicker((prev) => ({
+      ...prev,
+      [matchId]: { query, hits: json.products ?? [] },
+    }));
+  }
+
+  async function saveMatch(matchId: string, productId: string) {
+    const res = await fetch('/api/admin/pos/matches', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matchId, productId }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (!res.ok) throw new Error(json.error ?? 'Could not save match.');
+    await refresh();
+  }
+
+  const square = status?.square;
+
+  return (
+    <ModalShell
+      open={isOpen}
+      onClose={onClose}
+      width="lg"
+      panelClassName="flex max-h-[92vh] flex-col border-slate-800 bg-slate-950"
+      labelledBy="pos-connection-modal-title"
+    >
+      <ModalHeader className="shrink-0 border-slate-800 px-4 py-3 sm:px-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Settings</p>
+            <h2 id="pos-connection-modal-title" className="text-lg font-black text-white">
+              Connect your POS
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">Square live sync · Toronto (CAD)</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-11 min-w-11 rounded-xl border border-slate-800 bg-slate-900 p-2 text-slate-400 hover:text-white"
+            aria-label="Close"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      </ModalHeader>
+      <ModalBody className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 pt-2 sm:px-5">
+        {error ? (
+          <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-sm text-rose-200">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="space-y-4">
+          <article className="rounded-xl border border-slate-700 bg-slate-950/60 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">Square</h3>
+                <p className="mt-1 text-sm text-slate-400">
+                  {square?.connected
+                    ? `Connected${square.merchantId ? ` · ${square.merchantId}` : ''}`
+                    : 'Read-only catalog and order sync (sandbox or production).'}
+                </p>
+                {square?.lastSyncedLabel ? (
+                  <p className="mt-1 font-mono text-xs text-slate-500">
+                    Last sync (Toronto): {square.lastSyncedLabel}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {square?.connected ? (
+                  <>
+                    <Button type="button" variant="secondary" disabled={syncing} onClick={() => void runSync()}>
+                      {syncing ? 'Syncing…' : 'Sync now'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        void fetch('/api/admin/pos/square/disconnect', { method: 'POST' }).then(() =>
+                          refresh()
+                        );
+                      }}
+                    >
+                      Disconnect
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={() => {
+                      router.push('/api/admin/pos/square/connect');
+                    }}
+                  >
+                    Connect Square
+                  </Button>
+                )}
+              </div>
+            </div>
+          </article>
+
+          {status?.comingSoon.map((name) => (
+            <article
+              key={name}
+              className="rounded-xl border border-dashed border-slate-800 bg-slate-950/30 px-4 py-3 text-sm text-slate-500"
+            >
+              {name.charAt(0) + name.slice(1).toLowerCase()} — Coming soon
+            </article>
+          ))}
+
+          <section>
+            <h3 className="text-sm font-bold text-slate-200">Unmatched POS items</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Unmatched lines are never posted to the ledger. Map each item to a catalog product, then sync again.
+            </p>
+            {loading ? <p className="mt-3 text-sm text-slate-400">Loading…</p> : null}
+            <ul className="mt-3 max-h-64 space-y-3 overflow-y-auto">
+              {(status?.unmatched ?? []).map((row) => (
+                <li key={row.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+                  <p className="truncate text-sm font-semibold text-white">
+                    {row.externalName ?? row.externalItemId}
+                  </p>
+                  <p className="font-mono text-xs text-slate-500">
+                    SKU {row.externalSku ?? '—'} · {row.externalItemId}
+                  </p>
+                  <input
+                    type="search"
+                    className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+                    placeholder="Search catalog"
+                    value={picker[row.id]?.query ?? ''}
+                    onChange={(e) => void searchProducts(row.id, e.target.value)}
+                  />
+                  <ul className="mt-2 space-y-1">
+                    {(picker[row.id]?.hits ?? []).slice(0, 5).map((hit) => (
+                      <li key={hit.id}>
+                        <button
+                          type="button"
+                          className="min-h-11 w-full rounded-lg px-2 text-left text-sm text-emerald-300 hover:bg-slate-800"
+                          onClick={() => void saveMatch(row.id, hit.id)}
+                        >
+                          {hit.name}
+                          {hit.barcode ? (
+                            <span className="ml-2 font-mono text-xs text-slate-500">{hit.barcode}</span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+              {!loading && (status?.unmatched?.length ?? 0) === 0 ? (
+                <li className="text-sm text-slate-500">No unmatched items.</li>
+              ) : null}
+            </ul>
+          </section>
+        </div>
+      </ModalBody>
+    </ModalShell>
+  );
+}
