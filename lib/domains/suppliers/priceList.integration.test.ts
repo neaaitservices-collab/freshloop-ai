@@ -6,7 +6,7 @@ import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import { ABOVE_PRICE_LIST_NOTE } from '@/lib/domains/suppliers/abovePriceList';
-import { PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
+import { PRICE_LIST_NEEDS_REVIEW_UNIT, PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 import { POST as uploadPriceList } from '@/app/api/admin/suppliers/[id]/price-lists/route';
 import { POST as checkInvoice } from '@/app/api/admin/suppliers/[id]/price-lists/check-invoice/route';
@@ -111,4 +111,126 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
 
   assert.ok(PRICE_LIST_TEMPLATE_CSV.includes('Supplier SKU'));
   assert.equal(ABOVE_PRICE_LIST_NOTE, 'Above price list');
+});
+
+test('flagged price list lines block activation until edited', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+    await prisma.supplierPriceList.count();
+  } catch {
+    t.skip('Database unreachable or price list migration not applied.');
+    return;
+  }
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const managerId = `mgr-review-${stamp}`;
+  const store = await prisma.store.create({
+    data: { slug: `pl-review-${stamp}`, name: `Review block store ${stamp}` },
+  });
+  const supplier = await prisma.supplier.create({ data: { name: `Review supplier ${stamp}` } });
+  const list = await prisma.supplierPriceList.create({
+    data: {
+      storeId: store.id,
+      supplierId: supplier.id,
+      effectiveFrom: new Date(),
+      uploadedBy: managerId,
+      status: 'DRAFT',
+      sourceFileName: 'review.pdf',
+      lines: {
+        create: {
+          rawName: 'Needs eyes',
+          unitCost: 0,
+          unit: PRICE_LIST_NEEDS_REVIEW_UNIT,
+        },
+      },
+    },
+  });
+
+  t.after(async () => {
+    setManagerStaffTestAuth(null);
+    await prisma.supplierPriceListLine.deleteMany({ where: { listId: list.id } }).catch(() => undefined);
+    await prisma.supplierPriceList.delete({ where: { id: list.id } }).catch(() => undefined);
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
+  });
+
+  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  const line = await prisma.supplierPriceListLine.findFirstOrThrow({ where: { listId: list.id } });
+  const blocked = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'activate', listId: list.id, fileName: 'review.pdf' }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(blocked.status, 400);
+
+  const fixed = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'activate',
+        listId: list.id,
+        fileName: 'review.pdf',
+        lineEdits: [
+          {
+            lineId: line.id,
+            rawName: 'Fixed name',
+            unitCost: 3.25,
+            unit: 'units',
+          },
+        ],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(fixed.status, 200);
+
+  const excludeList = await prisma.supplierPriceList.create({
+    data: {
+      storeId: store.id,
+      supplierId: supplier.id,
+      effectiveFrom: new Date(),
+      uploadedBy: managerId,
+      status: 'DRAFT',
+      sourceFileName: 'exclude.pdf',
+      lines: {
+        create: [
+          {
+            rawName: 'Good line',
+            unitCost: 2,
+            unit: 'units',
+          },
+          {
+            rawName: 'Flagged',
+            unitCost: 0,
+            unit: PRICE_LIST_NEEDS_REVIEW_UNIT,
+          },
+        ],
+      },
+    },
+    include: { lines: true },
+  });
+  const flagged = excludeList.lines.find((row) => row.unit === PRICE_LIST_NEEDS_REVIEW_UNIT);
+  assert.ok(flagged);
+  const excludedActivate = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'activate',
+        listId: excludeList.id,
+        fileName: 'exclude.pdf',
+        excludedLineIds: [flagged.id],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(excludedActivate.status, 200);
+
+  t.after(async () => {
+    await prisma.supplierPriceListLine.deleteMany({ where: { listId: excludeList.id } }).catch(() => undefined);
+    await prisma.supplierPriceList.delete({ where: { id: excludeList.id } }).catch(() => undefined);
+  });
 });

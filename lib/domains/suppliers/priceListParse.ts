@@ -3,6 +3,9 @@ import * as XLSX from 'xlsx';
 export const PRICE_LIST_TEMPLATE_CSV =
   'Supplier SKU,Product name,Pack,Unit cost,Unit\nEX-001,Example tomatoes,12x500g,24.99,units\n';
 
+/** Marker persisted on PDF rows that still need clerk review before activation. */
+export const PRICE_LIST_NEEDS_REVIEW_UNIT = 'needs_review';
+
 export type ParsedPriceListRow = {
   line: number;
   supplierSku: string | null;
