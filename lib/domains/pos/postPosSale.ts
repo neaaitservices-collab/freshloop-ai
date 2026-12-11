@@ -21,6 +21,7 @@ export interface PostPosSalesResult {
   skippedUnmatched: number;
   alreadyPosted: number;
   refunds: number;
+  amountOnlyRefunds: number;
   failed: PosLinePostFailure[];
 }
 
@@ -76,6 +77,32 @@ async function recordPosRefund(input: {
   return 'posted';
 }
 
+async function recordPosAmountOnlyRefund(input: {
+  staffId: string;
+  soldAt: Date;
+  referenceId: string;
+  idempotencyKey: string;
+  lineRevenue: number;
+  db: Prisma.TransactionClient;
+}): Promise<'posted' | 'duplicate'> {
+  try {
+    await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
+  } catch (error) {
+    if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+    throw error;
+  }
+
+  logServerError(
+    'pos.square.amountOnlyRefund',
+    new Error('Amount-only Square return recorded without inventory reversal.'),
+    {
+      referenceId: input.referenceId,
+      lineRevenueCad: input.lineRevenue,
+    }
+  );
+  return 'posted';
+}
+
 export function netRecognizedRevenue(
   lines: { qtyChange: number; transactionType: string; realizedLineRevenue: number | null }[]
 ): number {
@@ -90,7 +117,7 @@ export function netRecognizedRevenue(
   return Number((cents / 100).toFixed(2));
 }
 
-type LineOutcome = 'posted' | 'refund' | 'duplicate' | 'unmatched';
+type LineOutcome = 'posted' | 'refund' | 'amount_only' | 'duplicate' | 'unmatched';
 
 async function postOnePosLine(
   db: PrismaClient,
@@ -102,6 +129,54 @@ async function postOnePosLine(
   }
 ): Promise<LineOutcome> {
   const { sale } = input;
+
+  const ledgerKey = posConnectorLedgerKey({
+    provider: input.provider,
+    connectionId: input.connectionId,
+    externalOrderId: sale.externalOrderId,
+    externalLineId: sale.externalLineId,
+    isRefund: sale.isRefund,
+  });
+
+  if (sale.isRefund && sale.amountOnlyRefund) {
+    return db.$transaction(async (tx) => {
+      const existingImport = await tx.posSaleImport.findUnique({
+        where: {
+          connectionId_externalOrderId_externalLineId: {
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+          },
+        },
+      });
+      if (existingImport) return 'duplicate';
+
+      const result = await recordPosAmountOnlyRefund({
+        staffId: input.staffId,
+        soldAt: sale.soldAt,
+        referenceId: ledgerKey,
+        idempotencyKey: ledgerKey,
+        lineRevenue: sale.lineRevenueCad,
+        db: tx,
+      });
+      if (result === 'duplicate') return 'duplicate';
+      try {
+        await tx.posSaleImport.create({
+          data: {
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+            postedAt: sale.soldAt,
+          },
+        });
+      } catch (error) {
+        if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+        throw error;
+      }
+      return 'amount_only';
+    });
+  }
+
   if (!sale.productId) {
     await db.$transaction(async (tx) => {
       await upsertUnmatchedItem(tx, {
@@ -114,14 +189,6 @@ async function postOnePosLine(
     });
     return 'unmatched';
   }
-
-  const ledgerKey = posConnectorLedgerKey({
-    provider: input.provider,
-    connectionId: input.connectionId,
-    externalOrderId: sale.externalOrderId,
-    externalLineId: sale.externalLineId,
-    isRefund: sale.isRefund,
-  });
 
   return db.$transaction(async (tx) => {
     const existingImport = await tx.posSaleImport.findUnique({
@@ -205,6 +272,7 @@ export async function postPosSales(input: {
   let alreadyPosted = 0;
   let skippedUnmatched = 0;
   let refunds = 0;
+  let amountOnlyRefunds = 0;
   const failed: PosLinePostFailure[] = [];
 
   for (const sale of input.sales) {
@@ -217,6 +285,7 @@ export async function postPosSales(input: {
       });
       if (outcome === 'duplicate') alreadyPosted += 1;
       else if (outcome === 'refund') refunds += 1;
+      else if (outcome === 'amount_only') amountOnlyRefunds += 1;
       else if (outcome === 'unmatched') skippedUnmatched += 1;
       else posted += 1;
     } catch (error) {
@@ -241,5 +310,5 @@ export async function postPosSales(input: {
 
   if (posted > 0 || refunds > 0) invalidateInventoryCaches();
 
-  return { posted, skippedUnmatched, alreadyPosted, refunds, failed };
+  return { posted, skippedUnmatched, alreadyPosted, refunds, amountOnlyRefunds, failed };
 }

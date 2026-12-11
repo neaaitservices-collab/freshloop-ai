@@ -58,4 +58,11 @@ test('fetchSales searches orders with active location ids', async () => {
   });
   await adapter.fetchSales({ since: null, until: new Date() });
   assert.deepEqual(searchBody?.['location_ids'], ['L1']);
+  const query = searchBody?.['query'] as {
+    filter?: { date_time_filter?: { updated_at?: unknown; closed_at?: unknown } };
+    sort?: { sort_field?: string };
+  };
+  assert.ok(query?.filter?.date_time_filter?.updated_at);
+  assert.equal(query?.filter?.date_time_filter?.closed_at, undefined);
+  assert.equal(query?.sort?.sort_field, 'UPDATED_AT');
 });

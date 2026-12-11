@@ -5,9 +5,9 @@ import {
   getStoreSquareConnection,
   readConnectionTokens,
   saveSquareTokens,
-  touchConnectionSync,
 } from '@/lib/domains/pos/connections';
 import { postPosSales } from '@/lib/domains/pos/postPosSale';
+import { advancePosSyncCursorIfClean } from '@/lib/domains/pos/syncSquareCursor';
 import { createSquareAdapter } from '@/lib/domains/pos/square/adapter';
 
 export async function syncSquareConnectionForStore(input: {
@@ -18,6 +18,7 @@ export async function syncSquareConnectionForStore(input: {
   skippedUnmatched: number;
   alreadyPosted: number;
   refunds: number;
+  amountOnlyRefunds: number;
   failed: { externalOrderId: string; externalLineId: string; message: string }[];
 }> {
   const connection = await getStoreSquareConnection(input.storeId);
@@ -110,6 +111,11 @@ export async function syncSquareConnectionForStore(input: {
     sales: hydrated,
   });
 
-  await touchConnectionSync(prisma, connection.id, until);
+  await advancePosSyncCursorIfClean({
+    db: prisma,
+    connectionId: connection.id,
+    until,
+    failedCount: result.failed.length,
+  });
   return result;
 }

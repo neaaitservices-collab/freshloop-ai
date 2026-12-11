@@ -24,7 +24,13 @@ export function squareLineRevenueCad(line: SquareLineMoneyFields): number {
   return Math.max(0, Number((total - tax).toFixed(2)));
 }
 
-export function squareRefundExternalLineId(lineUid: string, refundId?: string | null): string {
-  const refundKey = refundId?.trim() || 'order';
-  return `refund:${refundKey}:${lineUid}`;
+/** pos_sale_imports key: refund:&lt;returnUid&gt;:&lt;returnLineUid&gt; */
+export function squareRefundExternalLineId(returnUid: string, returnLineUid: string): string {
+  return `refund:${returnUid.trim()}:${returnLineUid.trim()}`;
 }
+
+export function squareAmountOnlyReturnLineId(returnUid: string): string {
+  return `refund:${returnUid.trim()}:amount`;
+}
+
+export { moneyCad };

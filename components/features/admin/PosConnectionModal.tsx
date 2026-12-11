@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ModalBody, ModalHeader, ModalShell } from '@/components/ui/layout';
+import { formatPosSyncFailedSummary } from '@/lib/domains/pos/posSyncFailedSummary';
 
 type UnmatchedRow = {
   id: string;
@@ -37,6 +38,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [syncFailedSummary, setSyncFailedSummary] = useState<string | null>(null);
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
 
   const refresh = useCallback(async () => {
@@ -61,10 +63,16 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   async function runSync() {
     setSyncing(true);
     setError(null);
+    setSyncFailedSummary(null);
     try {
       const res = await fetch('/api/admin/pos/sync', { method: 'POST' });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json()) as {
+        error?: string;
+        failed?: { externalOrderId: string; externalLineId: string; message: string }[];
+      };
       if (!res.ok) throw new Error(json.error ?? 'Sync failed.');
+      const failedSummary = formatPosSyncFailedSummary(json.failed ?? []);
+      if (failedSummary) setSyncFailedSummary(failedSummary);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Sync failed.');
@@ -130,6 +138,14 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
         {error ? (
           <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-sm text-rose-200">
             {error}
+          </p>
+        ) : null}
+        {syncFailedSummary ? (
+          <p
+            className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-sm text-amber-100"
+            role="alert"
+          >
+            {syncFailedSummary}
           </p>
         ) : null}
 

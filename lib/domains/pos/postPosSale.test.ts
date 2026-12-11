@@ -58,7 +58,7 @@ test('sale then refund on the same order line posts both and re-sync is idempote
   };
   const refund: PosSale = {
     ...sale,
-    externalLineId: squareRefundExternalLineId('line-same', 'rf-1'),
+    externalLineId: squareRefundExternalLineId('rf-1', 'line-same'),
     isRefund: true,
   };
 
