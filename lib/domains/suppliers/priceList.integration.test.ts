@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
-import { setAdminStaffTestAuth } from '@/lib/auth/adminStaffTestAuth';
 import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
@@ -35,7 +34,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
   }
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const adminId = `admin-pl-${stamp}`;
+  const managerId = `mgr-pl-${stamp}`;
   const store = await prisma.store.create({
     data: { slug: `pl-store-${stamp}`, name: `Price list test store ${stamp}` },
   });
@@ -53,7 +52,6 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
   });
 
   t.after(async () => {
-    setAdminStaffTestAuth(null);
     setManagerStaffTestAuth(null);
     setReceivingStaffTestAuth(null);
     await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
@@ -64,7 +62,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
     await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
-  setAdminStaffTestAuth(async () => user('ADMIN', adminId));
+  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
   const csv = `Supplier SKU,Product name,Pack,Unit cost,Unit\nBC-${stamp},${product.name},case,2.00,units\n`;
   const uploadRes = await uploadPriceList(
     new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
@@ -124,7 +122,7 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
     return;
   }
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const adminId = `admin-review-${stamp}`;
+  const managerId = `mgr-review-${stamp}`;
   const store = await prisma.store.create({
     data: { slug: `pl-review-${stamp}`, name: `Review block store ${stamp}` },
   });
@@ -134,7 +132,7 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
       storeId: store.id,
       supplierId: supplier.id,
       effectiveFrom: new Date(),
-      uploadedBy: adminId,
+      uploadedBy: managerId,
       status: 'DRAFT',
       sourceFileName: 'review.pdf',
       lines: {
@@ -148,14 +146,15 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
   });
 
   t.after(async () => {
-    setAdminStaffTestAuth(null);
+    setManagerStaffTestAuth(null);
     await prisma.supplierPriceListLine.deleteMany({ where: { listId: list.id } }).catch(() => undefined);
     await prisma.supplierPriceList.delete({ where: { id: list.id } }).catch(() => undefined);
     await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
     await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
-  setAdminStaffTestAuth(async () => user('ADMIN', adminId));
+  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  const line = await prisma.supplierPriceListLine.findFirstOrThrow({ where: { listId: list.id } });
   const blocked = await uploadPriceList(
     new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
       method: 'POST',
@@ -176,7 +175,7 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
         fileName: 'review.pdf',
         lineEdits: [
           {
-            lineId: (await prisma.supplierPriceListLine.findFirstOrThrow({ where: { listId: list.id } })).id,
+            lineId: line.id,
             rawName: 'Fixed name',
             unitCost: 3.25,
             unit: 'units',
@@ -187,4 +186,51 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
     { params: Promise.resolve({ id: supplier.id }) }
   );
   assert.equal(fixed.status, 200);
+
+  const excludeList = await prisma.supplierPriceList.create({
+    data: {
+      storeId: store.id,
+      supplierId: supplier.id,
+      effectiveFrom: new Date(),
+      uploadedBy: managerId,
+      status: 'DRAFT',
+      sourceFileName: 'exclude.pdf',
+      lines: {
+        create: [
+          {
+            rawName: 'Good line',
+            unitCost: 2,
+            unit: 'units',
+          },
+          {
+            rawName: 'Flagged',
+            unitCost: 0,
+            unit: PRICE_LIST_NEEDS_REVIEW_UNIT,
+          },
+        ],
+      },
+    },
+    include: { lines: true },
+  });
+  const flagged = excludeList.lines.find((row) => row.unit === PRICE_LIST_NEEDS_REVIEW_UNIT);
+  assert.ok(flagged);
+  const excludedActivate = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'activate',
+        listId: excludeList.id,
+        fileName: 'exclude.pdf',
+        excludedLineIds: [flagged.id],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(excludedActivate.status, 200);
+
+  t.after(async () => {
+    await prisma.supplierPriceListLine.deleteMany({ where: { listId: excludeList.id } }).catch(() => undefined);
+    await prisma.supplierPriceList.delete({ where: { id: excludeList.id } }).catch(() => undefined);
+  });
 });

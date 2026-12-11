@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireAdminStaff, requireManagerStaff } from '@/lib/auth/guardRoute';
-import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { apiErrorFromUnknown, logServerError } from '@/lib/domains/ai/apiError';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { matchPriceListRows } from '@/lib/domains/suppliers/priceListMatch';
+import { parsePriceListUpload, type ParsedPriceListRow } from '@/lib/domains/suppliers/priceListParse';
 import {
   isPriceListPdfFileName,
-  parsePriceListUpload,
-  type ParsedPriceListRow,
-} from '@/lib/domains/suppliers/priceListParse';
-import {
-  PRICE_LIST_PDF_MAX_BYTES,
   parsePriceListPdfBuffer,
+  PriceListOcrTimeoutError,
   priceListRowNeedsReview,
+  type PdfParsedPriceListRow,
   validatePriceListLineEdit,
 } from '@/lib/domains/suppliers/priceListPdf';
 import { prisma } from '@/lib/db/prisma';
@@ -22,7 +20,8 @@ import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
 
-const MAX_UPLOAD_BYTES = PRICE_LIST_PDF_MAX_BYTES;
+const MAX_CSV_BYTES = 5 * 1024 * 1024;
+const MAX_PDF_BASE64_CHARS = 10 * 1024 * 1024 * 2;
 
 const lineEditSchema = z
   .object({
@@ -39,16 +38,17 @@ const bodySchema = z
   .object({
     action: z.enum(['upload', 'activate']),
     fileName: z.string().trim().min(1).max(256),
-    csvText: z.string().max(MAX_UPLOAD_BYTES).optional(),
-    fileBase64: z.string().max(MAX_UPLOAD_BYTES * 2).optional(),
+    csvText: z.string().max(MAX_CSV_BYTES).optional(),
+    fileBase64: z.string().max(MAX_PDF_BASE64_CHARS).optional(),
     listId: z.string().trim().max(128).optional(),
     lineEdits: z.array(lineEditSchema).max(500).optional(),
+    excludedLineIds: z.array(z.string().trim().min(1).max(128)).max(500).optional(),
   })
   .strict();
 
 type RouteParams = { params: Promise<{ id: string }> };
 
-function rowErrors(rows: ParsedPriceListRow[]): Array<{ line: number; error?: string; needsReview?: boolean }> {
+function pdfUploadErrors(rows: PdfParsedPriceListRow[]): Array<{ line: number; error?: string; needsReview?: boolean }> {
   return rows
     .filter((row) => row.error || row.needsReview)
     .map((row) => ({ line: row.line, error: row.error, needsReview: row.needsReview }));
@@ -81,7 +81,7 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
 
 export async function POST(req: NextRequest, { params }: RouteParams) {
   try {
-    const actor = await requireAdminStaff();
+    const actor = await requireManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'supplier-price-list', 20);
     if (limited) return limited;
     const { id: supplierId } = await params;
@@ -91,9 +91,10 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     }
     const json = bodySchema.parse(await req.json());
     if (json.action === 'upload') {
-      let parsed;
+      const isPdf = isPriceListPdfFileName(json.fileName);
+      let parsed: { rows: ParsedPriceListRow[] | PdfParsedPriceListRow[]; byteLength: number };
       try {
-        if (isPriceListPdfFileName(json.fileName)) {
+        if (isPdf) {
           if (!json.fileBase64) throw new Error('PDF upload requires file content.');
           const buffer = Buffer.from(json.fileBase64, 'base64');
           parsed = await parsePriceListPdfBuffer(buffer);
@@ -105,11 +106,17 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
           });
         }
       } catch (cause) {
+        if (cause instanceof PriceListOcrTimeoutError) {
+          logServerError('price-list-pdf-ocr', cause, { supplierId });
+          return NextResponse.json({ success: false, error: cause.message }, { status: 504 });
+        }
         const message = cause instanceof Error ? cause.message : 'File could not be parsed.';
         return NextResponse.json({ success: false, error: message }, { status: 400 });
       }
-      if (parsed.byteLength > MAX_UPLOAD_BYTES) {
-        return NextResponse.json({ success: false, error: 'File exceeds 10 MB.' }, { status: 400 });
+      const maxBytes = isPdf ? 10 * 1024 * 1024 : MAX_CSV_BYTES;
+      const limitMessage = isPdf ? 'File exceeds 10 MB.' : 'File exceeds 5 MB.';
+      if (parsed.byteLength > maxBytes) {
+        return NextResponse.json({ success: false, error: limitMessage }, { status: 400 });
       }
       const matches = await matchPriceListRows(prisma, supplierId, parsed.rows);
       const matchByLine = new Map(matches.map((row) => [row.line, row]));
@@ -139,13 +146,24 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
           },
         },
       });
-      const errors = rowErrors(parsed.rows);
+      if (isPdf) {
+        const pdfRows = parsed.rows as PdfParsedPriceListRow[];
+        const errors = pdfUploadErrors(pdfRows);
+        return NextResponse.json({
+          success: true,
+          list,
+          matches,
+          errors,
+          reviewBlocked: errors.length > 0,
+        });
+      }
       return NextResponse.json({
         success: true,
         list,
         matches,
-        errors,
-        reviewBlocked: errors.some((row) => row.needsReview || row.error),
+        errors: parsed.rows
+          .filter((row) => row.error)
+          .map((row) => ({ line: row.line, error: row.error })),
       });
     }
     if (json.action === 'activate' && json.listId) {
@@ -156,33 +174,50 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       if (!draft) {
         return NextResponse.json({ success: false, error: 'Draft list was not found.' }, { status: 404 });
       }
-      const edits = new Map((json.lineEdits ?? []).map((row) => [row.lineId, row]));
-      for (const line of draft.lines) {
-        const edit = edits.get(line.id);
-        if (!edit) continue;
-        const validated = validatePriceListLineEdit(edit);
-        if (!validated.ok) {
-          return NextResponse.json({ success: false, error: validated.error }, { status: 400 });
+      const isPdfDraft = isPriceListPdfFileName(draft.sourceFileName);
+      if (isPdfDraft) {
+        const excluded = new Set(json.excludedLineIds ?? []);
+        if (excluded.size > 0) {
+          await prisma.supplierPriceListLine.deleteMany({
+            where: { listId: draft.id, id: { in: [...excluded] } },
+          });
         }
-        await prisma.supplierPriceListLine.update({
-          where: { id: line.id },
-          data: {
-            rawName: validated.row.rawName,
-            supplierSku: validated.row.supplierSku,
-            packDescription: validated.row.packDescription,
-            unitCost: validated.row.unitCost,
-            unit: validated.row.unit,
-          },
-        });
-      }
-      const refreshed = await prisma.supplierPriceListLine.findMany({
-        where: { listId: draft.id },
-      });
-      if (refreshed.some((line) => priceListRowNeedsReview(line))) {
-        return NextResponse.json(
-          { success: false, error: 'Resolve every flagged line before activating this list.' },
-          { status: 400 }
-        );
+        const edits = new Map((json.lineEdits ?? []).map((row) => [row.lineId, row]));
+        const remaining = await prisma.supplierPriceListLine.findMany({ where: { listId: draft.id } });
+        for (const line of remaining) {
+          const edit = edits.get(line.id);
+          if (!edit) continue;
+          const validated = validatePriceListLineEdit(edit);
+          if (!validated.ok) {
+            return NextResponse.json({ success: false, error: validated.error }, { status: 400 });
+          }
+          await prisma.supplierPriceListLine.update({
+            where: { id: line.id },
+            data: {
+              rawName: validated.row.rawName,
+              supplierSku: validated.row.supplierSku,
+              packDescription: validated.row.packDescription,
+              unitCost: validated.row.unitCost,
+              unit: validated.row.unit,
+            },
+          });
+        }
+        const refreshed = await prisma.supplierPriceListLine.findMany({ where: { listId: draft.id } });
+        if (refreshed.length === 0) {
+          return NextResponse.json(
+            { success: false, error: 'Add at least one price list line before activating.' },
+            { status: 400 }
+          );
+        }
+        if (refreshed.some((line) => priceListRowNeedsReview(line))) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: 'Resolve or exclude every flagged PDF line before activating this list.',
+            },
+            { status: 400 }
+          );
+        }
       }
       await prisma.$transaction([
         prisma.supplierPriceList.updateMany({

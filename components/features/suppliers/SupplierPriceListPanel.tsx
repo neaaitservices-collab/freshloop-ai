@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { formatCad } from '@/lib/utils/money';
-import type { RoleName } from '@/lib/utils/roles';
+import { isManager, type RoleName } from '@/lib/utils/roles';
 import { PRICE_LIST_NEEDS_REVIEW_UNIT } from '@/lib/domains/suppliers/priceListParse';
 
 type PriceListSummary = {
@@ -38,7 +38,7 @@ function canViewPriceList(role: RoleName): boolean {
 }
 
 function canUploadPriceList(role: RoleName): boolean {
-  return role === 'ADMIN';
+  return isManager(role);
 }
 
 function lineNeedsReview(line: PriceListLine): boolean {
@@ -71,6 +71,8 @@ export function SupplierPriceListPanel({
   const [preview, setPreview] = useState<UploadPreview | null>(null);
   const [draftLines, setDraftLines] = useState<PriceListLine[]>([]);
   const [reviewLineIds, setReviewLineIds] = useState<Set<string>>(() => new Set());
+  const [excludedLineIds, setExcludedLineIds] = useState<Set<string>>(() => new Set());
+  const [isPdfPreview, setIsPdfPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [activating, setActivating] = useState(false);
@@ -107,16 +109,22 @@ export function SupplierPriceListPanel({
       setReviewLineIds(
         new Set(preview.list.lines.filter((line) => lineNeedsReview(line)).map((line) => line.id))
       );
+      setExcludedLineIds(new Set());
+      setIsPdfPreview(Boolean(preview.reviewBlocked));
     } else {
       setDraftLines([]);
       setReviewLineIds(new Set());
+      setExcludedLineIds(new Set());
+      setIsPdfPreview(false);
     }
   }, [preview]);
 
   const onFile = async (file: File | null) => {
     if (!file || !uploader) return;
-    if (file.size > 10 * 1024 * 1024) {
-      setError('File must be 10 MB or smaller.');
+    const lower = file.name.toLowerCase();
+    const maxBytes = lower.endsWith('.pdf') ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setError(lower.endsWith('.pdf') ? 'PDF must be 10 MB or smaller.' : 'CSV/XLSX must be 5 MB or smaller.');
       return;
     }
     setUploading(true);
@@ -129,6 +137,9 @@ export function SupplierPriceListPanel({
         body: JSON.stringify({ action: 'upload', ...payload }),
       });
       const json = (await response.json()) as UploadPreview & { success?: boolean; error?: string };
+      if (response.status === 504) {
+        throw new Error(json.error || 'Price list OCR timed out. Try a smaller PDF or upload CSV.');
+      }
       if (!response.ok || !json.success || !json.list) {
         throw new Error(json.error || 'Upload failed.');
       }
@@ -147,24 +158,36 @@ export function SupplierPriceListPanel({
     );
   };
 
+  const excludeLine = (lineId: string) => {
+    setExcludedLineIds((current) => new Set(current).add(lineId));
+  };
+
   const activate = async (listId: string) => {
     setActivating(true);
     setError(null);
     try {
-      const lineEdits = draftLines
-        .filter((line) => reviewLineIds.has(line.id))
-        .map((line) => ({
-          lineId: line.id,
-          rawName: line.rawName,
-          supplierSku: line.supplierSku,
-          packDescription: line.packDescription,
-          unitCost: line.unitCost,
-          unit: line.unit,
-        }));
+      const visibleLines = draftLines.filter((line) => !excludedLineIds.has(line.id));
+      const lineEdits = isPdfPreview
+        ? visibleLines
+            .filter((line) => reviewLineIds.has(line.id))
+            .map((line) => ({
+              lineId: line.id,
+              rawName: line.rawName,
+              supplierSku: line.supplierSku,
+              packDescription: line.packDescription,
+              unitCost: line.unitCost,
+              unit: line.unit,
+            }))
+        : undefined;
       const response = await fetch(`/api/admin/suppliers/${supplierId}/price-lists`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'activate', listId, lineEdits }),
+        body: JSON.stringify({
+          action: 'activate',
+          listId,
+          lineEdits,
+          excludedLineIds: isPdfPreview ? [...excludedLineIds] : undefined,
+        }),
       });
       const json = (await response.json()) as { success?: boolean; error?: string };
       if (!response.ok || !json.success) {
@@ -182,9 +205,14 @@ export function SupplierPriceListPanel({
   if (!viewer) return null;
 
   const active = lists.find((row) => row.status === 'ACTIVE');
-  const hasUnresolvedReview = draftLines.some(
-    (line) => reviewLineIds.has(line.id) && (lineNeedsReview(line) || !line.rawName.trim())
-  );
+  const hasUnresolvedReview =
+    isPdfPreview &&
+    draftLines.some(
+      (line) =>
+        reviewLineIds.has(line.id) &&
+        !excludedLineIds.has(line.id) &&
+        (lineNeedsReview(line) || !line.rawName.trim() || !Number.isFinite(line.unitCost))
+    );
 
   return (
     <section className="mt-6 border-t border-slate-800 pt-4" aria-labelledby="supplier-price-list-heading">
@@ -218,9 +246,7 @@ export function SupplierPriceListPanel({
                 onChange={(event) => void onFile(event.target.files?.[0] ?? null)}
               />
             </label>
-          ) : (
-            <p className="text-xs text-slate-500">Only the store owner can upload price lists.</p>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -247,7 +273,10 @@ export function SupplierPriceListPanel({
             </ul>
           ) : null}
           <ul className="max-h-64 space-y-2 overflow-y-auto text-sm">
-            {draftLines.slice(0, 40).map((line) => {
+            {draftLines
+              .filter((line) => !excludedLineIds.has(line.id))
+              .slice(0, 40)
+              .map((line) => {
               const flagged = reviewLineIds.has(line.id);
               return (
                 <li
@@ -295,6 +324,16 @@ export function SupplierPriceListPanel({
                           }
                         />
                       </label>
+                      <div className="sm:col-span-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="min-h-11 w-full text-amber-200"
+                          onClick={() => excludeLine(line.id)}
+                        >
+                          Exclude line
+                        </Button>
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -312,12 +351,15 @@ export function SupplierPriceListPanel({
               );
             })}
           </ul>
+          {excludedLineIds.size > 0 ? (
+            <p className="text-xs text-slate-500">{excludedLineIds.size} line(s) excluded from this list.</p>
+          ) : null}
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               type="button"
               variant="success"
               className="min-h-11 flex-1"
-              disabled={activating || Boolean(hasUnresolvedReview)}
+              disabled={activating || (isPdfPreview && Boolean(hasUnresolvedReview))}
               onClick={() => void activate(preview.list.id)}
             >
               {activating ? 'Activating…' : 'Activate list'}
@@ -326,8 +368,8 @@ export function SupplierPriceListPanel({
               Dismiss
             </Button>
           </div>
-          {hasUnresolvedReview ? (
-            <p className="text-xs text-amber-200">Fix every highlighted line before activating.</p>
+          {isPdfPreview && hasUnresolvedReview ? (
+            <p className="text-xs text-amber-200">Fix or exclude every highlighted line before activating.</p>
           ) : null}
         </div>
       ) : null}

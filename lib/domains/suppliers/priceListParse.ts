@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 export const PRICE_LIST_TEMPLATE_CSV =
   'Supplier SKU,Product name,Pack,Unit cost,Unit\nEX-001,Example tomatoes,12x500g,24.99,units\n';
 
+/** Marker persisted on PDF rows that still need clerk review before activation. */
 export const PRICE_LIST_NEEDS_REVIEW_UNIT = 'needs_review';
 
 export type ParsedPriceListRow = {
@@ -13,7 +14,6 @@ export type ParsedPriceListRow = {
   unitCost: number;
   unit: string;
   error?: string;
-  needsReview?: boolean;
 };
 
 const HEADERS = new Set(['supplier sku', 'product name', 'pack', 'unit cost', 'unit']);
@@ -96,18 +96,11 @@ export function parsePriceListXlsx(buffer: Buffer): ParsedPriceListRow[] {
   return out;
 }
 
-export function isPriceListPdfFileName(fileName: string): boolean {
-  return fileName.trim().toLowerCase().endsWith('.pdf');
-}
-
 export function parsePriceListUpload(input: { fileName: string; csvText?: string; fileBase64?: string }): {
   rows: ParsedPriceListRow[];
   byteLength: number;
 } {
   const lower = input.fileName.trim().toLowerCase();
-  if (isPriceListPdfFileName(input.fileName)) {
-    throw new Error('PDF uploads are parsed on the server.');
-  }
   if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
     if (!input.fileBase64) throw new Error('XLSX upload requires file content.');
     const buffer = Buffer.from(input.fileBase64, 'base64');

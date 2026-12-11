@@ -1,15 +1,27 @@
 import { z } from 'zod';
 import { invoicePdfPageCount, invoicePhotoKind } from '@/lib/domains/ai/invoiceScan';
 import { processInvoiceOcr } from '@/lib/domains/ai/gemini';
-import type { ParsedPriceListRow } from '@/lib/domains/suppliers/priceListParse';
+import { lineNeedsManualReview } from '@/lib/domains/receiving/invoiceOcrConfidence';
+import type { InvoiceLineItemExtract } from '@/lib/types';
 import {
   parsePriceListCsv,
   PRICE_LIST_NEEDS_REVIEW_UNIT,
+  type ParsedPriceListRow,
 } from '@/lib/domains/suppliers/priceListParse';
 
 export const PRICE_LIST_PDF_MAX_BYTES = 10 * 1024 * 1024;
 export const PRICE_LIST_PDF_MAX_PAGES = 20;
+export const PRICE_LIST_OCR_TIMEOUT_MS = 30_000;
 export { PRICE_LIST_NEEDS_REVIEW_UNIT };
+
+export type PdfParsedPriceListRow = ParsedPriceListRow & { needsReview?: boolean };
+
+export class PriceListOcrTimeoutError extends Error {
+  constructor() {
+    super('Price list OCR timed out after 30 seconds. Try a smaller PDF or upload CSV.');
+    this.name = 'PriceListOcrTimeoutError';
+  }
+}
 
 const priceListRowSchema = z
   .object({
@@ -22,6 +34,10 @@ const priceListRowSchema = z
   .strict();
 
 export type PriceListOcrRunner = typeof processInvoiceOcr;
+
+export function isPriceListPdfFileName(fileName: string): boolean {
+  return fileName.trim().toLowerCase().endsWith('.pdf');
+}
 
 function priceListPdfTooManyPagesMessage(): string {
   return `This PDF has too many pages. Send ${PRICE_LIST_PDF_MAX_PAGES} pages or fewer.`;
@@ -90,7 +106,17 @@ export function priceListPdfLooksScanned(text: string, pageCount: number): boole
   return letters < pageCount * 20;
 }
 
-function finalizeParsedRow(row: ParsedPriceListRow, lineNumber: number): ParsedPriceListRow {
+function ocrLineNeedsReview(line: InvoiceLineItemExtract): boolean {
+  if (line.needsManualReview) return true;
+  if (line.nameUnreadable) return true;
+  if (!line.name?.trim()) return true;
+  if (!Number.isFinite(line.unitCost) || line.unitCost < 0) return true;
+  const confidence = line.lineConfidence ?? line.extractionConfidence;
+  if (typeof confidence === 'number' && lineNeedsManualReview(confidence)) return true;
+  return false;
+}
+
+function finalizePdfRow(row: PdfParsedPriceListRow, lineNumber: number): PdfParsedPriceListRow {
   const candidate = {
     rawName: row.rawName.trim(),
     supplierSku: row.supplierSku?.trim() || null,
@@ -113,12 +139,12 @@ function finalizeParsedRow(row: ParsedPriceListRow, lineNumber: number): ParsedP
     line: lineNumber,
     ...parsed.data,
     needsReview: false,
-    error: row.error,
+    error: undefined,
   };
 }
 
 /** Parse supplier price list tables from text extracted from a digital PDF. */
-export function parsePriceListFromExtractedText(text: string): ParsedPriceListRow[] {
+export function parsePriceListFromExtractedText(text: string): PdfParsedPriceListRow[] {
   const normalized = text.replace(/\r/g, '');
   const csvLike = normalized
     .split('\n')
@@ -126,9 +152,18 @@ export function parsePriceListFromExtractedText(text: string): ParsedPriceListRo
     .filter(Boolean);
   if (csvLike.some((line) => line.includes(',') && /sku|product|cost|unit/i.test(line))) {
     const rows = parsePriceListCsv(csvLike.join('\n'));
-    return rows.map((row, index) => finalizeParsedRow(row, row.line || index + 1));
+    return rows.map((row, index) =>
+      finalizePdfRow(
+        {
+          ...row,
+          needsReview: Boolean(row.error),
+          error: row.error ? row.error : undefined,
+        },
+        row.line || index + 1
+      )
+    );
   }
-  const rows: ParsedPriceListRow[] = [];
+  const rows: PdfParsedPriceListRow[] = [];
   let lineNumber = 0;
   for (const rawLine of csvLike) {
     if (!/[\d]/.test(rawLine) || !/[A-Za-z]/.test(rawLine)) continue;
@@ -147,7 +182,7 @@ export function parsePriceListFromExtractedText(text: string): ParsedPriceListRo
       nameCells.length > 1 && /^[A-Z0-9-]{2,32}$/i.test(nameCells[0] ?? '') ? nameCells[0]! : null;
     lineNumber += 1;
     rows.push(
-      finalizeParsedRow(
+      finalizePdfRow(
         {
           line: lineNumber,
           supplierSku,
@@ -163,28 +198,28 @@ export function parsePriceListFromExtractedText(text: string): ParsedPriceListRo
   return rows;
 }
 
-function mapOcrLinesToPriceRows(
-  lines: Awaited<ReturnType<PriceListOcrRunner>>['lineItems']
-): ParsedPriceListRow[] {
-  const rows: ParsedPriceListRow[] = [];
+function mapOcrLinesToPriceRows(lines: InvoiceLineItemExtract[]): PdfParsedPriceListRow[] {
+  const rows: PdfParsedPriceListRow[] = [];
   let lineNumber = 0;
   for (const line of lines) {
-    if (!line.name?.trim()) continue;
     lineNumber += 1;
+    const rawName = line.name?.trim() || `Unread line ${lineNumber}`;
     const packDescription =
       line.casePackSize && line.casePackSize > 0
         ? `${line.casePackSize} ${line.subUnit || line.unit}`.trim()
         : null;
+    const unitCost = Number.isFinite(line.unitCost) ? line.unitCost : Number.NaN;
     rows.push(
-      finalizeParsedRow(
+      finalizePdfRow(
         {
           line: lineNumber,
-          supplierSku: null,
-          rawName: line.name.trim(),
+          supplierSku: line.supplierCode?.trim() || null,
+          rawName,
           packDescription,
-          unitCost: line.unitCost,
+          unitCost,
           unit: line.subUnit || line.unit || 'units',
-          needsReview: Boolean(line.needsManualReview),
+          needsReview: ocrLineNeedsReview(line),
+          error: ocrLineNeedsReview(line) ? 'Needs review' : undefined,
         },
         lineNumber
       )
@@ -193,10 +228,50 @@ function mapOcrLinesToPriceRows(
   return rows;
 }
 
+export async function runPriceListOcrWithTimeout(
+  base64: string,
+  mimeType: string,
+  options?: { ocr?: PriceListOcrRunner; timeoutMs?: number; signal?: AbortSignal }
+): Promise<Awaited<ReturnType<PriceListOcrRunner>>> {
+  const ocr = options?.ocr ?? processInvoiceOcr;
+  const timeoutMs = options?.timeoutMs ?? PRICE_LIST_OCR_TIMEOUT_MS;
+  const controller = new AbortController();
+  const parent = options?.signal;
+  const onParentAbort = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) controller.abort();
+    else parent.addEventListener('abort', onParentAbort, { once: true });
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const result = await Promise.race([
+      ocr(base64, mimeType),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new PriceListOcrTimeoutError());
+        }, timeoutMs);
+        controller.signal.addEventListener(
+          'abort',
+          () => {
+            if (!timer) return;
+            clearTimeout(timer);
+          },
+          { once: true }
+        );
+      }),
+    ]);
+    return result;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (parent) parent.removeEventListener('abort', onParentAbort);
+  }
+}
+
 export async function parsePriceListPdfBuffer(
   buffer: Buffer,
-  options?: { ocr?: PriceListOcrRunner }
-): Promise<{ rows: ParsedPriceListRow[]; byteLength: number }> {
+  options?: { ocr?: PriceListOcrRunner; ocrTimeoutMs?: number }
+): Promise<{ rows: PdfParsedPriceListRow[]; byteLength: number }> {
   assertPriceListPdfBuffer(buffer);
   const { text, pageCount } = await extractTextFromPriceListPdf(buffer);
   if (!priceListPdfLooksScanned(text, pageCount)) {
@@ -205,8 +280,10 @@ export async function parsePriceListPdfBuffer(
       return { rows, byteLength: buffer.byteLength };
     }
   }
-  const ocr = options?.ocr ?? processInvoiceOcr;
-  const scanned = await ocr(buffer.toString('base64'), 'application/pdf');
+  const scanned = await runPriceListOcrWithTimeout(buffer.toString('base64'), 'application/pdf', {
+    ocr: options?.ocr,
+    timeoutMs: options?.ocrTimeoutMs,
+  });
   const rows = mapOcrLinesToPriceRows(scanned.lineItems);
   if (rows.length === 0) {
     throw new Error('No price list lines could be read from this PDF.');
@@ -214,12 +291,8 @@ export async function parsePriceListPdfBuffer(
   return { rows, byteLength: buffer.byteLength };
 }
 
-export function priceListRowNeedsReview(row: {
-  unit: string;
-  error?: string;
-  needsReview?: boolean;
-}): boolean {
-  return row.unit === PRICE_LIST_NEEDS_REVIEW_UNIT || Boolean(row.needsReview) || Boolean(row.error);
+export function priceListRowNeedsReview(row: { unit: string }): boolean {
+  return row.unit === PRICE_LIST_NEEDS_REVIEW_UNIT;
 }
 
 export function validatePriceListLineEdit(input: {
