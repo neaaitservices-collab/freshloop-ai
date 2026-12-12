@@ -7,6 +7,7 @@ import { SupplierActivityPanel } from '@/components/features/suppliers/SupplierA
 import { SupplierPriceListPanel } from '@/components/features/suppliers/SupplierPriceListPanel';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { Button } from '@/components/ui/Button';
+import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 import { cn } from '@/lib/utils/cn';
 import type { RoleName } from '@/lib/utils/roles';
 
@@ -68,6 +69,8 @@ export function SupplierDirectory({
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(true);
+  const searchActive = query.trim().length > 0;
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -163,54 +166,63 @@ export function SupplierDirectory({
         ) : null}
       </div>
 
-      {filtered.length === 0 ? (
-        <p className="mt-4 rounded-2xl border border-dashed border-slate-700 px-4 py-8 text-center text-sm text-slate-500" role="status">
-          {query.trim() ? 'No suppliers match your search.' : 'No suppliers yet.'}
-        </p>
-      ) : (
-        <ul role="list" className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          {filtered.map((row) => (
-            <li
-              key={row.id}
-              role="listitem"
-              className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/70"
-            >
-              <button
-                type="button"
-                onClick={() => setDetail(row)}
-                aria-haspopup="dialog"
-                className={cn(
-                  'flex w-full min-h-11 flex-col gap-1 px-4 py-3 text-left transition hover:bg-slate-900/80',
-                  FOCUS
-                )}
+      <CollapsibleSection
+        title="Suppliers"
+        count={filtered.length}
+        defaultOpen
+        keepMounted
+        open={searchActive ? true : listOpen}
+        onOpenChange={setListOpen}
+        className="mt-4"
+      >
+        {filtered.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-slate-700 px-4 py-8 text-center text-sm text-slate-500" role="status">
+            {searchActive ? 'No suppliers match your search.' : 'No suppliers yet.'}
+          </p>
+        ) : (
+          <ul role="list" className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {filtered.map((row) => (
+              <li
+                key={row.id}
+                role="listitem"
+                className="overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-950/50"
               >
-                <span className="flex items-center justify-between gap-3">
-                  <span className="truncate text-base font-semibold text-white">{row.name}</span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />
-                </span>
-                <span className="truncate text-sm text-slate-400">{supplierSummary(row)}</span>
-                <span className="sr-only">View details</span>
-              </button>
-              {canEdit ? (
-                <div className="border-t border-slate-800 px-2 py-1">
+                <div className="flex items-stretch">
                   <button
                     type="button"
-                    onClick={() => openEdit(row)}
-                    aria-label={`Edit ${row.name}`}
+                    onClick={() => setDetail(row)}
+                    aria-haspopup="dialog"
                     className={cn(
-                      'inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-emerald-200',
+                      'flex min-h-11 min-w-0 flex-1 flex-col gap-1 px-4 py-3 text-left transition hover:bg-slate-900/80',
                       FOCUS
                     )}
                   >
-                    <Pencil className="h-4 w-4" aria-hidden />
-                    Edit
+                    <span className="flex items-center gap-3">
+                      <span className="truncate text-base font-semibold text-white">{row.name}</span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />
+                    </span>
+                    <span className="truncate text-sm text-slate-400">{supplierSummary(row)}</span>
+                    <span className="sr-only">View details</span>
                   </button>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      onClick={() => openEdit(row)}
+                      aria-label={`Edit ${row.name}`}
+                      className={cn(
+                        'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-emerald-200',
+                        FOCUS
+                      )}
+                    >
+                      <Pencil className="h-4 w-4" aria-hidden />
+                    </button>
+                  ) : null}
                 </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CollapsibleSection>
 
       <ModalShell
         open={detail !== null}

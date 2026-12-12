@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { itemOriginLabel } from '@/components/features/inventory/RetailFloorItemCardMeta';
@@ -13,6 +13,7 @@ import {
 import { ScrollTable } from '@/components/ui/layout';
 import { OfflineSyncBadge } from '@/components/ui/OfflineSyncBadge';
 import { cn } from '@/lib/utils/cn';
+import { isGroupOpen, summarizeGroup, type GroupCollapseState } from '@/lib/domains/ui/collapsibleGroups';
 
 const CATALOG_COLUMN_COUNT = 8;
 
@@ -151,11 +152,17 @@ export function InventoryDataGrid({
   loading,
   onSelect,
   emptyLabel = 'No items match these filters. Try reset or receive product on Receive.',
+  autoExpand = false,
+  groupState,
+  onToggleGroup,
 }: {
   groups: Array<{ key: string; label: string; rows: StockLevel[] }>;
   loading: boolean;
   onSelect: (row: StockLevel) => void;
   emptyLabel?: string;
+  autoExpand?: boolean;
+  groupState?: GroupCollapseState;
+  onToggleGroup?: (key: string) => void;
 }) {
   if (loading) {
     return (
@@ -183,7 +190,17 @@ export function InventoryDataGrid({
       </div>
       <div className="space-y-3 p-3 md:hidden">
         {groups.map((group) => (
-          <MobileGroupBlock key={group.key} group={group} onSelect={onSelect} />
+          <MobileGroupBlock
+            key={group.key}
+            group={group}
+            onSelect={onSelect}
+            open={
+              group.key === 'all' ||
+              !groupState ||
+              isGroupOpen(groupState, group.key, { autoExpand })
+            }
+            onToggle={() => onToggleGroup?.(group.key)}
+          />
         ))}
       </div>
 
@@ -219,7 +236,17 @@ export function InventoryDataGrid({
           </thead>
           <tbody>
             {groups.map((group) => (
-              <GroupTableBlock key={group.key} group={group} onSelect={onSelect} />
+              <GroupTableBlock
+                key={group.key}
+                group={group}
+                onSelect={onSelect}
+                open={
+                  group.key === 'all' ||
+                  !groupState ||
+                  isGroupOpen(groupState, group.key, { autoExpand })
+                }
+                onToggle={() => onToggleGroup?.(group.key)}
+              />
             ))}
           </tbody>
         </table>
@@ -228,31 +255,51 @@ export function InventoryDataGrid({
   );
 }
 
+function GroupSummaryBadges({ rows }: { rows: StockLevel[] }) {
+  const { count, lowCount } = summarizeGroup(rows);
+  return (
+    <>
+      <span className="font-mono text-slate-500">({count})</span>
+      {lowCount > 0 ? (
+        <span className="ml-auto rounded-md bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-bold normal-case tracking-normal text-rose-300">
+          {lowCount} low
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 function MobileGroupBlock({
   group,
   onSelect,
+  open,
+  onToggle,
 }: {
   group: { key: string; label: string; rows: StockLevel[] };
   onSelect: (row: StockLevel) => void;
+  open: boolean;
+  onToggle: () => void;
 }) {
   const multi = group.key !== 'all';
-  const [open, setOpen] = useState(true);
+  const panelId = `inventory-mobile-${group.key}`;
 
   return (
     <section className="min-w-0">
       {multi ? (
         <button
           type="button"
-          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={onToggle}
           className="mb-2 flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left text-xs font-black uppercase tracking-wide text-slate-300"
         >
           <ChevronDown className={cn('h-4 w-4 shrink-0 transition', open && 'rotate-180')} />
           {group.label}
-          <span className="font-mono text-slate-500">({group.rows.length})</span>
+          <GroupSummaryBadges rows={group.rows} />
         </button>
       ) : null}
       {open ? (
-        <ul className="space-y-2">
+        <ul id={multi ? panelId : undefined} className="space-y-2">
           {group.rows.map((row) => (
             <li key={row.productId}>
               <CatalogItemCard row={row} onSelect={() => onSelect(row)} />
@@ -267,12 +314,16 @@ function MobileGroupBlock({
 function GroupTableBlock({
   group,
   onSelect,
+  open,
+  onToggle,
 }: {
   group: { key: string; label: string; rows: StockLevel[] };
   onSelect: (row: StockLevel) => void;
+  open: boolean;
+  onToggle: () => void;
 }) {
-  const [open, setOpen] = useState(true);
   const multi = group.key !== 'all';
+  const panelId = `inventory-table-${group.key}`;
 
   return (
     <>
@@ -281,12 +332,14 @@ function GroupTableBlock({
           <td colSpan={CATALOG_COLUMN_COUNT} className="px-4 py-2">
             <button
               type="button"
-              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              aria-controls={panelId}
+              onClick={onToggle}
               className="flex min-h-11 w-full items-center gap-2 text-left text-xs font-black uppercase tracking-wide text-slate-300"
             >
               <ChevronDown className={cn('h-4 w-4 transition', open && 'rotate-180')} />
               {group.label}
-              <span className="font-mono text-slate-500">({group.rows.length})</span>
+              <GroupSummaryBadges rows={group.rows} />
             </button>
           </td>
         </tr>
@@ -299,6 +352,7 @@ function GroupTableBlock({
             return (
               <tr
                 key={row.productId}
+                id={index === 0 && multi ? panelId : undefined}
                 onClick={() => onSelect(row)}
                 className={cn(
                   'cursor-pointer border-b border-slate-800/60 transition hover:bg-slate-800/50',
