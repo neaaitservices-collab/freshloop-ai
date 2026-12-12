@@ -22,6 +22,7 @@ import {
 } from '@/lib/domains/manufacturing/productionBatchLifecycle';
 import { manufacturingBatchPostActionSchema } from '@/lib/security/schemas/manufacturing';
 import { optionalSafeText, productIdSchema } from '@/lib/security/schemas/common';
+import { ReceiveUnitMismatchError } from '@/lib/domains/receiving/receiveUnitMath';
 
 const lifecycleBodySchema = z.discriminatedUnion('action', [
   z
@@ -174,6 +175,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, code: error.code, error: error.message },
         { status: error.statusCode }
+      );
+    }
+    if (error instanceof ReceiveUnitMismatchError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'RECEIVE_UNIT_MISMATCH',
+          error: `${error.message} Check this recipe's ingredient units.`,
+        },
+        { status: 400 }
       );
     }
     return apiErrorFromUnknown(error, 'Production batch action failed.');

@@ -91,6 +91,13 @@ export function canVisit(role: RoleName, pathname: string): boolean {
   if (path === '/orders' || path.startsWith('/orders/')) return false;
   if (path === '/operations' || path.startsWith('/operations/')) return false;
 
+  if (
+    role === 'DELI_CHEF' &&
+    (path === '/inventory' || path.startsWith('/inventory/'))
+  ) {
+    return false;
+  }
+
   if (path === '/inventory/floor' || path.startsWith('/inventory/floor/')) {
     return true;
   }
@@ -111,9 +118,7 @@ export function canVisit(role: RoleName, pathname: string): boolean {
       path === '/production' ||
       path.startsWith('/production/') ||
       path === '/kitchen' ||
-      path.startsWith('/kitchen/') ||
-      path === '/inventory' ||
-      path.startsWith('/inventory/')
+      path.startsWith('/kitchen/')
     );
   }
   return false;

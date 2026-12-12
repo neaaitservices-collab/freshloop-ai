@@ -13,7 +13,6 @@ import {
 } from '@/components/features/production/ProductionActiveBomPanel';
 import { ProductionDashboardSidebar } from '@/components/features/production/ProductionDashboardSidebar';
 import { ProductionFloorTransfersSection } from '@/components/features/production/ProductionFloorTransfersSection';
-import { ProductionBatchKitchenSection } from '@/components/features/production/ProductionBatchKitchenSection';
 import { ProductionRecipeCatalogSection } from '@/components/features/production/ProductionRecipeCatalogSection';
 import {
   productionMobileVisibility,
@@ -294,13 +293,6 @@ function ProductionDashboardContent({
               pullDays={pullSensitivityDays}
               initialLevels={initialTransferLevels}
               mobileFillViewport={mobileSection === 'floor'}
-              className={cn(!sectionVisibility.showFloorTransfers && 'hidden lg:block')}
-            />
-
-            <ProductionBatchKitchenSection
-              manufacturingCatalog={manufacturingCatalog}
-              stockLevels={initialTransferLevels}
-              canExecuteBom={canExecuteBom}
               className={cn(!sectionVisibility.showFloorTransfers && 'hidden lg:block')}
             />
 

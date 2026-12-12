@@ -13,6 +13,7 @@ import {
   ManufacturingRequestError,
   executeManufacturingBatch,
 } from '@/lib/domains/manufacturing/executeBatch';
+import { ReceiveUnitMismatchError } from '@/lib/domains/receiving/receiveUnitMath';
 
 export async function GET() {
   try {
@@ -59,6 +60,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, code: error.code, error: error.message },
         { status: error.statusCode }
+      );
+    }
+    if (error instanceof ReceiveUnitMismatchError) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'RECEIVE_UNIT_MISMATCH',
+          error: `${error.message} Check this recipe's ingredient units.`,
+        },
+        { status: 400 }
       );
     }
     return apiErrorFromUnknown(error, 'Failed to execute production recipe manufacturing batch.');
