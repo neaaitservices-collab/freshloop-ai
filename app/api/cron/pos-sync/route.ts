@@ -19,10 +19,21 @@ export async function GET(req: NextRequest) {
   const connection = await prisma.posConnection.findUnique({
     where: { storeId_provider: { storeId, provider: PosProvider.SQUARE } },
   });
-  if (!connection || connection.status !== PosConnectionStatus.CONNECTED) {
+  if (
+    !connection ||
+    connection.status !== PosConnectionStatus.CONNECTED ||
+    !connection.encryptedAccessToken?.trim()
+  ) {
     return NextResponse.json({ success: true, skipped: true, reason: 'square_not_connected' });
   }
 
-  const result = await syncSquareConnectionForStore({ storeId, staffId: CRON_ACTOR });
-  return NextResponse.json({ success: true, ...result });
+  try {
+    const result = await syncSquareConnectionForStore({ storeId, staffId: CRON_ACTOR });
+    return NextResponse.json({ success: true, ...result });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Square is not connected for this store.') {
+      return NextResponse.json({ success: true, skipped: true, reason: 'square_not_connected' });
+    }
+    throw error;
+  }
 }
