@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  reconcileAdminTabPendingHref,
+  type AdminViewHref,
+} from '@/components/features/admin/AdminViewTabs';
+import {
   resolveDisplaySelection,
   settlePendingSelection,
 } from '@/lib/domains/ui/adminPendingSelection';
@@ -20,6 +24,31 @@ test('pending clears once committed catches up', () => {
   assert.equal(settlePendingSelection('last7', 'last7'), null);
   assert.equal(settlePendingSelection('today', 'last7'), 'last7');
   assert.equal(settlePendingSelection('last7', null), null);
+});
+
+test('admin tab pending clears when committed catches up or transition ends', () => {
+  let pending: AdminViewHref | null = '/admin/suppliers';
+  const committedBefore: AdminViewHref = '/admin';
+
+  pending = settlePendingSelection(committedBefore, pending);
+  assert.equal(pending, '/admin/suppliers');
+
+  pending = reconcileAdminTabPendingHref(committedBefore, pending, true);
+  assert.equal(pending, '/admin/suppliers');
+
+  pending = reconcileAdminTabPendingHref(committedBefore, pending, false);
+  assert.equal(pending, null);
+
+  pending = '/admin/suppliers';
+  const committedAfter: AdminViewHref = '/admin/suppliers';
+  pending = settlePendingSelection(committedAfter, pending);
+  assert.equal(pending, null);
+
+  pending = '/admin';
+  assert.equal(
+    reconcileAdminTabPendingHref('/admin', settlePendingSelection('/admin', pending), true),
+    null
+  );
 });
 
 test('rapid clicks keep the latest pending selection', () => {

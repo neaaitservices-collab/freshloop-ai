@@ -1,8 +1,8 @@
 'use client';
 
-import { Suspense, useEffect, useState, type MouseEvent } from 'react';
+import { Suspense, useEffect, useState, useTransition, type MouseEvent } from 'react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import {
   resolveDisplaySelection,
@@ -58,26 +58,52 @@ function navSelectionFromPath(pathname: string): AdminViewHref | null {
   return href === '' ? null : href;
 }
 
-function tabPendingClick(
+/** Pure sync for admin tab pending state (committed change + transition end). */
+export function reconcileAdminTabPendingHref(
+  committedHref: AdminViewHref | null,
+  pendingHref: AdminViewHref | null,
+  isPending: boolean
+): AdminViewHref | null {
+  if (pendingHref === null) return null;
+  const settled = settlePendingSelection(committedHref, pendingHref);
+  if (settled === null) return null;
+  if (!isPending) return null;
+  return pendingHref;
+}
+
+function tabNavigate(
   event: MouseEvent<HTMLAnchorElement>,
   href: AdminViewHref,
-  setPendingHref: (href: AdminViewHref | null) => void
+  destination: string,
+  setPendingHref: (href: AdminViewHref | null) => void,
+  startTransition: (fn: () => void) => void,
+  push: (url: string) => void
 ) {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
     return;
   }
+  event.preventDefault();
   setPendingHref(href);
+  startTransition(() => {
+    push(destination);
+  });
 }
 
 function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => string }) {
+  const router = useRouter();
   const pathname = usePathname();
   const committedHref = navSelectionFromPath(pathname);
   const [pendingHref, setPendingHref] = useState<AdminViewHref | null>(null);
+  const [isPending, startTransition] = useTransition();
   const navBusy = pendingHref !== null && pendingHref !== committedHref;
 
   useEffect(() => {
     setPendingHref((current) => settlePendingSelection(committedHref, current));
   }, [committedHref]);
+
+  useEffect(() => {
+    setPendingHref((current) => reconcileAdminTabPendingHref(committedHref, current, isPending));
+  }, [isPending, committedHref]);
 
   return (
     <nav
@@ -99,7 +125,11 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
                 href={hrefFor(tab.href)}
                 prefetch={false}
                 aria-current={active ? 'page' : undefined}
-                onClick={(event) => tabPendingClick(event, tab.href, setPendingHref)}
+                onClick={(event) =>
+                  tabNavigate(event, tab.href, hrefFor(tab.href), setPendingHref, startTransition, (url) =>
+                    router.push(url)
+                  )
+                }
                 className={cn(
                   'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 mr-2.5 py-2 text-[13px] font-bold',
                   focusRing,
