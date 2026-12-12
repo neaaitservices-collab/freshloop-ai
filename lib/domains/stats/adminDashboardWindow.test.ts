@@ -17,6 +17,7 @@ import {
   ADMIN_DASHBOARD_WINDOW_LABEL,
   adminDashboardWindow,
 } from '@/lib/domains/stats/adminDashboardWindow';
+import { adminHeaderMode } from '@/lib/navigation/appChrome';
 import {
   calendarDaysInclusive,
   last30StoreDays,
@@ -87,6 +88,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   const figures = readFileSync('components/features/admin/DashboardFigures.tsx', 'utf8');
   const semaphore = readFileSync('components/features/admin/WasteSemaphoreCard.tsx', 'utf8');
   const page = readFileSync('app/admin/page.tsx', 'utf8');
+  const adminLayout = readFileSync('app/admin/layout.tsx', 'utf8');
   const executive = readFileSync('app/admin/executive/page.tsx', 'utf8');
   const api = readFileSync('app/api/admin/stats/route.ts', 'utf8');
   const filter = readFileSync('components/features/admin/StatsDateFilter.tsx', 'utf8');
@@ -174,7 +176,9 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(chart, /export function RescueOutcomeChart/);
 
   assert.match(page, /resolveAdminDateSearch\(/);
-  assert.match(page, /dateFilter/);
+  assert.match(adminLayout, /AdminSectionHeader/);
+  assert.equal(adminHeaderMode('/admin').dateFilter, true);
+  assert.equal(page.includes('<AdminSectionHeader'), false);
   assert.equal(page.includes('adminDashboardWindowIgnoringQuery'), false);
   assert.match(page, /getAdminStoreStatsBundleRsc\(/);
   assert.match(executive, /permanentRedirect/);
