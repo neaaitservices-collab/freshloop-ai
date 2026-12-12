@@ -12,6 +12,7 @@ import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
+import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,44 +44,74 @@ export default async function AdminStoreSettingsPage() {
         <LiveSettings />
       </Suspense>
 
-      <LabelSettingsEntryCard />
+      <CollapsibleSection
+        title="Labels"
+        description="Tag size, fields, store logo — deli production printing (Toronto, CAD)."
+        keepMounted
+        sectionId="labels"
+        className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+      >
+        <LabelSettingsEntryCard />
+      </CollapsibleSection>
 
-      <PosConnectionEntryCard />
+      <CollapsibleSection
+        title="Connect your POS"
+        description="Square sync for daily sales (Toronto, CAD). Sales CSV stays available as a fallback."
+        keepMounted
+        sectionId="pos"
+        className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+      >
+        <PosConnectionEntryCard />
+      </CollapsibleSection>
 
-      <section className="mt-8">
+      <CollapsibleSection
+        title="Unit catalog"
+        description="Receiving, pricing, and invoice pickers share this list."
+        keepMounted
+        className="mt-4 [&_[aria-label='Unit catalog']]:border-0 [&_[aria-label='Unit catalog']]:bg-transparent [&_[aria-label='Unit catalog']]:p-0 [&_[aria-label='Unit catalog']]:shadow-none"
+      >
         <UnitsCatalogPanel />
-      </section>
+      </CollapsibleSection>
 
-      <section id="orders" className="mt-10 scroll-mt-24 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <h2 className="text-lg font-black text-white">Orders</h2>
-        <p className="mt-1 text-sm text-slate-400">
-          Purchase orders used to sit under More. Open the order list, or start one from an Overview alert.
-        </p>
-        <Link
-          href="/orders"
-          prefetch={false}
-          className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-black text-slate-950"
+      <div id="orders" className="mt-4 scroll-mt-24">
+        <CollapsibleSection
+          title="Orders"
+          description="Purchase orders used to sit under More. Open the order list, or start one from an Overview alert."
+          keepMounted
+          sectionId="orders"
         >
-          Open orders
-          <ArrowRight className="h-4 w-4" />
-        </Link>
-      </section>
+          <Link
+            href="/orders"
+            prefetch={false}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-black text-slate-950"
+          >
+            Open orders
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </CollapsibleSection>
+      </div>
 
-      <section id="staff" className="mt-8 scroll-mt-24">
-        <h2 className="text-lg font-black text-white">Staff</h2>
-        <p className="mt-1 text-sm text-slate-400">Team roster and permissions. Managers only.</p>
-        <div className="mt-4">
-          <UserManagementTable embedded />
-        </div>
-      </section>
+      <div id="staff" className="mt-4 scroll-mt-24">
+        <CollapsibleSection
+          title="Staff"
+          description="Team roster and permissions. Managers only."
+          keepMounted
+          sectionId="staff"
+        >
+          <UserManagementTable embedded hideHeader />
+        </CollapsibleSection>
+      </div>
 
-      <section id="profile" className="mt-8 scroll-mt-24">
-        <h2 className="text-lg font-black text-white">Personal profile</h2>
-        <p className="mt-1 text-sm text-slate-400">Your name and email.</p>
-        <div className="mt-4">
+      <div id="profile" className="mt-4 scroll-mt-24">
+        <CollapsibleSection
+          title="Personal profile"
+          description="Your name and email."
+          keepMounted
+          sectionId="profile"
+        >
           <ProfileForm />
-        </div>
-      </section>
+        </CollapsibleSection>
+      </div>
     </PageMain>
   );
 }

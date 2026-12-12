@@ -33,6 +33,16 @@ import {
 import { dispatchSettingsUpdated } from '@/lib/domains/stats/settingsEvents';
 import { isManager } from '@/lib/utils/roles';
 import { CatalogDuplicateMergePanel } from '@/components/features/inventory/CatalogDuplicateMergePanel';
+import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
+import { ExpandCollapseAllButton } from '@/components/ui/CollapsibleGroupList';
+import {
+  areAllGroupsOpen,
+  collapseAll,
+  expandAll,
+  initialGroupState,
+  syncGroupKeys,
+  toggleGroup,
+} from '@/lib/domains/ui/collapsibleGroups';
 import { UnitCostConfirmRequiredError } from '@/lib/domains/receiving/catalogItemPricing';
 import { OFFLINE_MUTATION_KIND } from '@/lib/offline/types';
 import { patchJsonOrQueue } from '@/lib/offline/mutationClient';
@@ -67,6 +77,7 @@ export function AdminInventoryWorkspace({
   const [levelsRefreshError, setLevelsRefreshError] = useState<string | null>(null);
   const [fullCatalog, setFullCatalog] = useState<StockLevel[] | null>(() => initialLevels ?? null);
   const fullCatalogLoadingRef = useRef(false);
+  const [groupState, setGroupState] = useState(() => initialGroupState([], false));
 
   const router = useRouter();
   const {
@@ -350,6 +361,15 @@ export function AdminInventoryWorkspace({
     ).length;
   }, [filters, filtersActive, fullCatalog, catalog, catalogTotal]);
   const groups = useMemo(() => groupInventoryRows(filtered, groupBy), [filtered, groupBy]);
+  const groupingOn = groupBy !== 'none';
+  const groupKeys = useMemo(
+    () => groups.filter((group) => group.key !== 'all').map((group) => group.key),
+    [groups]
+  );
+  const syncedGroupState = useMemo(
+    () => syncGroupKeys(groupState, groupKeys),
+    [groupState, groupKeys]
+  );
 
   const patchLevel = (level: StockLevel) => {
     setLevels((current) => replaceCatalogLevel(current, level));
@@ -370,48 +390,50 @@ export function AdminInventoryWorkspace({
           SKUs (same item, different invoice names) or remove a SKU from the catalog.
         </p>
         {canSetStorePull ? (
-          <label className="mt-4 block max-w-xs text-xs font-bold text-slate-400">
-            Store pull window
-            {pullReady && shownPullDays != null ? (
-              <select
-                id="store-pull-window"
-                value={shownPullDays}
-                disabled={savingPull}
-                aria-busy={savingPull}
-                onChange={(event) => {
-                  const parsed = storePullSensitivityDaysSchema.safeParse(Number(event.target.value));
-                  if (!parsed.success) return;
-                  void saveStorePull(parsed.data);
-                }}
-                className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 disabled:opacity-60"
-              >
-                <option value={2}>2 days (strict)</option>
-                <option value={3}>3 days (standard)</option>
-                <option value={4}>4 days (extended)</option>
-              </select>
-            ) : (
-              <span className="mt-1 block text-sm font-semibold text-slate-500">
-                {pullReady ? 'Pull window unavailable.' : 'Loading pull window…'}
-                {pullFailed ? (
-                  <button
-                    type="button"
-                    onClick={retryPull}
-                    className="ml-2 font-bold text-emerald-300 underline-offset-2 hover:underline"
-                  >
-                    Retry
-                  </button>
-                ) : null}
+          <CollapsibleSection title="Store pull window" className="mt-4 max-w-xl" keepMounted>
+            <label className="block max-w-xs text-xs font-bold text-slate-400">
+              Store pull window
+              {pullReady && shownPullDays != null ? (
+                <select
+                  id="store-pull-window"
+                  value={shownPullDays}
+                  disabled={savingPull}
+                  aria-busy={savingPull}
+                  onChange={(event) => {
+                    const parsed = storePullSensitivityDaysSchema.safeParse(Number(event.target.value));
+                    if (!parsed.success) return;
+                    void saveStorePull(parsed.data);
+                  }}
+                  className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 disabled:opacity-60"
+                >
+                  <option value={2}>2 days (strict)</option>
+                  <option value={3}>3 days (standard)</option>
+                  <option value={4}>4 days (extended)</option>
+                </select>
+              ) : (
+                <span className="mt-1 block text-sm font-semibold text-slate-500">
+                  {pullReady ? 'Pull window unavailable.' : 'Loading pull window…'}
+                  {pullFailed ? (
+                    <button
+                      type="button"
+                      onClick={retryPull}
+                      className="ml-2 font-bold text-emerald-300 underline-offset-2 hover:underline"
+                    >
+                      Retry
+                    </button>
+                  ) : null}
+                </span>
+              )}
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Saved for this store. Clerks see the same window after reload. A per-SKU override still wins.
               </span>
-            )}
-            <span className="mt-1 block text-[11px] font-normal text-slate-500">
-              Saved for this store. Clerks see the same window after reload. A per-SKU override still wins.
-            </span>
-          </label>
-        ) : null}
-        {pullError ? (
-          <p role="alert" className="mt-2 text-sm font-semibold text-rose-300">
-            {pullError}
-          </p>
+            </label>
+            {pullError ? (
+              <p role="alert" className="mt-2 text-sm font-semibold text-rose-300">
+                {pullError}
+              </p>
+            ) : null}
+          </CollapsibleSection>
         ) : null}
       </div>
 
@@ -422,8 +444,9 @@ export function AdminInventoryWorkspace({
       ) : null}
 
       {isAdmin ? (
-        <CatalogDuplicateMergePanel
-          onMerged={async () => {
+        <CollapsibleSection title="Duplicate SKU cleanup" keepMounted hideWhenEmpty>
+          <CatalogDuplicateMergePanel
+            onMerged={async () => {
             preferLocalSliceRef.current = false;
             try {
               const rows = await fetchInventoryLevelsAll();
@@ -452,7 +475,8 @@ export function AdminInventoryWorkspace({
               );
             }
           }}
-        />
+          />
+        </CollapsibleSection>
       ) : null}
 
       <InventoryFilterBar
@@ -475,10 +499,25 @@ export function AdminInventoryWorkspace({
         />
       ) : null}
 
+      {groupingOn ? (
+        <div className="flex justify-end">
+          <ExpandCollapseAllButton
+            allOpen={filtersActive || areAllGroupsOpen(syncedGroupState)}
+            onExpandAll={() => setGroupState((current) => expandAll(syncGroupKeys(current, groupKeys)))}
+            onCollapseAll={() => setGroupState((current) => collapseAll(syncGroupKeys(current, groupKeys)))}
+          />
+        </div>
+      ) : null}
+
       <InventoryDataGrid
         groups={groups}
         loading={loading || catalogPageLoading}
         onSelect={setModalRow}
+        autoExpand={filtersActive}
+        groupState={syncedGroupState}
+        onToggleGroup={(key) =>
+          setGroupState((current) => toggleGroup(syncGroupKeys(current, groupKeys), key))
+        }
         emptyLabel={
           !filtersActive && catalogTotal === 0
             ? 'No catalog SKUs yet. Receive product to add them. Sample items are not listed.'

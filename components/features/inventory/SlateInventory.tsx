@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, ChevronDown, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, Search, Sparkles } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { InventoryMasterDetail } from '@/components/features/inventory/InventoryMasterDetail';
 import { SubInventoryWorkspace } from '@/components/features/inventory/SubInventoryWorkspace';
@@ -108,10 +108,6 @@ export function SlateInventory({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" className="h-10 px-3 text-xs" onClick={() => router.push('/operations')}>
-            <ArrowRight className="h-4 w-4 rotate-180" />
-            Ledger
-          </Button>
           <Button variant="success" className="h-10 px-3 text-xs" onClick={() => router.push('/production')}>
             <Sparkles className="h-4 w-4" />
             Recipes
@@ -217,6 +213,7 @@ export function SlateInventory({
           performMove={performMove}
           query={query}
           departmentFilter={departmentFilter}
+          departmentFilterActive={department !== 'ALL'}
           onToast={(message) => {
             setErrorMessage(null);
             setToast(message);

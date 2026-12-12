@@ -31,7 +31,13 @@ const EMPTY_FORM: StaffEmployeeFormValues = {
   currentPassword: '',
 };
 
-function StaffRoster({ embedded = false }: { embedded?: boolean }) {
+function StaffRoster({
+  embedded = false,
+  hideHeader = false,
+}: {
+  embedded?: boolean;
+  hideHeader?: boolean;
+}) {
   const { users, activeUser, loading, refresh, rosterError } = useRole();
   const canManage = Boolean(activeUser && canManageStaff(activeUser.role));
   const canRemove = Boolean(activeUser && canRemoveStaff(activeUser.role));
@@ -293,14 +299,18 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
   return (
     <section className={embedded ? '' : 'mt-10'}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-lg font-black tracking-tight text-white sm:text-xl">
-            Staff Members
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Team roster and platform permissions by position.
-          </p>
-        </div>
+        {hideHeader ? (
+          <div className="min-w-0" />
+        ) : (
+          <div className="min-w-0">
+            <h2 className="text-lg font-black tracking-tight text-white sm:text-xl">
+              Staff Members
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Team roster and platform permissions by position.
+            </p>
+          </div>
+        )}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <button
             type="button"
@@ -441,11 +451,17 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
-export function UserManagementTable({ embedded = false }: { embedded?: boolean }) {
+export function UserManagementTable({
+  embedded = false,
+  hideHeader = false,
+}: {
+  embedded?: boolean;
+  hideHeader?: boolean;
+}) {
   const { refresh } = useRole();
   return (
     <StaffRosterErrorBoundary onRetry={() => refresh()}>
-      <StaffRoster embedded={embedded} />
+      <StaffRoster embedded={embedded} hideHeader={hideHeader} />
     </StaffRosterErrorBoundary>
   );
 }

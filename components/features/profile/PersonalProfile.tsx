@@ -55,15 +55,15 @@ export function ProfileForm() {
 
   return (
     <form
-      className="grid gap-3 rounded-3xl border border-zinc-800 bg-zinc-900/80 p-4 sm:grid-cols-2"
+      className="grid gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4 sm:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
       <div className="sm:col-span-2">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Personal information</p>
-        <p className="mt-1 text-sm text-zinc-400">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Personal information</p>
+        <p className="mt-1 text-sm text-slate-400">
           {loading && !activeUser
             ? 'Loading your profile…'
             : activeUser
@@ -71,11 +71,11 @@ export function ProfileForm() {
               : 'No profile is selected.'}
         </p>
       </div>
-      <label className="text-xs font-bold text-zinc-400">
+      <label className="text-xs font-bold text-slate-400">
         Name
         <input required value={name} onChange={(event) => setName(event.target.value)} className={FIELD} />
       </label>
-      <label className="text-xs font-bold text-zinc-400">
+      <label className="text-xs font-bold text-slate-400">
         Email
         <input
           required
@@ -85,10 +85,10 @@ export function ProfileForm() {
           className={FIELD}
         />
       </label>
-      <div className="text-xs font-bold text-zinc-400 sm:col-span-2">
+      <div className="text-xs font-bold text-slate-400 sm:col-span-2">
         Position
         <p className="mt-1 text-sm font-bold text-white">{activeUser?.position || '—'}</p>
-        <p className="mt-1 font-medium text-zinc-500">
+        <p className="mt-1 font-medium text-slate-500">
           A manager sets this in Staff. That choice is the access on the platform.
         </p>
       </div>
@@ -96,7 +96,7 @@ export function ProfileForm() {
         <button
           type="submit"
           disabled={saving || !activeUser}
-          className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-black text-zinc-950 disabled:opacity-60"
+          className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-60"
         >
           {saving ? 'Saving…' : 'Save profile'}
         </button>

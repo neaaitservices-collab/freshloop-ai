@@ -2,6 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
+import { CollapsibleGroupList } from '@/components/ui/CollapsibleGroupList';
+import { groupInventoryRows } from '@/lib/domains/inventory/inventoryCatalog';
+import { summarizeGroup } from '@/lib/domains/ui/collapsibleGroups';
 import { useRole } from '@/components/auth/RoleProvider';
 import { YieldBreakdown } from '@/components/features/receive/YieldBreakdown';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
@@ -97,6 +100,7 @@ export function InventoryMasterDetail({
   highlightProductId,
   patchLevelOptimistic,
   performMove,
+  departmentFilterActive = false,
 }: {
   levels: StockLevel[];
   onLevelsChange: (next: StockLevel[]) => void;
@@ -105,6 +109,7 @@ export function InventoryMasterDetail({
   onToast: (message: string) => void;
   onError: (message: string) => void;
   highlightProductId?: string | null;
+  departmentFilterActive?: boolean;
   patchLevelOptimistic?: (
     body: Record<string, unknown>,
     preview: (row: StockLevel) => StockLevel
@@ -139,6 +144,18 @@ export function InventoryMasterDetail({
       })
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [levels, query, localQuery, departmentFilter]);
+
+  const departmentGroups = useMemo(() => groupInventoryRows(catalog, 'department'), [catalog]);
+  const highlightGroupKey = useMemo(() => {
+    if (!highlightProductId) return null;
+    return (
+      departmentGroups.find((group) =>
+        group.rows.some((row) => row.productId === highlightProductId)
+      )?.key ?? null
+    );
+  }, [departmentGroups, highlightProductId]);
+  const listSearchActive = Boolean((query || localQuery).trim());
+  const autoExpandGroups = listSearchActive || departmentFilterActive;
 
   const selected =
     catalog.find((row) => row.productId === selectedId) ?? catalog[0] ?? null;
@@ -404,67 +421,90 @@ export function InventoryMasterDetail({
           <span className="text-right">Value</span>
           <span className="text-right">Expiry</span>
         </div>
-        <ul className="max-h-[36rem] divide-y divide-slate-800/80 overflow-y-auto">
-          {catalog.map((row) => {
-            const active = row.productId === selected?.productId;
-            const margin = currentMargin(row);
-            const isParLow = !row.isManufactured && row.low;
-            const urgent = row.daysRemaining <= row.pullDays || isParLow;
-            return (
-              <li
-                key={row.productId}
-                id={row.productId === highlightProductId ? 'inventory-row-highlight' : undefined}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(row.productId)}
-                  className={cn(
-                    'grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_3.5rem_4.5rem_minmax(0,5.5rem)] sm:items-center sm:gap-2 sm:px-4 sm:py-2.5',
-                    active
-                      ? 'border-l-2 border-l-blue-700 bg-blue-950/20 ring-1 ring-inset ring-blue-800/80'
-                      : 'border-l-2 border-l-transparent hover:bg-slate-800/40',
-                    urgent && !active && 'bg-rose-950/10',
-                    row.productId === highlightProductId && !active && 'bg-blue-950/20 ring-1 ring-inset ring-blue-800/60'
-                  )}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-slate-100">{row.name}</p>
-                    <p className="truncate text-[11px] text-slate-400">{row.supplier || '—'}</p>
-                  </div>
-                  <p className="font-mono text-[11px] leading-tight text-slate-300 sm:text-right">
-                    {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)}
-                    <span className="block text-slate-500">{casesLabel(row.onHandCases)} cs</span>
-                    {(row.productionQty ?? 0) > 0 ? (
-                      <span className="block text-cyan-300">
-                        Prod {formatUnits(row.productionQty ?? 0)} {stockUnitLabel(row.unitType)}
-                      </span>
-                    ) : null}
-                  </p>
-                  <p
-                    className={cn(
-                      'text-[11px] font-semibold sm:text-right',
-                      margin !== null && margin < 35 ? 'text-amber-400/90' : 'text-slate-300'
-                    )}
-                  >
-                    {margin === null ? '—' : `${formatPercent(margin)}%`}
-                  </p>
-                  <p className="font-mono text-[11px] font-semibold text-slate-100 sm:text-right">
-                    {formatCurrency(shelfValue(row))}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-start gap-1 sm:justify-end">
-                    <DaysRemainingBadge days={row.daysRemaining} />
-                    {isParLow ? <Badge variant="warning">Low</Badge> : null}
-                    {row.isMarkdown ? (
-                      <Badge variant="ocean">
-                        {row.markdownPct ? `${row.markdownPct}% off` : 'Markdown'}
-                      </Badge>
-                    ) : null}
-                  </div>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="max-h-[36rem] overflow-y-auto px-3 pb-3 sm:px-4">
+          <CollapsibleGroupList
+            key={highlightGroupKey ?? 'no-highlight'}
+            autoExpand={autoExpandGroups}
+            defaultOpen={false}
+            showExpandAll={departmentGroups.length > 1}
+            className="pt-3"
+            groups={departmentGroups.map((group) => {
+              const summary = summarizeGroup(group.rows);
+              return {
+                key: group.key,
+                label: group.label,
+                count: summary.count,
+                lowCount: summary.lowCount,
+                defaultOpen: highlightGroupKey != null && group.key === highlightGroupKey,
+                children: (
+                  <ul className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800/80">
+                    {group.rows.map((row) => {
+                      const active = row.productId === selected?.productId;
+                      const margin = currentMargin(row);
+                      const isParLow = !row.isManufactured && row.low;
+                      const urgent = row.daysRemaining <= row.pullDays || isParLow;
+                      return (
+                        <li
+                          key={row.productId}
+                          id={row.productId === highlightProductId ? 'inventory-row-highlight' : undefined}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(row.productId)}
+                            className={cn(
+                              'grid w-full grid-cols-1 gap-1.5 px-3 py-2 text-left transition sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_3.5rem_4.5rem_minmax(0,5.5rem)] sm:items-center sm:gap-2 sm:px-4 sm:py-2.5',
+                              active
+                                ? 'border-l-2 border-l-blue-700 bg-blue-950/20 ring-1 ring-inset ring-blue-800/80'
+                                : 'border-l-2 border-l-transparent hover:bg-slate-800/40',
+                              urgent && !active && 'bg-rose-950/10',
+                              row.productId === highlightProductId &&
+                                !active &&
+                                'bg-blue-950/20 ring-1 ring-inset ring-blue-800/60'
+                            )}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-slate-100">{row.name}</p>
+                              <p className="truncate text-[11px] text-slate-400">{row.supplier || '—'}</p>
+                            </div>
+                            <p className="font-mono text-[11px] leading-tight text-slate-300 sm:text-right">
+                              {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)}
+                              <span className="block text-slate-500">{casesLabel(row.onHandCases)} cs</span>
+                              {(row.productionQty ?? 0) > 0 ? (
+                                <span className="block text-cyan-300">
+                                  Prod {formatUnits(row.productionQty ?? 0)} {stockUnitLabel(row.unitType)}
+                                </span>
+                              ) : null}
+                            </p>
+                            <p
+                              className={cn(
+                                'text-[11px] font-semibold sm:text-right',
+                                margin !== null && margin < 35 ? 'text-amber-400/90' : 'text-slate-300'
+                              )}
+                            >
+                              {margin === null ? '—' : `${formatPercent(margin)}%`}
+                            </p>
+                            <p className="font-mono text-[11px] font-semibold text-slate-100 sm:text-right">
+                              {formatCurrency(shelfValue(row))}
+                            </p>
+                            <div className="flex flex-wrap items-center justify-start gap-1 sm:justify-end">
+                              <DaysRemainingBadge days={row.daysRemaining} />
+                              {isParLow ? <Badge variant="warning">Low</Badge> : null}
+                              {row.isMarkdown ? (
+                                <Badge variant="ocean">
+                                  {row.markdownPct ? `${row.markdownPct}% off` : 'Markdown'}
+                                </Badge>
+                              ) : null}
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ),
+              };
+            })}
+          />
+        </div>
       </Card>
 
       <div className="flex flex-col gap-4">

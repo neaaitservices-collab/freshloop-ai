@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { PlatformSettings } from '@/lib/domains/stats/platformSettings';
 import { dispatchSettingsUpdated } from '@/lib/domains/stats/settingsEvents';
+import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 
 const FIELD =
   'mt-1 w-full min-h-12 rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-slate-100';
@@ -22,16 +23,6 @@ export function SettingsForm({
   useEffect(() => {
     if (settings) setDraft(settings);
   }, [settings]);
-
-  useEffect(() => {
-    if (layout !== 'page' || !draft) return;
-    const hash = typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '';
-    if (!hash) return;
-    const el = document.getElementById(hash);
-    if (el) {
-      requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-    }
-  }, [layout, draft]);
 
   const update = (patch: Partial<PlatformSettings>) => {
     setDraft((current) => (current ? { ...current, ...patch } : current));
@@ -64,10 +55,10 @@ export function SettingsForm({
     }
   };
 
-  return (
+  const form = (
     <form
       id="store-settings"
-      className={layout === 'page' ? 'mt-6 scroll-mt-24' : 'mt-10 scroll-mt-24'}
+      className={layout === 'page' ? 'scroll-mt-24' : 'mt-10 scroll-mt-24'}
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -77,20 +68,20 @@ export function SettingsForm({
         <>
           <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">Settings</p>
           <h2 className="mt-1 text-2xl font-black tracking-tight text-white">Store</h2>
-          <p className="mt-1 max-w-2xl text-sm text-zinc-400">
+          <p className="mt-1 max-w-2xl text-sm text-slate-400">
             Targets and defaults for the waste traffic light, floor pulls, production scrap, and receiving.
           </p>
         </>
       ) : null}
       {!draft ? (
-        <p className="mt-4 text-sm text-zinc-400">Reading store settings…</p>
+        <p className="mt-4 text-sm text-slate-400">Reading store settings…</p>
       ) : (
-        <div className="mt-4 space-y-4">
-          <fieldset className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
-            <legend className="px-1 text-xs font-black uppercase tracking-wider text-zinc-500">
+        <div className={layout === 'page' ? 'space-y-4' : 'mt-4 space-y-4'}>
+          <fieldset className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
+            <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Store identity
             </legend>
-            <label className="mt-2 block text-xs font-bold text-zinc-400">
+            <label className="mt-2 block text-xs font-bold text-slate-400">
               Store name
               <input
                 required
@@ -108,12 +99,12 @@ export function SettingsForm({
             <legend className="px-1 text-xs font-black uppercase tracking-wider text-emerald-400/90">
               Waste &amp; floor pulls
             </legend>
-            <p className="mt-1 text-[11px] text-zinc-500">
+            <p className="mt-1 text-[11px] text-slate-500">
               Default pull window for SKUs without their own setting (set per item in Admin
               catalog). Drives stats and floor alerts when an item uses store default.
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="text-xs font-bold text-zinc-400">
+              <label className="text-xs font-bold text-slate-400">
                 Waste goal (%)
                 <input
                   required
@@ -126,7 +117,7 @@ export function SettingsForm({
                   className={FIELD}
                 />
               </label>
-              <label className="text-xs font-bold text-zinc-400">
+              <label className="text-xs font-bold text-slate-400">
                 Default pull window
                 <select
                   value={draft.pullSensitivityDays}
@@ -143,18 +134,18 @@ export function SettingsForm({
 
           <fieldset
             id="kitchen-scrap"
-            className="scroll-mt-24 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4"
+            className="scroll-mt-24 rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4"
           >
-            <legend className="px-1 text-xs font-black uppercase tracking-wider text-zinc-500">
+            <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Production scrap &amp; labor
             </legend>
-            <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
               Volumetric scrap buckets (Operations) convert to $ with{' '}
-              <span className="font-mono text-zinc-400">volume (L) × trim density (kg/L) × $/kg</span>.
+              <span className="font-mono text-slate-400">volume (L) × trim density (kg/L) × $/kg</span>.
               That $ feeds the Admin waste traffic light alongside direct discards.
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="text-xs font-bold text-zinc-400">
+              <label className="text-xs font-bold text-slate-400">
                 Production labor ($/hr)
                 <input
                   required
@@ -168,7 +159,7 @@ export function SettingsForm({
                   className={FIELD}
                 />
               </label>
-              <label className="text-xs font-bold text-zinc-400">
+              <label className="text-xs font-bold text-slate-400">
                 Scrap bucket (L)
                 <input
                   required
@@ -179,11 +170,11 @@ export function SettingsForm({
                   onChange={(event) => update({ scrapBucketVolumeL: Number(event.target.value) })}
                   className={FIELD}
                 />
-                <span className="mt-1 block text-[11px] font-normal text-zinc-500">
+                <span className="mt-1 block text-[11px] font-normal text-slate-500">
                   Standard tub size for one volumetric scrap log.
                 </span>
               </label>
-              <label className="text-xs font-bold text-zinc-400">
+              <label className="text-xs font-bold text-slate-400">
                 Trim density (kg/L)
                 <input
                   required
@@ -196,11 +187,11 @@ export function SettingsForm({
                   }
                   className={FIELD}
                 />
-                <span className="mt-1 block text-[11px] font-normal text-zinc-500">
+                <span className="mt-1 block text-[11px] font-normal text-slate-500">
                   kg of prep trim per liter in the tub (weight estimate from volume).
                 </span>
               </label>
-              <label className="text-xs font-bold text-zinc-400">
+              <label className="text-xs font-bold text-slate-400">
                 Scrap cost ($/kg)
                 <input
                   required
@@ -211,19 +202,19 @@ export function SettingsForm({
                   onChange={(event) => update({ defaultScrapCostPerKg: Number(event.target.value) })}
                   className={FIELD}
                 />
-                <span className="mt-1 block text-[11px] font-normal text-zinc-500">
+                <span className="mt-1 block text-[11px] font-normal text-slate-500">
                   $ per kg applied after density converts liters to kg.
                 </span>
               </label>
             </div>
           </fieldset>
 
-          <fieldset className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
-            <legend className="px-1 text-xs font-black uppercase tracking-wider text-zinc-500">
+          <fieldset className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
+            <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Receiving
             </legend>
             <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block text-xs font-bold text-zinc-400">
+              <label className="block text-xs font-bold text-slate-400">
                 Invoice cost alert (%)
                 <input
                   required
@@ -238,7 +229,7 @@ export function SettingsForm({
                   className={FIELD}
                 />
               </label>
-              <label className="block text-xs font-bold text-zinc-400">
+              <label className="block text-xs font-bold text-slate-400">
                 Price change alert (%)
                 <input
                   required
@@ -252,7 +243,7 @@ export function SettingsForm({
                   }
                   className={FIELD}
                 />
-                <span className="mt-1 block text-[11px] font-normal text-zinc-500">
+                <span className="mt-1 block text-[11px] font-normal text-slate-500">
                   Used when a confirmed invoice unit cost moves by at least this percent.
                 </span>
               </label>
@@ -263,7 +254,7 @@ export function SettingsForm({
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-black text-zinc-950 disabled:opacity-60"
+              className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-60"
             >
               {saving ? 'Saving…' : 'Save settings'}
             </button>
@@ -273,5 +264,20 @@ export function SettingsForm({
         </div>
       )}
     </form>
+  );
+
+  if (layout !== 'page') return form;
+
+  return (
+    <CollapsibleSection
+      title="Store settings"
+      description="Waste goal, pull window, production scrap and labor, and receiving alerts."
+      defaultOpen
+      keepMounted
+      sectionId="store-settings"
+      className="mt-4"
+    >
+      {form}
+    </CollapsibleSection>
   );
 }
