@@ -1,5 +1,4 @@
 import { PageIntro } from '@/components/layout/PageIntro';
-import { AdminSectionHeader } from '@/components/features/admin/AdminSectionHeader';
 import { DepartmentAdminTable } from '@/components/features/admin/DepartmentAdminTable';
 import { PageMain } from '@/components/ui/layout';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -15,8 +14,7 @@ export default async function AdminDepartmentsPage() {
   const canEdit = canEditDepartments(user.role);
 
   return (
-    <PageMain className="py-6 sm:py-8">
-      <AdminSectionHeader titleTag="p" />
+    <PageMain className="pb-6 sm:pb-8">
       <div className="mt-6">
         <PageIntro
           step="Admin · Departments"

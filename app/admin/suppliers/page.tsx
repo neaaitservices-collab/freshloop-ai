@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { PageIntro } from '@/components/layout/PageIntro';
-import { AdminSectionHeader } from '@/components/features/admin/AdminSectionHeader';
 import { SupplierDirectory } from '@/components/features/suppliers/SupplierTable';
 import { PageMain } from '@/components/ui/layout';
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
@@ -22,8 +21,7 @@ export default async function AdminSuppliersPage() {
   const canEdit = isManager(actor.role);
 
   return (
-    <PageMain className="py-6 sm:py-8">
-      <AdminSectionHeader titleTag="p" />
+    <PageMain className="pb-6 sm:pb-8">
       <div className="mt-6">
         <PageIntro
           step="Admin · Vendors"

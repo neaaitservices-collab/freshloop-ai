@@ -23,9 +23,11 @@ test('settings page holds store settings, staff, profile, and the orders home', 
 
 test('overview is stats and alerts, and the catalogue bookmark leaves admin', () => {
   const page = read('app/admin/page.tsx');
+  const adminLayout = read('app/admin/layout.tsx');
   const figures = read('components/features/admin/DashboardFigures.tsx');
   const inventory = read('app/inventory/page.tsx');
-  assert.match(page, /AdminSectionHeader/);
+  assert.match(adminLayout, /AdminSectionHeader/);
+  assert.equal(page.includes('<AdminSectionHeader'), false);
   assert.match(page, /DashboardFigures/);
   assert.match(page, /CatalogBookmarkRedirect/);
   assert.equal(page.includes('CaseBoard'), false);
