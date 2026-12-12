@@ -40,10 +40,7 @@ test('phone nav is Admin, Receive, Inventory, and Production', () => {
   );
 
   const deli = phoneBarItems(navItemsForRole('DELI_CHEF'));
-  assert.deepEqual(
-    deli.map((item) => item.href),
-    ['/profile', '/inventory', '/production']
-  );
+  assert.deepEqual(deli.map((item) => item.href), ['/profile', '/production']);
 
   assert.equal(PHONE_NAV_HOMES.orders, '/admin/settings#orders');
   assert.equal(PHONE_NAV_HOMES.suppliers, '/admin/suppliers');

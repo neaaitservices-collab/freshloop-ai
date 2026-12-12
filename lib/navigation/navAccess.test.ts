@@ -4,6 +4,7 @@ import test from 'node:test';
 import { decideFreshNavigation } from '@/lib/auth/pageAccess';
 import { staffUserFromRow, type StaffAuthRow } from '@/lib/auth/staffSnapshot';
 import { navItemsForRole } from '@/lib/navigation/navItems';
+import { phoneBarItems } from '@/lib/navigation/phoneNav';
 import { ROLES, canVisit, homeForRole, type RoleName } from '@/lib/utils/roles';
 
 function user(role: StaffAuthRow['role']) {
@@ -65,9 +66,15 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     STORE_MANAGER: true,
     RECEIVING_CLERK: true,
     FLOOR_STAFF: false,
-    DELI_CHEF: true,
+    DELI_CHEF: false,
   },
-  '/inventory/floor': ALL_ROLES,
+  '/inventory/floor': {
+    ADMIN: true,
+    STORE_MANAGER: true,
+    RECEIVING_CLERK: true,
+    FLOOR_STAFF: true,
+    DELI_CHEF: false,
+  },
   '/production': {
     ADMIN: true,
     STORE_MANAGER: true,
@@ -162,7 +169,17 @@ test('every nav link a role is shown passes canVisit for that role', () => {
   const deli = navItemsForRole('DELI_CHEF');
   assert.deepEqual(
     deli.flatMap((item) => (item.href ? [item.href] : [])),
-    ['/inventory', '/production', '/profile']
+    ['/production', '/profile']
+  );
+  assert.deepEqual(
+    deli.map((item) => item.label).sort(),
+    ['Production', 'Profile'].sort()
+  );
+  assert.deepEqual(
+    phoneBarItems(deli)
+      .map((item) => item.label)
+      .sort(),
+    ['Production', 'Profile'].sort()
   );
 
   for (const role of ['ADMIN', 'STORE_MANAGER'] as const) {
@@ -171,6 +188,33 @@ test('every nav link a role is shown passes canVisit for that role', () => {
     assert.ok(hrefs.includes('/admin/suppliers'));
     assert.equal(hrefs.includes('/profile'), false);
   }
+});
+
+test('DELI_CHEF cannot open inventory pages and is sent to production', () => {
+  const deli = user('DELI_CHEF');
+  assert.ok(deli);
+  for (const path of [
+    '/inventory',
+    '/inventory/floor',
+    '/inventory/counts',
+    '/inventory/counts/session-1',
+  ]) {
+    assert.equal(canVisit('DELI_CHEF', path), false, path);
+    assert.deepEqual(decideFreshNavigation(path, deli), {
+      action: 'redirect',
+      location: '/production',
+    });
+  }
+  assert.deepEqual(decideFreshNavigation('/production', deli), { action: 'allow' });
+  assert.deepEqual(decideFreshNavigation('/profile', deli), { action: 'allow' });
+  for (const role of ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK'] as const) {
+    const session = user(role);
+    assert.ok(session);
+    assert.deepEqual(decideFreshNavigation('/inventory', session), { action: 'allow' }, role);
+  }
+  const floorStaff = user('FLOOR_STAFF');
+  assert.ok(floorStaff);
+  assert.deepEqual(decideFreshNavigation('/inventory/floor', floorStaff), { action: 'allow' });
 });
 
 test('floor staff profile navigation is allowed and /admin still sends them home', () => {

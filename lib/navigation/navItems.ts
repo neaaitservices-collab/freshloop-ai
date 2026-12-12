@@ -19,7 +19,7 @@ const NAV_ITEMS: NavItem[] = [
     id: 'inventory',
     label: 'Inventory',
     href: '/inventory',
-    roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF', 'DELI_CHEF'],
+    roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF'],
   },
   { id: 'production', label: 'Production', href: '/production', roles: ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'] },
   { id: 'orders', label: 'Orders', href: '/orders', roles: ['ADMIN', 'STORE_MANAGER'] },
