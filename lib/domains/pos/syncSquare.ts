@@ -1,18 +1,25 @@
 import { PosProvider } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import type { PosAdapter } from '@/lib/domains/pos/adapter';
 import { resolveProductForExternalItem, upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
 import {
   getStoreSquareConnection,
   readConnectionTokens,
   saveSquareTokens,
 } from '@/lib/domains/pos/connections';
+import { isReadableExternalName } from '@/lib/domains/pos/externalName';
 import { postPosSales } from '@/lib/domains/pos/postPosSale';
 import { advancePosSyncCursorIfClean } from '@/lib/domains/pos/syncSquareCursor';
+import { computeSyncSince } from '@/lib/domains/pos/syncWindow';
 import { createSquareAdapter } from '@/lib/domains/pos/square/adapter';
 
 export async function syncSquareConnectionForStore(input: {
   storeId: string;
   staffId: string;
+  lookbackMs?: number;
+  sinceOverride?: Date;
+  advanceCursor?: boolean;
+  adapterOverride?: PosAdapter;
 }): Promise<{
   posted: number;
   skippedUnmatched: number;
@@ -29,36 +36,40 @@ export async function syncSquareConnectionForStore(input: {
   const tokens = readConnectionTokens(connection);
   const skuByExternal = new Map<string, { sku: string | null; barcode: string | null; name: string }>();
 
-  const adapter = createSquareAdapter({
-    accessToken: tokens.accessToken,
-    refreshToken: tokens.refreshToken,
-    storeId: input.storeId,
-    resolveProduct: async (externalItemId) => {
-      const meta = skuByExternal.get(externalItemId);
-      return resolveProductForExternalItem(prisma, {
-        connectionId: connection.id,
-        externalItemId,
-        sku: meta?.sku ?? null,
-        barcode: meta?.barcode ?? null,
-      });
-    },
-  });
-
-  const refreshed = await adapter.refreshAccessToken();
-  if (
-    refreshed.accessToken !== tokens.accessToken ||
-    refreshed.refreshToken !== tokens.refreshToken ||
-    refreshed.expiresAt
-  ) {
-    await saveSquareTokens({
+  const adapter =
+    input.adapterOverride ??
+    createSquareAdapter({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
       storeId: input.storeId,
-      accessToken: refreshed.accessToken,
-      refreshToken: refreshed.refreshToken,
-      expiresAt: refreshed.expiresAt,
-      merchantId: connection.merchantId,
+      resolveProduct: async (externalItemId) => {
+        const meta = skuByExternal.get(externalItemId);
+        return resolveProductForExternalItem(prisma, {
+          connectionId: connection.id,
+          externalItemId,
+          sku: meta?.sku ?? null,
+          barcode: meta?.barcode ?? null,
+        });
+      },
     });
-    tokens.accessToken = refreshed.accessToken;
-    tokens.refreshToken = refreshed.refreshToken;
+
+  if (!input.adapterOverride) {
+    const refreshed = await adapter.refreshAccessToken();
+    if (
+      refreshed.accessToken !== tokens.accessToken ||
+      refreshed.refreshToken !== tokens.refreshToken ||
+      refreshed.expiresAt
+    ) {
+      await saveSquareTokens({
+        storeId: input.storeId,
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken,
+        expiresAt: refreshed.expiresAt,
+        merchantId: connection.merchantId,
+      });
+      tokens.accessToken = refreshed.accessToken;
+      tokens.refreshToken = refreshed.refreshToken;
+    }
   }
 
   const catalog = await adapter.listCatalogItems();
@@ -86,7 +97,13 @@ export async function syncSquareConnectionForStore(input: {
   }
 
   const until = new Date();
-  const since = connection.lastSyncedAt ? new Date(connection.lastSyncedAt) : new Date(until.getTime() - 30 * 86400000);
+  const since =
+    input.sinceOverride ??
+    computeSyncSince({
+      lastSyncedAt: connection.lastSyncedAt,
+      now: until,
+      lookbackMs: input.lookbackMs,
+    });
   const sales = await adapter.fetchSales({ since, until });
   const hydrated = await Promise.all(
     sales.map(async (sale) => {
@@ -99,7 +116,20 @@ export async function syncSquareConnectionForStore(input: {
           sku: meta?.sku ?? null,
           barcode: meta?.barcode ?? null,
         }));
-      return { ...sale, productId };
+      let externalItemName = sale.externalItemName;
+      if (!isReadableExternalName(externalItemName, sale.externalItemId)) {
+        const catalogName = meta?.name;
+        if (isReadableExternalName(catalogName, sale.externalItemId)) {
+          externalItemName = catalogName;
+        }
+      }
+      return {
+        ...sale,
+        productId,
+        ...(isReadableExternalName(externalItemName, sale.externalItemId)
+          ? { externalItemName: externalItemName!.trim() }
+          : {}),
+      };
     })
   );
 
@@ -111,11 +141,14 @@ export async function syncSquareConnectionForStore(input: {
     sales: hydrated,
   });
 
-  await advancePosSyncCursorIfClean({
-    db: prisma,
-    connectionId: connection.id,
-    until,
-    failedCount: result.failed.length,
-  });
+  const advanceCursor = input.advanceCursor !== false;
+  if (advanceCursor) {
+    await advancePosSyncCursorIfClean({
+      db: prisma,
+      connectionId: connection.id,
+      until,
+      failedCount: result.failed.length,
+    });
+  }
   return result;
 }

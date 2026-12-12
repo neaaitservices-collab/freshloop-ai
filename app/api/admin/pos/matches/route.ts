@@ -3,7 +3,9 @@ import { requireAdminStaff } from '@/lib/auth/guardRoute';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { prisma } from '@/lib/db/prisma';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
-import { handleApiRouteError } from '@/lib/domains/ai/apiError';
+import { handleApiRouteError, logServerError } from '@/lib/domains/ai/apiError';
+import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
+import { POS_INITIAL_SYNC_WINDOW_MS } from '@/lib/domains/pos/syncWindow';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { posItemMatchBodySchema } from '@/lib/security/schemas/posConnector';
 
@@ -11,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export async function PATCH(req: NextRequest) {
   try {
-    await requireAdminStaff();
+    const actor = await requireAdminStaff();
     const connection = await getCallerSquareConnection();
     if (!connection) {
       return NextResponse.json({ success: false, error: 'Square is not connected.' }, { status: 400 });
@@ -35,7 +37,34 @@ export async function PATCH(req: NextRequest) {
       where: { id: match.id },
       data: { productId: product.id },
     });
-    return NextResponse.json({ success: true, match: updated, storeId });
+
+    let backfill:
+      | { ok: true; posted: number; alreadyPosted: number; skippedUnmatched: number; refunds: number; failed: number }
+      | { ok: false; error: string };
+    try {
+      const syncResult = await syncSquareConnectionForStore({
+        storeId,
+        staffId: actor.id,
+        sinceOverride: new Date(Date.now() - POS_INITIAL_SYNC_WINDOW_MS),
+        advanceCursor: false,
+      });
+      backfill = {
+        ok: true,
+        posted: syncResult.posted,
+        alreadyPosted: syncResult.alreadyPosted,
+        skippedUnmatched: syncResult.skippedUnmatched,
+        refunds: syncResult.refunds,
+        failed: syncResult.failed.length,
+      };
+    } catch (error) {
+      logServerError('PATCH /api/admin/pos/matches.backfill', error, { storeId, matchId: match.id });
+      backfill = {
+        ok: false,
+        error: 'Backfill did not run; it will retry on the next sync.',
+      };
+    }
+
+    return NextResponse.json({ success: true, match: updated, storeId, backfill });
   } catch (error) {
     return handleApiRouteError('PATCH /api/admin/pos/matches', error, 'Could not save match.');
   }

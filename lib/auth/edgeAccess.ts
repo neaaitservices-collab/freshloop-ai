@@ -23,6 +23,7 @@ function isPublicApi(pathname: string): boolean {
     pathname === '/api/health' ||
     pathname === '/api/pos/webhook' ||
     pathname.startsWith('/api/pos/webhook/') ||
+    pathname === '/api/webhooks/pos/square' ||
     pathname === '/api/cron/pos-sync'
   );
 }
