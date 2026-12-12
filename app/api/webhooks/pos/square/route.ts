@@ -46,9 +46,7 @@ async function scheduleSquareWebhookSync(input: {
     });
 
   try {
-    after(() => {
-      void run();
-    });
+    after(() => run());
   } catch {
     await run();
   }
