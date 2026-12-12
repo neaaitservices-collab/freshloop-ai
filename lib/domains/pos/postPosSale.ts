@@ -182,7 +182,7 @@ async function postOnePosLine(
       await upsertUnmatchedItem(tx, {
         connectionId: input.connectionId,
         externalItemId: sale.externalItemId,
-        name: sale.externalItemId,
+        name: sale.externalItemName ?? sale.externalItemId,
         sku: null,
         productId: null,
       });

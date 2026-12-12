@@ -4,6 +4,7 @@ export interface PosSale {
   /** Catalog product id when the item is matched. */
   productId: string | null;
   externalItemId: string;
+  externalItemName?: string | null;
   externalOrderId: string;
   externalLineId: string;
   quantity: number;

@@ -1,3 +1,4 @@
+import { isReadableExternalName } from '@/lib/domains/pos/externalName';
 import type { PosSale } from '@/lib/domains/pos/types';
 import {
   moneyCad,
@@ -9,6 +10,8 @@ import {
 export interface SquareOrderLineItem {
   uid?: string;
   catalog_object_id?: string;
+  name?: string;
+  variation_name?: string;
   quantity?: string;
   total_money?: { amount?: number; currency?: string };
   total_tax_money?: { amount?: number; currency?: string };
@@ -40,6 +43,16 @@ export interface SquareOrderForPos {
   returns?: SquareOrderReturn[];
 }
 
+function squareOrderLineDisplayName(line: SquareOrderLineItem): string | undefined {
+  const name = line.name?.trim();
+  if (!name) return undefined;
+  const variation = line.variation_name?.trim();
+  if (variation && variation.toLowerCase() !== name.toLowerCase()) {
+    return `${name} - ${variation}`;
+  }
+  return name;
+}
+
 function orderSaleSoldAt(order: SquareOrderForPos): Date {
   const iso = order.closed_at ?? order.created_at;
   return iso ? new Date(iso) : new Date();
@@ -62,6 +75,7 @@ export function mapSquareSaleLine(input: {
   if (!Number.isFinite(qty) || qty <= 0) return null;
   if (!input.order.id || !input.line.uid) return null;
 
+  const displayName = squareOrderLineDisplayName(input.line);
   return {
     storeId: input.storeId,
     productId: input.productId,
@@ -73,6 +87,9 @@ export function mapSquareSaleLine(input: {
     lineRevenueCad: squareLineRevenueCad(input.line),
     soldAt: orderSaleSoldAt(input.order),
     isRefund: false,
+    ...(isReadableExternalName(displayName, input.externalItemId)
+      ? { externalItemName: displayName }
+      : {}),
   };
 }
 

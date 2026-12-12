@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { pickExternalName } from '@/lib/domains/pos/externalName';
 
 export async function resolveProductForExternalItem(
   db: Prisma.TransactionClient | PrismaClient,
@@ -54,6 +55,23 @@ export async function upsertUnmatchedItem(
     productId: string | null;
   }
 ): Promise<void> {
+  const existing = await db.posItemMatch.findUnique({
+    where: {
+      connectionId_externalItemId: {
+        connectionId: input.connectionId,
+        externalItemId: input.externalItemId,
+      },
+    },
+    select: { externalName: true },
+  });
+  const externalName = existing
+    ? pickExternalName({
+        incoming: input.name,
+        existing: existing.externalName,
+        externalItemId: input.externalItemId,
+      })
+    : input.name;
+
   await db.posItemMatch.upsert({
     where: {
       connectionId_externalItemId: {
@@ -64,12 +82,12 @@ export async function upsertUnmatchedItem(
     create: {
       connectionId: input.connectionId,
       externalItemId: input.externalItemId,
-      externalName: input.name,
+      externalName,
       externalSku: input.sku,
       productId: input.productId,
     },
     update: {
-      externalName: input.name,
+      externalName,
       externalSku: input.sku,
       ...(input.productId ? { productId: input.productId } : {}),
     },
