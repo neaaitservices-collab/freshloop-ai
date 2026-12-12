@@ -1,8 +1,13 @@
 'use client';
 
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
+import {
+  resolveDisplaySelection,
+  settlePendingSelection,
+} from '@/lib/domains/ui/adminPendingSelection';
 import { cn } from '@/lib/utils/cn';
 
 const TABS = [
@@ -48,22 +53,55 @@ export function adminViewHref(href: string, params: { get(name: string): string 
 const focusRing =
   'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
+function navSelectionFromPath(pathname: string): AdminViewHref | null {
+  const href = selectedAdminViewHref(pathname);
+  return href === '' ? null : href;
+}
+
+function tabPendingClick(
+  event: MouseEvent<HTMLAnchorElement>,
+  href: AdminViewHref,
+  setPendingHref: (href: AdminViewHref | null) => void
+) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return;
+  }
+  setPendingHref(href);
+}
+
 function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => string }) {
   const pathname = usePathname();
+  const committedHref = navSelectionFromPath(pathname);
+  const [pendingHref, setPendingHref] = useState<AdminViewHref | null>(null);
+  const navBusy = pendingHref !== null && pendingHref !== committedHref;
+
+  useEffect(() => {
+    setPendingHref((current) => settlePendingSelection(committedHref, current));
+  }, [committedHref]);
 
   return (
-    <nav className="-mx-3 overflow-x-auto border-b border-slate-800 px-3 sm:mx-0 sm:px-0" aria-label="Admin views">
+    <nav
+      className="-mx-3 overflow-x-auto border-b border-slate-800 px-3 sm:mx-0 sm:px-0"
+      aria-label="Admin views"
+      aria-busy={navBusy}
+    >
       <ul className="flex gap-1.5">
         {TABS.map((tab) => {
-          const active = isAdminViewTabActive(pathname, tab.href);
+          const displayedHref = resolveDisplaySelection(committedHref, pendingHref);
+          const active =
+            displayedHref !== null
+              ? displayedHref === tab.href
+              : isAdminViewTabActive(pathname, tab.href);
+          const showSpinner = pendingHref === tab.href && pendingHref !== committedHref;
           return (
             <li key={tab.href} className="shrink-0">
               <Link
                 href={hrefFor(tab.href)}
                 prefetch={false}
                 aria-current={active ? 'page' : undefined}
+                onClick={(event) => tabPendingClick(event, tab.href, setPendingHref)}
                 className={cn(
-                  'inline-flex min-h-11 items-center whitespace-nowrap border-b-2 px-1 mr-2.5 py-2 text-[13px] font-bold',
+                  'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 mr-2.5 py-2 text-[13px] font-bold',
                   focusRing,
                   active
                     ? 'border-emerald-400 text-slate-50'
@@ -71,6 +109,9 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
                 )}
               >
                 {tab.label}
+                {showSpinner ? (
+                  <Loader2 className="size-3.5 shrink-0 animate-spin opacity-80" aria-hidden />
+                ) : null}
               </Link>
             </li>
           );

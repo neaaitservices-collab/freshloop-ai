@@ -19,8 +19,20 @@ import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffCreateBodySchema } from '@/lib/security/schemas/staff';
 import { positionByLabel } from '@/lib/utils/positions';
 import { roleAtOrAbove, type StaffUser } from '@/lib/utils/roles';
+import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
+import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 
 export const dynamic = 'force-dynamic';
+
+async function sessionUserForUsersGet(): Promise<AuthSessionUser> {
+  if (process.env.NODE_ENV !== 'production') {
+    const hook = (
+      globalThis as { __freshloopManagerStaffTestAuth?: () => Promise<AuthSessionUser> }
+    ).__freshloopManagerStaffTestAuth;
+    if (typeof hook === 'function') return hook();
+  }
+  return requireSessionUser();
+}
 
 const staffCoreSelect = {
   id: true,
@@ -54,15 +66,16 @@ function toStaffUser(
 
 export async function GET(req: NextRequest) {
   try {
-    const sessionUser = await requireSessionUser();
+    const sessionUser = await sessionUserForUsersGet();
     if (!MANAGER_ROLES.includes(sessionUser.role)) {
       return NextResponse.json({ success: true, users: [sessionUser] });
     }
     const includeInactive = new URL(req.url).searchParams.get('includeInactive') === '1';
     const users = await getStaffDirectory(includeInactive);
+    const visible = users.filter((u) => canViewOrManageHiddenAdmin(sessionUser, u));
     return NextResponse.json({
       success: true,
-      users,
+      users: visible,
     });
   } catch (error) {
     const authRes = authErrorResponse(error);
