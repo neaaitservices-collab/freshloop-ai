@@ -48,6 +48,9 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
   const [inactiveIncluded, setInactiveIncluded] = useState<StaffUser[] | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [pendingDeactivate, setPendingDeactivate] = useState<StaffUser | null>(null);
+  const [setupUrl, setSetupUrl] = useState<string | null>(null);
+  const [setupEmailSent, setSetupEmailSent] = useState<boolean | null>(null);
+  const [generatingSetupLink, setGeneratingSetupLink] = useState(false);
   const confirmTitleId = useId();
 
   const closeModal = useCallback(() => {
@@ -55,6 +58,9 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
     setEditingId(null);
     setForm(EMPTY_FORM);
     setError(null);
+    setSetupUrl(null);
+    setSetupEmailSent(null);
+    setGeneratingSetupLink(false);
   }, []);
 
   const loadInactive = useCallback(async () => {
@@ -95,11 +101,15 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
     setEditingId(null);
     setForm(EMPTY_FORM);
     setError(null);
+    setSetupUrl(null);
+    setSetupEmailSent(null);
     setModalMode('add');
   };
 
   const openEdit = (user: StaffUser) => {
     setEditingId(user.id);
+    setSetupUrl(null);
+    setSetupEmailSent(null);
     setForm({
       name: user.name,
       email: user.email,
@@ -159,11 +169,20 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
         setError(readApiError(json, 'Could not save that employee.'));
         return;
       }
+      const newSetupUrl = typeof json.setupUrl === 'string' ? json.setupUrl : null;
+      const newSetupEmailSent =
+        typeof json.setupEmailSent === 'boolean' ? json.setupEmailSent : null;
+      if (!editingId && newSetupUrl) {
+        setSetupUrl(newSetupUrl);
+        setSetupEmailSent(newSetupEmailSent);
+        setSaveSuccess(null);
+        await reload();
+        return;
+      }
       closeModal();
-      const setupUrl = typeof json.setupUrl === 'string' ? json.setupUrl : '';
       setSaveSuccess(
-        setupUrl
-          ? `Employee added. Send this one-time setup link: ${setupUrl}`
+        newSetupUrl
+          ? `Employee added. Send this one-time setup link: ${newSetupUrl}`
           : editingId
             ? 'Employee updated.'
             : 'Employee added.'
@@ -195,6 +214,28 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
       setError('Could not deactivate that employee.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const generateSetupLink = async () => {
+    if (!editingId) return;
+    setGeneratingSetupLink(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/users/${editingId}/setup-link`, { method: 'POST' });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        setError(readApiError(json, 'Could not create a setup link.'));
+        return;
+      }
+      if (typeof json.setupUrl === 'string') {
+        setSetupUrl(json.setupUrl);
+        setSetupEmailSent(typeof json.setupEmailSent === 'boolean' ? json.setupEmailSent : false);
+      }
+    } catch {
+      setError('Could not create a setup link. Check your connection and try again.');
+    } finally {
+      setGeneratingSetupLink(false);
     }
   };
 
@@ -342,6 +383,10 @@ function StaffRoster({ embedded = false }: { embedded?: boolean }) {
         }
         onDeactivate={() => editing && setPendingDeactivate(editing)}
         onReactivate={() => void reactivate()}
+        setupUrl={setupUrl}
+        setupEmailSent={setupEmailSent}
+        onGenerateSetupLink={modalMode === 'edit' && editingId ? () => void generateSetupLink() : undefined}
+        generatingSetupLink={generatingSetupLink}
       />
 
       <ModalShell

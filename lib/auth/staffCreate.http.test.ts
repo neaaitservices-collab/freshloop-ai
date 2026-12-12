@@ -98,6 +98,7 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
       success?: boolean;
       error?: string;
       setupUrl?: string;
+      setupEmailSent?: boolean;
       user?: { role?: RoleName };
     };
     return { response, body };
@@ -127,15 +128,26 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
   });
 
   await t.test('a store manager can create a receiving clerk', async () => {
+    const previousKey = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    try {
     const { response, body } = await post('STORE_MANAGER', 'Back door', 'new-clerk@freshloop.test');
     assert.equal(response.status, 200, body.error);
     assert.equal(body.success, true);
     assert.equal(body.user?.role, 'RECEIVING_CLERK');
     assert.equal(typeof body.setupUrl, 'string');
+    assert.match(body.setupUrl ?? '', /\/reset-password\?/);
+    assert.match(body.setupUrl ?? '', /email=/);
+    assert.match(body.setupUrl ?? '', /token=/);
+    assert.equal(body.setupEmailSent, false);
     assert.equal(created.length, 1);
     assert.equal(created[0]?.role, 'RECEIVING_CLERK');
     assert.equal(created[0]?.email, 'new-clerk@freshloop.test');
     assert.ok(writes.count > 0);
+    } finally {
+      if (previousKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = previousKey;
+    }
   });
 
   await t.test('an owner can create a store manager', async () => {
@@ -144,6 +156,7 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
     assert.equal(body.success, true);
     assert.equal(body.user?.role, 'STORE_MANAGER');
     assert.equal(typeof body.setupUrl, 'string');
+    assert.equal(body.setupEmailSent, false);
     assert.equal(created.length, 1);
     assert.equal(created[0]?.role, 'STORE_MANAGER');
     assert.equal(created[0]?.position, 'Store manager');

@@ -146,11 +146,13 @@ function ForgotPasswordForm() {
             Back to sign in
           </Link>
         </p>
-        <p className="mt-3 text-center text-[11px] text-slate-500">
-          Real inbox delivery requires{' '}
-          <code className="text-slate-400">RESEND_API_KEY</code> in{' '}
-          <code className="text-slate-400">.env.local</code> (see .env.example).
-        </p>
+        {process.env.NODE_ENV === 'development' ? (
+          <p className="mt-3 text-center text-[11px] text-slate-500">
+            Real inbox delivery requires{' '}
+            <code className="text-slate-400">RESEND_API_KEY</code> in{' '}
+            <code className="text-slate-400">.env.local</code> (see .env.example).
+          </p>
+        ) : null}
     </AuthPageShell>
   );
 }

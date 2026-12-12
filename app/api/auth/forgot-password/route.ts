@@ -34,19 +34,31 @@ export async function POST(req: NextRequest) {
     }
 
     const link = passwordResetUrl(email, token);
-    const emailResult = await sendStaffEmail({
-      to: email,
-      subject: 'Reset your FreshLoop password',
-      text: [
-        'You asked to reset your FreshLoop staff password.',
-        '',
-        `Open this link within 1 hour:`,
-        link,
-        '',
-        'If you did not request this, ignore this email.',
-      ].join('\n'),
-      html: `<p>You asked to reset your FreshLoop staff password.</p><p><a href="${link}">Reset password</a></p><p>This link expires in 1 hour.</p>`,
-    });
+    let emailResult: { sent: boolean; devLogged?: boolean };
+    try {
+      emailResult = await sendStaffEmail({
+        to: email,
+        subject: 'Reset your FreshLoop password',
+        text: [
+          'You asked to reset your FreshLoop staff password.',
+          '',
+          `Open this link within 1 hour:`,
+          link,
+          '',
+          'If you did not request this, ignore this email.',
+        ].join('\n'),
+        html: `<p>You asked to reset your FreshLoop staff password.</p><p><a href="${link}">Reset password</a></p><p>This link expires in 1 hour.</p>`,
+      });
+    } catch (error) {
+      console.warn('[FreshLoop] Forgot-password email failed', {
+        email,
+        error: error instanceof Error ? error.message : 'unknown',
+      });
+      return NextResponse.json({
+        success: true,
+        message: GENERIC_OK,
+      });
+    }
 
     return NextResponse.json({
       success: true,
