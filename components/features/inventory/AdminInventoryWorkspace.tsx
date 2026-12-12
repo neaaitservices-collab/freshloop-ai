@@ -366,11 +366,6 @@ export function AdminInventoryWorkspace({
     () => groups.filter((group) => group.key !== 'all').map((group) => group.key),
     [groups]
   );
-  const groupKeysSig = groupKeys.join('\0');
-  useEffect(() => {
-    setGroupState((current) => syncGroupKeys(current, groupKeys));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- persist expanded keys across catalog refreshes
-  }, [groupKeysSig]);
   const syncedGroupState = useMemo(
     () => syncGroupKeys(groupState, groupKeys),
     [groupState, groupKeys]

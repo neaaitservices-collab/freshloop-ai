@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import {
@@ -126,11 +126,6 @@ export function CollapsibleGroupList({
     if (!controlled) setUncontrolled(value);
     onStateChange?.(value);
   };
-
-  useEffect(() => {
-    setState((current) => syncGroupKeys(current, keys));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the group key set changes
-  }, [keys.join('\0')]);
 
   const listId = useId();
   const visuallyAllOpen = autoExpand || areAllGroupsOpen(syncGroupKeys(state, keys));

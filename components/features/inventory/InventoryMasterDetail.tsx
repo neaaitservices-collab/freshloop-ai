@@ -146,6 +146,14 @@ export function InventoryMasterDetail({
   }, [levels, query, localQuery, departmentFilter]);
 
   const departmentGroups = useMemo(() => groupInventoryRows(catalog, 'department'), [catalog]);
+  const highlightGroupKey = useMemo(() => {
+    if (!highlightProductId) return null;
+    return (
+      departmentGroups.find((group) =>
+        group.rows.some((row) => row.productId === highlightProductId)
+      )?.key ?? null
+    );
+  }, [departmentGroups, highlightProductId]);
   const listSearchActive = Boolean((query || localQuery).trim());
   const autoExpandGroups = listSearchActive || departmentFilterActive;
 
@@ -415,6 +423,7 @@ export function InventoryMasterDetail({
         </div>
         <div className="max-h-[36rem] overflow-y-auto px-3 pb-3 sm:px-4">
           <CollapsibleGroupList
+            key={highlightGroupKey ?? 'no-highlight'}
             autoExpand={autoExpandGroups}
             defaultOpen={false}
             showExpandAll={departmentGroups.length > 1}
@@ -426,6 +435,7 @@ export function InventoryMasterDetail({
                 label: group.label,
                 count: summary.count,
                 lowCount: summary.lowCount,
+                defaultOpen: highlightGroupKey != null && group.key === highlightGroupKey,
                 children: (
                   <ul className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800/80">
                     {group.rows.map((row) => {

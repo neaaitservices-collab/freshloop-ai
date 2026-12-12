@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { sectionForHash } from '@/lib/domains/ui/collapsibleGroups';
@@ -45,12 +45,15 @@ export function CollapsibleSection({
     onOpenChange?.(next);
   };
 
+  const setOpenRef = useRef(setOpen);
+  setOpenRef.current = setOpen;
+
   useEffect(() => {
     if (!hashKey) return;
     const applyHash = () => {
       const raw = window.location.hash;
       if (sectionForHash(raw) !== hashKey) return;
-      setOpen(true);
+      setOpenRef.current(true);
       const id = raw.replace(/^#/, '');
       requestAnimationFrame(() => {
         const el =
@@ -62,8 +65,6 @@ export function CollapsibleSection({
     applyHash();
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
-    // Hash target is stable for a given section.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open/onOpenChange would retrigger scroll
   }, [hashKey, anchorId]);
 
   const panel = (
