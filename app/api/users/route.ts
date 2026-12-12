@@ -10,6 +10,7 @@ import { MANAGER_ROLES } from '@/lib/auth/permissions';
 import { randomBytes } from 'node:crypto';
 import { hashPassword } from '@/lib/auth/password';
 import { createPasswordResetToken, passwordResetUrl } from '@/lib/auth/passwordReset';
+import { sendStaffSetupEmail } from '@/lib/auth/staffSetupEmail';
 import { setStaffHourlyRate } from '@/lib/auth/staffHourlyRate';
 import { invalidateReferenceDataCaches } from '@/lib/domains/inventory/inventoryCache';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
@@ -117,11 +118,16 @@ export async function POST(req: NextRequest) {
     const savedRate = await setStaffHourlyRate(user.id, hourlyRate);
     const resetToken = await createPasswordResetToken(email);
     const setupUrl = resetToken ? passwordResetUrl(email, resetToken) : null;
+    let setupEmailSent = false;
+    if (setupUrl) {
+      const emailResult = await sendStaffSetupEmail({ to: email, name, setupUrl });
+      setupEmailSent = emailResult.sent;
+    }
     invalidateReferenceDataCaches();
     return NextResponse.json({
       success: true,
       user: toStaffUser(user, savedRate),
-      ...(setupUrl ? { setupUrl } : {}),
+      ...(setupUrl ? { setupUrl, setupEmailSent } : {}),
     });
   } catch (error) {
     const authRes = authErrorResponse(error);

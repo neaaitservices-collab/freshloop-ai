@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useId } from 'react';
-import { X } from 'lucide-react';
+import React, { useId, useState } from 'react';
+import { Copy, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
@@ -38,6 +38,10 @@ type StaffEmployeeModalProps = {
   deactivateNote?: string | null;
   onDeactivate?: () => void;
   onReactivate?: () => void;
+  setupUrl?: string | null;
+  setupEmailSent?: boolean | null;
+  onGenerateSetupLink?: () => void;
+  generatingSetupLink?: boolean;
 };
 
 export function StaffEmployeeModal({
@@ -60,8 +64,26 @@ export function StaffEmployeeModal({
   deactivateNote = null,
   onDeactivate,
   onReactivate,
+  setupUrl = null,
+  setupEmailSent = null,
+  onGenerateSetupLink,
+  generatingSetupLink = false,
 }: StaffEmployeeModalProps) {
   const titleId = useId();
+  const [copied, setCopied] = useState(false);
+  const createdWithLink = mode === 'add' && Boolean(setupUrl);
+  const fieldsReadOnly = createdWithLink || saving;
+
+  const copySetupLink = async () => {
+    if (!setupUrl) return;
+    try {
+      await navigator.clipboard.writeText(setupUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* manual select fallback via readOnly input */
+    }
+  };
 
   return (
     <ModalShell
@@ -105,6 +127,7 @@ export function StaffEmployeeModal({
             Name
             <Input
               required
+              readOnly={fieldsReadOnly}
               value={values.name}
               onChange={(e) => onChange({ name: e.target.value })}
               className="mt-1.5"
@@ -115,6 +138,7 @@ export function StaffEmployeeModal({
             Email
             <Input
               required
+              readOnly={fieldsReadOnly}
               type="email"
               value={values.email}
               onChange={(e) => onChange({ email: e.target.value })}
@@ -137,6 +161,7 @@ export function StaffEmployeeModal({
             {roleEditable ? (
               <Select
                 required
+                disabled={fieldsReadOnly}
                 aria-label="Role"
                 value={values.role}
                 onChange={(e) => onChange({ role: e.target.value as RoleName })}
@@ -166,6 +191,7 @@ export function StaffEmployeeModal({
                 </span>
                 <Input
                   required
+                  readOnly={fieldsReadOnly}
                   type="number"
                   inputMode="decimal"
                   min={0.01}
@@ -203,6 +229,37 @@ export function StaffEmployeeModal({
             </label>
           ) : null}
 
+          {setupUrl ? (
+            <div className="space-y-2 rounded-xl border border-blue-800/50 bg-blue-950/30 px-3 py-3">
+              <p className="text-xs font-black uppercase tracking-wide text-blue-200">Set Password link</p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+                <Input
+                  readOnly
+                  value={setupUrl}
+                  className="min-w-0 font-mono text-[11px] text-blue-100"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-11 shrink-0 gap-2 sm:w-auto"
+                  onClick={() => void copySetupLink()}
+                >
+                  <Copy className="h-4 w-4" />
+                  {copied ? 'Copied' : 'Copy link'}
+                </Button>
+              </div>
+              <p className="text-[11px] font-medium text-slate-400">
+                Expires in 1 hour. Works once. The newest link is the only one that works.
+              </p>
+              <p className="text-[11px] font-semibold text-slate-300">
+                {setupEmailSent
+                  ? 'Emailed to the employee.'
+                  : 'Email not sent — copy this link and send it yourself.'}
+              </p>
+            </div>
+          ) : null}
+
           {error ? (
             <p className="rounded-xl border border-rose-900/50 bg-rose-950/40 px-3 py-2 text-xs font-semibold text-rose-200">
               {error}
@@ -237,20 +294,48 @@ export function StaffEmployeeModal({
             {deactivateNote ? (
               <p className="text-xs font-medium text-slate-500">{deactivateNote}</p>
             ) : null}
+            {mode === 'edit' && onGenerateSetupLink ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                onClick={onGenerateSetupLink}
+                disabled={saving || generatingSetupLink}
+              >
+                {generatingSetupLink
+                  ? 'Generating…'
+                  : setupUrl
+                    ? 'Generate new link'
+                    : 'Generate Set Password Link'}
+              </Button>
+            ) : null}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={onClose} disabled={saving}>
-                Cancel
+                {createdWithLink ? 'Close' : 'Cancel'}
               </Button>
-              <Button
-                type="submit"
-                variant="success"
-                className={cn(
-                  'w-full border-emerald-500/40 bg-emerald-500 font-black text-slate-950 hover:bg-emerald-400 sm:w-auto'
-                )}
-                disabled={saving}
-              >
-                {saving ? 'Saving…' : mode === 'add' ? 'Create Employee' : 'Save Changes'}
-              </Button>
+              {createdWithLink ? (
+                <Button
+                  type="button"
+                  variant="success"
+                  className={cn(
+                    'w-full border-emerald-500/40 bg-emerald-500 font-black text-slate-950 hover:bg-emerald-400 sm:w-auto'
+                  )}
+                  onClick={onClose}
+                >
+                  Done
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  variant="success"
+                  className={cn(
+                    'w-full border-emerald-500/40 bg-emerald-500 font-black text-slate-950 hover:bg-emerald-400 sm:w-auto'
+                  )}
+                  disabled={saving}
+                >
+                  {saving ? 'Saving…' : mode === 'add' ? 'Create Employee' : 'Save Changes'}
+                </Button>
+              )}
             </div>
           </div>
         </ModalFooter>
