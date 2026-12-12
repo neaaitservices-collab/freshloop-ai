@@ -1,5 +1,4 @@
 import { AdminInvoiceDetail } from '@/components/features/admin/AdminInvoiceDetail';
-import { AdminSectionHeader } from '@/components/features/admin/AdminSectionHeader';
 import { PageMain } from '@/components/ui/layout';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { openAdminInvoiceDetail } from '@/lib/domains/receiving/adminInvoiceDetail';
@@ -20,8 +19,7 @@ export default async function AdminInvoiceDetailPage({
   const result = openAdminInvoiceDetail(await getAdminInvoiceDetail(id));
 
   return (
-    <PageMain className="py-6 sm:py-8">
-      <AdminSectionHeader titleTag="p" />
+    <PageMain className="pb-6 sm:pb-8">
       <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/50 p-4 sm:p-6">
         <AdminInvoiceDetail
           invoice={result.ok ? result.invoice : null}

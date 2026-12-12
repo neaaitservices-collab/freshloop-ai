@@ -1,5 +1,4 @@
 import { AdminInvoiceList } from '@/components/features/admin/AdminInvoiceList';
-import { AdminSectionHeader } from '@/components/features/admin/AdminSectionHeader';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -25,8 +24,7 @@ export default async function AdminInvoicesPage({
   const suppliers = await listSuppliers();
 
   return (
-    <PageMain className="py-6 sm:py-8">
-      <AdminSectionHeader titleTag="p" />
+    <PageMain className="pb-6 sm:pb-8">
       <div className="mt-6">
         <PageIntro
           step="Admin · Suppliers"

@@ -1,14 +1,13 @@
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
-import { AppShellLayout } from '@/components/layout/AppShellLayout';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
 
-/** Runs on every entry to a protected segment, including client-side RSC navigations. */
+/** Segment auth guard; chrome lives in root layout via PersistentAppChrome. */
 export default async function ProtectedShell({ children }: { children: React.ReactNode }) {
   const user = await guardFreshPage();
   return (
-    <AppShellLayout>
+    <>
       <FreshSessionSync user={user} />
       {children}
-    </AppShellLayout>
+    </>
   );
 }
