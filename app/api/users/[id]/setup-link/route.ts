@@ -7,6 +7,7 @@ import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { roleAtOrAbove } from '@/lib/utils/roles';
+import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +24,9 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
     });
 
     if (!target) {
+      return NextResponse.json({ success: false, error: 'Employee not found.' }, { status: 404 });
+    }
+    if (!canViewOrManageHiddenAdmin(actor, target)) {
       return NextResponse.json({ success: false, error: 'Employee not found.' }, { status: 404 });
     }
 

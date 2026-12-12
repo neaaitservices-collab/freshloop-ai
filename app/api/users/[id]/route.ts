@@ -19,6 +19,7 @@ import { InvalidJsonBodyError } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffReactivateBodySchema, staffUpdateBodySchema } from '@/lib/security/schemas/staff';
 import { isManager, isRoleName, type StaffUser } from '@/lib/utils/roles';
+import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,6 +54,13 @@ function bodyHasRole(raw: unknown): boolean {
   return Boolean(raw) && typeof raw === 'object' && raw !== null && 'role' in raw;
 }
 
+function hiddenAdminGoneResponse() {
+  return NextResponse.json(
+    { success: false, error: 'That person is already gone.' },
+    { status: 404 }
+  );
+}
+
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await context.params;
@@ -61,6 +69,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       const actor = await requireAdminStaff();
       const limited = assertMutationRateLimit(actor.id, 'users-update', 30);
       if (limited) return limited;
+      const reactivateTarget = await getStaffAccountDb().findById(id);
+      if (reactivateTarget && !canViewOrManageHiddenAdmin(actor, reactivateTarget)) {
+        return hiddenAdminGoneResponse();
+      }
       const user = await reactivateStaff(getStaffAccountDb(), actor, id);
       const hourlyRate = await getStaffHourlyRate(id);
       invalidateReferenceDataCaches();
@@ -78,10 +90,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
 
     const current = await getStaffAccountDb().findById(id);
     if (!current || !isRoleName(current.role)) {
-      return NextResponse.json(
-        { success: false, error: 'That person is already gone.' },
-        { status: 404 }
-      );
+      return hiddenAdminGoneResponse();
+    }
+    if (!canViewOrManageHiddenAdmin(actor, current)) {
+      return hiddenAdminGoneResponse();
     }
 
     if (typeof body.position === 'string' && body.position.trim() && !isManager(actor.role)) {
@@ -147,6 +159,10 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ id:
     const limited = assertMutationRateLimit(actor.id, 'users-deactivate', 20);
     if (limited) return limited;
     const { id } = await context.params;
+    const deactivateTarget = await getStaffAccountDb().findById(id);
+    if (deactivateTarget && !canViewOrManageHiddenAdmin(actor, deactivateTarget)) {
+      return hiddenAdminGoneResponse();
+    }
     await deactivateStaff(getStaffAccountDb(), actor, id);
     invalidateReferenceDataCaches();
     return NextResponse.json({ success: true });
