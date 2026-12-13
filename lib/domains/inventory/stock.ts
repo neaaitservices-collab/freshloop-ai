@@ -738,29 +738,69 @@ function compareStockLevels(a: StockLevel, b: StockLevel): number {
   );
 }
 
-function daysUntil(expiration: Date | string | null, shelfLifeDays: number): number {
+function daysUntil(
+  expiration: Date | string | null,
+  shelfLifeDays: number,
+  now: Date = new Date()
+): number {
   const fallback = shelfLifeDays > 0 ? shelfLifeDays : 7;
   if (!expiration) return fallback;
   const time = expiration instanceof Date ? expiration.getTime() : new Date(expiration).getTime();
   if (!Number.isFinite(time)) return fallback;
-  return Math.ceil((time - Date.now()) / 86_400_000);
+  return Math.ceil((time - now.getTime()) / 86_400_000);
 }
 
-function stockDaysRemainingFromRow(
-  row: Pick<StockLevelRow, 'expirationDate' | 'shelfLifeDays' | 'lastReceiptAt' | 'rotationMode'>
+function parseStockRowDate(value: Date | string | null | undefined): Date | null {
+  if (value === null || value === undefined) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+export type StockDaysRemainingRowInput = Pick<
+  StockLevelRow,
+  | 'expirationDate'
+  | 'shelfLifeDays'
+  | 'lastReceiptAt'
+  | 'oldestOpenLotReceivedAt'
+  | 'rotationMode'
+>;
+
+/** Pure catalog-row pull days; used by stock aggregates and unit tests. */
+export function stockDaysRemainingFromCatalogRow(
+  row: StockDaysRemainingRowInput,
+  now: Date = new Date()
 ): number {
   const shelfLifeDays = row.shelfLifeDays ?? 7;
   const mode = normalizeRotationMode(row.rotationMode);
-  const receivedAt = row.lastReceiptAt ? new Date(row.lastReceiptAt) : null;
-  if (!receivedAt || !Number.isFinite(receivedAt.getTime())) {
-    return daysUntil(row.expirationDate, shelfLifeDays);
+  const expirationDate = parseStockRowDate(row.expirationDate);
+
+  if (mode === 'EXPIRATION_DATE') {
+    const receivedAt = parseStockRowDate(row.lastReceiptAt) ?? new Date(0);
+    return effectiveLotDaysRemaining({
+      receivedAt,
+      expirationDate,
+      shelfLifeDays,
+      mode,
+      now,
+    });
+  }
+
+  const receivedAt =
+    parseStockRowDate(row.oldestOpenLotReceivedAt) ?? parseStockRowDate(row.lastReceiptAt);
+  if (!receivedAt) {
+    return daysUntil(expirationDate, shelfLifeDays, now);
   }
   return effectiveLotDaysRemaining({
     receivedAt,
-    expirationDate: row.expirationDate,
+    expirationDate,
     shelfLifeDays,
     mode,
+    now,
   });
+}
+
+function stockDaysRemainingFromRow(row: StockDaysRemainingRowInput): number {
+  return stockDaysRemainingFromCatalogRow(row);
 }
 
 const STOCK_CACHE_MS = 60_000;
@@ -798,6 +838,7 @@ interface StockLevelRow {
   hasStockHistory: boolean;
   posSoldInWindow?: number | null;
   lastReceiptAt: Date | null;
+  oldestOpenLotReceivedAt?: Date | null;
 }
 
 function stockLevelFromRow(
@@ -872,6 +913,15 @@ function departmentSelectSql(tableReady: boolean): Prisma.Sql {
   return Prisma.sql`p.department::text AS department, NULL::text AS "departmentId"`;
 }
 
+function oldestOpenLotReceivedAtSubselect(): Prisma.Sql {
+  return Prisma.sql`(
+    SELECT MIN(l.received_at)
+    FROM inventory_lots l
+    WHERE l.product_id = p.id
+      AND l.qty_remaining > 0
+  )`;
+}
+
 function withDepartmentRef(
   row: StockLevelRow,
   state: Awaited<ReturnType<typeof loadDepartmentRefState>>
@@ -932,6 +982,7 @@ async function queryStockLevelRows(
           WHERE r."Product_ID" = p.id
             AND r."Transaction_Type" = 'Receive'::"TransactionType"
         ) AS "lastReceiptAt",
+        ${oldestOpenLotReceivedAtSubselect()} AS "oldestOpenLotReceivedAt",
         COALESCE(SUM(
           CASE
             WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
@@ -1006,6 +1057,7 @@ async function queryStockLevelRows(
         WHERE r."Product_ID" = p.id
           AND r."Transaction_Type" = 'Receive'::"TransactionType"
       ) AS "lastReceiptAt",
+      ${oldestOpenLotReceivedAtSubselect()} AS "oldestOpenLotReceivedAt",
       COALESCE(SUM(
         CASE
           WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
@@ -1024,9 +1076,9 @@ async function queryStockLevelRows(
         CASE
           WHEN t."To_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
           WHEN t."From_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
-            ELSE 0
-          END
-        ), 0)::float8 AS "kitchenPrepQty",
+          ELSE 0
+        END
+      ), 0)::float8 AS "kitchenPrepQty",
       COALESCE(SUM(
         CASE
           WHEN t."To_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
