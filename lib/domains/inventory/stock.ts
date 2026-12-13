@@ -1137,6 +1137,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."rotation_mode"::text AS "rotationMode",
           (ARRAY_AGG(t."expirationDate" ORDER BY t."timestamp" DESC) FILTER (WHERE t."expirationDate" IS NOT NULL))[1] AS "expirationDate",
           MAX(t."timestamp") FILTER (WHERE t."Transaction_Type" = 'Receive'::"TransactionType") AS "lastReceiptAt",
+          ${oldestOpenLotReceivedAtSubselect()} AS "oldestOpenLotReceivedAt",
           COALESCE(SUM(
             CASE
               WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
