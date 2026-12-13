@@ -90,6 +90,7 @@ export const invoicePageScanBodySchema = z
     clientScanId: z.string().uuid(),
     pageCount: numericInput(z.number().int().min(1).max(INVOICE_PDF_MAX_PAGES)),
     pages: z.array(invoicePageImageSchema).min(1).max(INVOICE_PDF_MAX_PAGES),
+    supplierId: z.string().trim().min(1).max(128).optional(),
   })
   .strict()
   .superRefine((body, ctx) => {

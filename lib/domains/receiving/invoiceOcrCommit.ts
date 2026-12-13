@@ -1185,18 +1185,37 @@ export async function commitInvoiceOcrReceipts(input: {
           }
         }
 
+        const matchLearnLines = confirmedItems
+          .map((item, index) => {
+            if (
+              lineSkipsStockPost(item) ||
+              isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })
+            ) {
+              return null;
+            }
+            const resolvedProductId =
+              posts[index]?.productId?.trim() ||
+              settled.slots[index]?.productId?.trim() ||
+              item.product_id?.trim() ||
+              '';
+            return {
+              supplier_code: item.supplier_code,
+              printed_name: item.printed_name,
+              line_name: item.line_name,
+              product_id: resolvedProductId,
+              remember: item.remember,
+              unlink_match: item.unlink_match,
+              create_new: item.create_new,
+              product_picked: item.product_picked,
+              match_source: item.match_source,
+            };
+          })
+          .filter((line): line is NonNullable<typeof line> => line !== null);
         await applySupplierMatchWrites(
           tx,
           supplierId,
           input.staffId,
-          planSupplierMatchWrites(
-            confirmedItems.filter(
-              (item) =>
-                !lineSkipsStockPost(item) &&
-                !isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })
-            ),
-            supplierId
-          )
+          planSupplierMatchWrites(matchLearnLines, supplierId, { autoLearn: true })
         );
         const committed = {
           invoiceId,

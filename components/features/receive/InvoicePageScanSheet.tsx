@@ -521,6 +521,7 @@ export function InvoicePageScanSheet({
           imageBase64: localImages.current.get(index)?.dataUrl ?? '',
           mimeType: localImages.current.get(index)?.mimeType || 'image/jpeg',
         })),
+        ...(supplierId ? { supplierId } : {}),
       });
       applyPost(json);
       const status = typeof json.status === 'string' ? json.status : 'scanning';

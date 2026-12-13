@@ -67,6 +67,9 @@ test('learned names strip punctuation and collapse spaces', () => {
   assert.equal(normalizeLineNameKey('  tomatoes...  '), 'tomatoes');
   assert.equal(normalizeLineNameKey(' , '), null);
   assert.equal(normalizeLineNameKey(''), null);
+  assert.equal(normalizeLineNameKey('Roma Tomatoes 10LB LOT #412 EXP 2026-12-20'), 'roma tomatoes 10lb');
+  assert.equal(normalizeLineNameKey('Kale 12/1LB BBD 12/13/2026'), 'kale 12 1lb');
+  assert.equal(normalizeLineNameKey('Berries 24CT BEST BEFORE 2026-01-02'), 'berries 24ct');
 });
 
 test('match order is code, then learned name, then fuzzy', () => {
@@ -160,6 +163,34 @@ test('remember writes one code row, or a name row when there is no code', () => 
   assert.deepEqual(
     planSupplierMatchWrites([{ ...nameLine, create_new: true, product_id: '' }], 'deodato'),
     []
+  );
+});
+
+test('autoLearn upserts code and name without remember, honors opt-out, and still unlinks', () => {
+  const dual = draftLine({
+    supplier_code: ' ab-12 ',
+    product_id: 'apples',
+    line_name: 'Renamed apples',
+    printed_name: 'Honeycrisp',
+  });
+  assert.deepEqual(planSupplierMatchWrites([dual], 'deodato', { autoLearn: true }), [
+    { action: 'upsert', matchType: 'code', matchKey: 'AB12', printedValue: 'ab-12', productId: 'apples' },
+    {
+      action: 'upsert',
+      matchType: 'name',
+      matchKey: 'honeycrisp',
+      printedValue: 'Honeycrisp',
+      productId: 'apples',
+    },
+  ]);
+  assert.deepEqual(planSupplierMatchWrites([{ ...dual, remember: false }], 'deodato', { autoLearn: true }), []);
+  assert.deepEqual(
+    planSupplierMatchWrites(
+      [draftLine({ supplier_code: 'AB-12', unlink_match: true, match_source: 'code', product_id: 'apples' })],
+      'deodato',
+      { autoLearn: true }
+    ),
+    [{ action: 'delete', matchType: 'code', matchKey: 'AB12', printedValue: 'AB-12' }]
   );
 });
 
