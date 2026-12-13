@@ -62,6 +62,7 @@ describe('planPosCatalogItemSync', () => {
       matchByExternal,
       productsById,
       barcodeIndex,
+      barcodeReservedIndex: barcodeIndex,
       nameIndex,
     });
     assert.equal(plan.kind, 'link');
@@ -86,6 +87,7 @@ describe('planPosCatalogItemSync', () => {
       matchByExternal: new Map(),
       productsById,
       barcodeIndex,
+      barcodeReservedIndex: barcodeIndex,
       nameIndex,
     });
     assert.equal(plan.kind, 'link');
@@ -106,10 +108,30 @@ describe('planPosCatalogItemSync', () => {
       matchByExternal: new Map(),
       productsById,
       barcodeIndex,
+      barcodeReservedIndex: barcodeIndex,
       nameIndex: new Map(),
     });
     assert.equal(plan.kind, 'link');
     if (plan.kind === 'link') assert.equal(plan.productId, 'owner');
+  });
+
+  test('create omits barcode reserved by an inactive catalog row', () => {
+    const item: PosCatalogItem = {
+      externalItemId: 'ext-inactive',
+      name: 'Fresh POS SKU',
+      sku: '888',
+      barcode: '888',
+    };
+    const plan = planPosCatalogItemSync({
+      item,
+      matchByExternal: new Map(),
+      productsById: new Map(),
+      barcodeIndex: new Map(),
+      barcodeReservedIndex: new Map([['888', 'inactive-id']]),
+      nameIndex: new Map(),
+    });
+    assert.equal(plan.kind, 'create');
+    if (plan.kind === 'create') assert.equal(plan.barcode, null);
   });
 
   test('creates new catalog row when no match signals exist', () => {
@@ -125,6 +147,7 @@ describe('planPosCatalogItemSync', () => {
       matchByExternal: new Map(),
       productsById: new Map(),
       barcodeIndex: new Map(),
+      barcodeReservedIndex: new Map(),
       nameIndex: new Map(),
     });
     assert.equal(plan.kind, 'create');

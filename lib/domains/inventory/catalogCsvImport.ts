@@ -301,8 +301,7 @@ export function planCatalogCsvImport(input: {
       }
       const touch =
         (row.barcode && !(product.barcode?.trim())) ||
-        (row.retailPrice != null && needsPriceFill(product.retailPrice)) ||
-        product.department !== row.department;
+        (row.retailPrice != null && needsPriceFill(product.retailPrice));
       if (!touch) {
         plans.push({
           rowIndex: row.rowIndex,
@@ -446,10 +445,6 @@ export async function importCatalogCsv(input: {
       if (row.retailPrice != null && needsPriceFill(existing.retailPrice)) {
         data.retailPrice = row.retailPrice;
         data.regularRetailPrice = row.retailPrice;
-      }
-      if (existing.department !== row.department) {
-        data.department = row.department;
-        Object.assign(data, departmentIdColumns(row.department, departmentIds));
       }
       if (Object.keys(data).length === 0) continue;
       try {

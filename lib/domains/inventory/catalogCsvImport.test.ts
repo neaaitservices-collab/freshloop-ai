@@ -46,6 +46,31 @@ Pear,111
     assert.match(plan.conflicts[0]!.reason, /Duplicate barcode/);
   });
 
+  test('does not treat department fallback as an update on existing rows', () => {
+    const rows = parseCatalogCsvRows(`Name\nGreek Yogurt\n`);
+    const catalog = {
+      byBarcode: new Map<string, string>(),
+      byName: new Map([['greek yogurt', 'dairy-id']]),
+      products: new Map([
+        [
+          'dairy-id',
+          {
+            id: 'dairy-id',
+            name: 'Greek Yogurt',
+            barcode: '2200',
+            retailPrice: 5.99,
+            department: Department.DAIRY,
+          },
+        ],
+      ]),
+    };
+    const plan = planCatalogCsvImport({ rows, catalog });
+    assert.equal(plan.updated, 0);
+    assert.equal(plan.skipped, 1);
+    assert.equal(rows[0]!.department, Department.PRODUCE);
+    assert.equal(plan.plans[0]!.action, 'skip');
+  });
+
   test('matches existing catalog row by barcode for updates', () => {
     const rows = parseCatalogCsvRows(`Name,Barcode,Retail Price\nNew Item,999,4.25\n`);
     const catalog = {
