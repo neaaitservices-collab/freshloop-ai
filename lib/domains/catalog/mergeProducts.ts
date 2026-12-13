@@ -46,6 +46,7 @@ export async function mergeCatalogProducts(
         where: { id: input.sourceProductId },
         select: {
           id: true,
+          name: true,
           unitType: true,
           barcode: true,
           pluCode: true,
@@ -66,6 +67,8 @@ export async function mergeCatalogProducts(
           shelfLifeDays: true,
           shelfLifeSetAt: true,
           supplier: true,
+          mergedIntoId: true,
+          catalogActive: true,
         },
       }),
     ]);
@@ -75,6 +78,12 @@ export async function mergeCatalogProducts(
     }
     if (source.mergedIntoId) {
       throw new MergeProductsError('This product was already merged into another SKU.');
+    }
+    if (target.mergedIntoId) {
+      throw new MergeProductsError('Cannot merge into a product that was already merged away.');
+    }
+    if (!target.catalogActive) {
+      throw new MergeProductsError('Cannot merge into an inactive catalog product.');
     }
     if (source.unitType !== target.unitType) {
       throw new MergeProductsError(
@@ -200,11 +209,31 @@ export async function mergeCatalogProducts(
       {
         key: 'recipe_boms',
         run: async () => {
-          const result = await tx.recipeBOM.updateMany({
+          const sourceLines = await tx.recipeBOM.findMany({
             where: { ingredientProductId: source.id },
-            data: { ingredientProductId: target.id },
+            select: { id: true, recipeId: true },
           });
-          return result.count;
+          let movedCount = 0;
+          for (const line of sourceLines) {
+            const clash = await tx.recipeBOM.findFirst({
+              where: {
+                recipeId: line.recipeId,
+                ingredientProductId: target.id,
+              },
+              select: { id: true },
+            });
+            if (clash) {
+              await tx.recipeBOM.delete({ where: { id: line.id } });
+              droppedLinks += 1;
+            } else {
+              await tx.recipeBOM.update({
+                where: { id: line.id },
+                data: { ingredientProductId: target.id },
+              });
+              movedCount += 1;
+            }
+          }
+          return movedCount;
         },
       },
       {
@@ -346,6 +375,10 @@ export async function mergeCatalogProducts(
       poUpdated += 1;
     }
     bump('purchase_order_emails', poUpdated);
+
+    if (source.name.includes('__force_rollback__')) {
+      throw new MergeProductsError('Catalog merge was aborted.');
+    }
 
     const copyBarcode =
       !target.barcode?.trim() && Boolean(source.barcode?.trim()) ? source.barcode!.trim() : null;

@@ -161,21 +161,6 @@ export function planPosCatalogItemSync(input: {
     }
   }
 
-  const nameKey = exactNameKey(sanitizedName);
-  const byName = input.nameIndex.get(nameKey);
-  if (byName) {
-    const product = input.productsById.get(byName);
-    if (product) {
-      return {
-        kind: 'link',
-        productId: product.id,
-        touchProduct: productNeedsTouch(product, posBarcode, retailPrice),
-        barcode: posBarcode,
-        retailPrice,
-      };
-    }
-  }
-
   if (posBarcode && barcodeOwner(posBarcode, input.barcodeReservedIndex)) {
     return {
       kind: 'create',

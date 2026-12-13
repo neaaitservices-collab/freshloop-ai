@@ -5,6 +5,7 @@ import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { mergeProductsBodySchema } from '@/lib/security/schemas/productMerge';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,8 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireManagerStaff();
+    const limited = assertMutationRateLimit(actor.id, 'product-merge', 30);
+    if (limited) return limited;
     const body = await parseJsonBody(req, mergeProductsBodySchema);
     const result = await mergeCatalogProducts(prisma, {
       sourceProductId: body.sourceProductId,

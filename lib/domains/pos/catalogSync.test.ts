@@ -134,6 +134,28 @@ describe('planPosCatalogItemSync', () => {
     if (plan.kind === 'create') assert.equal(plan.barcode, null);
   });
 
+  test('exact catalog name alone does not auto-link (needs review)', () => {
+    const item: PosCatalogItem = {
+      externalItemId: 'ext-name-only',
+      name: 'English Cucumber Large',
+      sku: null,
+      barcode: null,
+    };
+    const productsById = new Map([
+      ['p-name', product('p-name', 'english cucumber large')],
+    ]);
+    const nameIndex = new Map([['english cucumber large', 'p-name']]);
+    const plan = planPosCatalogItemSync({
+      item,
+      matchByExternal: new Map(),
+      productsById,
+      barcodeIndex: new Map(),
+      barcodeReservedIndex: new Map(),
+      nameIndex,
+    });
+    assert.equal(plan.kind, 'create');
+  });
+
   test('creates new catalog row when no match signals exist', () => {
     const item: PosCatalogItem = {
       externalItemId: 'ext-4',
