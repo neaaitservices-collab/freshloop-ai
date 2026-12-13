@@ -5,6 +5,7 @@ import { decodeCursor, isStrictlyOlder } from '@/lib/domains/suppliers/supplierA
 import {
   ACTIVITY_PAGE_SIZE,
   filterTimelineItems,
+  isActivityPending,
   openCreditsLabel,
   type ActivityType,
   type SupplierTimelineItem,
@@ -150,6 +151,23 @@ function memoryDb(seed?: {
       );
       if (index >= 0) {
         activities[index] = { ...activities[index], voidedAt, voidReason };
+        return { outcome: 'updated' as const, row: activities[index] };
+      }
+      const owned = activities.some((row) => row.id === activityId && row.supplierId === id);
+      return { outcome: owned ? ('conflict' as const) : ('missing' as const) };
+    },
+    async resolveActivity({ supplierId: id, activityId, resolvedAt }) {
+      calls.push('resolve');
+      const index = activities.findIndex(
+        (row) =>
+          row.id === activityId &&
+          row.supplierId === id &&
+          row.type !== 'CREDIT' &&
+          row.voidedAt == null &&
+          row.resolvedAt == null
+      );
+      if (index >= 0) {
+        activities[index] = { ...activities[index], resolvedAt };
         return { outcome: 'updated' as const, row: activities[index] };
       }
       const owned = activities.some((row) => row.id === activityId && row.supplierId === id);
@@ -649,6 +667,7 @@ test('filterTimelineItems applies client-side chips', () => {
       amount: null,
       voidedAt: null,
       voidReason: null,
+      resolvedAt: null,
     },
     {
       id: 'c1',
@@ -663,9 +682,149 @@ test('filterTimelineItems applies client-side chips', () => {
       amount: 5,
       voidedAt: null,
       voidReason: null,
+      resolvedAt: null,
     },
   ];
   assert.equal(filterTimelineItems(items, 'price').length, 1);
   assert.equal(filterTimelineItems(items, 'credits').length, 1);
   assert.equal(filterTimelineItems(items, 'all').length, 2);
+});
+
+test('isActivityPending flags actionable rows only', () => {
+  const openCredit: SupplierTimelineItem = {
+    id: 'c-open',
+    kind: 'activity',
+    readOnly: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    title: 'Credit',
+    detail: '',
+    activityType: 'CREDIT',
+    source: 'MANUAL',
+    creditStatus: 'OPEN',
+    amount: 5,
+    voidedAt: null,
+    voidReason: null,
+    resolvedAt: null,
+  };
+  assert.equal(isActivityPending(openCredit), true);
+  assert.equal(isActivityPending({ ...openCredit, creditStatus: 'RECEIVED' }), false);
+  assert.equal(isActivityPending({ ...openCredit, resolvedAt: '2026-01-02T00:00:00.000Z' }), false);
+  assert.equal(isActivityPending({ ...openCredit, voidedAt: '2026-01-02T00:00:00.000Z' }), false);
+
+  const priceChange: SupplierTimelineItem = {
+    ...openCredit,
+    id: 'pc-1',
+    activityType: 'PRICE_CHANGE',
+    creditStatus: null,
+    amount: null,
+    source: 'AUTO',
+  };
+  assert.equal(isActivityPending(priceChange), true);
+  assert.equal(isActivityPending({ ...priceChange, resolvedAt: '2026-01-02T00:00:00.000Z' }), false);
+
+  const readOnly: SupplierTimelineItem = {
+    id: 'var',
+    kind: 'priceVariance',
+    readOnly: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    title: 'Price variance',
+    detail: '',
+    activityType: null,
+    source: null,
+    creditStatus: null,
+    amount: null,
+    voidedAt: null,
+    voidReason: null,
+    resolvedAt: null,
+  };
+  assert.equal(isActivityPending(readOnly), false);
+});
+
+test('resolve clears non-credit activities and enforces role and conflict rules', async () => {
+  const { db, activities } = memoryDb({
+    activities: [
+      activity({
+        id: 'price-open',
+        type: 'PRICE_CHANGE',
+        source: 'AUTO',
+        oldCost: 2,
+        newCost: 3,
+        createdAt: at(1),
+      }),
+      activity({
+        id: 'credit-open',
+        type: 'CREDIT',
+        amount: 4,
+        creditStatus: 'OPEN',
+        reason: 'SHORT',
+        invoiceRef: 'INV',
+        source: 'MANUAL',
+        createdAt: at(2),
+      }),
+      activity({
+        id: 'note-done',
+        type: 'NOTE',
+        note: 'Checked',
+        resolvedAt: at(3),
+        createdAt: at(3),
+      }),
+    ],
+  });
+
+  const clerk = await runSupplierActivity({
+    actor: actor('RECEIVING_CLERK'),
+    supplierId,
+    action: 'resolve',
+    activityId: 'price-open',
+    body: { resolved: true },
+    db,
+  });
+  assert.equal(clerk.status, 403);
+
+  const resolved = await runSupplierActivity({
+    actor: actor('STORE_MANAGER'),
+    supplierId,
+    action: 'resolve',
+    activityId: 'price-open',
+    body: { resolved: true },
+    now: at(80),
+    db,
+  });
+  assert.equal(resolved.status, 200);
+  const item = resolved.body.item as SupplierTimelineItem;
+  assert.ok(item.resolvedAt);
+  assert.equal(new Date(item.resolvedAt).toISOString(), at(80).toISOString());
+  const credits = resolved.body.openCredits as { count: number };
+  assert.equal(credits.count, 1);
+  assert.equal(activities.find((row) => row.id === 'price-open')?.resolvedAt?.toISOString(), at(80).toISOString());
+
+  const creditAttempt = await runSupplierActivity({
+    actor: actor('ADMIN'),
+    supplierId,
+    action: 'resolve',
+    activityId: 'credit-open',
+    body: { resolved: true },
+    db,
+  });
+  assert.equal(creditAttempt.status, 409);
+
+  const again = await runSupplierActivity({
+    actor: actor('ADMIN'),
+    supplierId,
+    action: 'resolve',
+    activityId: 'price-open',
+    body: { resolved: true },
+    db,
+  });
+  assert.equal(again.status, 409);
+
+  const alreadyDone = await runSupplierActivity({
+    actor: actor('ADMIN'),
+    supplierId,
+    action: 'resolve',
+    activityId: 'note-done',
+    body: { resolved: true },
+    db,
+  });
+  assert.equal(alreadyDone.status, 409);
 });

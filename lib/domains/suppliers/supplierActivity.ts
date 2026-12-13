@@ -4,6 +4,7 @@ import {
   parseManualActivity,
   parseVoidReason,
   receiveCreditSchema,
+  resolveActivitySchema,
   type ManualActivityInput,
 } from '@/lib/security/schemas/supplierActivity';
 import {
@@ -19,6 +20,7 @@ import {
   ACTIVITY_TYPE_LABELS,
   CREDIT_REASON_LABELS,
   canReceiveCredit,
+  canResolveActivity,
   canViewSupplierActivity,
   canVoidActivity,
   isSafeRecordId,
@@ -134,6 +136,11 @@ export interface SupplierActivityDb {
     voidedAt: Date;
     voidReason: string;
   }): Promise<ActivityUpdateResult>;
+  resolveActivity?(input: {
+    supplierId: string;
+    activityId: string;
+    resolvedAt: Date;
+  }): Promise<ActivityUpdateResult>;
 }
 
 export type SupplierActivityResult = {
@@ -200,6 +207,7 @@ export function presentActivity(row: ActivityRecord): SupplierTimelineItem {
     amount: row.amount,
     voidedAt: row.voidedAt ? row.voidedAt.toISOString() : null,
     voidReason: row.voidReason,
+    resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
   };
 }
 
@@ -224,6 +232,7 @@ export function presentVariance(row: VarianceRecord): SupplierTimelineItem {
     amount: null,
     voidedAt: null,
     voidReason: null,
+    resolvedAt: null,
   };
 }
 
@@ -241,6 +250,7 @@ export function presentQuality(row: QualityRecord): SupplierTimelineItem {
     amount: null,
     voidedAt: null,
     voidReason: null,
+    resolvedAt: null,
   };
 }
 
@@ -376,7 +386,7 @@ async function listTimeline(
 export async function runSupplierActivity(input: {
   actor: Actor;
   supplierId: string;
-  action: 'list' | 'add' | 'receive' | 'void';
+  action: 'list' | 'add' | 'receive' | 'resolve' | 'void';
   filter?: string | null;
   cursor?: string | null;
   body?: unknown;
@@ -394,6 +404,10 @@ export async function runSupplierActivity(input: {
     if (!canReceiveCredit(input.actor.role)) return forbidden();
     const parsed = receiveCreditSchema.safeParse(input.body);
     if (!parsed.success) return fail(400, 'Credit status must be RECEIVED.');
+  } else if (input.action === 'resolve') {
+    if (!canResolveActivity(input.actor.role)) return forbidden();
+    const parsed = resolveActivitySchema.safeParse(input.body);
+    if (!parsed.success) return fail(400, 'Activity could not be resolved.');
   } else if (input.action === 'void') {
     if (!canVoidActivity(input.actor.role)) return forbidden();
     const parsed = parseVoidReason(input.body);
@@ -407,7 +421,10 @@ export async function runSupplierActivity(input: {
   if (cursor === 'invalid') return fail(400, 'Cursor is invalid.');
 
   const activityId = input.activityId?.trim() ?? '';
-  if ((input.action === 'receive' || input.action === 'void') && !isSafeRecordId(activityId)) {
+  if (
+    (input.action === 'receive' || input.action === 'resolve' || input.action === 'void') &&
+    !isSafeRecordId(activityId)
+  ) {
     return fail(400, 'Activity id is invalid.');
   }
 
@@ -438,6 +455,16 @@ export async function runSupplierActivity(input: {
 
   if (input.action === 'receive') {
     const saved = await input.db.receiveCredit({
+      supplierId: input.supplierId,
+      activityId,
+      resolvedAt: input.now ?? new Date(),
+    });
+    return activityUpdateResult(saved, input.db, input.supplierId);
+  }
+
+  if (input.action === 'resolve') {
+    if (!input.db.resolveActivity) return fail(500, 'Activity could not be resolved.');
+    const saved = await input.db.resolveActivity({
       supplierId: input.supplierId,
       activityId,
       resolvedAt: input.now ?? new Date(),

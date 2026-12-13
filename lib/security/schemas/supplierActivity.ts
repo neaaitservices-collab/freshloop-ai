@@ -104,6 +104,10 @@ export const receiveCreditSchema = z
   })
   .strict();
 
+export const resolveActivitySchema = z.object({ resolved: z.literal(true) }).strict();
+
+export const patchActivitySchema = z.union([receiveCreditSchema, resolveActivitySchema]);
+
 export const voidActivitySchema = z
   .object({
     voidReason: z.string({ error: requiredMessage('A void reason is required.') }).max(4000),

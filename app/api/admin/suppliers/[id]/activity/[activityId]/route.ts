@@ -5,7 +5,7 @@ import { requireManagerStaff } from '@/lib/auth/guardRoute';
 import { runSupplierActivity } from '@/lib/domains/suppliers/supplierActivity';
 import { supplierActivityDb } from '@/lib/domains/suppliers/supplierActivityStore';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
-import { receiveCreditSchema } from '@/lib/security/schemas/supplierActivity';
+import { patchActivitySchema } from '@/lib/security/schemas/supplierActivity';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 
 export const dynamic = 'force-dynamic';
@@ -19,18 +19,20 @@ export async function PATCH(
     const limited = assertMutationRateLimit(actor.id, 'supplier-activity-receive', 60);
     if (limited) return limited;
     const { id, activityId } = await context.params;
+    const body = await parseJsonBody(req, patchActivitySchema);
+    const action = 'resolved' in body ? ('resolve' as const) : ('receive' as const);
     const result = await runSupplierActivity({
       actor,
       supplierId: id,
       activityId,
-      action: 'receive',
-      body: await parseJsonBody(req, receiveCreditSchema),
+      action,
+      body,
       db: supplierActivityDb,
     });
     return NextResponse.json(result.body, { status: result.status });
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
-    return apiErrorFromUnknown(error, 'Credit could not be marked received.');
+    return apiErrorFromUnknown(error, 'Activity could not be updated.');
   }
 }
