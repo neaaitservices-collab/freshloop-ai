@@ -281,6 +281,24 @@ test('draft delete, GET listId reopen, and multi-file upload merge', { skip: !ha
   assert.equal(uploaded.list?.lines.length, 2);
   assert.match(uploaded.list?.sourceFileName ?? '', /page-a\.csv.*page-b\.csv/);
 
+  const csvC = `Supplier SKU,Product name,Pack,Unit cost,Unit\nC1,Gamma,1,3.00,units\n`;
+  const appendRes = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'upload',
+        appendToListId: uploaded.list?.id,
+        files: [{ fileName: 'page-c.csv', csvText: csvC }],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  const appended = (await appendRes.json()) as { success?: boolean; list?: { lines: unknown[]; sourceFileName: string } };
+  assert.equal(appendRes.status, 200);
+  assert.equal(appended.list?.lines.length, 3);
+  assert.match(appended.list?.sourceFileName ?? '', /page-c\.csv/);
+
   const reopenRes = await getPriceLists(
     new NextRequest(
       `http://localhost/api/admin/suppliers/${supplier.id}/price-lists?listId=${uploaded.list?.id}`
@@ -289,7 +307,7 @@ test('draft delete, GET listId reopen, and multi-file upload merge', { skip: !ha
   );
   const reopened = (await reopenRes.json()) as { success?: boolean; list?: { lines: unknown[] } };
   assert.equal(reopenRes.status, 200);
-  assert.equal(reopened.list?.lines.length, 2);
+  assert.equal(reopened.list?.lines.length, 3);
 
   const activeList = await prisma.supplierPriceList.create({
     data: {
