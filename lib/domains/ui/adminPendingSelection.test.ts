@@ -7,6 +7,7 @@ import {
   type AdminViewHref,
 } from '@/components/features/admin/AdminViewTabs';
 import {
+  reconcileNavPendingHref,
   resolveDisplaySelection,
   settlePendingSelection,
 } from '@/lib/domains/ui/adminPendingSelection';
@@ -51,6 +52,25 @@ test('admin tab pending clears when committed catches up or transition ends', ()
   );
 });
 
+test('primary nav pending clears when committed catches up or transition ends', () => {
+  let pending: string | null = '/inventory';
+  const committedBefore = '/receive';
+
+  pending = settlePendingSelection(committedBefore, pending);
+  assert.equal(pending, '/inventory');
+
+  pending = reconcileNavPendingHref(committedBefore, pending, true);
+  assert.equal(pending, '/inventory');
+
+  pending = reconcileNavPendingHref(committedBefore, pending, false);
+  assert.equal(pending, null);
+
+  pending = '/production';
+  const committedAfter = '/production';
+  pending = settlePendingSelection(committedAfter, pending);
+  assert.equal(pending, null);
+});
+
 test('rapid clicks keep the latest pending selection', () => {
   let pending: string | null = null;
   pending = 'tab-a';
@@ -80,4 +100,11 @@ test('admin date filter and tabs use pending selection helpers and busy indicato
   for (const label of ['Overview', 'Suppliers', 'Departments', 'Sales CSV']) {
     assert.match(tabs, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
+
+  const navigation = read('components/layout/Navigation.tsx');
+  assert.match(navigation, /adminPendingSelection/);
+  assert.match(navigation, /reconcileNavPendingHref/);
+  assert.match(navigation, /useTransition/);
+  assert.doesNotMatch(navigation, /prefetch=\{false\}/);
+  assert.match(navigation, /Loader2|animate-spin/);
 });

@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { auth } from '@/auth';
 import { loadStaffAuthRow } from '@/lib/auth/loadStaffAuth';
 import {
@@ -39,9 +40,9 @@ async function readAuthSession(): Promise<SessionLike> {
  * The signed JWT supplies the user id only. Role and account status come from `staff_users`.
  * A deleted user, a user with no password, an unknown role, or a failed lookup does not authorize.
  */
-export async function getSessionUser(deps?: SessionDeps): Promise<AuthSessionUser | null> {
-  const readSession = deps?.readSession ?? readAuthSession;
-  const loadStaff = deps?.loadStaff ?? loadStaffAuthRow;
+async function getSessionUserImpl(deps: SessionDeps): Promise<AuthSessionUser | null> {
+  const readSession = deps.readSession ?? readAuthSession;
+  const loadStaff = deps.loadStaff ?? loadStaffAuthRow;
   const session = await readSession();
   if (session?.staffLookupFailed) {
     throw new AuthError('Unauthorized — session could not be verified.', 401);
@@ -63,6 +64,17 @@ export async function getSessionUser(deps?: SessionDeps): Promise<AuthSessionUse
   const resolved = resolveStaffLookup({ ok: true, row });
   if (resolved.status !== 'active') return null;
   return resolved.user;
+}
+
+const getCachedSessionUser = cache(async (): Promise<AuthSessionUser | null> => {
+  return getSessionUserImpl({});
+});
+
+export async function getSessionUser(deps?: SessionDeps): Promise<AuthSessionUser | null> {
+  if (deps !== undefined) {
+    return getSessionUserImpl(deps);
+  }
+  return getCachedSessionUser();
 }
 
 export async function requireSessionUser(deps?: SessionDeps): Promise<AuthSessionUser> {
