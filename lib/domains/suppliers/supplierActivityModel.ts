@@ -38,6 +38,7 @@ export type SupplierTimelineItem = {
   amount: number | null;
   voidedAt: string | null;
   voidReason: string | null;
+  resolvedAt: string | null;
 };
 
 export const ACTIVITY_TYPE_LABELS: Record<ActivityType, string> = {
@@ -84,6 +85,19 @@ export function canReceiveCredit(role: RoleName): boolean {
 
 export function canVoidActivity(role: RoleName): boolean {
   return role === 'ADMIN';
+}
+
+export function canResolveActivity(role: RoleName): boolean {
+  return role === 'ADMIN' || role === 'STORE_MANAGER';
+}
+
+/** Action inbox: still needs manager attention (excludes read-only timeline rows). */
+export function isActivityPending(item: SupplierTimelineItem): boolean {
+  if (item.readOnly) return false;
+  if (Boolean(item.voidedAt)) return false;
+  if (Boolean(item.resolvedAt)) return false;
+  if (item.creditStatus === 'RECEIVED') return false;
+  return true;
 }
 
 export function parseActivityFilter(value: string | null | undefined): ActivityFilter | null {

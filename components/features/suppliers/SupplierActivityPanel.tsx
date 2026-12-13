@@ -9,8 +9,10 @@ import {
   CREDIT_REASON_LABELS,
   CREDIT_REASONS,
   canReceiveCredit,
+  canResolveActivity,
   canVoidActivity,
   filterTimelineItems,
+  isActivityPending,
   manualActivityTypesForRole,
   type ActivityFilter,
   type ActivityType,
@@ -40,6 +42,8 @@ const TORONTO_TIME = new Intl.DateTimeFormat('en-US', {
 });
 
 type OpenCredits = { total: number; count: number; label: string };
+
+type InboxView = 'pending' | 'history';
 
 type PagePayload = {
   items: SupplierTimelineItem[];
@@ -119,7 +123,7 @@ export function SupplierActivityPanel({
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [hideVoided, setHideVoided] = useState(true);
+  const [inboxView, setInboxView] = useState<InboxView>('pending');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -147,11 +151,10 @@ export function SupplierActivityPanel({
     };
   }, [supplierId]);
 
-  const voidedCount = items.filter((item) => item.kind === 'activity' && Boolean(item.voidedAt)).length;
   const filteredByChip = filterTimelineItems(items, filter);
-  const visibleItems = hideVoided
-    ? filteredByChip.filter((item) => !Boolean(item.voidedAt))
-    : filteredByChip;
+  const pendingItems = filteredByChip.filter(isActivityPending);
+  const historyItems = filteredByChip.filter((item) => !isActivityPending(item));
+  const visibleItems = inboxView === 'pending' ? pendingItems : historyItems;
 
   const reload = async () => {
     setError(null);
@@ -222,7 +225,12 @@ export function SupplierActivityPanel({
     }
   };
 
-  const markReceived = async (activityId: string) => {
+  const applyActivityPatch = async (
+    activityId: string,
+    body: Record<string, unknown>,
+    statusOnSuccess: string,
+    errorFallback: string
+  ) => {
     setPendingId(activityId);
     setError(null);
     setStatusMessage(null);
@@ -230,7 +238,7 @@ export function SupplierActivityPanel({
       const response = await fetch(`/api/admin/suppliers/${supplierId}/activity/${activityId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ creditStatus: 'RECEIVED' }),
+        body: JSON.stringify(body),
       });
       const json = (await response.json()) as {
         success?: boolean;
@@ -239,7 +247,7 @@ export function SupplierActivityPanel({
         openCredits?: OpenCredits;
       };
       if (!response.ok || !json.success) {
-        setError(json.error || 'Credit could not be marked received.');
+        setError(json.error || errorFallback);
         return;
       }
       if (json.item) {
@@ -248,15 +256,28 @@ export function SupplierActivityPanel({
           current.map((row) => (row.kind === 'activity' && row.id === updated.id ? updated : row))
         );
         if (json.openCredits) setOpenCredits(json.openCredits);
-        setStatusMessage('Credit marked received.');
+        setStatusMessage(statusOnSuccess);
       } else {
         await reload();
       }
     } catch {
-      setError('Credit could not be marked received.');
+      setError(errorFallback);
     } finally {
       setPendingId(null);
     }
+  };
+
+  const markReceived = async (activityId: string) => {
+    await applyActivityPatch(
+      activityId,
+      { creditStatus: 'RECEIVED' },
+      'Credit marked received.',
+      'Credit could not be marked received.'
+    );
+  };
+
+  const clearRow = async (activityId: string) => {
+    await applyActivityPatch(activityId, { resolved: true }, 'Cleared.', 'Activity could not be cleared.');
   };
 
   const voidRow = async (activityId: string) => {
@@ -324,6 +345,31 @@ export function SupplierActivityPanel({
         ) : null}
       </div>
 
+      <div role="tablist" aria-label="Activity inbox" className="mt-3 flex flex-wrap gap-2">
+        {(
+          [
+            ['pending', `Needs action (${pendingItems.length})`],
+            ['history', `History (${historyItems.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={inboxView === id}
+            onClick={() => setInboxView(id)}
+            className={cn(
+              'min-h-11 rounded-xl px-4 text-sm font-black uppercase tracking-wide',
+              inboxView === id
+                ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
+                : 'border border-slate-700 text-slate-300 hover:bg-slate-800'
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div role="group" aria-label="Activity filter" className="mt-3 flex flex-wrap gap-2">
         {ACTIVITY_FILTERS.map((id) => (
           <button
@@ -341,19 +387,6 @@ export function SupplierActivityPanel({
             {ACTIVITY_FILTER_LABELS[id]}
           </button>
         ))}
-        <button
-          type="button"
-          aria-pressed={hideVoided}
-          onClick={() => setHideVoided((current) => !current)}
-          className={cn(
-            'min-h-11 rounded-full px-3 text-sm font-bold',
-            hideVoided
-              ? 'border border-slate-600 bg-slate-800 text-slate-200'
-              : 'border border-slate-700 text-slate-300 hover:bg-slate-800'
-          )}
-        >
-          {hideVoided ? `Hide voided (${voidedCount})` : `Show voided (${voidedCount})`}
-        </button>
       </div>
 
       {formOpen ? (
@@ -495,19 +528,40 @@ export function SupplierActivityPanel({
         </p>
       ) : visibleItems.length === 0 ? (
         <p className="mt-3 text-sm text-slate-500" role="status">
-          No activity yet.
+          {inboxView === 'pending' ? 'All caught up — nothing pending.' : 'No history yet.'}
         </p>
       ) : (
         <ul role="list" className="mt-3 space-y-2">
           {visibleItems.map((item) => {
+            const pending = isActivityPending(item);
             const showReceive =
+              inboxView === 'pending' &&
+              pending &&
               canReceiveCredit(role) &&
-              !item.readOnly &&
-              item.source !== 'AUTO' &&
               item.activityType === 'CREDIT' &&
-              item.creditStatus === 'OPEN' &&
+              item.creditStatus === 'OPEN';
+            const showClear =
+              inboxView === 'pending' &&
+              pending &&
+              canResolveActivity(role) &&
+              item.kind === 'activity' &&
+              item.activityType !== 'CREDIT';
+            const showVoid =
+              inboxView === 'pending' &&
+              pending &&
+              canVoidActivity(role) &&
+              item.activityType === 'CREDIT' &&
+              item.creditStatus === 'OPEN';
+            const showReceivedBadge =
+              inboxView === 'history' &&
+              item.activityType === 'CREDIT' &&
+              item.creditStatus === 'RECEIVED' &&
               !item.voidedAt;
-            const showVoid = canVoidActivity(role) && !item.readOnly && !item.voidedAt;
+            const showDoneBadge =
+              inboxView === 'history' &&
+              Boolean(item.resolvedAt) &&
+              !item.voidedAt &&
+              item.activityType !== 'CREDIT';
             return (
               <li key={`${item.kind}:${item.id}`} className="rounded-xl border border-slate-800 px-3 py-3">
                 <div className={item.voidedAt ? 'line-through decoration-slate-500' : undefined}>
@@ -522,22 +576,43 @@ export function SupplierActivityPanel({
                     {item.readOnly ? 'Read only' : item.source === 'AUTO' ? 'Automatic' : 'Manual'}
                   </p>
                 </div>
+                {showReceivedBadge ? (
+                  <span className="mt-2 inline-flex min-h-8 items-center rounded-full bg-emerald-500/15 px-3 text-xs font-bold uppercase tracking-wide text-emerald-300 ring-1 ring-emerald-500/30">
+                    Received
+                  </span>
+                ) : null}
+                {showDoneBadge ? (
+                  <span className="mt-2 inline-flex min-h-8 items-center rounded-full bg-slate-800 px-3 text-xs font-bold uppercase tracking-wide text-emerald-200/90 ring-1 ring-slate-600">
+                    Done
+                  </span>
+                ) : null}
                 {item.voidedAt ? (
                   <p className="mt-2 text-xs font-semibold text-amber-200">
                     Voided{item.voidReason ? `: ${item.voidReason}` : ''}
                   </p>
                 ) : null}
-                {showReceive || showVoid ? (
+                {showReceive || showClear || showVoid ? (
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                     {showReceive ? (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="success"
                         className="min-h-11"
                         disabled={pendingId === item.id}
                         onClick={() => void markReceived(item.id)}
                       >
                         {pendingId === item.id ? 'Marking…' : 'Mark received'}
+                      </Button>
+                    ) : null}
+                    {showClear ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="min-h-11"
+                        disabled={pendingId === item.id}
+                        onClick={() => void clearRow(item.id)}
+                      >
+                        {pendingId === item.id ? 'Clearing…' : 'Done'}
                       </Button>
                     ) : null}
                     {showVoid ? (

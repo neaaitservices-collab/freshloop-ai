@@ -258,6 +258,19 @@ export const supplierActivityDb: SupplierActivityDb = {
     });
     return finishConditionalUpdate(supplierId, activityId, updated.count);
   },
+  async resolveActivity({ supplierId, activityId, resolvedAt }) {
+    const updated = await prisma.supplierActivity.updateMany({
+      where: {
+        id: activityId,
+        supplierId,
+        type: { not: 'CREDIT' },
+        voidedAt: null,
+        resolvedAt: null,
+      },
+      data: { resolvedAt },
+    });
+    return finishConditionalUpdate(supplierId, activityId, updated.count);
+  },
 };
 
 async function finishConditionalUpdate(
