@@ -49,13 +49,18 @@ import {
 } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { departmentIdColumns, stockRowDepartmentCode } from '@/lib/domains/catalog/departmentRef';
-import { loadDepartmentCodeMap, loadDepartmentRefState } from '@/lib/domains/catalog/departmentRefStore';
+import {
+  loadDepartmentCodeMap,
+  loadDepartmentRefByIdMap,
+  loadDepartmentRefState,
+} from '@/lib/domains/catalog/departmentRefStore';
+import { resolveEffectiveShelfLifeSettings } from '@/lib/domains/inventory/effectiveShelfLifeSettings';
+import type { DepartmentRefRecord } from '@/lib/domains/catalog/departmentRef';
 import {
   receivingDepartmentRequiredMessage,
   resolveReceivingDepartment,
 } from '@/lib/domains/inventory/receivingDepartment';
 import {
-  effectivePullDays,
   normalizePullSensitivityDays,
   parseProductPullOverride,
   type PullSensitivityDays,
@@ -218,6 +223,11 @@ export interface StockLevel {
   expirationDate?: Date | string | null;
   earliestOpenLotExpiration?: Date | string | null;
   shelfLifeSetAt?: string | null;
+  rotationModeSetAt?: string | null;
+  departmentName?: string | null;
+  departmentDefaultRotationMode?: RotationMode | null;
+  departmentDefaultShelfLifeDays?: number | null;
+  departmentDefaultPullDays?: number | null;
   pluCode?: string | null;
   /** Read-only: units sold in the POS lookback window (Sale + POS_Sale). */
   posSoldInWindow?: number;
@@ -682,6 +692,7 @@ export async function updateProductCatalogMeta(input: {
   origin?: string | null;
   pullSensitivityDays?: number | null;
   rotationMode?: RotationMode;
+  clearRotationOverride?: boolean;
   actorId?: string;
 }): Promise<StockLevel> {
   const data: {
@@ -692,6 +703,7 @@ export async function updateProductCatalogMeta(input: {
     origin?: string | null;
     pullSensitivityDays?: number | null;
     rotationMode?: RotationMode;
+    rotationModeSetAt?: Date | null;
   } = {};
   if (input.name !== undefined) {
     const nextName = sanitizePlainText(input.name, 160);
@@ -721,8 +733,14 @@ export async function updateProductCatalogMeta(input: {
         ? null
         : parseProductPullOverride(input.pullSensitivityDays);
   }
+  if (input.clearRotationOverride) {
+    data.rotationModeSetAt = null;
+  }
   if (input.rotationMode !== undefined) {
     data.rotationMode = normalizeRotationMode(input.rotationMode);
+    if (!input.clearRotationOverride) {
+      data.rotationModeSetAt = new Date();
+    }
   }
 
   await prisma.$transaction(async (tx) => {
@@ -870,16 +888,36 @@ interface StockLevelRow {
   oldestOpenLotReceivedAt?: Date | null;
   earliestOpenLotExpiration?: Date | null;
   shelfLifeSetAt?: Date | null;
+  rotationModeSetAt?: Date | null;
   pluCode?: string | null;
 }
 
 function stockLevelFromRow(
   row: StockLevelRow,
   storePullDefault: PullSensitivityDays,
-  storeDefaultParCases: number
+  storeDefaultParCases: number,
+  departmentRef?: DepartmentRefRecord | null
 ): StockLevel {
+  const deptDefaults = departmentRef
+    ? {
+        defaultRotationMode: departmentRef.defaultRotationMode,
+        defaultShelfLifeDays: departmentRef.defaultShelfLifeDays,
+        defaultPullDays: departmentRef.defaultPullDays,
+      }
+    : null;
+  const effective = resolveEffectiveShelfLifeSettings({
+    product: {
+      rotationMode: row.rotationMode,
+      rotationModeSetAt: row.rotationModeSetAt,
+      shelfLifeDays: row.shelfLifeDays,
+      shelfLifeSetAt: row.shelfLifeSetAt,
+      pullSensitivityDays: row.pullSensitivityDays,
+    },
+    department: deptDefaults,
+    storePullDays: storePullDefault,
+  });
   const pullOverride = parseProductPullOverride(row.pullSensitivityDays);
-  const pullDays = effectivePullDays(pullOverride, storePullDefault);
+  const pullDays = effective.pullDays;
   const onHand = Number(row.onHand) || 0;
   const shelfDisplay = formatShelfLifeDisplay({
     row: {
@@ -892,6 +930,7 @@ function stockLevelFromRow(
       hasOpenLots: Boolean(row.oldestOpenLotReceivedAt) && onHand > 0,
     },
     pullDays,
+    effective,
   });
   const daysRemaining =
     shelfDisplay.daysLeft !== null && Number.isFinite(shelfDisplay.daysLeft)
@@ -924,20 +963,25 @@ function stockLevelFromRow(
       retailPrice: row.retailPrice,
       regularRetailPrice: row.regularRetailPrice,
       daysRemaining,
-      rotationMode: normalizeRotationMode(row.rotationMode),
+      rotationMode: effective.rotationMode,
     }),
     expirationDate: row.expirationDate ?? null,
     earliestOpenLotExpiration: row.earliestOpenLotExpiration
       ? new Date(row.earliestOpenLotExpiration).toISOString()
       : null,
     shelfLifeSetAt: row.shelfLifeSetAt ? new Date(row.shelfLifeSetAt).toISOString() : null,
+    rotationModeSetAt: row.rotationModeSetAt ? new Date(row.rotationModeSetAt).toISOString() : null,
+    departmentName: departmentRef?.name ?? null,
+    departmentDefaultRotationMode: departmentRef?.defaultRotationMode ?? null,
+    departmentDefaultShelfLifeDays: departmentRef?.defaultShelfLifeDays ?? null,
+    departmentDefaultPullDays: departmentRef?.defaultPullDays ?? null,
     pluCode: row.pluCode ?? null,
     shelfLifeLabel: shelfDisplay.text,
     shelfLifeMuted: shelfDisplay.muted,
     shelfInPullWindow: shelfDisplay.inPullWindow,
-    shelfLifeDays: row.shelfLifeDays ?? 7,
+    shelfLifeDays: effective.shelfLifeDays ?? row.shelfLifeDays ?? 7,
     pullSensitivityDays: pullOverride,
-    rotationMode: normalizeRotationMode(row.rotationMode),
+    rotationMode: effective.rotationMode,
     pullDays,
     hasStockHistory: row.hasStockHistory === true,
     lastReceiptAt: row.lastReceiptAt ? new Date(row.lastReceiptAt).toISOString() : null,
@@ -991,6 +1035,14 @@ function earliestOpenLotExpirationSubselect(): Prisma.Sql {
   )`;
 }
 
+function departmentRefForStockRow(
+  row: Pick<StockLevelRow, 'departmentId'>,
+  deptById: Map<string, DepartmentRefRecord>
+): DepartmentRefRecord | null {
+  if (!row.departmentId) return null;
+  return deptById.get(row.departmentId) ?? null;
+}
+
 function withDepartmentRef(
   row: StockLevelRow,
   state: Awaited<ReturnType<typeof loadDepartmentRefState>>
@@ -1037,6 +1089,7 @@ async function queryStockLevelRows(
         p."regularRetailPrice",
         p."shelfLifeDays",
         p.shelf_life_set_at AS "shelfLifeSetAt",
+        p.rotation_mode_set_at AS "rotationModeSetAt",
         p.plu_code AS "pluCode",
         p."pull_sensitivity_days" AS "pullSensitivityDays",
         p."rotation_mode"::text AS "rotationMode",
@@ -1116,6 +1169,7 @@ async function queryStockLevelRows(
       p."regularRetailPrice",
       p."shelfLifeDays",
       p.shelf_life_set_at AS "shelfLifeSetAt",
+      p.rotation_mode_set_at AS "rotationModeSetAt",
       p.plu_code AS "pluCode",
       p."pull_sensitivity_days" AS "pullSensitivityDays",
       p."rotation_mode"::text AS "rotationMode",
@@ -1212,6 +1266,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."regularRetailPrice",
           p."shelfLifeDays",
           p.shelf_life_set_at AS "shelfLifeSetAt",
+          p.rotation_mode_set_at AS "rotationModeSetAt",
           p.plu_code AS "pluCode",
           p."pull_sensitivity_days" AS "pullSensitivityDays",
           p."rotation_mode"::text AS "rotationMode",
@@ -1261,9 +1316,17 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
     `,
     loadStoreStockDefaults(),
   ]);
+  const deptById = await loadDepartmentRefByIdMap();
   const levels = rows
     .map((row) => withDepartmentRef(row, departmentState))
-    .map((row) => stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases));
+    .map((row) =>
+      stockLevelFromRow(
+        row,
+        storeDefaults.pullDays,
+        storeDefaults.defaultParCases,
+        departmentRefForStockRow(row, deptById)
+      )
+    );
   return filterLevelsWithAnyStock(levels).sort(compareStockLevels);
 }
 
@@ -1275,13 +1338,19 @@ const posSalesCache = new Map<
 async function loadStockLevelsWithPosSales(lookbackDays: number): Promise<StockLevel[]> {
   const salesDays = parsePosSalesDaysParam(String(lookbackDays), 7);
   const from = posSalesWindowStart(salesDays);
-  const [rows, storeDefaults] = await Promise.all([
+  const [rows, storeDefaults, deptById] = await Promise.all([
     queryStockLevelRows(undefined, from),
     loadStoreStockDefaults(),
+    loadDepartmentRefByIdMap(),
   ]);
   return rows
     .map((row) => ({
-      ...stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases),
+      ...stockLevelFromRow(
+        row,
+        storeDefaults.pullDays,
+        storeDefaults.defaultParCases,
+        departmentRefForStockRow(row, deptById)
+      ),
       posSalesDays: salesDays,
       posSoldInWindow: Number(row.posSoldInWindow ?? 0),
     }))
@@ -1298,22 +1367,36 @@ export function getStockLevelsWithPosSales(lookbackDays: number): Promise<StockL
 }
 
 async function loadStockLevelById(productId: string): Promise<StockLevel> {
-  const [rows, storeDefaults] = await Promise.all([
+  const [rows, storeDefaults, deptById] = await Promise.all([
     queryStockLevelRows(productId),
     loadStoreStockDefaults(),
+    loadDepartmentRefByIdMap(),
   ]);
   const row = rows[0];
   if (!row) throw new Error('Item was not found.');
-  return stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases);
+  return stockLevelFromRow(
+    row,
+    storeDefaults.pullDays,
+    storeDefaults.defaultParCases,
+    departmentRefForStockRow(row, deptById)
+  );
 }
 
 async function loadStockLevels(): Promise<StockLevel[]> {
-  const [rows, storeDefaults] = await Promise.all([
+  const [rows, storeDefaults, deptById] = await Promise.all([
     queryStockLevelRows(),
     loadStoreStockDefaults(),
+    loadDepartmentRefByIdMap(),
   ]);
   return rows
-    .map((row) => stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases))
+    .map((row) =>
+      stockLevelFromRow(
+        row,
+        storeDefaults.pullDays,
+        storeDefaults.defaultParCases,
+        departmentRefForStockRow(row, deptById)
+      )
+    )
     .sort(compareStockLevels);
 }
 
@@ -1499,10 +1582,11 @@ export async function setStockCases(
     throw new Error('Cases must be zero or greater.');
   }
   const actor = staffId.trim() || 'staff-admin';
-  const [product, shelf, storeDefaults] = await Promise.all([
+  const [product, shelf, storeDefaults, deptById] = await Promise.all([
     prisma.product.findUnique({ where: { id: productId } }),
     readShelfOnHandPair(productId),
     loadStoreStockDefaults(),
+    loadDepartmentRefByIdMap(),
   ]);
   if (!product) throw new Error('Item was not found.');
   const packFields = normalizeProductPackFields({
@@ -1525,7 +1609,12 @@ export async function setStockCases(
     const row = stockRows[0];
     if (!row) throw new Error('Item was not found.');
     return {
-      level: stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases),
+      level: stockLevelFromRow(
+        row,
+        storeDefaults.pullDays,
+        storeDefaults.defaultParCases,
+        departmentRefForStockRow(row, deptById)
+      ),
       audit: await getLastStockOverrideAudit(productId),
     };
   }
@@ -1579,7 +1668,12 @@ export async function setStockCases(
   const row = rows[0];
   if (!row) throw new Error('Item was not found.');
   return {
-    level: stockLevelFromRow(row, storeDefaults.pullDays, storeDefaults.defaultParCases),
+    level: stockLevelFromRow(
+      row,
+      storeDefaults.pullDays,
+      storeDefaults.defaultParCases,
+      departmentRefForStockRow(row, deptById)
+    ),
     audit,
   };
 }
@@ -1626,6 +1720,15 @@ export async function setProductShelfLifeDays(
   return readStockLevel(productId);
 }
 
+export async function clearProductShelfLifeOverride(productId: string): Promise<StockLevel> {
+  await prisma.product.update({
+    where: { id: productId },
+    data: { shelfLifeSetAt: null },
+  });
+  invalidateInventoryCaches();
+  return readStockLevel(productId);
+}
+
 export async function setProductPluCode(productId: string, pluCode: string | null): Promise<StockLevel> {
   const parsed = parsePluCode(pluCode);
   await prisma.product.update({
@@ -1646,19 +1749,40 @@ export async function assignInStoreBarcode(productId: string): Promise<StockLeve
     throw new Error('This item already has a barcode.');
   }
   const { generateUniqueInStoreBarcode } = await import('@/lib/domains/catalog/inStoreBarcode');
-  const barcode = await generateUniqueInStoreBarcode(async (candidate) => {
-    const row = await prisma.product.findFirst({
-      where: { barcode: candidate },
-      select: { id: true },
+  const MAX_ASSIGN_ATTEMPTS = 8;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < MAX_ASSIGN_ATTEMPTS; attempt += 1) {
+    const barcode = await generateUniqueInStoreBarcode(async (candidate) => {
+      const row = await prisma.product.findFirst({
+        where: { barcode: candidate },
+        select: { id: true },
+      });
+      return Boolean(row);
     });
-    return Boolean(row);
-  });
-  await prisma.product.update({
-    where: { id: productId },
-    data: { barcode },
-  });
-  invalidateInventoryCaches();
-  return readStockLevel(productId);
+    try {
+      await prisma.product.update({
+        where: { id: productId },
+        data: { barcode },
+      });
+      invalidateInventoryCaches();
+      return readStockLevel(productId);
+    } catch (error) {
+      lastError = error;
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (lastError instanceof Error && lastError.message.trim()) {
+    throw new Error(
+      `Could not assign a unique in-store barcode. ${lastError.message}`.trim()
+    );
+  }
+  throw new Error('Could not assign a unique in-store barcode. Try again.');
 }
 
 export type OpenLotRow = {

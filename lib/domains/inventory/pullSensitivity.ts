@@ -15,16 +15,18 @@ export function normalizePullSensitivityDays(value: unknown): PullSensitivityDay
   return 3;
 }
 
-/** Stored on Product when set; null/undefined = inherit store default. */
-export function parseProductPullOverride(value: unknown): PullSensitivityDays | null {
-  if (value === 2 || value === 3 || value === 4) return value;
-  return null;
+/** Stored on Product when set; null/undefined = inherit department / store default. */
+export function parseProductPullOverride(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 30) return null;
+  return n;
 }
 
 export function effectivePullDays(
   productOverride: number | null | undefined,
   storeDefault: PullSensitivityDays
-): PullSensitivityDays {
+): number {
   const override = parseProductPullOverride(productOverride);
   return override ?? normalizePullSensitivityDays(storeDefault);
 }

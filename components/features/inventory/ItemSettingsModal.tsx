@@ -45,7 +45,6 @@ import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { ParCasesToggle } from '@/components/ui/ParCasesToggle';
-import { PullDaysToggle } from '@/components/ui/PullDaysToggle';
 import { useStoreDefaultParCases } from '@/hooks/use-store-default-par-cases';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import { normalizeParCases } from '@/lib/domains/inventory/parLevel';
@@ -58,6 +57,7 @@ import {
   type RotationMode,
 } from '@/lib/domains/inventory/rotationMode';
 import { cn } from '@/lib/utils/cn';
+import { computeShelfLifeDaysLeft } from '@/lib/domains/inventory/shelfLifeRemaining';
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 
@@ -150,8 +150,10 @@ export function ItemSettingsModal({
     department: string;
     supplier: string;
     origin: string;
-    pullSensitivityDays: PullSensitivityDays | null;
-    rotationMode: RotationMode;
+    pullSensitivityDays: number | null;
+    clearRotationOverride?: boolean;
+    clearShelfLifeOverride?: boolean;
+    rotationMode?: RotationMode;
     parCases: number;
   }) => Promise<void>;
   onSaveCase: (payload: {
@@ -186,15 +188,14 @@ export function ItemSettingsModal({
   }, [department, loadedDepartments]);
   const [supplier, setSupplier] = useState('');
   const [origin, setOrigin] = useState('');
-  const {
-    pullDays: storePullDefault,
-    ready: storePullReady,
-    failed: storePullFailed,
-    retry: retryStorePull,
-  } = useStorePullSensitivityDays(storePullDays);
+  const { pullDays: storePullDefault } = useStorePullSensitivityDays(storePullDays);
   const storeDefaultParCases = useStoreDefaultParCases();
-  const [pullSensitivityDays, setPullSensitivityDays] = useState<PullSensitivityDays | null>(null);
+  const [pullSensitivityDays, setPullSensitivityDays] = useState<number | null>(null);
+  const [customPullDays, setCustomPullDays] = useState('');
   const [rotationMode, setRotationMode] = useState<RotationMode>('FRESHNESS_WINDOW');
+  const [rotationExplicit, setRotationExplicit] = useState(false);
+  const [shelfFollowsDepartment, setShelfFollowsDepartment] = useState(true);
+  const [pullFollowsDepartment, setPullFollowsDepartment] = useState(true);
   const [pluCode, setPluCode] = useState('');
   const [shelfLifeDays, setShelfLifeDays] = useState(7);
   const [customShelfLife, setCustomShelfLife] = useState('');
@@ -230,6 +231,54 @@ export function ItemSettingsModal({
   const [caseCostInput, setCaseCostInput] = useState('');
   const [currentCaseFloor, setCurrentCaseFloor] = useState('');
 
+  const departmentShelfName = row?.departmentName ?? departmentLabel(department);
+  const departmentDefaultShelf = row?.departmentDefaultShelfLifeDays ?? null;
+  const departmentDefaultPull =
+    row?.departmentDefaultPullDays ?? storePullDefault ?? 3;
+  const renderFlagBeforeRow = (helper: string) => (
+    <div className="mt-4">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+        Flag N days before
+      </p>
+      <p className="mt-1 text-xs leading-relaxed text-slate-500">{helper}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setPullFollowsDepartment(true);
+            setPullSensitivityDays(null);
+            setCustomPullDays('');
+          }}
+          className={cn(
+            'min-h-11 rounded-xl border px-3 text-xs font-bold',
+            pullFollowsDepartment
+              ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+              : 'border-slate-800 text-slate-400'
+          )}
+        >
+          {departmentShelfName} · {departmentDefaultPull}d
+        </button>
+      </div>
+      <input
+        type="number"
+        min={0}
+        max={30}
+        placeholder="Custom"
+        value={customPullDays}
+        onChange={(e) => {
+          const value = e.target.value;
+          setCustomPullDays(value);
+          const parsed = Number(value);
+          if (value.trim() && Number.isInteger(parsed) && parsed >= 0 && parsed <= 30) {
+            setPullFollowsDepartment(false);
+            setPullSensitivityDays(parsed);
+          }
+        }}
+        className={cn(INPUT, 'mt-2 max-w-[8rem]')}
+      />
+    </div>
+  );
+
   const customParParsed = useMemo(() => parCasesInput.safeParse(customParCases), [customParCases]);
   const effectiveParCases = useMemo(() => {
     if (followStorePar) return storeDefaultParCases;
@@ -261,8 +310,13 @@ export function ItemSettingsModal({
     setDepartment(row.department);
     setSupplier(row.supplier);
     setOrigin(row.origin ?? '');
-    setPullSensitivityDays(parseProductPullOverride(row.pullSensitivityDays));
+    const pullOverride = parseProductPullOverride(row.pullSensitivityDays);
+    setPullSensitivityDays(pullOverride);
+    setCustomPullDays(pullOverride !== null ? String(pullOverride) : '');
+    setPullFollowsDepartment(pullOverride === null);
     setRotationMode(normalizeRotationMode(row.rotationMode));
+    setRotationExplicit(Boolean(row.rotationModeSetAt));
+    setShelfFollowsDepartment(!row.shelfLifeSetAt);
     setPluCode(row.pluCode ?? '');
     setShelfLifeDays(row.shelfLifeDays ?? 7);
     setCustomShelfLife('');
@@ -743,10 +797,14 @@ export function ItemSettingsModal({
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     <button
                       type="button"
-                      onClick={() => setRotationMode('FRESHNESS_WINDOW')}
+                      onClick={() => {
+                        setRotationExplicit(true);
+                        setRotationMode('FRESHNESS_WINDOW');
+                      }}
                       className={cn(
                         'min-h-11 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition',
-                        rotationMode === 'FRESHNESS_WINDOW'
+                        rotationMode === 'FRESHNESS_WINDOW' &&
+                          (rotationExplicit || !row?.rotationModeSetAt)
                           ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
                           : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
                       )}
@@ -758,10 +816,14 @@ export function ItemSettingsModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setRotationMode('EXPIRATION_DATE')}
+                      onClick={() => {
+                        setRotationExplicit(true);
+                        setRotationMode('EXPIRATION_DATE');
+                      }}
                       className={cn(
                         'min-h-11 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition',
-                        rotationMode === 'EXPIRATION_DATE'
+                        rotationMode === 'EXPIRATION_DATE' &&
+                          (rotationExplicit || !row?.rotationModeSetAt)
                           ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
                           : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
                       )}
@@ -778,17 +840,38 @@ export function ItemSettingsModal({
                         Freshness window (days)
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2">
+                        {departmentDefaultShelf != null ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShelfFollowsDepartment(true);
+                              setCustomShelfLife('');
+                              setShelfLifeDays(departmentDefaultShelf);
+                            }}
+                            className={cn(
+                              'min-h-11 rounded-xl border px-3 text-xs font-bold',
+                              shelfFollowsDepartment
+                                ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+                                : 'border-slate-800 text-slate-400'
+                            )}
+                          >
+                            {departmentShelfName} · {departmentDefaultShelf}d
+                          </button>
+                        ) : null}
                         {[1, 2, 3, 4, 5, 6, 7].map((days) => (
                           <button
                             key={days}
                             type="button"
                             onClick={() => {
+                              setShelfFollowsDepartment(false);
                               setShelfLifeDays(days);
                               setCustomShelfLife('');
                             }}
                             className={cn(
                               'min-h-11 min-w-11 rounded-xl border px-3 text-xs font-bold',
-                              shelfLifeDays === days && !customShelfLife
+                              !shelfFollowsDepartment &&
+                                shelfLifeDays === days &&
+                                !customShelfLife
                                 ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
                                 : 'border-slate-800 text-slate-400'
                             )}
@@ -803,9 +886,15 @@ export function ItemSettingsModal({
                         max={365}
                         placeholder="Custom"
                         value={customShelfLife}
-                        onChange={(e) => setCustomShelfLife(e.target.value)}
+                        onChange={(e) => {
+                          setShelfFollowsDepartment(false);
+                          setCustomShelfLife(e.target.value);
+                        }}
                         className={cn(INPUT, 'mt-2 max-w-[8rem]')}
                       />
+                      {renderFlagBeforeRow(
+                        'Flag this SKU for rescue when shelf life is within N days before the freshness window ends.'
+                      )}
                     </div>
                   ) : (
                     <div className="mt-4 space-y-3">
@@ -821,17 +910,18 @@ export function ItemSettingsModal({
                           <input
                             type="date"
                             className={cn(INPUT, 'mt-2')}
+                            min={lot.receivedAt.slice(0, 10)}
                             value={lot.expirationDate?.slice(0, 10) ?? ''}
                             onChange={(e) => {
                               const value = e.target.value;
-                              void fetch('/api/inventory/levels', {
+                              if (!row?.productId) return;
+                              void fetch('/api/inventory/lots', {
                                 method: 'PATCH',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({
-                                  productId: row?.productId,
-                                  action: 'setLotExpiration',
+                                  productId: row.productId,
                                   lotId: lot.id,
-                                  lotExpirationDate: value ? `${value}T12:00:00.000Z` : null,
+                                  expirationDate: value ? `${value}T12:00:00.000Z` : null,
                                 }),
                               }).then(() => {
                                 setOpenLots((prev) =>
@@ -847,53 +937,33 @@ export function ItemSettingsModal({
                               });
                             }}
                           />
+                          {lot.expirationDate ? (
+                            <p className="mt-1 text-xs text-slate-500">
+                              {(() => {
+                                const left = computeShelfLifeDaysLeft(
+                                  {
+                                    rotationMode: 'EXPIRATION_DATE',
+                                    shelfLifeDays: row?.shelfLifeDays ?? 7,
+                                    shelfLifeSetAt: row?.shelfLifeSetAt ?? new Date(),
+                                    oldestOpenLotReceivedAt: lot.receivedAt,
+                                    earliestOpenLotExpiration: lot.expirationDate,
+                                    onHand: lot.qtyRemaining,
+                                  },
+                                  new Date()
+                                );
+                                return left === null ? '' : `${left}d left`;
+                              })()}
+                            </p>
+                          ) : null}
                         </div>
                       ))}
                       {openLots.length === 0 ? (
                         <p className="text-xs text-slate-500">No open lots with stock.</p>
                       ) : null}
+                      {renderFlagBeforeRow(
+                        'Flag this SKU for rescue when shelf life is within N days before the expiry date.'
+                      )}
                     </div>
-                  )}
-                  <p className="mt-4 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                    Pull window (days)
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    Flag this SKU for rescue when shelf life is within N days. Active window:{' '}
-                    {storePullReady && storePullDefault != null ? (
-                      <>
-                        ≤{pullSensitivityDays ?? storePullDefault}d
-                        {pullSensitivityDays === null ? ' (store default)' : ''}.
-                      </>
-                    ) : storePullReady ? (
-                      'unavailable.'
-                    ) : (
-                      'loading…'
-                    )}
-                  </p>
-                  {storePullReady && storePullDefault != null ? (
-                    <PullDaysToggle
-                      className="mt-3"
-                      idPrefix="catalog-pull"
-                      allowStoreDefault
-                      storeDefault={storePullDefault}
-                      value={pullSensitivityDays}
-                      onChange={setPullSensitivityDays}
-                    />
-                  ) : (
-                    <p className="mt-3 text-xs text-slate-500">
-                      {storePullReady
-                        ? 'Store pull window could not be loaded.'
-                        : 'Loading pull window…'}
-                      {storePullFailed ? (
-                        <button
-                          type="button"
-                          onClick={retryStorePull}
-                          className="ml-2 font-bold text-emerald-300 underline-offset-2 hover:underline"
-                        >
-                          Retry
-                        </button>
-                      ) : null}
-                    </p>
                   )}
                 </div>
                 <div className="mt-5 border-t border-slate-800/80 pt-5">
@@ -949,8 +1019,10 @@ export function ItemSettingsModal({
                         department,
                         supplier,
                         origin,
-                        pullSensitivityDays,
-                        rotationMode,
+                        pullSensitivityDays: pullFollowsDepartment ? null : pullSensitivityDays,
+                        ...(rotationExplicit ? { rotationMode } : { clearRotationOverride: true }),
+                        clearShelfLifeOverride:
+                          shelfFollowsDepartment && rotationMode === 'FRESHNESS_WINDOW',
                         parCases,
                       }),
                       fetch('/api/inventory/levels', {
@@ -959,7 +1031,11 @@ export function ItemSettingsModal({
                         body: JSON.stringify({
                           productId: row!.productId,
                           pluCode: pluCode.trim() || null,
-                          ...(resolvedShelf ? { shelfLifeDays: resolvedShelf } : {}),
+                          ...(shelfFollowsDepartment && rotationMode === 'FRESHNESS_WINDOW'
+                            ? { clearShelfLifeOverride: true }
+                            : !shelfFollowsDepartment && resolvedShelf
+                              ? { shelfLifeDays: resolvedShelf }
+                              : {}),
                         }),
                       }),
                     ])

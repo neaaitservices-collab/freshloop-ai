@@ -20,13 +20,18 @@ function assertMergeRole(role: Role): void {
 
 type DbClient = typeof prismaClient;
 
+export type MergeCatalogProductsOptions = {
+  onBeforeFinalize?: (tx: Prisma.TransactionClient) => Promise<void>;
+};
+
 export async function mergeCatalogProducts(
   db: DbClient,
   input: {
     sourceProductId: string;
     targetProductId: string;
     actorRole: Role;
-  }
+  },
+  options?: MergeCatalogProductsOptions
 ): Promise<{ moved: MergeTableCounts; droppedLinks: number }> {
   assertMergeRole(input.actorRole);
   if (input.sourceProductId === input.targetProductId) {
@@ -376,9 +381,7 @@ export async function mergeCatalogProducts(
     }
     bump('purchase_order_emails', poUpdated);
 
-    if (source.name.includes('__force_rollback__')) {
-      throw new MergeProductsError('Catalog merge was aborted.');
-    }
+    await options?.onBeforeFinalize?.(tx);
 
     const copyBarcode =
       !target.barcode?.trim() && Boolean(source.barcode?.trim()) ? source.barcode!.trim() : null;
@@ -424,3 +427,6 @@ export async function mergeCatalogProducts(
 
   return { moved, droppedLinks };
 }
+
+/** Ledger duplicate-SKU merge used by admin catalog consolidate (implementation in `catalogMerge`). */
+export { mergeCatalogProducts as mergeCatalogSkusWithLedger } from '@/lib/domains/inventory/catalogMerge';

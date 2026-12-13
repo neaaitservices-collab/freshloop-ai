@@ -128,6 +128,10 @@ model DepartmentRef {
   name      String
   active    Boolean @default(true)
   sortOrder Int     @default(0) @map("sort_order")
+  /// FIFO/FEFO default when the product has no explicit rotation pick.
+  defaultRotationMode   RotationMode? @map("default_rotation_mode")
+  defaultShelfLifeDays  Int?          @map("default_shelf_life_days")
+  defaultPullDays       Int?          @map("default_pull_days")
 
   products         Product[]
   invoiceLineItems InvoiceLineItem[]
@@ -197,6 +201,8 @@ model Product {
   pullSensitivityDays Int?                  @map("pull_sensitivity_days")
   /// Per-SKU lot rotation & pull flagging mode: FRESHNESS_WINDOW (FIFO) or EXPIRATION_DATE (FEFO).
   rotationMode       RotationMode           @default(FRESHNESS_WINDOW) @map("rotation_mode")
+  /// Set when the clerk explicitly picks FIFO vs FEFO in Item Settings.
+  rotationModeSetAt  DateTime?              @map("rotation_mode_set_at") @db.Timestamptz(3)
   supplier           String?
   origin             String?
   standardCost       Float?

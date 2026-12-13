@@ -4,9 +4,14 @@ import { useState } from 'react';
 import { Tag } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { LazyLabelSettingsModal } from '@/components/modals/lazyModals';
+import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
 
 export function LabelSettingsEntryCard() {
   const [open, setOpen] = useState(false);
+
+  if (!isLabelPrintingEnabled()) {
+    return null;
+  }
 
   return (
     <>

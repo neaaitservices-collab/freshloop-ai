@@ -11,19 +11,36 @@ import {
   invalidateDepartmentRefCaches,
 } from '@/lib/domains/catalog/departmentRefStore';
 
+import { parseProductPullOverride } from '@/lib/domains/inventory/pullSensitivity';
+import { normalizeRotationMode } from '@/lib/domains/inventory/rotationMode';
+
 function toRecord(row: {
   id: string;
   code: string;
   name: string;
   active: boolean;
   sortOrder: number;
+  defaultRotationMode: string | null;
+  defaultShelfLifeDays: number | null;
+  defaultPullDays: number | null;
 }): DepartmentRefRecord {
+  const pull = parseProductPullOverride(row.defaultPullDays);
+  const shelf =
+    row.defaultShelfLifeDays !== null && row.defaultShelfLifeDays !== undefined
+      ? Math.round(row.defaultShelfLifeDays)
+      : null;
   return {
     id: row.id,
     code: row.code,
     name: row.name,
     active: row.active,
     sortOrder: row.sortOrder,
+    defaultRotationMode: row.defaultRotationMode
+      ? normalizeRotationMode(row.defaultRotationMode)
+      : null,
+    defaultShelfLifeDays:
+      shelf !== null && shelf >= 1 && shelf <= 365 ? shelf : null,
+    defaultPullDays: pull,
   };
 }
 

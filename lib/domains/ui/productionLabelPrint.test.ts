@@ -4,7 +4,8 @@ import test from 'node:test';
 
 test('production label printing is wired through lazy modals, the header, and the recipe catalog', () => {
   const flags = readFileSync('components/features/production/productionFeatureFlags.ts', 'utf8');
-  assert.equal(flags.includes('PRODUCTION_DELI_LABEL_PRINT_ENABLED = true'), true);
+  assert.match(flags, /isLabelPrintingEnabled/);
+  assert.match(flags, /PRODUCTION_DELI_LABEL_PRINT_ENABLED = isLabelPrintingEnabled\(\)/);
 
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
   assert.match(dashboard, /LazyDeliLabelModal/);
