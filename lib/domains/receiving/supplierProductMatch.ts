@@ -49,10 +49,25 @@ export function normalizeSupplierCode(value: unknown): string | null {
   return normalized;
 }
 
+const TRANSIENT_LOT = /\bLOT\s*#\s*[A-Z0-9-]+\b|\bLOT\s+\d[A-Z0-9-]*\b/gi;
+const TRANSIENT_EXP = /\b(?:EXP|BBD)\b\.?\s*:?\s*\d[A-Z0-9/-]*\b/gi;
+const TRANSIENT_BEST_BEFORE = /\bBEST\s+BEFORE\b\.?\s*:?\s*\d[A-Z0-9/-]*\b/gi;
+const TRANSIENT_ISO_DATE = /\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g;
+const TRANSIENT_SLASH_DATE = /\b\d{1,2}\/\d{1,2}\/20\d{2}\b/g;
+
+function stripTransientInvoiceNameTokens(value: string): string {
+  return value
+    .replace(TRANSIENT_LOT, ' ')
+    .replace(TRANSIENT_EXP, ' ')
+    .replace(TRANSIENT_BEST_BEFORE, ' ')
+    .replace(TRANSIENT_ISO_DATE, ' ')
+    .replace(TRANSIENT_SLASH_DATE, ' ');
+}
+
 /** Lowercase, trim, strip punctuation, and collapse spaces. Blank or longer than 160 is null. */
 export function normalizeLineNameKey(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const normalized = value
+  const normalized = stripTransientInvoiceNameTokens(value)
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
@@ -215,6 +230,18 @@ function reapplyOneLine(
   };
 }
 
+function dedupeMatchWrites(writes: SupplierMatchWrite[]): SupplierMatchWrite[] {
+  const seen = new Set<string>();
+  const out: SupplierMatchWrite[] = [];
+  for (const write of writes) {
+    const key = `${write.action}:${write.matchType}:${write.matchKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(write);
+  }
+  return out;
+}
+
 export function planSupplierMatchWrites(
   lines: ReadonlyArray<{
     supplier_code?: string | null;
@@ -227,10 +254,12 @@ export function planSupplierMatchWrites(
     product_picked?: boolean;
     match_source?: InvoiceMatchSource | null;
   }>,
-  supplierId: string | null | undefined
+  supplierId: string | null | undefined,
+  options?: { autoLearn?: boolean }
 ): SupplierMatchWrite[] {
   const supplier = supplierId?.trim() ?? '';
   if (!supplier) return [];
+  const autoLearn = options?.autoLearn === true;
   const writes: SupplierMatchWrite[] = [];
   for (const line of lines) {
     if (line.unlink_match === true && line.product_picked !== true) {
@@ -239,14 +268,24 @@ export function planSupplierMatchWrites(
       writes.push({ action: 'delete', ...identity });
       continue;
     }
-    if (line.remember !== true || line.create_new === true) continue;
+    if (autoLearn) {
+      if (line.remember === false) continue;
+      const productId = line.product_id?.trim() ?? '';
+      if (!productId) continue;
+      const code = codeIdentity(line);
+      const name = nameIdentity(line);
+      if (code) writes.push({ action: 'upsert', ...code, productId });
+      if (name) writes.push({ action: 'upsert', ...name, productId });
+      continue;
+    }
+    if ((line.remember !== true && line.product_picked !== true) || line.create_new === true) continue;
     const productId = line.product_id?.trim() ?? '';
     if (!productId) continue;
     const identity = codeIdentity(line) ?? nameIdentity(line);
     if (!identity) continue;
     writes.push({ action: 'upsert', ...identity, productId });
   }
-  return writes;
+  return dedupeMatchWrites(writes);
 }
 
 function errorText(value: unknown): string {
