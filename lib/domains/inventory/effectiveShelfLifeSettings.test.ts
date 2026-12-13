@@ -72,6 +72,26 @@ describe('effectiveShelfLifeSettings', () => {
     assert.equal(effective.pullDays, 3);
   });
 
+  test('legacy FEFO rows stay explicit after migration backfill timestamps', () => {
+    const afterBackfill = resolveEffectiveShelfLifeSettings({
+      product: {
+        rotationMode: 'EXPIRATION_DATE',
+        rotationModeSetAt: new Date('2026-12-13T00:00:00.000Z'),
+        shelfLifeDays: 7,
+        shelfLifeSetAt: null,
+        pullSensitivityDays: null,
+      },
+      department: {
+        defaultRotationMode: 'FRESHNESS_WINDOW',
+        defaultShelfLifeDays: 4,
+        defaultPullDays: 2,
+      },
+      storePullDays: 3,
+    });
+    assert.equal(afterBackfill.rotationMode, 'EXPIRATION_DATE');
+    assert.equal(afterBackfill.rotationSource, 'product');
+  });
+
   test('falls back to FIFO and store pull when department is missing', () => {
     const effective = resolveEffectiveShelfLifeSettings({
       product: {

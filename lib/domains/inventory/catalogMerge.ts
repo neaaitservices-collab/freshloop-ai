@@ -1,30 +1,11 @@
-import { InventoryLocation, Prisma } from '@prisma/client';
 import { canonicalDepartmentCode } from '@/lib/domains/inventory/inventoryCatalog';
-import {
-  CATALOG_MERGE_REF_PREFIX,
-  excludeVolumetricScrapFromStock,
-  getMovingAverageCost,
-  prisma,
-  relinkMergedCatalogProductMetadata,
-  transferOnHandForCatalogMerge,
-} from '@/lib/domains/inventory/ledger';
-import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { readLocationOnHand } from '@/lib/domains/inventory/lots';
+import { excludeVolumetricScrapFromStock, prisma } from '@/lib/domains/inventory/ledger';
 import {
   catalogDuplicateScore,
   catalogNamePreference,
   normalizeProductNameForMatch,
 } from '@/lib/domains/inventory/productMatching';
 import { formatCad } from '@/lib/utils/money';
-
-const CONSOL_TX = { maxWait: 15_000, timeout: 45_000 } as const;
-
-const CONSOL_LOCATIONS: InventoryLocation[] = [
-  InventoryLocation.Retail_Floor,
-  InventoryLocation.Kitchen_Prep,
-  InventoryLocation.Deli_Grab_N_Go,
-  InventoryLocation.Main_Storage,
-];
 
 export type CatalogProductRef = {
   id: string;
@@ -57,19 +38,10 @@ function pairMatchScore(a: CatalogProductRef, b: CatalogProductRef): number {
   return Math.max(catalogDuplicateScore(a.name, b.name), catalogDuplicateScore(b.name, a.name));
 }
 
-export function catalogMergeReferenceId(
-  primaryId: string,
-  sourceId: string,
-  location: InventoryLocation
-): string {
-  return `${CATALOG_MERGE_REF_PREFIX}${primaryId}:${sourceId}:${location}`;
-}
-
-async function lockMergeProducts(tx: Prisma.TransactionClient, ids: string[]): Promise<void> {
-  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
-  if (unique.length === 0) return;
-  await tx.$queryRaw(Prisma.sql`SELECT id FROM products WHERE id IN (${Prisma.join(unique)}) FOR UPDATE`);
-}
+export {
+  catalogMergeReferenceId,
+  mergeCatalogSkusWithLedger as mergeCatalogProducts,
+} from '@/lib/domains/catalog/mergeProducts';
 
 export function pickPrimaryProduct(members: CatalogProductRef[]): CatalogProductRef {
   return [...members].sort((a, b) => {
@@ -200,117 +172,6 @@ export function findDuplicateCatalogGroups(
   }
 
   return groups.sort((a, b) => b.members.length - a.members.length || a.primaryName.localeCompare(b.primaryName));
-}
-
-async function assertConsolidateAllowed(primaryId: string, sourceIds: string[]) {
-  const ids = [primaryId, ...sourceIds];
-  const products = await prisma.product.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, name: true, isManufactured: true, department: true },
-  });
-  if (products.length !== ids.length) {
-    throw new Error('One or more products were not found.');
-  }
-  if (products.some((p) => p.isManufactured)) {
-    throw new Error('Manufactured SKUs cannot be consolidated.');
-  }
-  const primary = products.find((p) => p.id === primaryId);
-  if (!primary) throw new Error('Primary product not found.');
-  const dept = canonicalDepartmentCode(primary.department);
-  if (products.some((p) => canonicalDepartmentCode(p.department) !== dept)) {
-    throw new Error('Consolidation group must share the same department.');
-  }
-}
-
-async function resolveUnitCost(productId: string, fallback: number | null): Promise<number> {
-  try {
-    const mac = await getMovingAverageCost(productId);
-    if (mac > 0) return Number(mac.toFixed(4));
-  } catch {
-    /* use fallback */
-  }
-  if (fallback && fallback > 0) return Number(fallback.toFixed(4));
-  return 0;
-}
-
-/** Move on-hand qty to the primary SKU via ledger transfer rows; archive duplicates. */
-export async function mergeCatalogProducts(input: {
-  primaryId: string;
-  mergeProductIds: string[];
-  staffId: string;
-}): Promise<{ primaryId: string; mergedIds: string[]; unitsMoved: number }> {
-  const primaryId = input.primaryId.trim();
-  const mergeProductIds = [...new Set(input.mergeProductIds.map((id) => id.trim()).filter(Boolean))].filter(
-    (id) => id !== primaryId
-  );
-  if (mergeProductIds.length === 0) {
-    throw new Error('Select at least one duplicate SKU to combine with the primary.');
-  }
-
-  await assertConsolidateAllowed(primaryId, mergeProductIds);
-
-  const primary = await prisma.product.findUnique({
-    where: { id: primaryId },
-    select: { id: true, name: true, standardCost: true, shelfLifeDays: true },
-  });
-  if (!primary) throw new Error('Primary product not found.');
-
-  const sources = await prisma.product.findMany({
-    where: { id: { in: mergeProductIds } },
-    select: { id: true, name: true, standardCost: true, shelfLifeDays: true },
-  });
-
-  const actor = input.staffId.trim() || 'staff-admin';
-  let unitsMoved = 0;
-
-  await prisma.$transaction(async (tx) => {
-    await lockMergeProducts(tx, [primaryId, ...mergeProductIds]);
-
-    for (const source of sources) {
-      const unitCost = await resolveUnitCost(source.id, source.standardCost);
-
-      for (const location of CONSOL_LOCATIONS) {
-        const referenceId = catalogMergeReferenceId(primaryId, source.id, location);
-        const alreadyMoved = await tx.inventoryTransaction.findFirst({
-          where: { referenceId },
-          select: { id: true },
-        });
-        if (alreadyMoved) continue;
-
-        const qty = await readLocationOnHand(tx, source.id, location);
-        if (!(qty > 0.0001)) continue;
-
-        await transferOnHandForCatalogMerge(tx, {
-          staffId: actor,
-          sourceProductId: source.id,
-          primaryProductId: primaryId,
-          sourceName: source.name,
-          primaryName: primary.name,
-          location,
-          qty,
-          unitCost,
-          referenceId,
-        });
-
-        unitsMoved = Number((unitsMoved + qty).toFixed(4));
-      }
-
-      await relinkMergedCatalogProductMetadata(tx, primaryId, source.id);
-
-      await tx.product.update({
-        where: { id: source.id },
-        data: { catalogActive: false },
-      });
-    }
-
-    await tx.product.update({
-      where: { id: primaryId },
-      data: { catalogActive: true },
-    });
-  }, CONSOL_TX);
-
-  invalidateInventoryCaches();
-  return { primaryId, mergedIds: mergeProductIds, unitsMoved };
 }
 
 const DUPLICATE_CATALOG_CACHE_MS = 60_000;

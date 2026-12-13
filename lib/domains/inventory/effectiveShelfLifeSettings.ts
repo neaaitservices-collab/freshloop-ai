@@ -42,6 +42,24 @@ function parseDeptShelfDays(value: number | null | undefined): number | null {
   return rounded;
 }
 
+export function effectiveRotationModeForLots(input: {
+  rotationMode: string | null | undefined;
+  rotationModeSetAt: Date | string | null | undefined;
+  department: DepartmentShelfLifeDefaults | null | undefined;
+}): RotationMode {
+  return resolveEffectiveShelfLifeSettings({
+    product: {
+      rotationMode: input.rotationMode,
+      rotationModeSetAt: input.rotationModeSetAt,
+      shelfLifeDays: null,
+      shelfLifeSetAt: null,
+      pullSensitivityDays: null,
+    },
+    department: input.department,
+    storePullDays: 3,
+  }).rotationMode;
+}
+
 export function resolveEffectiveShelfLifeSettings(input: {
   product: ProductShelfLifeFields;
   department: DepartmentShelfLifeDefaults | null | undefined;

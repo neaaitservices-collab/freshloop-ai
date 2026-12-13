@@ -1739,33 +1739,79 @@ export async function setProductPluCode(productId: string, pluCode: string | nul
   return readStockLevel(productId);
 }
 
-export async function assignInStoreBarcode(productId: string): Promise<StockLevel> {
-  const product = await prisma.product.findUnique({
-    where: { id: productId },
-    select: { barcode: true },
-  });
-  if (!product) throw new Error('Product not found.');
-  if (product.barcode?.trim()) {
-    throw new Error('This item already has a barcode.');
-  }
+const MAX_ASSIGN_BARCODE_ATTEMPTS = 8;
+
+export type AssignInStoreBarcodeDeps = {
+  findProductBarcode: (id: string) => Promise<string | null | undefined>;
+  claimBarcode: (id: string, barcode: string) => Promise<number>;
+  barcodeExists: (candidate: string) => Promise<boolean>;
+  generateBarcode: (exists: (candidate: string) => Promise<boolean>) => Promise<string>;
+  readStock: (id: string) => Promise<StockLevel>;
+  invalidateCaches: () => void;
+};
+
+async function defaultAssignInStoreBarcodeDeps(): Promise<AssignInStoreBarcodeDeps> {
   const { generateUniqueInStoreBarcode } = await import('@/lib/domains/catalog/inStoreBarcode');
-  const MAX_ASSIGN_ATTEMPTS = 8;
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < MAX_ASSIGN_ATTEMPTS; attempt += 1) {
-    const barcode = await generateUniqueInStoreBarcode(async (candidate) => {
+  return {
+    findProductBarcode: async (id) => {
+      const row = await prisma.product.findUnique({
+        where: { id },
+        select: { barcode: true },
+      });
+      return row?.barcode;
+    },
+    claimBarcode: async (id, barcode) => {
+      const updated = await prisma.product.updateMany({
+        where: { id, barcode: null },
+        data: { barcode },
+      });
+      return updated.count;
+    },
+    barcodeExists: async (candidate) => {
       const row = await prisma.product.findFirst({
         where: { barcode: candidate },
         select: { id: true },
       });
       return Boolean(row);
+    },
+    generateBarcode: (exists) => generateUniqueInStoreBarcode(exists),
+    readStock: (id) => readStockLevel(id),
+    invalidateCaches: () => invalidateInventoryCaches(),
+  };
+}
+
+export async function assignInStoreBarcode(
+  productId: string,
+  deps?: AssignInStoreBarcodeDeps
+): Promise<StockLevel> {
+  const resolved = deps ?? (await defaultAssignInStoreBarcodeDeps());
+  const currentBarcode = await resolved.findProductBarcode(productId);
+  if (!deps) {
+    const productRow = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, barcode: true },
     });
+    if (!productRow) throw new Error('Product not found.');
+    if (productRow.barcode?.trim()) {
+      return resolved.readStock(productId);
+    }
+  } else if (currentBarcode?.trim()) {
+    return resolved.readStock(productId);
+  }
+
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < MAX_ASSIGN_BARCODE_ATTEMPTS; attempt += 1) {
+    const barcode = await resolved.generateBarcode(resolved.barcodeExists);
     try {
-      await prisma.product.update({
-        where: { id: productId },
-        data: { barcode },
-      });
-      invalidateInventoryCaches();
-      return readStockLevel(productId);
+      const claimed = await resolved.claimBarcode(productId, barcode);
+      if (claimed === 1) {
+        resolved.invalidateCaches();
+        return resolved.readStock(productId);
+      }
+      const afterRace = (await resolved.findProductBarcode(productId))?.trim();
+      if (afterRace) {
+        return resolved.readStock(productId);
+      }
     } catch (error) {
       lastError = error;
       if (
