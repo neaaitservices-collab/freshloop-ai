@@ -39,6 +39,8 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncFailedSummary, setSyncFailedSummary] = useState<string | null>(null);
+  const [catalogSyncing, setCatalogSyncing] = useState(false);
+  const [catalogSyncSummary, setCatalogSyncSummary] = useState<string | null>(null);
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
 
   const refresh = useCallback(async () => {
@@ -59,6 +61,40 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   useEffect(() => {
     if (isOpen) void refresh();
   }, [isOpen, refresh]);
+
+  async function runCatalogSync(dryRun: boolean) {
+    setCatalogSyncing(true);
+    setError(null);
+    if (!dryRun) setCatalogSyncSummary(null);
+    try {
+      const res = await fetch('/api/admin/pos/catalog/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        created?: number;
+        updated?: number;
+        alreadyLinked?: number;
+        skipped?: number;
+        conflicts?: { externalItemId: string; name: string; reason: string }[];
+        dryRun?: boolean;
+      };
+      if (!res.ok) throw new Error(json.error ?? 'Catalog sync failed.');
+      const summary = `${json.created ?? 0} created at 0 stock · ${json.updated ?? 0} linked/updated · ${json.alreadyLinked ?? 0} already linked · ${json.conflicts?.length ?? 0} conflicts`;
+      if (dryRun) {
+        setCatalogSyncSummary(`Preview: ${summary}`);
+      } else {
+        setCatalogSyncSummary(summary);
+        await refresh();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Catalog sync failed.');
+    } finally {
+      setCatalogSyncing(false);
+    }
+  }
 
   async function runSync() {
     setSyncing(true);
@@ -148,6 +184,14 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
             {syncFailedSummary}
           </p>
         ) : null}
+        {catalogSyncSummary ? (
+          <p
+            className="mb-4 rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-3 py-2 text-sm text-emerald-100"
+            role="status"
+          >
+            {catalogSyncSummary}
+          </p>
+        ) : null}
 
         <div className="space-y-4">
           <article className="rounded-xl border border-slate-700 bg-slate-950/60 p-4">
@@ -169,7 +213,23 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                 {square?.connected ? (
                   <>
                     <Button type="button" variant="secondary" disabled={syncing} onClick={() => void runSync()}>
-                      {syncing ? 'Syncing…' : 'Sync now'}
+                      {syncing ? 'Syncing…' : 'Sync sales'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={catalogSyncing}
+                      onClick={() => void runCatalogSync(false)}
+                    >
+                      {catalogSyncing ? 'Syncing catalog…' : 'Sync POS catalog'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={catalogSyncing}
+                      onClick={() => void runCatalogSync(true)}
+                    >
+                      Preview catalog
                     </Button>
                     <Button
                       type="button"

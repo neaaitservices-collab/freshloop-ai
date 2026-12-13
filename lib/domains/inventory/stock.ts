@@ -151,9 +151,19 @@ export function signedCaseDeltaFromSellableQty(
   return { qtyCases, snapshot };
 }
 
+export class ProductBarcodeConflictError extends Error {
+  readonly statusCode = 409;
+
+  constructor() {
+    super('That barcode / POS SKU is already assigned to another item.');
+    this.name = 'ProductBarcodeConflictError';
+  }
+}
+
 export interface StockLevel {
   productId: string;
   name: string;
+  barcode: string | null;
   supplier: string;
   department: string;
   /** Display category (aligned with department for catalog filters). */
@@ -449,6 +459,7 @@ export function planShelfAdjustment(input: {
 export function buildStockLevel(input: {
   productId: string;
   name: string;
+  barcode?: string | null;
   supplier: string | null;
   department?: string | null;
   origin?: string | null;
@@ -536,6 +547,7 @@ export function buildStockLevel(input: {
   const base = {
     productId: input.productId,
     name: input.name,
+    barcode: input.barcode?.trim() || null,
     supplier: input.supplier?.trim() || 'Unassigned supplier',
     department,
     productType: input.unitType,
@@ -809,6 +821,7 @@ const stockCache = new Map<string, { at: number; gen: number; value: Promise<Sto
 interface StockLevelRow {
   productId: string;
   name: string;
+  barcode: string | null;
   supplier: string | null;
   department: string;
   departmentId?: string | null;
@@ -852,6 +865,7 @@ function stockLevelFromRow(
     ...buildStockLevel({
       productId: row.productId,
       name: row.name,
+      barcode: row.barcode,
       supplier: row.supplier,
       department: row.department,
       origin: row.origin,
@@ -949,6 +963,7 @@ async function queryStockLevelRows(
       SELECT
         p.id AS "productId",
         p.name,
+        p.barcode,
         p.supplier,
         ${departmentColumns},
         p.origin,
@@ -1024,6 +1039,7 @@ async function queryStockLevelRows(
     SELECT
       p.id AS "productId",
       p.name,
+      p.barcode,
       p.supplier,
       ${departmentColumns},
       p.origin,
@@ -1116,6 +1132,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
         SELECT
           p.id AS "productId",
           p.name,
+          p.barcode,
           p.supplier,
           ${departmentColumns},
           p.origin,
@@ -1518,6 +1535,31 @@ export async function removeProductFromCatalog(productId: string): Promise<void>
     data: { catalogActive: false },
   });
   invalidateInventoryCaches();
+}
+
+export async function setProductBarcode(
+  productId: string,
+  barcode: string | null
+): Promise<StockLevel> {
+  const next = barcode?.trim().slice(0, 64) || null;
+  try {
+    await prisma.product.update({
+      where: { id: productId },
+      data: { barcode: next },
+    });
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: string }).code === 'P2002'
+    ) {
+      throw new ProductBarcodeConflictError();
+    }
+    throw error;
+  }
+  invalidateInventoryCaches();
+  return readStockLevel(productId);
 }
 
 export async function setSupplier(productId: string, supplier: string): Promise<StockLevel> {

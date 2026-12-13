@@ -5,6 +5,7 @@ export interface PosCatalogItem {
   name: string;
   sku: string | null;
   barcode: string | null;
+  retailPrice?: number | null;
 }
 
 export interface PosSyncWindow {

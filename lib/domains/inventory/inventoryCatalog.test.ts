@@ -11,6 +11,7 @@ function row(department: string, name: string): StockLevel {
   return {
     productId: name,
     name,
+    barcode: null,
     supplier: 'Vendor',
     department,
     category: department,

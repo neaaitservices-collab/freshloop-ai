@@ -144,6 +144,7 @@ export function ItemSettingsModal({
   onRemoveFromCatalog?: () => Promise<void>;
   onSaveMetadata: (payload: {
     name?: string;
+    barcode?: string | null;
     department: string;
     supplier: string;
     origin: string;
@@ -168,6 +169,8 @@ export function ItemSettingsModal({
   const [tab, setTab] = useState<TabId>('overview');
   const [itemName, setItemName] = useState('');
   const [itemNameError, setItemNameError] = useState<string | null>(null);
+  const [barcode, setBarcode] = useState('');
+  const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [department, setDepartment] = useState('');
   const loadedDepartments = useDepartmentOptions();
   const departmentOptions = useMemo(() => {
@@ -242,6 +245,8 @@ export function ItemSettingsModal({
     setTab('overview');
     setItemName(row.name ?? '');
     setItemNameError(null);
+    setBarcode(row.barcode ?? '');
+    setBarcodeError(null);
     setDepartment(row.department);
     setSupplier(row.supplier);
     setOrigin(row.origin ?? '');
@@ -611,6 +616,25 @@ export function ItemSettingsModal({
                       <p className="mt-2 text-sm font-semibold text-amber-200">{itemNameError}</p>
                     ) : null}
                   </label>
+                  <label className="block sm:col-span-2">
+                    <span className={LABEL}>Barcode / POS SKU</span>
+                    <input
+                      value={barcode}
+                      onChange={(e) => {
+                        setBarcode(e.target.value);
+                        if (barcodeError) setBarcodeError(null);
+                      }}
+                      maxLength={64}
+                      placeholder="Scan or type PLU / UPC"
+                      className={INPUT}
+                    />
+                    <span className="mt-1.5 block text-[11px] leading-relaxed text-slate-600">
+                      Used for POS catalog sync and register scans. Leave blank to clear.
+                    </span>
+                    {barcodeError ? (
+                      <p className="mt-2 text-sm font-semibold text-amber-200">{barcodeError}</p>
+                    ) : null}
+                  </label>
                   <label className="block sm:col-span-1">
                     <span className={LABEL}>Department</span>
                     <select value={department} onChange={(e) => setDepartment(e.target.value)} className={INPUT}>
@@ -768,8 +792,10 @@ export function ItemSettingsModal({
                       setBusy(null);
                       return;
                     }
+                    const trimmedBarcode = barcode.trim();
                     void onSaveMetadata({
                       name: trimmedName,
+                      barcode: trimmedBarcode ? trimmedBarcode : null,
                       department,
                       supplier,
                       origin,
@@ -783,7 +809,11 @@ export function ItemSettingsModal({
                           caught instanceof Error && caught.message.trim()
                             ? caught.message
                             : 'Could not save metadata.';
-                        setError(message);
+                        if (message.includes('barcode') || message.includes('POS SKU')) {
+                          setBarcodeError(message);
+                        } else {
+                          setError(message);
+                        }
                       })
                       .finally(() => setBusy(null));
                   }}

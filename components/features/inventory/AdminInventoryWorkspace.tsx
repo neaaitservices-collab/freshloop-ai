@@ -7,6 +7,8 @@ import { useStableNavRole } from '@/hooks/use-stable-nav-role';
 import { InventoryFilterBar } from '@/components/features/inventory/InventoryFilterBar';
 import { InventoryDataGrid } from '@/components/features/inventory/InventoryDataGrid';
 import { ItemSettingsModal } from '@/components/features/inventory/ItemSettingsModal';
+import { CatalogImportModal } from '@/components/features/inventory/CatalogImportModal';
+import { Button } from '@/components/ui/Button';
 import {
   applyInventoryFilters,
   EMPTY_INVENTORY_FILTERS,
@@ -98,6 +100,8 @@ export function AdminInventoryWorkspace({
   const canRemoveFromCatalog = effectiveRole === 'ADMIN';
   const isAdmin = effectiveRole === 'ADMIN';
   const canSetStorePull = effectiveRole != null && isManager(effectiveRole);
+  const canImportCatalog = canSetStorePull;
+  const [importOpen, setImportOpen] = useState(false);
   const shownPullDays = pendingPullDays ?? pullDays;
 
   const saveStorePull = async (days: PullSensitivityDays) => {
@@ -479,15 +483,24 @@ export function AdminInventoryWorkspace({
         </CollapsibleSection>
       ) : null}
 
-      <InventoryFilterBar
-        filters={filters}
-        onChange={setFilters}
-        groupBy={groupBy}
-        onGroupBy={setGroupBy}
-        options={filterOptions}
-        resultCount={filtersActive ? filteredTotal : catalogTotal}
-        onReset={() => setGroupBy('department')}
-      />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 flex-1">
+        <InventoryFilterBar
+          filters={filters}
+          onChange={setFilters}
+          groupBy={groupBy}
+          onGroupBy={setGroupBy}
+          options={filterOptions}
+          resultCount={filtersActive ? filteredTotal : catalogTotal}
+          onReset={() => setGroupBy('department')}
+        />
+        </div>
+        {canImportCatalog ? (
+          <Button type="button" variant="secondary" className="shrink-0" onClick={() => setImportOpen(true)}>
+            Import catalog
+          </Button>
+        ) : null}
+      </div>
 
       {groupBy === 'none' ? (
         <InventoryCatalogPagination
@@ -556,6 +569,7 @@ export function AdminInventoryWorkspace({
             body: JSON.stringify({
               productId: modalRow.productId,
               ...(payload.name !== undefined ? { name: payload.name } : {}),
+              ...(payload.barcode !== undefined ? { barcode: payload.barcode } : {}),
               department: payload.department,
               supplier: payload.supplier,
               origin: payload.origin || null,
@@ -683,6 +697,25 @@ export function AdminInventoryWorkspace({
             skipStatsRefresh: true,
           });
           return json.audit ?? null;
+        }}
+      />
+
+      <CatalogImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => {
+          preferLocalSliceRef.current = false;
+          void loadCatalogPage(catalogOffset);
+          void (async () => {
+            try {
+              const rows = await fetchInventoryLevelsAll();
+              setFullCatalog(rows);
+              initialCatalogRef.current = rows;
+            } catch {
+              /* keep partial refresh */
+            }
+          })();
+          notifyInventoryUpdated({ source: 'level-patch' });
         }}
       />
     </section>

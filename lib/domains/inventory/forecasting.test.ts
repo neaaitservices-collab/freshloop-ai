@@ -16,6 +16,7 @@ function baseRow(overrides: Partial<StockLevel> = {}): StockLevel {
   return {
     productId: 'p1',
     name: 'Apples',
+    barcode: null,
     supplier: 'Farm Co',
     department: 'PRODUCE',
     category: 'PRODUCE',

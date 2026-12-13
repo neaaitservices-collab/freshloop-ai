@@ -75,10 +75,21 @@ export const volumetricScrapBodySchema = z
   })
   .strip();
 
+const barcodePatchSchema = z
+  .union([z.string().max(64), z.literal(''), z.null()])
+  .optional()
+  .transform((value): string | null | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    const trimmed = sanitizePlainText(value.trim(), 64);
+    return trimmed || null;
+  });
+
 export const inventoryLevelsPatchSchema = z
   .object({
     productId: productIdSchema,
     name: itemNamePatchSchema.optional(),
+    barcode: barcodePatchSchema,
     action: z.enum(['rescue', 'waste', 'markdown']).optional(),
     parCases: numericInput(z.number().finite().min(0).max(100_000)).optional(),
     supplier: optionalSafeText(200),
@@ -109,6 +120,19 @@ export const inventoryLevelsPatchSchema = z
     if (!message) return;
     ctx.addIssue({ code: 'custom', message, path: ['yieldMeasureUnit'] });
   });
+
+export const catalogImportBodySchema = z
+  .object({
+    csv: z.string().min(1),
+    dryRun: z.boolean().optional(),
+  })
+  .strict();
+
+export const posCatalogSyncBodySchema = z
+  .object({
+    dryRun: z.boolean().optional(),
+  })
+  .strict();
 
 export const inventoryLevelsQuerySchema = z.object({
   auditProductId: productIdSchema.optional(),
