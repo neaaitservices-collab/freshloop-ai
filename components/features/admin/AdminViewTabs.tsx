@@ -123,7 +123,6 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
             <li key={tab.href} className="shrink-0">
               <Link
                 href={hrefFor(tab.href)}
-                prefetch={false}
                 aria-current={active ? 'page' : undefined}
                 onClick={(event) =>
                   tabNavigate(event, tab.href, hrefFor(tab.href), setPendingHref, startTransition, (url) =>

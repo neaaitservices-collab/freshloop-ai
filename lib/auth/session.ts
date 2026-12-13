@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { auth } from '@/auth';
 import { loadStaffAuthRow } from '@/lib/auth/loadStaffAuth';
 import {
@@ -39,7 +40,7 @@ async function readAuthSession(): Promise<SessionLike> {
  * The signed JWT supplies the user id only. Role and account status come from `staff_users`.
  * A deleted user, a user with no password, an unknown role, or a failed lookup does not authorize.
  */
-export async function getSessionUser(deps?: SessionDeps): Promise<AuthSessionUser | null> {
+async function loadSessionUser(deps?: SessionDeps): Promise<AuthSessionUser | null> {
   const readSession = deps?.readSession ?? readAuthSession;
   const loadStaff = deps?.loadStaff ?? loadStaffAuthRow;
   const session = await readSession();
@@ -63,6 +64,18 @@ export async function getSessionUser(deps?: SessionDeps): Promise<AuthSessionUse
   const resolved = resolveStaffLookup({ ok: true, row });
   if (resolved.status !== 'active') return null;
   return resolved.user;
+}
+
+/**
+ * One `auth()` plus staff lookup per request on the default path.
+ * The root layout and `guardFreshPage` / `requireRoles` share it.
+ * Injected `deps` skip the cache so each test keeps its own fakes.
+ */
+const getCachedSessionUser = cache(async () => loadSessionUser());
+
+export async function getSessionUser(deps?: SessionDeps): Promise<AuthSessionUser | null> {
+  if (!deps) return getCachedSessionUser();
+  return loadSessionUser(deps);
 }
 
 export async function requireSessionUser(deps?: SessionDeps): Promise<AuthSessionUser> {

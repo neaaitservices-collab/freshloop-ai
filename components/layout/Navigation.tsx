@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useTransition, type MouseEvent } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   ChefHat,
   ClipboardList,
   Leaf,
+  Loader2,
   Package,
   PanelLeft,
   User,
@@ -16,6 +17,12 @@ import {
 } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { navItemsForRole, type NavItem } from '@/lib/navigation/navItems';
+import {
+  navItemAppearsActive,
+  navItemShowsPendingCue,
+  reconcileNavPendingHref,
+  shouldInterceptNavClick,
+} from '@/lib/navigation/navPendingSelection';
 import { phoneBarItems } from '@/lib/navigation/phoneNav';
 import { homePathForRole } from '@/lib/utils/roleRouting';
 import { isManager, ROLE_LABELS, type RoleName } from '@/lib/utils/roles';
@@ -44,11 +51,19 @@ function brandHref(role: RoleName | null): string {
   return homePathForRole(role ?? undefined);
 }
 
-function isActive(pathname: string, href: string) {
-  if (href === '/admin' && pathname.startsWith('/admin/executive')) return false;
-  if (href === '/inventory' && pathname.startsWith('/inventory/floor')) return false;
-  if (href === '/inventory/floor' && pathname.startsWith('/inventory/floor')) return true;
-  return pathname === href || pathname.startsWith(`${href}/`);
+function navNavigate(
+  event: MouseEvent<HTMLAnchorElement>,
+  href: string,
+  setPendingHref: (href: string | null) => void,
+  startTransition: (callback: () => void) => void,
+  push: (url: string) => void
+) {
+  if (!shouldInterceptNavClick(event)) return;
+  event.preventDefault();
+  setPendingHref(href);
+  startTransition(() => {
+    push(href);
+  });
 }
 
 function syncMobileNavHeightCssVar(navEl: HTMLElement | null) {
@@ -69,8 +84,11 @@ function syncMobileNavHeightCssVar(navEl: HTMLElement | null) {
 
 export function Navigation() {
   const pathname = usePathname();
+  const router = useRouter();
   const { activeUser, signOutUser } = useRole();
   const [collapsed, setCollapsed] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
   const mobileNavRef = useRef<HTMLElement | null>(null);
   const role = activeUser?.role ?? null;
   const items = navItemsForRole(role).map((item) => withIcon(item, role));
@@ -99,6 +117,21 @@ export function Navigation() {
     };
   }, [phoneNav.length, pathname]);
 
+  useEffect(() => {
+    setPendingHref((current) => reconcileNavPendingHref(pathname, current, true));
+  }, [pathname]);
+
+  useEffect(() => {
+    setPendingHref((current) => reconcileNavPendingHref(pathname, current, isPending));
+  }, [pathname, isPending]);
+
+  const navBusy =
+    pendingHref !== null && navItemShowsPendingCue(pathname, pendingHref, pendingHref);
+
+  function onNavigate(event: MouseEvent<HTMLAnchorElement>, href: string) {
+    navNavigate(event, href, setPendingHref, startTransition, (url) => router.push(url));
+  }
+
   return (
     <>
       <aside
@@ -107,20 +140,22 @@ export function Navigation() {
         }`}
       >
         <div className={`flex items-center gap-2 px-3 py-4 ${collapsed ? 'justify-center' : ''}`}>
-          <Link href={brandHref(role)} prefetch={false} className="flex items-center gap-2">
+          <Link href={brandHref(role)} className="flex items-center gap-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-900/50 text-blue-200 ring-1 ring-blue-800/60">
               <Leaf className="h-5 w-5" />
             </span>
             {collapsed ? null : <span className="text-base font-black text-slate-100">FreshLoop</span>}
           </Link>
         </div>
-        <nav className="flex-1 space-y-1 px-2">
+        <nav className="flex-1 space-y-1 px-2" aria-busy={navBusy}>
           {items.map((item) => (
               <NavRow
                 key={item.id}
                 item={item}
-                active={item.href ? isActive(pathname, item.href) : false}
+                active={navItemAppearsActive(pathname, item.href, pendingHref)}
+                pending={navItemShowsPendingCue(pathname, item.href, pendingHref)}
                 collapsed={collapsed}
+                onNavigate={onNavigate}
               />
             ))}
         </nav>
@@ -156,7 +191,7 @@ export function Navigation() {
       </aside>
 
       <header className="sticky top-0 z-40 flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/95 px-3 py-3 backdrop-blur-xl md:hidden">
-        <Link href={brandHref(role)} prefetch={false} className="flex items-center gap-2">
+        <Link href={brandHref(role)} className="flex items-center gap-2">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-900/50 text-blue-200 ring-1 ring-blue-800/60">
             <Leaf className="h-4 w-4" />
           </span>
@@ -178,6 +213,7 @@ export function Navigation() {
         ref={mobileNavRef}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800 bg-slate-950/95 px-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur-xl md:hidden"
         aria-label="Primary"
+        aria-busy={navBusy}
       >
         <ul
           className="grid"
@@ -189,7 +225,9 @@ export function Navigation() {
             <li key={shown.id} className="min-w-0">
               <PhoneNavLink
                 item={shown}
-                active={shown.href ? isActive(pathname, shown.href) : false}
+                active={navItemAppearsActive(pathname, shown.href, pendingHref)}
+                pending={navItemShowsPendingCue(pathname, shown.href, pendingHref)}
+                onNavigate={onNavigate}
               />
             </li>
           ))}
@@ -199,14 +237,36 @@ export function Navigation() {
   );
 }
 
-function PhoneNavLink({ item, active }: { item: ShownNavItem; active: boolean }) {
+function PhoneNavLink({
+  item,
+  active,
+  pending,
+  onNavigate,
+}: {
+  item: ShownNavItem;
+  active: boolean;
+  pending: boolean;
+  onNavigate: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
+}) {
   const Icon = item.icon;
   const className = `flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs font-bold ${
     active ? 'text-emerald-400' : 'text-slate-500'
   }`;
   return (
-    <Link href={item.href} prefetch={false} className={className} title={item.label}>
-      <Icon className="h-5 w-5 shrink-0" />
+    <Link
+      href={item.href}
+      className={className}
+      title={item.label}
+      aria-current={active ? 'page' : undefined}
+      aria-busy={pending || undefined}
+      onClick={(event) => onNavigate(event, item.href)}
+    >
+      <span className="relative inline-flex">
+        <Icon className="h-5 w-5 shrink-0" />
+        {pending ? (
+          <Loader2 className="absolute -right-1.5 -top-1 size-3 animate-spin" aria-hidden />
+        ) : null}
+      </span>
       <span className="max-w-full truncate">{item.label}</span>
     </Link>
   );
@@ -215,11 +275,15 @@ function PhoneNavLink({ item, active }: { item: ShownNavItem; active: boolean })
 function NavRow({
   item,
   active,
+  pending,
   collapsed,
+  onNavigate,
 }: {
   item: ShownNavItem;
   active: boolean;
+  pending: boolean;
   collapsed: boolean;
+  onNavigate: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }) {
   const Icon = item.icon;
   const className = `flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
@@ -230,9 +294,17 @@ function NavRow({
       : 'text-slate-300 hover:bg-slate-800/50 hover:text-slate-100'
   }`;
   return (
-    <Link href={item.href} prefetch={false} className={className} title={item.label}>
+    <Link
+      href={item.href}
+      className={className}
+      title={item.label}
+      aria-current={active ? 'page' : undefined}
+      aria-busy={pending || undefined}
+      onClick={(event) => onNavigate(event, item.href)}
+    >
       <Icon className="h-4 w-4 shrink-0" />
       {collapsed ? null : item.label}
+      {pending ? <Loader2 className="size-3.5 shrink-0 animate-spin opacity-80" aria-hidden /> : null}
     </Link>
   );
 }
