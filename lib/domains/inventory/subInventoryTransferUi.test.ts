@@ -46,6 +46,7 @@ function level(partial: Partial<StockLevel> & Pick<StockLevel, 'productId'>): St
     low: partial.low ?? false,
     receiveCaseCost: null,
     pullSensitivityDays: null,
+    rotationMode: 'FRESHNESS_WINDOW',
     pullDays: partial.pullDays ?? 3,
     caseRetailPrice: null,
     retailPrice: 4.69,

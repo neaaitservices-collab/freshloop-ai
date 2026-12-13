@@ -53,6 +53,10 @@ import {
   parseProductPullOverride,
   type PullSensitivityDays,
 } from '@/lib/domains/inventory/pullSensitivity';
+import {
+  normalizeRotationMode,
+  type RotationMode,
+} from '@/lib/domains/inventory/rotationMode';
 import { cn } from '@/lib/utils/cn';
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
@@ -144,6 +148,7 @@ export function ItemSettingsModal({
     supplier: string;
     origin: string;
     pullSensitivityDays: PullSensitivityDays | null;
+    rotationMode: RotationMode;
     parCases: number;
   }) => Promise<void>;
   onSaveCase: (payload: {
@@ -184,6 +189,7 @@ export function ItemSettingsModal({
   } = useStorePullSensitivityDays(storePullDays);
   const storeDefaultParCases = useStoreDefaultParCases();
   const [pullSensitivityDays, setPullSensitivityDays] = useState<PullSensitivityDays | null>(null);
+  const [rotationMode, setRotationMode] = useState<RotationMode>('FRESHNESS_WINDOW');
   const [followStorePar, setFollowStorePar] = useState(true);
   const [customParCases, setCustomParCases] = useState('2');
   const [packSize, setPackSize] = useState('1');
@@ -240,6 +246,7 @@ export function ItemSettingsModal({
     setSupplier(row.supplier);
     setOrigin(row.origin ?? '');
     setPullSensitivityDays(parseProductPullOverride(row.pullSensitivityDays));
+    setRotationMode(normalizeRotationMode(row.rotationMode));
     const atStorePar = row.parCases === storeDefaultParCases;
     setFollowStorePar(atStorePar);
     setCustomParCases(String(row.parCases > 0 ? row.parCases : storeDefaultParCases));
@@ -646,6 +653,44 @@ export function ItemSettingsModal({
                 </div>
                 <div className="mt-5 border-t border-slate-800/80 pt-5">
                   <p className={LABEL}>Pull / freshness window</p>
+                  <p className="mt-3 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Lot rotation
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setRotationMode('FRESHNESS_WINDOW')}
+                      className={cn(
+                        'min-h-11 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition',
+                        rotationMode === 'FRESHNESS_WINDOW'
+                          ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                          : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                      )}
+                    >
+                      Freshness window (FIFO)
+                      <span className="mt-1 block text-[10px] font-medium leading-snug text-slate-500">
+                        Pulls oldest delivery first. Best for bulk produce without a printed date.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRotationMode('EXPIRATION_DATE')}
+                      className={cn(
+                        'min-h-11 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition',
+                        rotationMode === 'EXPIRATION_DATE'
+                          ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                          : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                      )}
+                    >
+                      Expiration date (FEFO)
+                      <span className="mt-1 block text-[10px] font-medium leading-snug text-slate-500">
+                        Pulls soonest printed expiry date first. Best for packaged and dated items.
+                      </span>
+                    </button>
+                  </div>
+                  <p className="mt-4 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Pull window (days)
+                  </p>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500">
                     Flag this SKU for rescue when shelf life is within N days. Active window:{' '}
                     {storePullReady && storePullDefault != null ? (
@@ -729,6 +774,7 @@ export function ItemSettingsModal({
                       supplier,
                       origin,
                       pullSensitivityDays,
+                      rotationMode,
                       parCases,
                     })
                       .then(() => setMessage('Metadata saved.'))

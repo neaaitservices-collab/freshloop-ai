@@ -60,6 +60,11 @@ import {
   parseProductPullOverride,
   type PullSensitivityDays,
 } from '@/lib/domains/inventory/pullSensitivity';
+import {
+  effectiveLotDaysRemaining,
+  normalizeRotationMode,
+  type RotationMode,
+} from '@/lib/domains/inventory/rotationMode';
 import { matchProduct, selectPurchaseProductByName } from '@/lib/domains/inventory/productMatching';
 import { getCatalogProductNames } from '@/lib/domains/inventory/catalogProductIndex';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
@@ -181,6 +186,8 @@ export interface StockLevel {
   receiveCaseCost: number | null;
   /** Per-SKU override (2–4). Null = store default. */
   pullSensitivityDays: number | null;
+  /** Lot consumption order and pull-day basis for this SKU. */
+  rotationMode: RotationMode;
   /** Resolved pull window for alerts and floor rescue (2–4). */
   pullDays: number;
   caseRetailPrice: number | null;
@@ -467,6 +474,7 @@ export function buildStockLevel(input: {
   daysRemaining?: number | null;
   pullSensitivityDays?: number | null;
   pullDays?: number;
+  rotationMode?: RotationMode;
 }): StockLevel {
   const department = input.department?.trim() || 'PRODUCE';
   const packFields = normalizeProductPackFields({
@@ -565,6 +573,7 @@ export function buildStockLevel(input: {
     markdownPct,
     daysRemaining: Number.isFinite(input.daysRemaining) ? Number(input.daysRemaining) : 7,
     pullSensitivityDays: parseProductPullOverride(input.pullSensitivityDays),
+    rotationMode: normalizeRotationMode(input.rotationMode),
     pullDays: normalizePullSensitivityDays(input.pullDays ?? 3),
   };
   return {
@@ -644,6 +653,7 @@ export async function updateProductCatalogMeta(input: {
   supplier?: string;
   origin?: string | null;
   pullSensitivityDays?: number | null;
+  rotationMode?: RotationMode;
   actorId?: string;
 }): Promise<StockLevel> {
   const data: {
@@ -653,6 +663,7 @@ export async function updateProductCatalogMeta(input: {
     supplier?: string;
     origin?: string | null;
     pullSensitivityDays?: number | null;
+    rotationMode?: RotationMode;
   } = {};
   if (input.name !== undefined) {
     const nextName = sanitizePlainText(input.name, 160);
@@ -681,6 +692,9 @@ export async function updateProductCatalogMeta(input: {
       input.pullSensitivityDays === null
         ? null
         : parseProductPullOverride(input.pullSensitivityDays);
+  }
+  if (input.rotationMode !== undefined) {
+    data.rotationMode = normalizeRotationMode(input.rotationMode);
   }
 
   await prisma.$transaction(async (tx) => {
@@ -724,12 +738,69 @@ function compareStockLevels(a: StockLevel, b: StockLevel): number {
   );
 }
 
-function daysUntil(expiration: Date | string | null, shelfLifeDays: number): number {
+function daysUntil(
+  expiration: Date | string | null,
+  shelfLifeDays: number,
+  now: Date = new Date()
+): number {
   const fallback = shelfLifeDays > 0 ? shelfLifeDays : 7;
   if (!expiration) return fallback;
   const time = expiration instanceof Date ? expiration.getTime() : new Date(expiration).getTime();
   if (!Number.isFinite(time)) return fallback;
-  return Math.ceil((time - Date.now()) / 86_400_000);
+  return Math.ceil((time - now.getTime()) / 86_400_000);
+}
+
+function parseStockRowDate(value: Date | string | null | undefined): Date | null {
+  if (value === null || value === undefined) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+export type StockDaysRemainingRowInput = Pick<
+  StockLevelRow,
+  | 'expirationDate'
+  | 'shelfLifeDays'
+  | 'lastReceiptAt'
+  | 'oldestOpenLotReceivedAt'
+  | 'rotationMode'
+>;
+
+/** Pure catalog-row pull days; used by stock aggregates and unit tests. */
+export function stockDaysRemainingFromCatalogRow(
+  row: StockDaysRemainingRowInput,
+  now: Date = new Date()
+): number {
+  const shelfLifeDays = row.shelfLifeDays ?? 7;
+  const mode = normalizeRotationMode(row.rotationMode);
+  const expirationDate = parseStockRowDate(row.expirationDate);
+
+  if (mode === 'EXPIRATION_DATE') {
+    const receivedAt = parseStockRowDate(row.lastReceiptAt) ?? new Date(0);
+    return effectiveLotDaysRemaining({
+      receivedAt,
+      expirationDate,
+      shelfLifeDays,
+      mode,
+      now,
+    });
+  }
+
+  const receivedAt =
+    parseStockRowDate(row.oldestOpenLotReceivedAt) ?? parseStockRowDate(row.lastReceiptAt);
+  if (!receivedAt) {
+    return daysUntil(expirationDate, shelfLifeDays, now);
+  }
+  return effectiveLotDaysRemaining({
+    receivedAt,
+    expirationDate,
+    shelfLifeDays,
+    mode,
+    now,
+  });
+}
+
+function stockDaysRemainingFromRow(row: StockDaysRemainingRowInput): number {
+  return stockDaysRemainingFromCatalogRow(row);
 }
 
 const STOCK_CACHE_MS = 60_000;
@@ -757,6 +828,7 @@ interface StockLevelRow {
   regularRetailPrice: number | null;
   shelfLifeDays: number | null;
   pullSensitivityDays: number | null;
+  rotationMode: string | null;
   expirationDate: Date | null;
   onHand: number;
   onHandCases: number;
@@ -766,6 +838,7 @@ interface StockLevelRow {
   hasStockHistory: boolean;
   posSoldInWindow?: number | null;
   lastReceiptAt: Date | null;
+  oldestOpenLotReceivedAt?: Date | null;
 }
 
 function stockLevelFromRow(
@@ -800,10 +873,12 @@ function stockLevelFromRow(
       caseRetailPrice: row.caseRetailPrice,
       retailPrice: row.retailPrice,
       regularRetailPrice: row.regularRetailPrice,
-      daysRemaining: daysUntil(row.expirationDate, row.shelfLifeDays ?? 7),
+      daysRemaining: stockDaysRemainingFromRow(row),
+      rotationMode: normalizeRotationMode(row.rotationMode),
     }),
     expirationDate: row.expirationDate ?? null,
     pullSensitivityDays: pullOverride,
+    rotationMode: normalizeRotationMode(row.rotationMode),
     pullDays,
     hasStockHistory: row.hasStockHistory === true,
     lastReceiptAt: row.lastReceiptAt ? new Date(row.lastReceiptAt).toISOString() : null,
@@ -836,6 +911,15 @@ function departmentSelectSql(tableReady: boolean): Prisma.Sql {
     return Prisma.sql`p.department::text AS department, p.department_id AS "departmentId"`;
   }
   return Prisma.sql`p.department::text AS department, NULL::text AS "departmentId"`;
+}
+
+function oldestOpenLotReceivedAtSubselect(): Prisma.Sql {
+  return Prisma.sql`(
+    SELECT MIN(l.received_at)
+    FROM inventory_lots l
+    WHERE l.product_id = p.id
+      AND l.qty_remaining > 0
+  )`;
 }
 
 function withDepartmentRef(
@@ -883,6 +967,7 @@ async function queryStockLevelRows(
         p."regularRetailPrice",
         p."shelfLifeDays",
         p."pull_sensitivity_days" AS "pullSensitivityDays",
+        p."rotation_mode"::text AS "rotationMode",
         (
           SELECT t2."expirationDate"
           FROM "Inventory_Transactions" t2
@@ -897,6 +982,7 @@ async function queryStockLevelRows(
           WHERE r."Product_ID" = p.id
             AND r."Transaction_Type" = 'Receive'::"TransactionType"
         ) AS "lastReceiptAt",
+        ${oldestOpenLotReceivedAtSubselect()} AS "oldestOpenLotReceivedAt",
         COALESCE(SUM(
           CASE
             WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
@@ -956,6 +1042,7 @@ async function queryStockLevelRows(
       p."regularRetailPrice",
       p."shelfLifeDays",
       p."pull_sensitivity_days" AS "pullSensitivityDays",
+      p."rotation_mode"::text AS "rotationMode",
       (
         SELECT t2."expirationDate"
         FROM "Inventory_Transactions" t2
@@ -970,6 +1057,7 @@ async function queryStockLevelRows(
         WHERE r."Product_ID" = p.id
           AND r."Transaction_Type" = 'Receive'::"TransactionType"
       ) AS "lastReceiptAt",
+      ${oldestOpenLotReceivedAtSubselect()} AS "oldestOpenLotReceivedAt",
       COALESCE(SUM(
         CASE
           WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
@@ -988,9 +1076,9 @@ async function queryStockLevelRows(
         CASE
           WHEN t."To_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
           WHEN t."From_Location" = 'Kitchen_Prep'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
-            ELSE 0
-          END
-        ), 0)::float8 AS "kitchenPrepQty",
+          ELSE 0
+        END
+      ), 0)::float8 AS "kitchenPrepQty",
       COALESCE(SUM(
         CASE
           WHEN t."To_Location" = 'Deli_Grab_N_Go'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
@@ -1046,8 +1134,10 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."regularRetailPrice",
           p."shelfLifeDays",
           p."pull_sensitivity_days" AS "pullSensitivityDays",
+          p."rotation_mode"::text AS "rotationMode",
           (ARRAY_AGG(t."expirationDate" ORDER BY t."timestamp" DESC) FILTER (WHERE t."expirationDate" IS NOT NULL))[1] AS "expirationDate",
           MAX(t."timestamp") FILTER (WHERE t."Transaction_Type" = 'Receive'::"TransactionType") AS "lastReceiptAt",
+          ${oldestOpenLotReceivedAtSubselect()} AS "oldestOpenLotReceivedAt",
           COALESCE(SUM(
             CASE
               WHEN t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"

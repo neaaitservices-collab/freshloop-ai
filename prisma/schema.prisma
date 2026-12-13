@@ -38,6 +38,11 @@ enum ManufacturingOperationStatus {
   void
 }
 
+enum RotationMode {
+  FRESHNESS_WINDOW
+  EXPIRATION_DATE
+}
+
 enum InventoryLocation {
   External_Vendor
   Main_Storage
@@ -182,6 +187,8 @@ model Product {
   shelfLifeDays      Int                    @default(7)
   /// Per-SKU pull/rescue window (2–4 days). Null uses store default.
   pullSensitivityDays Int?                  @map("pull_sensitivity_days")
+  /// Per-SKU lot rotation & pull flagging mode: FRESHNESS_WINDOW (FIFO) or EXPIRATION_DATE (FEFO).
+  rotationMode       RotationMode           @default(FRESHNESS_WINDOW) @map("rotation_mode")
   supplier           String?
   origin             String?
   standardCost       Float?

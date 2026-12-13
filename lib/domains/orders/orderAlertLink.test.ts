@@ -29,6 +29,7 @@ function row(patch: Partial<StockLevel> & Pick<StockLevel, 'productId' | 'name' 
     kitchenPrepQty: 0,
     receiveCaseCost: null,
     pullSensitivityDays: null,
+    rotationMode: 'FRESHNESS_WINDOW',
     pullDays: 3,
     caseRetailPrice: null,
     retailPrice: null,
