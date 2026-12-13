@@ -1,6 +1,15 @@
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import { optionalSafeText, productIdSchema, safeText } from '@/lib/security/schemas/common';
+import { sanitizePlainText } from '@/lib/security/sanitize';
+
+const itemNamePatchSchema = z
+  .string()
+  .max(320)
+  .transform((value) => value.trim())
+  .refine((value) => value.length > 0, { message: 'Item name is required.' })
+  .refine((value) => value.length <= 160, { message: 'Item name is too long.' })
+  .transform((value) => sanitizePlainText(value, 160));
 import {
   crossTypeConversionMessage,
   isYieldMeasureUnit,
@@ -68,6 +77,7 @@ export const volumetricScrapBodySchema = z
 export const inventoryLevelsPatchSchema = z
   .object({
     productId: productIdSchema,
+    name: itemNamePatchSchema.optional(),
     action: z.enum(['rescue', 'waste', 'markdown']).optional(),
     parCases: numericInput(z.number().finite().min(0).max(100_000)).optional(),
     supplier: optionalSafeText(200),
