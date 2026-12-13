@@ -8,12 +8,25 @@ const nextConfig: NextConfig = {
       dynamic: 0,
     },
   },
-  /** Prisma must load generated delegates from node_modules at runtime (not a stale Turbopack bundle). */
+  /**
+   * Prisma must load generated delegates from node_modules at runtime (not a stale Turbopack bundle).
+   * pdfjs-dist's legacy build dynamically imports ./pdf.worker.mjs next to itself. Bundling
+   * pdf.mjs into .next/server/chunks makes that import look for the worker inside the chunk
+   * directory, which is missing on Vercel.
+   */
   serverExternalPackages: [
     "@prisma/client",
     "@prisma/client/runtime/library",
     "prisma",
+    "pdfjs-dist",
   ],
+  outputFileTracingIncludes: {
+    // Turbopack matches the app file path. `[id]` is a glob character class,
+    // and the `/route` suffix keeps the worker off nested price-list handlers.
+    "/api/admin/suppliers/*/price-lists/route": [
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+    ],
+  },
   async headers() {
     const securityHeaders = [
       { key: "X-Content-Type-Options", value: "nosniff" },
