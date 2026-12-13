@@ -64,7 +64,7 @@ import { matchProduct, selectPurchaseProductByName } from '@/lib/domains/invento
 import { getCatalogProductNames } from '@/lib/domains/inventory/catalogProductIndex';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
 import {
-  applySupplierMatchWrites,
+  applySupplierMatchCreatesIfAbsent,
   normalizeLineNameKey,
   printedMatchValue,
   type SupplierMatchWrite,
@@ -707,7 +707,7 @@ export async function updateProductCatalogMeta(input: {
         supplierId,
       });
       if (writes.length > 0 && supplierId) {
-        await applySupplierMatchWrites(tx, supplierId, input.actorId, writes);
+        await applySupplierMatchCreatesIfAbsent(tx, supplierId, input.actorId, writes);
       }
     }
   });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { planRenameAliasWrite } from '@/lib/domains/inventory/stock';
+import { applySupplierMatchCreatesIfAbsent } from '@/lib/domains/receiving/supplierProductMatch';
 import { inventoryLevelsPatchSchema } from '@/lib/security/schemas/inventory';
 
 describe('inventoryLevelsPatchSchema name field', () => {
@@ -63,6 +64,36 @@ describe('planRenameAliasWrite', () => {
       }),
       []
     );
+  });
+
+  it('does not overwrite an existing alias owned by another product', async () => {
+    const writes = planRenameAliasWrite({
+      previousName: 'Hot House Tomatoes, ON',
+      newName: 'Tomatoes Hot House',
+      productId: 'prod_renamed',
+      supplierId: 'supplier_acme',
+    });
+    assert.equal(writes.length, 1);
+    const existing = { productId: 'prod_other', printedValue: 'Hot House Tomatoes, ON' };
+    let createCalls = 0;
+    let updateCalls = 0;
+    const db = {
+      $transaction: async () => undefined,
+      supplierProductMatch: {
+        findUnique: async () => existing,
+        create: async () => {
+          createCalls += 1;
+          return { id: 'new' };
+        },
+        update: async () => {
+          updateCalls += 1;
+          return { id: 'updated' };
+        },
+      },
+    };
+    await applySupplierMatchCreatesIfAbsent(db as never, 'supplier_acme', 'clerk_1', writes);
+    assert.equal(createCalls, 0);
+    assert.equal(updateCalls, 0);
   });
 
   it('returns no writes when supplierId is missing', () => {

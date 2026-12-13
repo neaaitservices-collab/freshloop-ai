@@ -358,6 +358,63 @@ async function withoutAbortingTransaction<T>(db: Db, run: () => Promise<T>): Pro
   }
 }
 
+/** Create learned links only when the (supplier, type, key) row is absent — never overwrite another SKU's alias. */
+export async function applySupplierMatchCreatesIfAbsent(
+  db: Db,
+  supplierId: string,
+  actorId: string,
+  writes: readonly SupplierMatchWrite[]
+): Promise<void> {
+  const supplier = supplierId.trim();
+  const actor = actorId.trim();
+  if (!supplier || !actor || writes.length === 0) return;
+  let warnedMissing = false;
+  const skipBecauseTableIsMissing = (error: unknown): boolean => {
+    if (!isMissingSupplierProductMatches(error)) return false;
+    if (!warnedMissing) {
+      warnedMissing = true;
+      warnMissingSupplierProductMatches();
+    }
+    return true;
+  };
+  for (const write of writes) {
+    if (write.action === 'delete' || !write.matchKey) continue;
+    const productId = write.productId?.trim() ?? '';
+    const printedValue = printedMatchValue(write.printedValue);
+    if (!productId || !printedValue) continue;
+    const where = {
+      supplierId_matchType_matchKey: {
+        supplierId: supplier,
+        matchType: write.matchType,
+        matchKey: write.matchKey,
+      },
+    };
+    try {
+      const existing = await withoutAbortingTransaction(db, () =>
+        db.supplierProductMatch.findUnique({ where, select: { productId: true } })
+      );
+      if (existing) continue;
+      await withoutAbortingTransaction(db, () =>
+        db.supplierProductMatch.create({
+          data: {
+            supplierId: supplier,
+            matchType: write.matchType,
+            matchKey: write.matchKey,
+            printedValue,
+            productId,
+            createdById: actor,
+            updatedById: actor,
+          },
+        })
+      );
+    } catch (error) {
+      if (skipBecauseTableIsMissing(error)) return;
+      if (isUniqueViolation(error)) continue;
+      throw error;
+    }
+  }
+}
+
 export async function applySupplierMatchWrites(
   db: Db,
   supplierId: string,
