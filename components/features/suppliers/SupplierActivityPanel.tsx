@@ -23,6 +23,13 @@ import { cn } from '@/lib/utils/cn';
 const FIELD =
   'mt-1.5 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-500/50';
 
+const VOID_REASON_PRESETS = [
+  'Wrong supplier',
+  'Duplicate',
+  'Test / bad scan',
+  'Unit mismatch',
+] as const;
+
 const TORONTO_TIME = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Toronto',
   month: 'short',
@@ -112,6 +119,8 @@ export function SupplierActivityPanel({
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [hideVoided, setHideVoided] = useState(true);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,7 +147,11 @@ export function SupplierActivityPanel({
     };
   }, [supplierId]);
 
-  const visibleItems = filterTimelineItems(items, filter);
+  const voidedCount = items.filter((item) => item.kind === 'activity' && Boolean(item.voidedAt)).length;
+  const filteredByChip = filterTimelineItems(items, filter);
+  const visibleItems = hideVoided
+    ? filteredByChip.filter((item) => !Boolean(item.voidedAt))
+    : filteredByChip;
 
   const reload = async () => {
     setError(null);
@@ -212,18 +225,33 @@ export function SupplierActivityPanel({
   const markReceived = async (activityId: string) => {
     setPendingId(activityId);
     setError(null);
+    setStatusMessage(null);
     try {
       const response = await fetch(`/api/admin/suppliers/${supplierId}/activity/${activityId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ creditStatus: 'RECEIVED' }),
       });
-      const json = (await response.json()) as { success?: boolean; error?: string };
+      const json = (await response.json()) as {
+        success?: boolean;
+        error?: string;
+        item?: SupplierTimelineItem;
+        openCredits?: OpenCredits;
+      };
       if (!response.ok || !json.success) {
         setError(json.error || 'Credit could not be marked received.');
         return;
       }
-      await reload();
+      if (json.item) {
+        const updated = json.item;
+        setItems((current) =>
+          current.map((row) => (row.kind === 'activity' && row.id === updated.id ? updated : row))
+        );
+        if (json.openCredits) setOpenCredits(json.openCredits);
+        setStatusMessage('Credit marked received.');
+      } else {
+        await reload();
+      }
     } catch {
       setError('Credit could not be marked received.');
     } finally {
@@ -234,20 +262,35 @@ export function SupplierActivityPanel({
   const voidRow = async (activityId: string) => {
     setPendingId(activityId);
     setError(null);
+    setStatusMessage(null);
     try {
       const response = await fetch(`/api/admin/suppliers/${supplierId}/activity/${activityId}/void`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voidReason }),
       });
-      const json = (await response.json()) as { success?: boolean; error?: string };
+      const json = (await response.json()) as {
+        success?: boolean;
+        error?: string;
+        item?: SupplierTimelineItem;
+        openCredits?: OpenCredits;
+      };
       if (!response.ok || !json.success) {
         setError(json.error || 'Activity could not be voided.');
         return;
       }
       setVoidingId(null);
       setVoidReason('');
-      await reload();
+      if (json.item) {
+        const updated = json.item;
+        setItems((current) =>
+          current.map((row) => (row.kind === 'activity' && row.id === updated.id ? updated : row))
+        );
+        if (json.openCredits) setOpenCredits(json.openCredits);
+        setStatusMessage('Row voided.');
+      } else {
+        await reload();
+      }
     } catch {
       setError('Activity could not be voided.');
     } finally {
@@ -298,6 +341,19 @@ export function SupplierActivityPanel({
             {ACTIVITY_FILTER_LABELS[id]}
           </button>
         ))}
+        <button
+          type="button"
+          aria-pressed={hideVoided}
+          onClick={() => setHideVoided((current) => !current)}
+          className={cn(
+            'min-h-11 rounded-full px-3 text-sm font-bold',
+            hideVoided
+              ? 'border border-slate-600 bg-slate-800 text-slate-200'
+              : 'border border-slate-700 text-slate-300 hover:bg-slate-800'
+          )}
+        >
+          {hideVoided ? `Hide voided (${voidedCount})` : `Show voided (${voidedCount})`}
+        </button>
       </div>
 
       {formOpen ? (
@@ -421,6 +477,12 @@ export function SupplierActivityPanel({
         </form>
       ) : null}
 
+      {statusMessage ? (
+        <p className="mt-3 text-sm text-emerald-300" role="status">
+          {statusMessage}
+        </p>
+      ) : null}
+
       {error ? (
         <p className="mt-3 text-sm text-amber-200" role="alert">
           {error}
@@ -475,7 +537,7 @@ export function SupplierActivityPanel({
                         disabled={pendingId === item.id}
                         onClick={() => void markReceived(item.id)}
                       >
-                        Mark received
+                        {pendingId === item.id ? 'Marking…' : 'Mark received'}
                       </Button>
                     ) : null}
                     {showVoid ? (
@@ -483,6 +545,7 @@ export function SupplierActivityPanel({
                         type="button"
                         variant="danger"
                         className="min-h-11"
+                        disabled={pendingId === item.id}
                         onClick={() => {
                           setVoidingId(item.id);
                           setVoidReason('');
@@ -501,6 +564,19 @@ export function SupplierActivityPanel({
                       void voidRow(item.id);
                     }}
                   >
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Quick reasons</p>
+                    <div className="flex flex-wrap gap-2">
+                      {VOID_REASON_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="min-h-11 rounded-full border border-slate-700 px-3 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                          onClick={() => setVoidReason(preset)}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
                       Void reason
                       <input
@@ -510,14 +586,28 @@ export function SupplierActivityPanel({
                         className={FIELD}
                       />
                     </label>
-                    <Button
-                      type="submit"
-                      variant="danger"
-                      className="min-h-11 w-full sm:w-auto"
-                      disabled={pendingId === item.id || !voidReason.trim()}
-                    >
-                      Void row
-                    </Button>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Button
+                        type="submit"
+                        variant="danger"
+                        className="min-h-11 flex-1"
+                        disabled={pendingId === item.id || !voidReason.trim()}
+                      >
+                        {pendingId === item.id ? 'Voiding…' : 'Void row'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="min-h-11 flex-1"
+                        disabled={pendingId === item.id}
+                        onClick={() => {
+                          setVoidingId(null);
+                          setVoidReason('');
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
                   </form>
                 ) : null}
               </li>

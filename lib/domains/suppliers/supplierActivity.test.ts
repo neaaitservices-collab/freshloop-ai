@@ -488,6 +488,63 @@ test('manual activity fields are validated per type', async () => {
   );
 });
 
+test('receive and void responses include refreshed openCredits', async () => {
+  const { db } = memoryDb({
+    activities: [
+      activity({
+        id: 'credit-a',
+        type: 'CREDIT',
+        amount: 10,
+        creditStatus: 'OPEN',
+        reason: 'SHORT',
+        invoiceRef: 'A',
+        source: 'MANUAL',
+        createdAt: at(2),
+      }),
+      activity({
+        id: 'credit-b',
+        type: 'CREDIT',
+        amount: 5,
+        creditStatus: 'OPEN',
+        reason: 'QUALITY',
+        invoiceRef: 'B',
+        source: 'MANUAL',
+        createdAt: at(3),
+      }),
+    ],
+  });
+
+  const received = await runSupplierActivity({
+    actor: actor('STORE_MANAGER'),
+    supplierId,
+    action: 'receive',
+    activityId: 'credit-a',
+    body: { creditStatus: 'RECEIVED' },
+    db,
+  });
+  assert.equal(received.status, 200);
+  const receivedCredits = received.body.openCredits as { total: number; count: number; label: string };
+  assert.equal(receivedCredits.count, 1);
+  assert.equal(receivedCredits.total, 5);
+  assert.equal(receivedCredits.label, 'Open credits $5.00 (1)');
+  assert.equal((received.body.item as SupplierTimelineItem).creditStatus, 'RECEIVED');
+
+  const voided = await runSupplierActivity({
+    actor: actor('ADMIN'),
+    supplierId,
+    action: 'void',
+    activityId: 'credit-b',
+    body: { voidReason: 'Duplicate' },
+    db,
+  });
+  assert.equal(voided.status, 200);
+  const voidCredits = voided.body.openCredits as { total: number; count: number; label: string };
+  assert.equal(voidCredits.count, 0);
+  assert.equal(voidCredits.total, 0);
+  assert.equal(voidCredits.label, 'Open credits $0.00 (0)');
+  assert.ok((voided.body.item as SupplierTimelineItem).voidedAt);
+});
+
 test('receive after void and a second void conflict, and another supplier’s id is not found', async () => {
   const { db } = memoryDb({
     suppliers: ['sup-2'],
