@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { authErrorResponse } from '@/lib/auth/http';
+import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
+import { listOpenInventoryLots, setInventoryLotExpiration } from '@/lib/domains/inventory/stock';
+import { productIdSchema } from '@/lib/security/schemas/common';
+import { z } from 'zod';
+
+export const dynamic = 'force-dynamic';
+
+const patchSchema = z.object({
+  productId: productIdSchema,
+  lotId: z.string().uuid(),
+  expirationDate: z.union([z.string().datetime(), z.literal(''), z.null()]),
+});
+
+export async function GET(req: NextRequest) {
+  try {
+    await requireManagerStaff();
+    const productId = productIdSchema.parse(req.nextUrl.searchParams.get('productId')?.trim() ?? '');
+    const lots = await listOpenInventoryLots(productId);
+    return NextResponse.json({ success: true, lots });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Open lots could not be loaded.');
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    await requireManagerStaff();
+    const body = patchSchema.parse(await req.json());
+    await setInventoryLotExpiration({
+      lotId: body.lotId,
+      productId: body.productId,
+      expirationDate: body.expirationDate,
+    });
+    const lots = await listOpenInventoryLots(body.productId);
+    return NextResponse.json({ success: true, lots });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Lot expiration could not be saved.');
+  }
+}

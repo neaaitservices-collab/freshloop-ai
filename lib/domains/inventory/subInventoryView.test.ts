@@ -43,6 +43,10 @@ function level(partial: Partial<StockLevel> & Pick<StockLevel, 'productId'>): St
     regularRetailPrice: 3,
     isMarkdown: false,
     daysRemaining: 5,
+    shelfLifeLabel: '5d',
+    shelfLifeMuted: false,
+    shelfInPullWindow: false,
+    shelfLifeDays: 7,
     ...rest,
   };
 }

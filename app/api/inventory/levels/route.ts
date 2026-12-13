@@ -24,6 +24,10 @@ import {
   setSupplier,
   setProductBarcode,
   ProductBarcodeConflictError,
+  setProductShelfLifeDays,
+  setProductPluCode,
+  assignInStoreBarcode,
+  setInventoryLotExpiration,
   updateCase,
   updateProductCatalogMeta,
   getLastStockOverrideAudit,
@@ -118,6 +122,25 @@ export async function PATCH(req: NextRequest) {
     );
     if (limited) return limited;
 
+    if (body.action === 'generateInStoreBarcode') {
+      await requireManagerStaff();
+      const level = await assignInStoreBarcode(productId);
+      return NextResponse.json({ success: true, level });
+    }
+    if (body.action === 'setLotExpiration') {
+      await requireManagerStaff();
+      if (!body.lotId) {
+        return NextResponse.json({ success: false, error: 'lotId is required.' }, { status: 400 });
+      }
+      await setInventoryLotExpiration({
+        lotId: body.lotId,
+        productId,
+        expirationDate: body.lotExpirationDate ?? null,
+      });
+      const level = await getStockLevel(productId);
+      return NextResponse.json({ success: true, level });
+    }
+
     const isPricingOrCatalogPatch =
       body.packSize !== undefined ||
       body.parCases !== undefined ||
@@ -127,6 +150,8 @@ export async function PATCH(req: NextRequest) {
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
       body.rotationMode !== undefined ||
+      body.shelfLifeDays !== undefined ||
+      body.pluCode !== undefined ||
       typeof body.supplier === 'string';
 
     if (isPricingOrCatalogPatch && !isManager(actor.role)) {
@@ -199,6 +224,8 @@ export async function PATCH(req: NextRequest) {
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
       body.rotationMode !== undefined ||
+      body.shelfLifeDays !== undefined ||
+      body.pluCode !== undefined ||
       body.parCases !== undefined
     ) {
       let level =
@@ -221,6 +248,12 @@ export async function PATCH(req: NextRequest) {
           : await getStockLevel(productId);
       if (body.barcode !== undefined) {
         level = await setProductBarcode(productId, body.barcode);
+      }
+      if (body.shelfLifeDays !== undefined) {
+        level = await setProductShelfLifeDays(productId, body.shelfLifeDays);
+      }
+      if (body.pluCode !== undefined) {
+        level = await setProductPluCode(productId, body.pluCode);
       }
       if (body.parCases !== undefined) {
         const parCases = Number(body.parCases);

@@ -14,15 +14,27 @@ type UnmatchedRow = {
   externalSku: string | null;
 };
 
+type SuggestedRow = {
+  matchId: string;
+  externalItemId: string;
+  externalName: string | null;
+  externalSku: string | null;
+  barcode: string | null;
+  suggestions: { productId: string; name: string; score: number }[];
+};
+
 type PosStatus = {
   square: {
     status: string;
     connected: boolean;
     lastSyncedLabel: string | null;
     merchantId: string | null;
+    salesSyncFrom: string | null;
+    salesSyncFromLabel: string | null;
   };
   comingSoon: readonly string[];
   unmatched: UnmatchedRow[];
+  suggestedMatches: SuggestedRow[];
 };
 
 type CatalogHit = { id: string; name: string; barcode: string | null };
@@ -41,6 +53,8 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [syncFailedSummary, setSyncFailedSummary] = useState<string | null>(null);
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [catalogSyncSummary, setCatalogSyncSummary] = useState<string | null>(null);
+  const [salesSyncSummary, setSalesSyncSummary] = useState<string | null>(null);
+  const [salesSyncFromInput, setSalesSyncFromInput] = useState('');
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
 
   const refresh = useCallback(async () => {
@@ -51,6 +65,10 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
       const json = (await res.json()) as PosStatus & { success?: boolean; error?: string };
       if (!res.ok) throw new Error(json.error ?? 'Could not load POS status.');
       setStatus(json);
+      const from = json.square?.salesSyncFrom;
+      if (from) {
+        setSalesSyncFromInput(from.slice(0, 16));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load POS status.');
     } finally {
@@ -78,11 +96,12 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
         updated?: number;
         alreadyLinked?: number;
         skipped?: number;
+        needReview?: number;
         conflicts?: { externalItemId: string; name: string; reason: string }[];
         dryRun?: boolean;
       };
       if (!res.ok) throw new Error(json.error ?? 'Catalog sync failed.');
-      const summary = `${json.created ?? 0} created at 0 stock · ${json.updated ?? 0} linked/updated · ${json.alreadyLinked ?? 0} already linked · ${json.conflicts?.length ?? 0} conflicts`;
+      const summary = `${json.created ?? 0} created · ${json.updated ?? 0} linked/updated · ${json.alreadyLinked ?? 0} already linked · ${json.needReview ?? 0} need review · ${json.conflicts?.length ?? 0} conflicts`;
       if (dryRun) {
         setCatalogSyncSummary(`Preview: ${summary}`);
       } else {
@@ -104,9 +123,14 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
       const res = await fetch('/api/admin/pos/sync', { method: 'POST' });
       const json = (await res.json()) as {
         error?: string;
+        skippedBeforeCutoff?: number;
         failed?: { externalOrderId: string; externalLineId: string; message: string }[];
       };
       if (!res.ok) throw new Error(json.error ?? 'Sync failed.');
+      const skipped = json.skippedBeforeCutoff ?? 0;
+      setSalesSyncSummary(
+        skipped > 0 ? `${skipped} skipped (before sync start)` : 'Sales sync complete.'
+      );
       const failedSummary = formatPosSyncFailedSummary(json.failed ?? []);
       if (failedSummary) setSyncFailedSummary(failedSummary);
       await refresh();
@@ -130,14 +154,40 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
     }));
   }
 
-  async function saveMatch(matchId: string, productId: string) {
+  async function saveMatch(matchId: string, productId: string, posBarcode?: string | null) {
     const res = await fetch('/api/admin/pos/matches', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ matchId, productId }),
+      body: JSON.stringify({ matchId, productId, posBarcode: posBarcode ?? undefined }),
+    });
+    const json = (await res.json()) as { error?: string; barcodeConflict?: boolean };
+    if (!res.ok) throw new Error(json.error ?? 'Could not save match.');
+    if (json.barcodeConflict) {
+      setError('Barcode already assigned to another catalog item.');
+    }
+    await refresh();
+  }
+
+  async function createCatalogFromPos(matchId: string) {
+    const res = await fetch('/api/admin/pos/matches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matchId }),
     });
     const json = (await res.json()) as { error?: string };
-    if (!res.ok) throw new Error(json.error ?? 'Could not save match.');
+    if (!res.ok) throw new Error(json.error ?? 'Could not create catalog item.');
+    await refresh();
+  }
+
+  async function saveSalesSyncFrom() {
+    if (!salesSyncFromInput) return;
+    const res = await fetch('/api/admin/pos/connection', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ salesSyncFrom: new Date(salesSyncFromInput).toISOString() }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (!res.ok) throw new Error(json.error ?? 'Could not save sync start date.');
     await refresh();
   }
 
@@ -184,6 +234,14 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
             {syncFailedSummary}
           </p>
         ) : null}
+        {salesSyncSummary ? (
+          <p
+            className="mb-4 rounded-xl border border-sky-500/35 bg-sky-950/35 px-3 py-2 text-sm text-sky-100"
+            role="status"
+          >
+            {salesSyncSummary}
+          </p>
+        ) : null}
         {catalogSyncSummary ? (
           <p
             className="mb-4 rounded-xl border border-emerald-500/35 bg-emerald-950/35 px-3 py-2 text-sm text-emerald-100"
@@ -207,6 +265,29 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                   <p className="mt-1 font-mono text-xs text-slate-500">
                     Last sync (Toronto): {square.lastSyncedLabel}
                   </p>
+                ) : null}
+                {square?.connected ? (
+                  <div className="mt-3 space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Sync sales from
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="datetime-local"
+                        className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+                        value={salesSyncFromInput}
+                        onChange={(e) => setSalesSyncFromInput(e.target.value)}
+                      />
+                      <Button type="button" variant="secondary" onClick={() => void saveSalesSyncFrom()}>
+                        Save
+                      </Button>
+                    </div>
+                    {square.salesSyncFromLabel ? (
+                      <p className="text-xs text-slate-500">
+                        Orders before {square.salesSyncFromLabel} (Toronto) are ignored.
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -266,6 +347,63 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
               {name.charAt(0) + name.slice(1).toLowerCase()} — Coming soon
             </article>
           ))}
+
+          <section>
+            <h3 className="text-sm font-bold text-slate-200">Review suggested matches</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Name suggestions never auto-link. Approve a match, merge duplicates, create a new catalog SKU,
+              or skip.
+            </p>
+            <ul className="mt-3 max-h-72 space-y-3 overflow-y-auto">
+              {(status?.suggestedMatches ?? [])
+                .filter((row) => row.suggestions.length > 0)
+                .map((row) => (
+                  <li key={row.matchId} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {row.externalName ?? row.externalItemId}
+                    </p>
+                    <p className="font-mono text-xs text-slate-500">
+                      Barcode {row.barcode ?? row.externalSku ?? '—'}
+                    </p>
+                    <ul className="mt-2 space-y-1">
+                      {row.suggestions.map((hit) => (
+                        <li
+                          key={hit.productId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/60 px-2 py-1.5"
+                        >
+                          <span className="text-sm text-slate-200">
+                            {hit.name}{' '}
+                            <span className="font-mono text-xs text-slate-500">
+                              {(hit.score * 100).toFixed(0)}%
+                            </span>
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              className="min-h-9 rounded-lg px-2 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+                              onClick={() =>
+                                void saveMatch(row.matchId, hit.productId, row.barcode)
+                              }
+                            >
+                              Approve
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => void createCatalogFromPos(row.matchId)}
+                      >
+                        Create new
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          </section>
 
           <section>
             <h3 className="text-sm font-bold text-slate-200">Unmatched POS items</h3>

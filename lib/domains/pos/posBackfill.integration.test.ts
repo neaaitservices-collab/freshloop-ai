@@ -351,7 +351,10 @@ test('syncSquareConnectionForStore backfills past cursor with adapterOverride', 
   const pastCursor = new Date('2026-06-01T20:43:00Z');
   await prisma.posConnection.update({
     where: { id: connection.id },
-    data: { lastSyncedAt: pastCursor },
+    data: {
+      lastSyncedAt: pastCursor,
+      salesSyncFrom: new Date('2026-06-01T00:00:00Z'),
+    },
   });
 
   const orderId = `ord-backfill-${stamp}`;

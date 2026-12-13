@@ -90,7 +90,15 @@ export const inventoryLevelsPatchSchema = z
     productId: productIdSchema,
     name: itemNamePatchSchema.optional(),
     barcode: barcodePatchSchema,
-    action: z.enum(['rescue', 'waste', 'markdown']).optional(),
+    action: z
+      .enum([
+        'rescue',
+        'waste',
+        'markdown',
+        'generateInStoreBarcode',
+        'setLotExpiration',
+      ])
+      .optional(),
     parCases: numericInput(z.number().finite().min(0).max(100_000)).optional(),
     supplier: optionalSafeText(200),
     packSize: yieldFactorSchema('Pack size').optional(),
@@ -110,6 +118,10 @@ export const inventoryLevelsPatchSchema = z
     origin: z.union([safeText(120), z.null()]).optional(),
     pullSensitivityDays: z.union([z.literal(2), z.literal(3), z.literal(4), z.null()]).optional(),
     rotationMode: rotationModeSchema.optional(),
+    shelfLifeDays: numericInput(z.number().int().min(1).max(365)).optional(),
+    pluCode: z.union([z.string().max(8), z.literal(''), z.null()]).optional(),
+    lotId: z.string().uuid().optional(),
+    lotExpirationDate: z.union([z.string().datetime(), z.literal(''), z.null()]).optional(),
     clientMutationId: clientMutationIdSchema,
   })
   .strict()

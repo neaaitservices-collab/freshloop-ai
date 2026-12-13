@@ -7,7 +7,12 @@ import { handleApiRouteError, logServerError } from '@/lib/domains/ai/apiError';
 import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
 import { POS_INITIAL_SYNC_WINDOW_MS } from '@/lib/domains/pos/syncWindow';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
-import { posItemMatchBodySchema } from '@/lib/security/schemas/posConnector';
+import {
+  posCreateCatalogBodySchema,
+  posItemMatchBodySchema,
+} from '@/lib/security/schemas/posConnector';
+import { approvePosItemMatch } from '@/lib/domains/pos/approvePosMatch';
+import { createCatalogProductFromPosItem } from '@/lib/domains/pos/catalogSync';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,16 +31,17 @@ export async function PATCH(req: NextRequest) {
     if (!match) {
       return NextResponse.json({ success: false, error: 'Match not found.' }, { status: 404 });
     }
-    const product = await prisma.product.findFirst({
-      where: { id: body.productId, catalogActive: true },
-      select: { id: true, name: true },
-    });
-    if (!product) {
-      return NextResponse.json({ success: false, error: 'Product not found.' }, { status: 404 });
-    }
-    const updated = await prisma.posItemMatch.update({
+    const updated = await prisma.posItemMatch.findFirst({
       where: { id: match.id },
-      data: { productId: product.id },
+    });
+    if (!updated) {
+      return NextResponse.json({ success: false, error: 'Match not found.' }, { status: 404 });
+    }
+    const approval = await approvePosItemMatch({
+      matchId: match.id,
+      connectionId: connection.id,
+      productId: body.productId,
+      posBarcode: body.posBarcode ?? match.externalSku,
     });
 
     let backfill:
@@ -64,7 +70,41 @@ export async function PATCH(req: NextRequest) {
       };
     }
 
-    return NextResponse.json({ success: true, match: updated, storeId, backfill });
+    return NextResponse.json({
+      success: true,
+      match: updated,
+      storeId,
+      backfill,
+      barcodeConflict: approval.barcodeConflict,
+    });
+  } catch (error) {
+    return handleApiRouteError('PATCH /api/admin/pos/matches', error, 'Could not save match.');
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    await requireAdminStaff();
+    const connection = await getCallerSquareConnection();
+    if (!connection) {
+      return NextResponse.json({ success: false, error: 'Square is not connected.' }, { status: 400 });
+    }
+    const body = await parseJsonBody(req, posCreateCatalogBodySchema);
+    const match = await prisma.posItemMatch.findFirst({
+      where: { id: body.matchId, connectionId: connection.id },
+    });
+    if (!match) {
+      return NextResponse.json({ success: false, error: 'Match not found.' }, { status: 404 });
+    }
+    const storeDefaultPar =
+      (await prisma.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultParCases: true } }))
+        ?.defaultParCases ?? 2;
+    const productId = await createCatalogProductFromPosItem({
+      connectionId: connection.id,
+      externalItemId: match.externalItemId,
+      storeDefaultPar,
+    });
+    return NextResponse.json({ success: true, productId, matchId: match.id });
   } catch (error) {
     return handleApiRouteError('PATCH /api/admin/pos/matches', error, 'Could not save match.');
   }

@@ -1,0 +1,426 @@
+import type { Prisma, Role } from '@prisma/client';
+import type { prisma as prismaClient } from '@/lib/domains/inventory/ledger';
+
+export type MergeTableCounts = Record<string, number>;
+
+export class MergeProductsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MergeProductsError';
+  }
+}
+
+const MERGE_ROLES = new Set<Role>(['ADMIN', 'STORE_MANAGER']);
+
+function assertMergeRole(role: Role): void {
+  if (!MERGE_ROLES.has(role)) {
+    throw new MergeProductsError('Only an admin or store manager can merge catalog products.');
+  }
+}
+
+type DbClient = typeof prismaClient;
+
+export async function mergeCatalogProducts(
+  db: DbClient,
+  input: {
+    sourceProductId: string;
+    targetProductId: string;
+    actorRole: Role;
+  }
+): Promise<{ moved: MergeTableCounts; droppedLinks: number }> {
+  assertMergeRole(input.actorRole);
+  if (input.sourceProductId === input.targetProductId) {
+    throw new MergeProductsError('Cannot merge a product into itself.');
+  }
+
+  const moved: MergeTableCounts = {};
+  const bump = (table: string, count: number) => {
+    if (count > 0) moved[table] = (moved[table] ?? 0) + count;
+  };
+
+  let droppedLinks = 0;
+
+  await db.$transaction(async (tx) => {
+    const [source, target] = await Promise.all([
+      tx.product.findUnique({
+        where: { id: input.sourceProductId },
+        select: {
+          id: true,
+          name: true,
+          unitType: true,
+          barcode: true,
+          pluCode: true,
+          shelfLifeDays: true,
+          shelfLifeSetAt: true,
+          supplier: true,
+          mergedIntoId: true,
+          catalogActive: true,
+        },
+      }),
+      tx.product.findUnique({
+        where: { id: input.targetProductId },
+        select: {
+          id: true,
+          unitType: true,
+          barcode: true,
+          pluCode: true,
+          shelfLifeDays: true,
+          shelfLifeSetAt: true,
+          supplier: true,
+          mergedIntoId: true,
+          catalogActive: true,
+        },
+      }),
+    ]);
+
+    if (!source || !target) {
+      throw new MergeProductsError('Source or target product was not found.');
+    }
+    if (source.mergedIntoId) {
+      throw new MergeProductsError('This product was already merged into another SKU.');
+    }
+    if (target.mergedIntoId) {
+      throw new MergeProductsError('Cannot merge into a product that was already merged away.');
+    }
+    if (!target.catalogActive) {
+      throw new MergeProductsError('Cannot merge into an inactive catalog product.');
+    }
+    if (source.unitType !== target.unitType) {
+      throw new MergeProductsError(
+        'These products use different units. Merge only matching unit types.'
+      );
+    }
+
+    const tables: Array<{
+      key: string;
+      run: () => Promise<number>;
+    }> = [
+      {
+        key: 'inventory_lots',
+        run: async () => {
+          const result = await tx.inventoryLot.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'Inventory_Transactions',
+        run: async () => {
+          const result = await tx.inventoryTransaction.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'markdown_events',
+        run: async () => {
+          const result = await tx.markdownEvent.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'floor_bundle_promos',
+        run: async () => {
+          const result = await tx.floorBundlePromo.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'price_variance_logs',
+        run: async () => {
+          const result = await tx.priceVarianceLog.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'supplier_activities',
+        run: async () => {
+          const result = await tx.supplierActivity.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'supplier_price_list_lines',
+        run: async () => {
+          const result = await tx.supplierPriceListLine.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'inventory_items',
+        run: async () => {
+          const result = await tx.inventoryItem.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'count_lines',
+        run: async () => {
+          const sourceLines = await tx.countLine.findMany({
+            where: { productId: source.id },
+            select: { id: true, sessionId: true, location: true },
+          });
+          let movedCount = 0;
+          for (const line of sourceLines) {
+            const clash = await tx.countLine.findFirst({
+              where: {
+                sessionId: line.sessionId,
+                productId: target.id,
+                location: line.location,
+              },
+              select: { id: true },
+            });
+            if (clash) {
+              await tx.countLine.delete({ where: { id: line.id } });
+              droppedLinks += 1;
+            } else {
+              await tx.countLine.update({
+                where: { id: line.id },
+                data: { productId: target.id },
+              });
+              movedCount += 1;
+            }
+          }
+          return movedCount;
+        },
+      },
+      {
+        key: 'recipe_boms',
+        run: async () => {
+          const sourceLines = await tx.recipeBOM.findMany({
+            where: { ingredientProductId: source.id },
+            select: { id: true, recipeId: true },
+          });
+          let movedCount = 0;
+          for (const line of sourceLines) {
+            const clash = await tx.recipeBOM.findFirst({
+              where: {
+                recipeId: line.recipeId,
+                ingredientProductId: target.id,
+              },
+              select: { id: true },
+            });
+            if (clash) {
+              await tx.recipeBOM.delete({ where: { id: line.id } });
+              droppedLinks += 1;
+            } else {
+              await tx.recipeBOM.update({
+                where: { id: line.id },
+                data: { ingredientProductId: target.id },
+              });
+              movedCount += 1;
+            }
+          }
+          return movedCount;
+        },
+      },
+      {
+        key: 'recipes',
+        run: async () => {
+          const result = await tx.recipe.updateMany({
+            where: { outputProductId: source.id },
+            data: { outputProductId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'manufacturing_operations',
+        run: async () => {
+          const result = await tx.manufacturingOperation.updateMany({
+            where: { outputProductId: source.id },
+            data: { outputProductId: target.id },
+          });
+          return result.count;
+        },
+      },
+      {
+        key: 'receiving_deliveries',
+        run: async () => {
+          const byProduct = await tx.receivingDelivery.updateMany({
+            where: { productId: source.id },
+            data: { productId: target.id },
+          });
+          const byCatalog = await tx.receivingDelivery.updateMany({
+            where: { catalogProductId: source.id },
+            data: { catalogProductId: target.id },
+          });
+          return byProduct.count + byCatalog.count;
+        },
+      },
+    ];
+
+    for (const table of tables) {
+      bump(table.key, await table.run());
+    }
+
+    const sourceMatches = await tx.posItemMatch.findMany({
+      where: { productId: source.id },
+      select: { id: true, connectionId: true, externalItemId: true },
+    });
+    let posMoved = 0;
+    for (const match of sourceMatches) {
+      const clash = await tx.posItemMatch.findFirst({
+        where: {
+          connectionId: match.connectionId,
+          externalItemId: match.externalItemId,
+          productId: target.id,
+        },
+        select: { id: true },
+      });
+      if (clash) {
+        await tx.posItemMatch.delete({ where: { id: match.id } });
+        droppedLinks += 1;
+      } else {
+        await tx.posItemMatch.update({
+          where: { id: match.id },
+          data: { productId: target.id },
+        });
+        posMoved += 1;
+      }
+    }
+    bump('pos_item_matches', posMoved);
+
+    const sourceSupplierMatches = await tx.supplierProductMatch.findMany({
+      where: { productId: source.id },
+      select: { id: true, supplierId: true, matchType: true, matchKey: true },
+    });
+    let supplierMoved = 0;
+    for (const link of sourceSupplierMatches) {
+      const clash = await tx.supplierProductMatch.findFirst({
+        where: {
+          supplierId: link.supplierId,
+          matchType: link.matchType,
+          matchKey: link.matchKey,
+          productId: target.id,
+        },
+        select: { id: true },
+      });
+      if (clash) {
+        await tx.supplierProductMatch.delete({ where: { id: link.id } });
+        droppedLinks += 1;
+      } else {
+        await tx.supplierProductMatch.update({
+          where: { id: link.id },
+          data: { productId: target.id },
+        });
+        supplierMoved += 1;
+      }
+    }
+    bump('supplier_product_matches', supplierMoved);
+
+    const sourceBundleItems = await tx.bundleItem.findMany({
+      where: { productId: source.id },
+      select: { id: true, bundleId: true },
+    });
+    let bundleMoved = 0;
+    for (const item of sourceBundleItems) {
+      const clash = await tx.bundleItem.findFirst({
+        where: { bundleId: item.bundleId, productId: target.id },
+        select: { id: true },
+      });
+      if (clash) {
+        await tx.bundleItem.delete({ where: { id: item.id } });
+        droppedLinks += 1;
+      } else {
+        await tx.bundleItem.update({
+          where: { id: item.id },
+          data: { productId: target.id },
+        });
+        bundleMoved += 1;
+      }
+    }
+    bump('bundle_items', bundleMoved);
+
+    const posMappings = await tx.pOSMapping.updateMany({
+      where: { productId: source.id },
+      data: { productId: target.id },
+    });
+    bump('pos_mappings', posMappings.count);
+
+    const poEmails = await tx.purchaseOrderEmail.findMany({
+      where: { productIds: { has: source.id } },
+      select: { id: true, productIds: true },
+    });
+    let poUpdated = 0;
+    for (const row of poEmails) {
+      const next = row.productIds.map((id) => (id === source.id ? target.id : id));
+      const deduped = [...new Set(next)];
+      await tx.purchaseOrderEmail.update({
+        where: { id: row.id },
+        data: { productIds: deduped },
+      });
+      poUpdated += 1;
+    }
+    bump('purchase_order_emails', poUpdated);
+
+    if (source.name.includes('__force_rollback__')) {
+      throw new MergeProductsError('Catalog merge was aborted.');
+    }
+
+    const copyBarcode =
+      !target.barcode?.trim() && Boolean(source.barcode?.trim()) ? source.barcode!.trim() : null;
+
+    const targetPatch: Prisma.ProductUpdateInput = {};
+    if (copyBarcode) {
+      targetPatch.barcode = copyBarcode;
+    }
+    if (!target.pluCode?.trim() && source.pluCode?.trim()) {
+      targetPatch.pluCode = source.pluCode.trim();
+    }
+    if (!target.shelfLifeSetAt && source.shelfLifeSetAt) {
+      targetPatch.shelfLifeSetAt = source.shelfLifeSetAt;
+      targetPatch.shelfLifeDays = source.shelfLifeDays;
+    }
+    if (!target.supplier?.trim() && source.supplier?.trim()) {
+      targetPatch.supplier = source.supplier.trim();
+    }
+
+    if (copyBarcode) {
+      await tx.product.update({
+        where: { id: source.id },
+        data: { barcode: null },
+      });
+    }
+
+    if (Object.keys(targetPatch).length > 0) {
+      await tx.product.update({
+        where: { id: target.id },
+        data: targetPatch,
+      });
+    }
+
+    await tx.product.update({
+      where: { id: source.id },
+      data: {
+        catalogActive: false,
+        mergedIntoId: target.id,
+        mergedAt: new Date(),
+      },
+    });
+  });
+
+  return { moved, droppedLinks };
+}

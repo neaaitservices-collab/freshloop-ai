@@ -48,6 +48,10 @@ function level(
     regularRetailPrice: 2,
     isMarkdown: false,
     daysRemaining,
+    shelfLifeLabel: `${daysRemaining}d`,
+    shelfLifeMuted: false,
+    shelfInPullWindow: daysRemaining <= 3,
+    shelfLifeDays: 7,
     ...rest,
   };
 }

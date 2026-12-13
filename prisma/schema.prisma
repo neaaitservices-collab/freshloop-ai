@@ -185,6 +185,14 @@ model Product {
   parCases           Int                    @default(2)
   yieldPct           Float?                 @default(100)
   shelfLifeDays      Int                    @default(7)
+  /// When the clerk last saved a freshness window (FIFO). Null = store default not confirmed.
+  shelfLifeSetAt     DateTime?              @map("shelf_life_set_at") @db.Timestamptz(3)
+  /// In-store PLU (4–5 digits). Not globally unique.
+  pluCode            String?                @map("plu_code")
+  mergedIntoId       String?                @map("merged_into_id")
+  mergedInto         Product?               @relation("ProductMergeTarget", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedSources      Product[]              @relation("ProductMergeTarget")
+  mergedAt           DateTime?              @map("merged_at") @db.Timestamptz(3)
   /// Per-SKU pull/rescue window (2–4 days). Null uses store default.
   pullSensitivityDays Int?                  @map("pull_sensitivity_days")
   /// Per-SKU lot rotation & pull flagging mode: FRESHNESS_WINDOW (FIFO) or EXPIRATION_DATE (FEFO).
@@ -612,6 +620,8 @@ model PosConnection {
   tokenExpiresAt        DateTime?           @map("token_expires_at") @db.Timestamptz(3)
   merchantId            String?             @map("merchant_id")
   lastSyncedAt          DateTime?           @map("last_synced_at") @db.Timestamptz(3)
+  /// Orders closed before this instant are skipped during sales sync.
+  salesSyncFrom         DateTime?           @map("sales_sync_from") @db.Timestamptz(3)
   createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 

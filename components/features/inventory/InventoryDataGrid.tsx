@@ -39,15 +39,23 @@ function displayCaseCost(row: StockLevel): string {
 }
 
 function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
-  const inPullWindow = row.daysRemaining <= row.pullDays;
+  const inPullWindow = row.shelfInPullWindow;
+  const expired = row.daysRemaining < 0;
   return {
     cell: cn(
-      'font-mono tabular-nums',
-      inPullWindow ? 'font-bold text-amber-300' : 'text-slate-500'
+      row.shelfLifeMuted ? 'text-slate-500' : 'font-mono tabular-nums',
+      !row.shelfLifeMuted && (expired || inPullWindow)
+        ? 'font-bold text-rose-300'
+        : !row.shelfLifeMuted && inPullWindow
+          ? 'font-bold text-amber-300'
+          : !row.shelfLifeMuted
+            ? 'text-slate-300'
+            : undefined
     ),
-    sub: inPullWindow ? (
-      <span className="ml-1 text-[10px] font-bold text-amber-400/90">≤{row.pullDays}d pull</span>
-    ) : undefined,
+    sub:
+      !row.shelfLifeMuted && inPullWindow && row.daysRemaining >= 0 ? (
+        <span className="ml-1 text-[10px] font-bold text-amber-400/90">≤{row.pullDays}d pull</span>
+      ) : undefined,
   };
 }
 
@@ -139,7 +147,8 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
         <div>
           <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Shelf life</dt>
           <dd className={cn('text-xs', shelf.cell)}>
-            {row.daysRemaining}d{shelf.sub}
+            {row.shelfLifeLabel}
+            {shelf.sub}
           </dd>
         </div>
       </dl>
@@ -398,7 +407,7 @@ function GroupTableBlock({
                   {formatCurrency(row.retailPrice)}
                 </td>
                 <td className={cn('px-4 py-2.5 text-right text-xs', shelf.cell)}>
-                  {row.daysRemaining}d
+                  {row.shelfLifeLabel}
                   {shelf.sub}
                 </td>
               </tr>

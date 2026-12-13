@@ -21,6 +21,7 @@ export async function upsertPendingSquareConnection(storeId: string) {
       storeId,
       provider: PosProvider.SQUARE,
       status: PosConnectionStatus.PENDING,
+      salesSyncFrom: new Date(),
     },
     update: {
       status: PosConnectionStatus.PENDING,
@@ -35,6 +36,10 @@ export async function saveSquareTokens(input: {
   expiresAt: Date | null;
   merchantId: string | null;
 }) {
+  const existing = await prisma.posConnection.findUnique({
+    where: { storeId_provider: { storeId: input.storeId, provider: PosProvider.SQUARE } },
+    select: { salesSyncFrom: true },
+  });
   return prisma.posConnection.update({
     where: { storeId_provider: { storeId: input.storeId, provider: PosProvider.SQUARE } },
     data: {
@@ -43,7 +48,15 @@ export async function saveSquareTokens(input: {
       encryptedRefreshToken: input.refreshToken ? encryptPosSecret(input.refreshToken) : null,
       tokenExpiresAt: input.expiresAt,
       merchantId: input.merchantId,
+      ...(existing?.salesSyncFrom ? {} : { salesSyncFrom: new Date() }),
     },
+  });
+}
+
+export async function updateSalesSyncFrom(connectionId: string, salesSyncFrom: Date) {
+  return prisma.posConnection.update({
+    where: { id: connectionId },
+    data: { salesSyncFrom },
   });
 }
 

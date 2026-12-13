@@ -6,6 +6,7 @@ export function serializePosStatus(connection: {
   status: PosConnectionStatus;
   lastSyncedAt: Date | null;
   merchantId: string | null;
+  salesSyncFrom: Date | null;
 } | null) {
   return {
     square: {
@@ -14,6 +15,8 @@ export function serializePosStatus(connection: {
       merchantId: connection?.merchantId ?? null,
       lastSyncedAt: connection?.lastSyncedAt?.toISOString() ?? null,
       lastSyncedLabel: connection?.lastSyncedAt ? torontoLabel(connection.lastSyncedAt) : null,
+      salesSyncFrom: connection?.salesSyncFrom?.toISOString() ?? null,
+      salesSyncFromLabel: connection?.salesSyncFrom ? torontoLabel(connection.salesSyncFrom) : null,
       connected: connection?.status === PosConnectionStatus.CONNECTED,
     },
     comingSoon: ['CLOVER', 'LIGHTSPEED', 'SHOPIFY'] as const,
