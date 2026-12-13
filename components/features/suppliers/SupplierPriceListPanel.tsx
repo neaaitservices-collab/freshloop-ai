@@ -298,6 +298,7 @@ export function SupplierPriceListPanel({
   };
 
   const deleteDraft = async (listId: string) => {
+    if (!window.confirm('Delete this draft price list? This cannot be undone.')) return;
     setDeletingId(listId);
     setError(null);
     try {
