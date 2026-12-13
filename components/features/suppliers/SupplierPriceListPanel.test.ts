@@ -116,3 +116,8 @@ test('SupplierPriceListPanel does not prefill flagged unit inputs with units', (
   assert.match(source, /value=\{unitField\.value\}/);
   assert.match(source, /placeholder=\{unitField\.placeholder\}/);
 });
+
+test('deleteDraft requires confirmation before posting delete', () => {
+  const source = readFileSync('components/features/suppliers/SupplierPriceListPanel.tsx', 'utf8');
+  assert.match(source, /window\.confirm\('Delete this draft price list\? This cannot be undone\.'\)/);
+});

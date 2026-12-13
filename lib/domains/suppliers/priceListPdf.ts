@@ -10,8 +10,11 @@ import {
 } from '@/lib/domains/suppliers/priceListParse';
 
 export const PRICE_LIST_PDF_MAX_BYTES = 10 * 1024 * 1024;
+export const PRICE_LIST_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const PRICE_LIST_PDF_MAX_PAGES = 20;
 export const PRICE_LIST_OCR_TIMEOUT_MS = 30_000;
+/** Vertical tolerance (pt) when grouping PDF text items into table rows. */
+export const PRICE_LIST_PDF_ROW_Y_TOLERANCE = 3;
 export { PRICE_LIST_NEEDS_REVIEW_UNIT };
 
 export type PdfParsedPriceListRow = ParsedPriceListRow & { needsReview?: boolean };
@@ -39,6 +42,10 @@ export function isPriceListPdfFileName(fileName: string): boolean {
   return fileName.trim().toLowerCase().endsWith('.pdf');
 }
 
+export function isPriceListImageFileName(fileName: string): boolean {
+  return /\.(jpe?g|png|webp)$/i.test(fileName.trim());
+}
+
 function priceListPdfTooManyPagesMessage(): string {
   return `This PDF has too many pages. Send ${PRICE_LIST_PDF_MAX_PAGES} pages or fewer.`;
 }
@@ -61,6 +68,89 @@ export function assertPriceListPdfBuffer(buffer: Buffer): void {
   if (pages != null && pages > PRICE_LIST_PDF_MAX_PAGES) {
     throw new Error(priceListPdfTooManyPagesMessage());
   }
+}
+
+type PdfTextItemLike = { str: string; transform: number[]; width?: number };
+
+export function countPriceListDecimalTokens(text: string): number {
+  return (text.match(/\$?\d+[.,]\d{1,2}/g) ?? []).length;
+}
+
+/** True when digital PDF text likely has a full table but row grouping yielded too few parsed rows. */
+export function priceListPdfDigitalExtractionInsufficient(
+  text: string,
+  pageCount: number,
+  parsedRowCount: number
+): boolean {
+  const compact = text.replace(/\s+/g, '');
+  const priceTokens = countPriceListDecimalTokens(text);
+  const hasSubstantialText = compact.length > 150 || priceTokens >= 3;
+  if (!hasSubstantialText) return false;
+  const minRowsForPages = 3 * Math.max(1, pageCount);
+  if (parsedRowCount >= minRowsForPages) return false;
+  if (priceTokens >= Math.max(5, pageCount * 3)) return true;
+  const visualLines = text.split('\n').filter((line) => line.trim()).length;
+  if (parsedRowCount < Math.min(visualLines, minRowsForPages) && priceTokens >= pageCount * 2) return true;
+  return false;
+}
+
+export function joinPdfTextItemsIntoPageText(items: PdfTextItemLike[]): string {
+  const positioned = items
+    .map((item) => ({
+      str: item.str ?? '',
+      x: item.transform[4] ?? 0,
+      y: item.transform[5] ?? 0,
+      width: item.width,
+    }))
+    .filter((item) => item.str.length > 0);
+  positioned.sort((a, b) => {
+    if (Math.abs(a.y - b.y) > PRICE_LIST_PDF_ROW_Y_TOLERANCE) return b.y - a.y;
+    return a.x - b.x;
+  });
+  const rowBuckets: Array<typeof positioned> = [];
+  for (const item of positioned) {
+    const current = rowBuckets[rowBuckets.length - 1];
+    const rowY = current?.[0]?.y;
+    if (current && rowY != null && Math.abs(rowY - item.y) <= PRICE_LIST_PDF_ROW_Y_TOLERANCE) {
+      current.push(item);
+    } else {
+      rowBuckets.push([item]);
+    }
+  }
+  const lines = rowBuckets.map((row) => {
+    row.sort((a, b) => a.x - b.x);
+    let out = '';
+    let prevEndX = Number.NEGATIVE_INFINITY;
+    const columnGapPt = 8;
+    for (const cell of row) {
+      const gap = cell.x - prevEndX;
+      if (out) {
+        out += gap > columnGapPt ? '  ' : ' ';
+      }
+      out += cell.str;
+      const approxWidth = cell.width ?? cell.str.length * 5.5;
+      prevEndX = cell.x + approxWidth;
+    }
+    return out.trim();
+  });
+  return lines.filter(Boolean).join('\n');
+}
+
+export function assertPriceListImageBuffer(buffer: Buffer): void {
+  if (buffer.byteLength > PRICE_LIST_IMAGE_MAX_BYTES) {
+    throw new Error('File exceeds 10 MB.');
+  }
+  const kind = invoicePhotoKind(buffer);
+  if (kind === 'jpeg' || kind === 'png' || kind === 'webp') return;
+  throw new Error('Upload must be a JPG, PNG, or WEBP image.');
+}
+
+function imageMimeType(buffer: Buffer): string {
+  const kind = invoicePhotoKind(buffer);
+  if (kind === 'jpeg') return 'image/jpeg';
+  if (kind === 'png') return 'image/png';
+  if (kind === 'webp') return 'image/webp';
+  throw new Error('Upload must be a JPG, PNG, or WEBP image.');
 }
 
 async function openPdfDocument(bytes: Uint8Array) {
@@ -88,10 +178,16 @@ export async function extractTextFromPriceListPdf(buffer: Buffer): Promise<{ tex
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
       const page = await doc.getPage(pageNumber);
       const content = await page.getTextContent();
-      const line = content.items
-        .map((item) => ('str' in item ? item.str : '') ?? '')
-        .join(' ');
-      chunks.push(line);
+      const textItems: PdfTextItemLike[] = [];
+      for (const item of content.items) {
+        if (!('str' in item) || typeof item.str !== 'string') continue;
+        textItems.push({
+          str: item.str,
+          transform: item.transform,
+          width: typeof item.width === 'number' ? item.width : undefined,
+        });
+      }
+      chunks.push(joinPdfTextItemsIntoPageText(textItems));
     }
     return { text: chunks.join('\n'), pageCount: doc.numPages };
   } finally {
@@ -276,7 +372,8 @@ export async function parsePriceListPdfBuffer(
   const { text, pageCount } = await extractTextFromPriceListPdf(buffer);
   if (!priceListPdfLooksScanned(text, pageCount)) {
     const rows = parsePriceListFromExtractedText(text);
-    if (rows.length > 0) {
+    const sparse = priceListPdfDigitalExtractionInsufficient(text, pageCount, rows.length);
+    if (rows.length > 0 && !sparse) {
       return { rows, byteLength: buffer.byteLength };
     }
   }
@@ -293,6 +390,32 @@ export async function parsePriceListPdfBuffer(
 
 export function priceListRowNeedsReview(row: { unit: string }): boolean {
   return row.unit === PRICE_LIST_NEEDS_REVIEW_UNIT;
+}
+
+export function priceListSourceUsesReviewFlow(
+  sourceFileName: string,
+  lines: ReadonlyArray<{ unit: string }>
+): boolean {
+  const lower = sourceFileName.toLowerCase();
+  if (lower.includes('.pdf')) return true;
+  if (/\.(jpe?g|png|webp)/.test(lower)) return true;
+  return lines.some((line) => priceListRowNeedsReview(line));
+}
+
+export async function parsePriceListImageBuffer(
+  buffer: Buffer,
+  options?: { ocr?: PriceListOcrRunner; ocrTimeoutMs?: number }
+): Promise<{ rows: PdfParsedPriceListRow[]; byteLength: number }> {
+  assertPriceListImageBuffer(buffer);
+  const scanned = await runPriceListOcrWithTimeout(buffer.toString('base64'), imageMimeType(buffer), {
+    ocr: options?.ocr,
+    timeoutMs: options?.ocrTimeoutMs,
+  });
+  const rows = mapOcrLinesToPriceRows(scanned.lineItems);
+  if (rows.length === 0) {
+    throw new Error('No price list lines could be read from this image.');
+  }
+  return { rows, byteLength: buffer.byteLength };
 }
 
 export function validatePriceListLineEdit(input: {

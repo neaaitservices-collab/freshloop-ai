@@ -6,7 +6,7 @@ import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { isManager, ROLES, type RoleName } from '@/lib/utils/roles';
 import { PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
-import { POST } from '@/app/api/admin/suppliers/[id]/price-lists/route';
+import { GET, POST } from '@/app/api/admin/suppliers/[id]/price-lists/route';
 
 function user(role: RoleName): AuthSessionUser {
   return {
@@ -25,6 +25,43 @@ test('price list POST checks manager auth before reading upload body', () => {
   const authIdx = postBody.indexOf('requireManagerStaff');
   const parseIdx = postBody.indexOf('bodySchema.parse');
   assert.ok(authIdx >= 0 && parseIdx > authIdx, 'requireManagerStaff must run before bodySchema.parse');
+});
+
+test('activate body schema allows omitting fileName', () => {
+  const parsed = bodySchemaLikeActivate();
+  assert.equal(parsed.fileName, undefined);
+});
+
+function bodySchemaLikeActivate(): { fileName?: string; action: string; listId: string } {
+  const source = fs.readFileSync('app/api/admin/suppliers/[id]/price-lists/route.ts', 'utf8');
+  assert.match(source, /action: z\.enum\(\['upload', 'activate', 'delete'\]\)/);
+  assert.match(source, /fileName: z\.string\(\)\.trim\(\)\.min\(1\)\.max\(256\)\.optional\(\)/);
+  return { action: 'activate', listId: 'draft-1' };
+}
+
+test('GET handler supports listId query reopen', () => {
+  const source = fs.readFileSync('app/api/admin/suppliers/[id]/price-lists/route.ts', 'utf8');
+  assert.match(source, /searchParams\.get\('listId'\)/);
+  assert.match(source, /action: z\.enum\(\['upload', 'activate', 'delete'\]\)/);
+});
+
+test('non-manager roles receive 403 on price list GET', async () => {
+  try {
+    for (const role of ROLES) {
+      setManagerStaffTestAuth(async () => user(role));
+      const res = await GET(
+        new NextRequest('http://localhost/api/admin/suppliers/test-supplier/price-lists?listId=draft-1'),
+        { params: Promise.resolve({ id: 'test-supplier' }) }
+      );
+      if (isManager(role)) {
+        assert.notEqual(res.status, 403, `manager role ${role} should not be forbidden`);
+      } else {
+        assert.equal(res.status, 403, `expected 403 for ${role}`);
+      }
+    }
+  } finally {
+    setManagerStaffTestAuth(null);
+  }
 });
 
 test('non-manager roles receive 403 on price list upload before parsing', async () => {
