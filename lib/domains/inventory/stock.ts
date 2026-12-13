@@ -63,6 +63,15 @@ import {
 import { matchProduct, selectPurchaseProductByName } from '@/lib/domains/inventory/productMatching';
 import { getCatalogProductNames } from '@/lib/domains/inventory/catalogProductIndex';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
+import {
+  applySupplierMatchWrites,
+  normalizeLineNameKey,
+  printedMatchValue,
+  type SupplierMatchWrite,
+} from '@/lib/domains/receiving/supplierProductMatch';
+import { matchSupplierByName } from '@/lib/domains/suppliers/supplierInvoiceMatch';
+import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
+import { sanitizePlainText } from '@/lib/security/sanitize';
 
 export const PAR_CASES = DEFAULT_PAR_CASES;
 
@@ -596,20 +605,60 @@ export async function getLastStockOverrideAudit(productId: string): Promise<Stoc
   };
 }
 
+export function planRenameAliasWrite(input: {
+  previousName: string;
+  newName: string;
+  productId: string;
+  supplierId: string | null | undefined;
+}): SupplierMatchWrite[] {
+  const supplierId = input.supplierId?.trim() ?? '';
+  if (!supplierId) return [];
+  const previousKey = normalizeLineNameKey(input.previousName);
+  const newKey = normalizeLineNameKey(input.newName);
+  if (!previousKey || !newKey || previousKey === newKey) return [];
+  const printedValue = printedMatchValue(input.previousName);
+  if (!printedValue) return [];
+  return [
+    {
+      action: 'upsert',
+      matchType: 'name',
+      matchKey: previousKey,
+      printedValue,
+      productId: input.productId,
+    },
+  ];
+}
+
+async function resolveSupplierIdByName(supplierName: string | null | undefined): Promise<string | null> {
+  const printed = supplierName?.trim();
+  if (!printed) return null;
+  const suppliers = await listSuppliers();
+  const match = matchSupplierByName(printed, suppliers);
+  return match.status === 'matched' ? match.supplier.id : null;
+}
+
 export async function updateProductCatalogMeta(input: {
   productId: string;
+  name?: string;
   department?: string;
   supplier?: string;
   origin?: string | null;
   pullSensitivityDays?: number | null;
+  actorId?: string;
 }): Promise<StockLevel> {
   const data: {
+    name?: string;
     department?: Department;
     departmentId?: string | null;
     supplier?: string;
     origin?: string | null;
     pullSensitivityDays?: number | null;
   } = {};
+  if (input.name !== undefined) {
+    const nextName = sanitizePlainText(input.name, 160);
+    if (!nextName) throw new Error('Item name is required.');
+    data.name = nextName;
+  }
   if (input.department) {
     const allowed = new Set(Object.values(Department));
     if (!allowed.has(input.department as Department)) {
@@ -633,10 +682,36 @@ export async function updateProductCatalogMeta(input: {
         ? null
         : parseProductPullOverride(input.pullSensitivityDays);
   }
-  await prisma.product.update({
-    where: { id: input.productId },
-    data,
+
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.product.findUnique({
+      where: { id: input.productId },
+      select: { name: true, supplier: true },
+    });
+    if (!existing) throw new Error('Product not found.');
+
+    await tx.product.update({
+      where: { id: input.productId },
+      data,
+    });
+
+    if (input.name !== undefined && input.actorId?.trim()) {
+      const newName = data.name ?? existing.name;
+      const supplierLabel =
+        input.supplier !== undefined ? input.supplier.trim() : existing.supplier?.trim() ?? '';
+      const supplierId = await resolveSupplierIdByName(supplierLabel);
+      const writes = planRenameAliasWrite({
+        previousName: existing.name,
+        newName,
+        productId: input.productId,
+        supplierId,
+      });
+      if (writes.length > 0 && supplierId) {
+        await applySupplierMatchWrites(tx, supplierId, input.actorId, writes);
+      }
+    }
   });
+
   invalidateInventoryCaches();
   return readStockLevel(input.productId);
 }

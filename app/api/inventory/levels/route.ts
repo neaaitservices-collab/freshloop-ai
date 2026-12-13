@@ -119,6 +119,7 @@ export async function PATCH(req: NextRequest) {
     const isPricingOrCatalogPatch =
       body.packSize !== undefined ||
       body.parCases !== undefined ||
+      body.name !== undefined ||
       body.department !== undefined ||
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
@@ -188,6 +189,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: true, level, audit });
     }
     if (
+      body.name !== undefined ||
       body.department !== undefined ||
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
@@ -195,10 +197,12 @@ export async function PATCH(req: NextRequest) {
     ) {
       let level = await updateProductCatalogMeta({
         productId,
+        name: body.name,
         department: body.department,
         supplier: typeof body.supplier === 'string' ? body.supplier : undefined,
         origin: body.origin,
         pullSensitivityDays: body.pullSensitivityDays,
+        actorId: actor.id,
       });
       if (body.parCases !== undefined) {
         const parCases = Number(body.parCases);

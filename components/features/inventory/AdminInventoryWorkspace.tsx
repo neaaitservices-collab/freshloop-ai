@@ -555,6 +555,7 @@ export function AdminInventoryWorkspace({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               productId: modalRow.productId,
+              ...(payload.name !== undefined ? { name: payload.name } : {}),
               department: payload.department,
               supplier: payload.supplier,
               origin: payload.origin || null,

@@ -139,6 +139,7 @@ export function ItemSettingsModal({
   canRemoveFromCatalog?: boolean;
   onRemoveFromCatalog?: () => Promise<void>;
   onSaveMetadata: (payload: {
+    name?: string;
     department: string;
     supplier: string;
     origin: string;
@@ -160,6 +161,8 @@ export function ItemSettingsModal({
   onUpdatePhysicalCount: (cases: number) => Promise<StockOverrideAudit | null>;
 }) {
   const [tab, setTab] = useState<TabId>('overview');
+  const [itemName, setItemName] = useState('');
+  const [itemNameError, setItemNameError] = useState<string | null>(null);
   const [department, setDepartment] = useState('');
   const loadedDepartments = useDepartmentOptions();
   const departmentOptions = useMemo(() => {
@@ -231,6 +234,8 @@ export function ItemSettingsModal({
     skipFloorRecalc.current = true;
     floorFromMargin.current = true;
     setTab('overview');
+    setItemName(row.name ?? '');
+    setItemNameError(null);
     setDepartment(row.department);
     setSupplier(row.supplier);
     setOrigin(row.origin ?? '');
@@ -579,6 +584,26 @@ export function ItemSettingsModal({
                 description="Department, supplier, and origin used for catalog filters and reporting."
               >
                 <div className="grid gap-5 sm:grid-cols-2">
+                  <label className="block sm:col-span-2">
+                    <span className={LABEL}>Item name</span>
+                    <input
+                      value={itemName}
+                      onChange={(e) => {
+                        setItemName(e.target.value);
+                        if (itemNameError) setItemNameError(null);
+                      }}
+                      maxLength={160}
+                      placeholder="e.g. Candy Cane Beets (10 lb)"
+                      className={INPUT}
+                    />
+                    <span className="mt-1.5 block text-[11px] leading-relaxed text-slate-600">
+                      Clear names improve catalog search and OCR matching. The previous name stays saved as
+                      an invoice match alias.
+                    </span>
+                    {itemNameError ? (
+                      <p className="mt-2 text-sm font-semibold text-amber-200">{itemNameError}</p>
+                    ) : null}
+                  </label>
                   <label className="block sm:col-span-1">
                     <span className={LABEL}>Department</span>
                     <select value={department} onChange={(e) => setDepartment(e.target.value)} className={INPUT}>
@@ -692,7 +717,14 @@ export function ItemSettingsModal({
                       setBusy(null);
                       return;
                     }
+                    const trimmedName = itemName.trim();
+                    if (!trimmedName) {
+                      setItemNameError('Item name is required.');
+                      setBusy(null);
+                      return;
+                    }
                     void onSaveMetadata({
+                      name: trimmedName,
                       department,
                       supplier,
                       origin,
