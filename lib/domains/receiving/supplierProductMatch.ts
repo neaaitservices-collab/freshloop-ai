@@ -49,9 +49,9 @@ export function normalizeSupplierCode(value: unknown): string | null {
   return normalized;
 }
 
-const TRANSIENT_LOT = /\bLOT\s*#?\s*[A-Z0-9-]+\b/gi;
-const TRANSIENT_EXP =
-  /\b(?:EXP|BBD|BEST\s+BEFORE)\s*:?\s*[A-Z0-9/-]+\b/gi;
+const TRANSIENT_LOT = /\bLOT\s*#\s*[A-Z0-9-]+\b|\bLOT\s+\d[A-Z0-9-]*\b/gi;
+const TRANSIENT_EXP = /\b(?:EXP|BBD)\b\.?\s*:?\s*\d[A-Z0-9/-]*\b/gi;
+const TRANSIENT_BEST_BEFORE = /\bBEST\s+BEFORE\b\.?\s*:?\s*\d[A-Z0-9/-]*\b/gi;
 const TRANSIENT_ISO_DATE = /\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g;
 const TRANSIENT_SLASH_DATE = /\b\d{1,2}\/\d{1,2}\/20\d{2}\b/g;
 
@@ -59,6 +59,7 @@ function stripTransientInvoiceNameTokens(value: string): string {
   return value
     .replace(TRANSIENT_LOT, ' ')
     .replace(TRANSIENT_EXP, ' ')
+    .replace(TRANSIENT_BEST_BEFORE, ' ')
     .replace(TRANSIENT_ISO_DATE, ' ')
     .replace(TRANSIENT_SLASH_DATE, ' ');
 }
@@ -277,7 +278,7 @@ export function planSupplierMatchWrites(
       if (name) writes.push({ action: 'upsert', ...name, productId });
       continue;
     }
-    if (line.remember !== true || line.create_new === true) continue;
+    if ((line.remember !== true && line.product_picked !== true) || line.create_new === true) continue;
     const productId = line.product_id?.trim() ?? '';
     if (!productId) continue;
     const identity = codeIdentity(line) ?? nameIdentity(line);

@@ -70,6 +70,9 @@ test('learned names strip punctuation and collapse spaces', () => {
   assert.equal(normalizeLineNameKey('Roma Tomatoes 10LB LOT #412 EXP 2026-12-20'), 'roma tomatoes 10lb');
   assert.equal(normalizeLineNameKey('Kale 12/1LB BBD 12/13/2026'), 'kale 12 1lb');
   assert.equal(normalizeLineNameKey('Berries 24CT BEST BEFORE 2026-01-02'), 'berries 24ct');
+  assert.equal(normalizeLineNameKey('Lotus Root 10LB'), 'lotus root 10lb');
+  assert.equal(normalizeLineNameKey('Export Apples 5KG'), 'export apples 5kg');
+  assert.equal(normalizeLineNameKey('Expresso Beans 12OZ'), 'expresso beans 12oz');
 });
 
 test('match order is code, then learned name, then fuzzy', () => {

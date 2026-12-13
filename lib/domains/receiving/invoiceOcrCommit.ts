@@ -39,6 +39,7 @@ import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdent
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { loadProductCatalog } from '@/lib/domains/catalog/productCatalog';
 import {
+  applySupplierMatchCreatesIfAbsent,
   applySupplierMatchWrites,
   loadActiveSupplierProductLinks,
   planSupplierMatchWrites,
@@ -831,6 +832,34 @@ function signedInvoiceAmounts(
   };
 }
 
+export type SupplierMatchCommitLearnLine = {
+  supplier_code?: string | null;
+  printed_name?: string | null;
+  line_name?: string | null;
+  product_id?: string | null;
+  remember?: boolean;
+  unlink_match?: boolean;
+  create_new?: boolean;
+  product_picked?: boolean;
+  match_source?: 'code' | 'learned_name' | 'name' | null;
+};
+
+/** Explicit clerk remaps use upsert/delete; everything else is implicit auto-learn (create-if-absent only). */
+export function partitionSupplierMatchCommitLines<T extends SupplierMatchCommitLearnLine>(
+  lines: readonly T[]
+): { explicit: T[]; implicitAutoLearn: T[] } {
+  const explicit: T[] = [];
+  const implicitAutoLearn: T[] = [];
+  for (const line of lines) {
+    if (line.unlink_match === true || line.remember === true || line.product_picked === true) {
+      explicit.push(line);
+    } else {
+      implicitAutoLearn.push(line);
+    }
+  }
+  return { explicit, implicitAutoLearn };
+}
+
 export async function commitInvoiceOcrReceipts(input: {
   staffId: string;
   referenceId: string;
@@ -1211,11 +1240,18 @@ export async function commitInvoiceOcrReceipts(input: {
             };
           })
           .filter((line): line is NonNullable<typeof line> => line !== null);
+        const { explicit, implicitAutoLearn } = partitionSupplierMatchCommitLines(matchLearnLines);
         await applySupplierMatchWrites(
           tx,
           supplierId,
           input.staffId,
-          planSupplierMatchWrites(matchLearnLines, supplierId, { autoLearn: true })
+          planSupplierMatchWrites(explicit, supplierId)
+        );
+        await applySupplierMatchCreatesIfAbsent(
+          tx,
+          supplierId,
+          input.staffId,
+          planSupplierMatchWrites(implicitAutoLearn, supplierId, { autoLearn: true })
         );
         const committed = {
           invoiceId,

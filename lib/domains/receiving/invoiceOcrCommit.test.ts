@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   completeInvoiceCommit,
+  partitionSupplierMatchCommitLines,
   resolveInvoiceReceipt,
   settleCommitPosts,
   vendorInvoiceDuplicateKey,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import {
+  applySupplierMatchCreatesIfAbsent,
+  planSupplierMatchWrites,
+} from '@/lib/domains/receiving/supplierProductMatch';
 import { invoiceLinePostInput } from '@/lib/domains/receiving/supplierInvoiceIdentity';
 import { roundCad } from '@/lib/utils/money';
 import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
@@ -188,4 +193,50 @@ test('a zero quantity does not invent units', () => {
     8
   );
   assert.deepEqual(resolved, { units: 0, unitCost: 0 });
+});
+
+test('invoice commit partitions explicit remaps from implicit auto-learn', () => {
+  const lines = [
+    { product_id: 'a', remember: true, supplier_code: 'C1' },
+    { product_id: 'b', product_picked: true, printed_name: 'Picked line' },
+    { product_id: 'c', printed_name: 'Implicit line', line_name: 'Implicit line' },
+    { product_id: 'd', unlink_match: true, match_source: 'name' as const, printed_name: 'Drop me' },
+  ];
+  const { explicit, implicitAutoLearn } = partitionSupplierMatchCommitLines(lines);
+  assert.equal(explicit.length, 3);
+  assert.equal(implicitAutoLearn.length, 1);
+  assert.equal(implicitAutoLearn[0]?.product_id, 'c');
+});
+
+test('implicit auto-learn creates links only when absent', async () => {
+  const implicit = [
+    {
+      product_id: 'tomatoes',
+      supplier_code: 'ZZ-1',
+      printed_name: 'Hot House Tomatoes, ON',
+      line_name: 'Hot House Tomatoes, ON',
+    },
+  ];
+  const writes = planSupplierMatchWrites(implicit, 'deodato', { autoLearn: true });
+  assert.equal(writes.length, 2);
+  const existing = { productId: 'other-sku' };
+  let createCalls = 0;
+  let updateCalls = 0;
+  const db = {
+    $transaction: async () => undefined,
+    supplierProductMatch: {
+      findUnique: async () => existing,
+      create: async () => {
+        createCalls += 1;
+        return { id: 'new' };
+      },
+      update: async () => {
+        updateCalls += 1;
+        return { id: 'updated' };
+      },
+    },
+  };
+  await applySupplierMatchCreatesIfAbsent(db as never, 'deodato', 'clerk_1', writes);
+  assert.equal(createCalls, 0);
+  assert.equal(updateCalls, 0);
 });
