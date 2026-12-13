@@ -8,6 +8,7 @@ function level(partial: Partial<StockLevel> & Pick<StockLevel, 'productId'>): St
   return {
     productId,
     name: 'Bananas',
+    barcode: null,
     supplier: 'Farm',
     department: 'PRODUCE',
     category: 'PRODUCE',

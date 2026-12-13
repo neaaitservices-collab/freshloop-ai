@@ -26,6 +26,7 @@ function level(partial: Partial<StockLevel> & Pick<StockLevel, 'productId'>): St
   return {
     productId: partial.productId,
     name: partial.name ?? 'FARFALLE PASTA',
+    barcode: null,
     supplier: 'Findlay',
     department: partial.department ?? 'GROCERY',
     category: partial.category ?? partial.department ?? 'GROCERY',

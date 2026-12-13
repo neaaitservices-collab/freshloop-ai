@@ -8,11 +8,13 @@ import {
   collectSquareOrderPosSales,
   type SquareOrderForPos,
 } from '@/lib/domains/pos/square/returns';
+import {
+  readSquareVariationCatalogFields,
+  type SquareCatalogVariationLike,
+} from '@/lib/domains/pos/square/catalogVariation';
 
-interface SquareCatalogItemVariation {
+interface SquareCatalogItemVariation extends SquareCatalogVariationLike {
   id?: string;
-  sku?: string;
-  upc?: string;
 }
 
 interface SquareCatalogObject {
@@ -58,11 +60,13 @@ export function createSquareAdapter(input: {
           const variations = object.item_data?.variations ?? [];
           for (const variation of variations) {
             const variationId = variation.id ?? object.id;
+            const fields = readSquareVariationCatalogFields(variation);
             out.push({
               externalItemId: variationId,
               name: object.item_data?.name ?? variationId,
-              sku: variation.sku?.trim() || null,
-              barcode: variation.upc?.trim() || null,
+              sku: fields.sku,
+              barcode: fields.barcode,
+              ...(fields.retailPrice != null ? { retailPrice: fields.retailPrice } : {}),
             });
           }
           if (variations.length === 0) {

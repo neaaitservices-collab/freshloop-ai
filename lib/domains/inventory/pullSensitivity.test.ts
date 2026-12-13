@@ -20,6 +20,7 @@ function level(
   return {
     productId,
     name,
+    barcode: null,
     supplier: 'Vendor',
     department: 'PRODUCE',
     category: 'PRODUCE',

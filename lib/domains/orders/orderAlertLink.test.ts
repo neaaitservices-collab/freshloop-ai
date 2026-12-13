@@ -19,6 +19,7 @@ function row(patch: Partial<StockLevel> & Pick<StockLevel, 'productId' | 'name' 
   const unitCost = patch.unitCost ?? 2;
   const parCases = patch.parCases ?? 2;
   return {
+    barcode: null,
     supplier: 'Valley',
     category: 'Produce',
     productType: 'Fresh',

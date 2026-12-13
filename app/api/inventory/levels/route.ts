@@ -22,6 +22,8 @@ import {
   setParCases,
   setStockCases,
   setSupplier,
+  setProductBarcode,
+  ProductBarcodeConflictError,
   updateCase,
   updateProductCatalogMeta,
   getLastStockOverrideAudit,
@@ -120,6 +122,7 @@ export async function PATCH(req: NextRequest) {
       body.packSize !== undefined ||
       body.parCases !== undefined ||
       body.name !== undefined ||
+      body.barcode !== undefined ||
       body.department !== undefined ||
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
@@ -191,22 +194,34 @@ export async function PATCH(req: NextRequest) {
     }
     if (
       body.name !== undefined ||
+      body.barcode !== undefined ||
       body.department !== undefined ||
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
       body.rotationMode !== undefined ||
       body.parCases !== undefined
     ) {
-      let level = await updateProductCatalogMeta({
-        productId,
-        name: body.name,
-        department: body.department,
-        supplier: typeof body.supplier === 'string' ? body.supplier : undefined,
-        origin: body.origin,
-        pullSensitivityDays: body.pullSensitivityDays,
-        rotationMode: body.rotationMode,
-        actorId: actor.id,
-      });
+      let level =
+        body.name !== undefined ||
+        body.department !== undefined ||
+        body.origin !== undefined ||
+        body.pullSensitivityDays !== undefined ||
+        body.rotationMode !== undefined ||
+        typeof body.supplier === 'string'
+          ? await updateProductCatalogMeta({
+              productId,
+              name: body.name,
+              department: body.department,
+              supplier: typeof body.supplier === 'string' ? body.supplier : undefined,
+              origin: body.origin,
+              pullSensitivityDays: body.pullSensitivityDays,
+              rotationMode: body.rotationMode,
+              actorId: actor.id,
+            })
+          : await getStockLevel(productId);
+      if (body.barcode !== undefined) {
+        level = await setProductBarcode(productId, body.barcode);
+      }
       if (body.parCases !== undefined) {
         const parCases = Number(body.parCases);
         if (!Number.isFinite(parCases)) {
@@ -279,6 +294,9 @@ export async function PATCH(req: NextRequest) {
       { status: 400 }
     );
   } catch (error) {
+    if (error instanceof ProductBarcodeConflictError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode });
+    }
     if (error instanceof YieldPricingError) {
       return NextResponse.json(
         { success: false, error: error.message, confirmRequired: error.confirmRequired },
