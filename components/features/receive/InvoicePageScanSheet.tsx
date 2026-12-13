@@ -1198,6 +1198,33 @@ export function InvoicePageScanSheet({
                   setSheet({ index, fromCheck: true });
                 }}
               />
+              {aboveListAlerts.length > 0 ? (
+                <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-100">Above price list</p>
+                  {aboveListAlerts.map((alert) => (
+                    <div
+                      key={alert.productId}
+                      className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <p className="break-words text-xs text-amber-50">
+                        {alert.productName}: {formatCad(alert.invoiceUnitCost)} vs list{' '}
+                        {formatCad(alert.listUnitCost)} · overcharge {formatCad(alert.overcharge)}
+                      </p>
+                      {manager ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="min-h-10 shrink-0"
+                          disabled={creditPendingId === alert.productId}
+                          onClick={() => void createAboveListCredit(alert)}
+                        >
+                          Create credit
+                        </Button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {invoiceWarnings.length > 0 ? (
                 <ul className="space-y-1 rounded-xl border border-amber-800/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-100">
                   {invoiceWarnings.map((blocker) => (
@@ -1503,6 +1530,18 @@ export function InvoicePageScanSheet({
               <span className="mt-1 block font-normal text-amber-200/80">3-500 characters</span>
             </label>
           ) : null}
+          {step === 'review' ? (
+            priceBlocked ? (
+              <p className="mb-2 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
+                Enter a unit price on each Check line. A manager can mark a line not stocked with a reason.
+              </p>
+            ) : unresolvedCatalog ? (
+              <p className="mb-2 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
+                Some lines are not matched to the catalog. Search for an existing product or choose Create new item
+                on each line before confirming.
+              </p>
+            ) : null
+          ) : null}
           <div className="flex gap-2">
             {step === 'choose' ? (
               <Button variant="secondary" className="w-full" onClick={onClose}>
@@ -1544,45 +1583,11 @@ export function InvoicePageScanSheet({
             ) : null}
             {step === 'review' ? (
               <>
-                {aboveListAlerts.length > 0 ? (
-                  <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-                    <p className="text-xs font-bold uppercase tracking-wider text-amber-100">Above price list</p>
-                    {aboveListAlerts.map((alert) => (
-                      <div key={alert.productId} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <p className="text-xs text-amber-50">
-                          {alert.productName}: {formatCad(alert.invoiceUnitCost)} vs list {formatCad(alert.listUnitCost)}{' '}
-                          · overcharge {formatCad(alert.overcharge)}
-                        </p>
-                        {manager ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            className="min-h-10 shrink-0"
-                            disabled={creditPendingId === alert.productId}
-                            onClick={() => void createAboveListCredit(alert)}
-                          >
-                            Create credit
-                          </Button>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-                {priceBlocked ? (
-                  <p className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
-                    Enter a unit price on each Check line. A manager can mark a line not stocked with a reason.
-                  </p>
-                ) : unresolvedCatalog ? (
-                  <p className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
-                    Some lines are not matched to the catalog. Search for an existing product or choose Create new
-                    item on each line before confirming.
-                  </p>
-                ) : null}
-                <Button variant="secondary" disabled={working} onClick={() => void discardScan()}>
+                <Button variant="secondary" className="min-h-11" disabled={working} onClick={() => void discardScan()}>
                   Discard scan
                 </Button>
                 <Button
-                  className="flex-1 bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                  className="flex-1 min-h-11 bg-emerald-400 text-slate-950 hover:bg-emerald-300"
                   disabled={!supplierId || working || hardBlock || view?.status !== 'ready' || confirmBlocked}
                   title={
                     clerkBlocked
