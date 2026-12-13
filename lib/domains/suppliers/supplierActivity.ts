@@ -442,7 +442,7 @@ export async function runSupplierActivity(input: {
       activityId,
       resolvedAt: input.now ?? new Date(),
     });
-    return activityUpdateResult(saved);
+    return activityUpdateResult(saved, input.db, input.supplierId);
   }
 
   const reason = parseVoidReason(input.body);
@@ -453,11 +453,27 @@ export async function runSupplierActivity(input: {
     voidedAt: input.now ?? new Date(),
     voidReason: reason.voidReason,
   });
-  return activityUpdateResult(saved);
+  return activityUpdateResult(saved, input.db, input.supplierId);
 }
 
-function activityUpdateResult(result: ActivityUpdateResult): SupplierActivityResult {
+async function activityUpdateResult(
+  result: ActivityUpdateResult,
+  db: SupplierActivityDb,
+  supplierId: string
+): Promise<SupplierActivityResult> {
   if (result.outcome === 'missing') return fail(404, 'Activity was not found.');
   if (result.outcome === 'conflict') return fail(409, 'This activity was already changed.');
-  return { status: 200, body: { success: true, item: presentActivity(result.row) } };
+  const credits = await db.openCredits(supplierId);
+  return {
+    status: 200,
+    body: {
+      success: true,
+      item: presentActivity(result.row),
+      openCredits: {
+        total: credits.total,
+        count: credits.count,
+        label: openCreditsLabel(credits.total, credits.count),
+      },
+    },
+  };
 }
