@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { rotationModeSchema } from '@/lib/domains/inventory/rotationMode';
 import { numericInput } from '@/lib/security/numericInput';
 import { optionalSafeText, productIdSchema, safeText } from '@/lib/security/schemas/common';
 import { sanitizePlainText } from '@/lib/security/sanitize';
@@ -97,6 +98,7 @@ export const inventoryLevelsPatchSchema = z
     department: optionalSafeText(64),
     origin: z.union([safeText(120), z.null()]).optional(),
     pullSensitivityDays: z.union([z.literal(2), z.literal(3), z.literal(4), z.null()]).optional(),
+    rotationMode: rotationModeSchema.optional(),
     clientMutationId: clientMutationIdSchema,
   })
   .strict()

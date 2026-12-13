@@ -60,6 +60,11 @@ import {
   parseProductPullOverride,
   type PullSensitivityDays,
 } from '@/lib/domains/inventory/pullSensitivity';
+import {
+  effectiveLotDaysRemaining,
+  normalizeRotationMode,
+  type RotationMode,
+} from '@/lib/domains/inventory/rotationMode';
 import { matchProduct, selectPurchaseProductByName } from '@/lib/domains/inventory/productMatching';
 import { getCatalogProductNames } from '@/lib/domains/inventory/catalogProductIndex';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
@@ -181,6 +186,8 @@ export interface StockLevel {
   receiveCaseCost: number | null;
   /** Per-SKU override (2–4). Null = store default. */
   pullSensitivityDays: number | null;
+  /** Lot consumption order and pull-day basis for this SKU. */
+  rotationMode: RotationMode;
   /** Resolved pull window for alerts and floor rescue (2–4). */
   pullDays: number;
   caseRetailPrice: number | null;
@@ -467,6 +474,7 @@ export function buildStockLevel(input: {
   daysRemaining?: number | null;
   pullSensitivityDays?: number | null;
   pullDays?: number;
+  rotationMode?: RotationMode;
 }): StockLevel {
   const department = input.department?.trim() || 'PRODUCE';
   const packFields = normalizeProductPackFields({
@@ -565,6 +573,7 @@ export function buildStockLevel(input: {
     markdownPct,
     daysRemaining: Number.isFinite(input.daysRemaining) ? Number(input.daysRemaining) : 7,
     pullSensitivityDays: parseProductPullOverride(input.pullSensitivityDays),
+    rotationMode: normalizeRotationMode(input.rotationMode),
     pullDays: normalizePullSensitivityDays(input.pullDays ?? 3),
   };
   return {
@@ -644,6 +653,7 @@ export async function updateProductCatalogMeta(input: {
   supplier?: string;
   origin?: string | null;
   pullSensitivityDays?: number | null;
+  rotationMode?: RotationMode;
   actorId?: string;
 }): Promise<StockLevel> {
   const data: {
@@ -653,6 +663,7 @@ export async function updateProductCatalogMeta(input: {
     supplier?: string;
     origin?: string | null;
     pullSensitivityDays?: number | null;
+    rotationMode?: RotationMode;
   } = {};
   if (input.name !== undefined) {
     const nextName = sanitizePlainText(input.name, 160);
@@ -681,6 +692,9 @@ export async function updateProductCatalogMeta(input: {
       input.pullSensitivityDays === null
         ? null
         : parseProductPullOverride(input.pullSensitivityDays);
+  }
+  if (input.rotationMode !== undefined) {
+    data.rotationMode = normalizeRotationMode(input.rotationMode);
   }
 
   await prisma.$transaction(async (tx) => {
@@ -732,6 +746,23 @@ function daysUntil(expiration: Date | string | null, shelfLifeDays: number): num
   return Math.ceil((time - Date.now()) / 86_400_000);
 }
 
+function stockDaysRemainingFromRow(
+  row: Pick<StockLevelRow, 'expirationDate' | 'shelfLifeDays' | 'lastReceiptAt' | 'rotationMode'>
+): number {
+  const shelfLifeDays = row.shelfLifeDays ?? 7;
+  const mode = normalizeRotationMode(row.rotationMode);
+  const receivedAt = row.lastReceiptAt ? new Date(row.lastReceiptAt) : null;
+  if (!receivedAt || !Number.isFinite(receivedAt.getTime())) {
+    return daysUntil(row.expirationDate, shelfLifeDays);
+  }
+  return effectiveLotDaysRemaining({
+    receivedAt,
+    expirationDate: row.expirationDate,
+    shelfLifeDays,
+    mode,
+  });
+}
+
 const STOCK_CACHE_MS = 60_000;
 const stockCache = new Map<string, { at: number; gen: number; value: Promise<StockLevel[]> }>();
 
@@ -757,6 +788,7 @@ interface StockLevelRow {
   regularRetailPrice: number | null;
   shelfLifeDays: number | null;
   pullSensitivityDays: number | null;
+  rotationMode: string | null;
   expirationDate: Date | null;
   onHand: number;
   onHandCases: number;
@@ -800,10 +832,12 @@ function stockLevelFromRow(
       caseRetailPrice: row.caseRetailPrice,
       retailPrice: row.retailPrice,
       regularRetailPrice: row.regularRetailPrice,
-      daysRemaining: daysUntil(row.expirationDate, row.shelfLifeDays ?? 7),
+      daysRemaining: stockDaysRemainingFromRow(row),
+      rotationMode: normalizeRotationMode(row.rotationMode),
     }),
     expirationDate: row.expirationDate ?? null,
     pullSensitivityDays: pullOverride,
+    rotationMode: normalizeRotationMode(row.rotationMode),
     pullDays,
     hasStockHistory: row.hasStockHistory === true,
     lastReceiptAt: row.lastReceiptAt ? new Date(row.lastReceiptAt).toISOString() : null,
@@ -883,6 +917,7 @@ async function queryStockLevelRows(
         p."regularRetailPrice",
         p."shelfLifeDays",
         p."pull_sensitivity_days" AS "pullSensitivityDays",
+        p."rotation_mode"::text AS "rotationMode",
         (
           SELECT t2."expirationDate"
           FROM "Inventory_Transactions" t2
@@ -956,6 +991,7 @@ async function queryStockLevelRows(
       p."regularRetailPrice",
       p."shelfLifeDays",
       p."pull_sensitivity_days" AS "pullSensitivityDays",
+      p."rotation_mode"::text AS "rotationMode",
       (
         SELECT t2."expirationDate"
         FROM "Inventory_Transactions" t2
@@ -1046,6 +1082,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."regularRetailPrice",
           p."shelfLifeDays",
           p."pull_sensitivity_days" AS "pullSensitivityDays",
+          p."rotation_mode"::text AS "rotationMode",
           (ARRAY_AGG(t."expirationDate" ORDER BY t."timestamp" DESC) FILTER (WHERE t."expirationDate" IS NOT NULL))[1] AS "expirationDate",
           MAX(t."timestamp") FILTER (WHERE t."Transaction_Type" = 'Receive'::"TransactionType") AS "lastReceiptAt",
           COALESCE(SUM(

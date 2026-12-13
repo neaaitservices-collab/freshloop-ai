@@ -123,6 +123,7 @@ export async function PATCH(req: NextRequest) {
       body.department !== undefined ||
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
+      body.rotationMode !== undefined ||
       typeof body.supplier === 'string';
 
     if (isPricingOrCatalogPatch && !isManager(actor.role)) {
@@ -193,6 +194,7 @@ export async function PATCH(req: NextRequest) {
       body.department !== undefined ||
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
+      body.rotationMode !== undefined ||
       body.parCases !== undefined
     ) {
       let level = await updateProductCatalogMeta({
@@ -202,6 +204,7 @@ export async function PATCH(req: NextRequest) {
         supplier: typeof body.supplier === 'string' ? body.supplier : undefined,
         origin: body.origin,
         pullSensitivityDays: body.pullSensitivityDays,
+        rotationMode: body.rotationMode,
         actorId: actor.id,
       });
       if (body.parCases !== undefined) {

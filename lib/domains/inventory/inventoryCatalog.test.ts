@@ -37,6 +37,7 @@ function row(department: string, name: string): StockLevel {
     markdownPct: null,
     daysRemaining: 7,
     pullSensitivityDays: null,
+    rotationMode: 'FRESHNESS_WINDOW',
     pullDays: 3,
     hasStockHistory: true,
     lastReceiptAt: null,

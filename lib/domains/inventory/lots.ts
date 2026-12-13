@@ -1,6 +1,11 @@
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { VOLUMETRIC_SCRAP_REF_PREFIX, excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
 import {
+  normalizeRotationMode,
+  sortLotsForRotation,
+  type RotationMode,
+} from '@/lib/domains/inventory/rotationMode';
+import {
   LOT_HOLDING_LOCATIONS,
   formatLotShortfallMessage,
   type LocationOnHand,
@@ -159,9 +164,11 @@ export async function alignLotsToLedger(
       location: input.location,
       qtyRemaining: { gt: 0 },
     },
-    orderBy: [{ expirationDate: 'asc' }, { receivedAt: 'asc' }],
+    orderBy: OPEN_LOT_DB_ORDER,
   });
-  for (const lot of lots) {
+  const rotationMode = await readProductRotationMode(tx, input.productId);
+  const orderedLots = sortLotsForRotation(lots, rotationMode);
+  for (const lot of orderedLots) {
     if (extra <= 0.0001) break;
     const take = Number(Math.min(lot.qtyRemaining, extra).toFixed(4));
     if (!(take > 0)) continue;
@@ -238,7 +245,32 @@ export function fifoOpenLotReadCount(): number {
   return fifoOpenLotReads;
 }
 
-const OPEN_LOT_ORDER = [{ expirationDate: 'asc' as const }, { receivedAt: 'asc' as const }];
+const OPEN_LOT_DB_ORDER = [{ expirationDate: 'asc' as const }, { receivedAt: 'asc' as const }];
+
+async function readProductRotationMode(tx: LotTx, productId: string): Promise<RotationMode> {
+  const product = await tx.product.findUnique({
+    where: { id: productId },
+    select: { rotationMode: true },
+  });
+  return normalizeRotationMode(product?.rotationMode);
+}
+
+async function loadProductRotationModes(
+  tx: LotTx,
+  productIds: ReadonlyArray<string>
+): Promise<Map<string, RotationMode>> {
+  const unique = [...new Set(productIds)];
+  if (unique.length === 0) return new Map();
+  const rows = await tx.product.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, rotationMode: true },
+  });
+  const modes = new Map<string, RotationMode>();
+  for (const row of rows) {
+    modes.set(row.id, normalizeRotationMode(row.rotationMode));
+  }
+  return modes;
+}
 
 /**
  * One open-lot read for every product/location a batch will consume.
@@ -264,11 +296,20 @@ export async function prefetchOpenLots(
       qtyRemaining: { gt: 0 },
       OR: unique.map((key) => ({ productId: key.productId, location: key.location })),
     },
-    orderBy: OPEN_LOT_ORDER,
+    orderBy: OPEN_LOT_DB_ORDER,
   });
   for (const row of rows) {
     const bucket = buckets.get(openLotKey(row.productId, row.location));
     if (bucket) bucket.push(row);
+  }
+  const rotationModes = await loadProductRotationModes(
+    tx,
+    unique.map((key) => key.productId)
+  );
+  for (const [key, bucket] of buckets) {
+    const productId = key.split(':')[0] ?? '';
+    const mode = rotationModes.get(productId) ?? 'FRESHNESS_WINDOW';
+    buckets.set(key, sortLotsForRotation(bucket, mode));
   }
   return buckets;
 }
@@ -338,7 +379,7 @@ export async function consumeLotsFifo(
         location: input.location,
         qtyRemaining: { gt: 0 },
       },
-      orderBy: OPEN_LOT_ORDER,
+      orderBy: OPEN_LOT_DB_ORDER,
     });
     if (cached) {
       cached.splice(0, cached.length, ...fresh);
@@ -356,9 +397,12 @@ export async function consumeLotsFifo(
         location: input.location,
         qtyRemaining: { gt: 0 },
       },
-      orderBy: OPEN_LOT_ORDER,
+      orderBy: OPEN_LOT_DB_ORDER,
     });
   }
+
+  const rotationMode = await readProductRotationMode(tx, input.productId);
+  lots = sortLotsForRotation(lots, rotationMode);
 
   let remaining = need;
   const allocations: Array<{

@@ -36,6 +36,7 @@ function baseRow(overrides: Partial<StockLevel> = {}): StockLevel {
     low: true,
     receiveCaseCost: null,
     pullSensitivityDays: null,
+    rotationMode: 'FRESHNESS_WINDOW',
     pullDays: 3,
     caseRetailPrice: null,
     retailPrice: 2.5,

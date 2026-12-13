@@ -560,6 +560,7 @@ export function AdminInventoryWorkspace({
               supplier: payload.supplier,
               origin: payload.origin || null,
               pullSensitivityDays: payload.pullSensitivityDays,
+              rotationMode: payload.rotationMode,
               parCases: payload.parCases,
             }),
           });
