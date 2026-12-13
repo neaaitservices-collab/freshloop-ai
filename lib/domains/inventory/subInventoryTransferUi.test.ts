@@ -54,6 +54,10 @@ function level(partial: Partial<StockLevel> & Pick<StockLevel, 'productId'>): St
     regularRetailPrice: 4.69,
     isMarkdown: partial.isMarkdown ?? false,
     daysRemaining: partial.daysRemaining ?? 5,
+    shelfLifeLabel: partial.shelfLifeLabel ?? '5d',
+    shelfLifeMuted: partial.shelfLifeMuted ?? false,
+    shelfInPullWindow: partial.shelfInPullWindow ?? false,
+    shelfLifeDays: partial.shelfLifeDays ?? 7,
   };
 }
 

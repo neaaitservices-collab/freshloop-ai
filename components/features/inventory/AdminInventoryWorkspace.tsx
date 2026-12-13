@@ -544,6 +544,7 @@ export function AdminInventoryWorkspace({
         storePullDays={pullDays}
         onClose={() => setModalRow(null)}
         canOverride={canOverride}
+        canMergeProducts={effectiveRole === 'ADMIN' || effectiveRole === 'STORE_MANAGER'}
         canRemoveFromCatalog={canRemoveFromCatalog}
         onRemoveFromCatalog={async () => {
           if (!modalRow) return;

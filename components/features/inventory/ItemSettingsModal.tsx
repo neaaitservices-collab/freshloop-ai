@@ -129,6 +129,7 @@ export function ItemSettingsModal({
   onClose,
   storePullDays = null,
   canOverride,
+  canMergeProducts,
   canRemoveFromCatalog,
   onRemoveFromCatalog,
   onSaveMetadata,
@@ -140,6 +141,7 @@ export function ItemSettingsModal({
   onClose: () => void;
   storePullDays?: PullSensitivityDays | null;
   canOverride: boolean;
+  canMergeProducts?: boolean;
   canRemoveFromCatalog?: boolean;
   onRemoveFromCatalog?: () => Promise<void>;
   onSaveMetadata: (payload: {
@@ -193,6 +195,15 @@ export function ItemSettingsModal({
   const storeDefaultParCases = useStoreDefaultParCases();
   const [pullSensitivityDays, setPullSensitivityDays] = useState<PullSensitivityDays | null>(null);
   const [rotationMode, setRotationMode] = useState<RotationMode>('FRESHNESS_WINDOW');
+  const [pluCode, setPluCode] = useState('');
+  const [shelfLifeDays, setShelfLifeDays] = useState(7);
+  const [customShelfLife, setCustomShelfLife] = useState('');
+  const [openLots, setOpenLots] = useState<
+    { id: string; receivedAt: string; qtyRemaining: number; expirationDate: string | null }[]
+  >([]);
+  const [mergeQuery, setMergeQuery] = useState('');
+  const [mergeHits, setMergeHits] = useState<{ id: string; name: string }[]>([]);
+  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
   const [followStorePar, setFollowStorePar] = useState(true);
   const [customParCases, setCustomParCases] = useState('2');
   const [packSize, setPackSize] = useState('1');
@@ -252,6 +263,19 @@ export function ItemSettingsModal({
     setOrigin(row.origin ?? '');
     setPullSensitivityDays(parseProductPullOverride(row.pullSensitivityDays));
     setRotationMode(normalizeRotationMode(row.rotationMode));
+    setPluCode(row.pluCode ?? '');
+    setShelfLifeDays(row.shelfLifeDays ?? 7);
+    setCustomShelfLife('');
+    if (normalizeRotationMode(row.rotationMode) === 'EXPIRATION_DATE') {
+      void fetch(`/api/inventory/lots?productId=${encodeURIComponent(row.productId)}`, {
+        cache: 'no-store',
+      })
+        .then((res) => res.json())
+        .then((json: { lots?: typeof openLots }) => setOpenLots(json.lots ?? []))
+        .catch(() => setOpenLots([]));
+    } else {
+      setOpenLots([]);
+    }
     const atStorePar = row.parCases === storeDefaultParCases;
     setFollowStorePar(atStorePar);
     setCustomParCases(String(row.parCases > 0 ? row.parCases : storeDefaultParCases));
@@ -634,6 +658,42 @@ export function ItemSettingsModal({
                     {barcodeError ? (
                       <p className="mt-2 text-sm font-semibold text-amber-200">{barcodeError}</p>
                     ) : null}
+                    {!barcode.trim() ? (
+                      <button
+                        type="button"
+                        className="mt-2 min-h-11 rounded-xl border border-emerald-500/40 px-3 text-xs font-bold text-emerald-300"
+                        onClick={() => {
+                          if (!row) return;
+                          void fetch('/api/inventory/levels', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              productId: row.productId,
+                              action: 'generateInStoreBarcode',
+                            }),
+                          })
+                            .then(async (res) => {
+                              const json = (await res.json()) as { level?: StockLevel; error?: string };
+                              if (!res.ok) throw new Error(json.error ?? 'Could not generate barcode.');
+                              if (json.level?.barcode) setBarcode(json.level.barcode);
+                            })
+                            .catch((e: unknown) =>
+                              setBarcodeError(e instanceof Error ? e.message : 'Could not generate barcode.')
+                            );
+                        }}
+                      >
+                        Generate in-store barcode
+                      </button>
+                    ) : null}
+                  </label>
+                  <label className="block sm:col-span-2">
+                    <span className={LABEL}>PLU</span>
+                    <input
+                      value={pluCode}
+                      onChange={(e) => setPluCode(e.target.value.replace(/[^\d]/g, '').slice(0, 5))}
+                      placeholder="4–5 digits"
+                      className={INPUT}
+                    />
                   </label>
                   <label className="block sm:col-span-1">
                     <span className={LABEL}>Department</span>
@@ -712,6 +772,88 @@ export function ItemSettingsModal({
                       </span>
                     </button>
                   </div>
+                  {rotationMode === 'FRESHNESS_WINDOW' ? (
+                    <div className="mt-4">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Freshness window (days)
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {[1, 2, 3, 4, 5, 6, 7].map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            onClick={() => {
+                              setShelfLifeDays(days);
+                              setCustomShelfLife('');
+                            }}
+                            className={cn(
+                              'min-h-11 min-w-11 rounded-xl border px-3 text-xs font-bold',
+                              shelfLifeDays === days && !customShelfLife
+                                ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+                                : 'border-slate-800 text-slate-400'
+                            )}
+                          >
+                            {days}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        placeholder="Custom"
+                        value={customShelfLife}
+                        onChange={(e) => setCustomShelfLife(e.target.value)}
+                        className={cn(INPUT, 'mt-2 max-w-[8rem]')}
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-3">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Open lots (expiration)
+                      </p>
+                      {openLots.map((lot) => (
+                        <div key={lot.id} className="rounded-xl border border-slate-800 p-3">
+                          <p className="text-xs text-slate-400">
+                            Received {new Date(lot.receivedAt).toLocaleDateString()} ·{' '}
+                            {formatUnits(lot.qtyRemaining)} left
+                          </p>
+                          <input
+                            type="date"
+                            className={cn(INPUT, 'mt-2')}
+                            value={lot.expirationDate?.slice(0, 10) ?? ''}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              void fetch('/api/inventory/levels', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  productId: row?.productId,
+                                  action: 'setLotExpiration',
+                                  lotId: lot.id,
+                                  lotExpirationDate: value ? `${value}T12:00:00.000Z` : null,
+                                }),
+                              }).then(() => {
+                                setOpenLots((prev) =>
+                                  prev.map((entry) =>
+                                    entry.id === lot.id
+                                      ? {
+                                          ...entry,
+                                          expirationDate: value ? `${value}T12:00:00.000Z` : null,
+                                        }
+                                      : entry
+                                  )
+                                );
+                              });
+                            }}
+                          />
+                        </div>
+                      ))}
+                      {openLots.length === 0 ? (
+                        <p className="text-xs text-slate-500">No open lots with stock.</p>
+                      ) : null}
+                    </div>
+                  )}
                   <p className="mt-4 text-[11px] font-bold uppercase tracking-wide text-slate-500">
                     Pull window (days)
                   </p>
@@ -793,16 +935,34 @@ export function ItemSettingsModal({
                       return;
                     }
                     const trimmedBarcode = barcode.trim();
-                    void onSaveMetadata({
-                      name: trimmedName,
-                      barcode: trimmedBarcode ? trimmedBarcode : null,
-                      department,
-                      supplier,
-                      origin,
-                      pullSensitivityDays,
-                      rotationMode,
-                      parCases,
-                    })
+                    const customDays = Number(customShelfLife);
+                    const resolvedShelf =
+                      rotationMode === 'FRESHNESS_WINDOW'
+                        ? customShelfLife.trim() && Number.isFinite(customDays)
+                          ? Math.round(customDays)
+                          : shelfLifeDays
+                        : undefined;
+                    void Promise.all([
+                      onSaveMetadata({
+                        name: trimmedName,
+                        barcode: trimmedBarcode ? trimmedBarcode : null,
+                        department,
+                        supplier,
+                        origin,
+                        pullSensitivityDays,
+                        rotationMode,
+                        parCases,
+                      }),
+                      fetch('/api/inventory/levels', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          productId: row!.productId,
+                          pluCode: pluCode.trim() || null,
+                          ...(resolvedShelf ? { shelfLifeDays: resolvedShelf } : {}),
+                        }),
+                      }),
+                    ])
                       .then(() => setMessage('Metadata saved.'))
                       .catch((caught: unknown) => {
                         const message =
@@ -969,6 +1129,77 @@ export function ItemSettingsModal({
                   )}
                 </p>
               </SubCard>
+
+              {canMergeProducts && row ? (
+                <SubCard
+                  title="Merge into another product"
+                  description="Pick the duplicate SKU to absorb into this catalog item (target)."
+                >
+                  <input
+                    type="search"
+                    className={INPUT}
+                    placeholder="Search duplicate to merge in"
+                    value={mergeQuery}
+                    onChange={(e) => {
+                      const q = e.target.value;
+                      setMergeQuery(q);
+                      if (!q.trim()) return;
+                      void fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(q.trim())}`)
+                        .then((res) => res.json())
+                        .then((json: { products?: { id: string; name: string }[] }) =>
+                          setMergeHits(json.products ?? [])
+                        );
+                    }}
+                  />
+                  <ul className="mt-2 space-y-1">
+                    {mergeHits.slice(0, 5).map((hit) => (
+                      <li key={hit.id}>
+                        <button
+                          type="button"
+                          className="min-h-11 w-full rounded-lg px-2 text-left text-sm text-violet-200 hover:bg-slate-800"
+                          onClick={() => setMergeTargetId(hit.id)}
+                        >
+                          {hit.name}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {mergeTargetId ? (
+                    <button
+                      type="button"
+                      className="mt-4 w-full rounded-xl border border-violet-500/40 py-3 text-sm font-black text-violet-200"
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            `Merge the selected duplicate into “${row.name}”? This cannot be undone.`
+                          )
+                        ) {
+                          return;
+                        }
+                        void fetch('/api/inventory/products/merge', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            sourceProductId: mergeTargetId,
+                            targetProductId: row.productId,
+                          }),
+                        })
+                          .then(async (res) => {
+                            const json = (await res.json()) as { error?: string };
+                            if (!res.ok) throw new Error(json.error ?? 'Merge failed.');
+                            setMessage('Products merged.');
+                            onClose();
+                          })
+                          .catch((e: unknown) =>
+                            setError(e instanceof Error ? e.message : 'Merge failed.')
+                          );
+                      }}
+                    >
+                      Confirm merge into selected product
+                    </button>
+                  ) : null}
+                </SubCard>
+              ) : null}
 
               {canRemoveFromCatalog && onRemoveFromCatalog ? (
                 <SubCard

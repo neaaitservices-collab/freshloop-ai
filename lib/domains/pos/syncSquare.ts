@@ -10,6 +10,7 @@ import {
 import { isReadableExternalName } from '@/lib/domains/pos/externalName';
 import { postPosSales } from '@/lib/domains/pos/postPosSale';
 import { advancePosSyncCursorIfClean } from '@/lib/domains/pos/syncSquareCursor';
+import { filterPosSalesBySyncFrom } from '@/lib/domains/pos/salesSyncCutoff';
 import { computeSyncSince } from '@/lib/domains/pos/syncWindow';
 import { createSquareAdapter } from '@/lib/domains/pos/square/adapter';
 
@@ -26,6 +27,7 @@ export async function syncSquareConnectionForStore(input: {
   alreadyPosted: number;
   refunds: number;
   amountOnlyRefunds: number;
+  skippedBeforeCutoff: number;
   failed: { externalOrderId: string; externalLineId: string; message: string }[];
 }> {
   const connection = await getStoreSquareConnection(input.storeId);
@@ -105,8 +107,12 @@ export async function syncSquareConnectionForStore(input: {
       lookbackMs: input.lookbackMs,
     });
   const sales = await adapter.fetchSales({ since, until });
+  const { kept: salesInWindow, skippedBeforeCutoff } = filterPosSalesBySyncFrom(
+    sales,
+    connection.salesSyncFrom
+  );
   const hydrated = await Promise.all(
-    sales.map(async (sale) => {
+    salesInWindow.map(async (sale) => {
       const meta = skuByExternal.get(sale.externalItemId);
       const productId =
         sale.productId ??
@@ -150,5 +156,5 @@ export async function syncSquareConnectionForStore(input: {
       failedCount: result.failed.length,
     });
   }
-  return result;
+  return { ...result, skippedBeforeCutoff };
 }

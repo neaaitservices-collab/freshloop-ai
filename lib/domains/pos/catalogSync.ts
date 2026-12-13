@@ -27,6 +27,7 @@ export type CatalogSyncResult = {
   updated: number;
   alreadyLinked: number;
   skipped: number;
+  needReview: number;
   conflicts: CatalogSyncConflict[];
 };
 
@@ -254,15 +255,6 @@ function buildBarcodeReservedIndex(
   return reserved;
 }
 
-function isBarcodeUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: string }).code === 'P2002'
-  );
-}
-
 async function resolveAdapter(
   storeId: string,
   adapterOverride?: PosAdapter
@@ -307,7 +299,7 @@ export async function syncPosCatalogForStore(input: {
   const { connectionId, adapter } = await resolveAdapter(input.storeId, input.adapterOverride);
   const catalog = await adapter.listCatalogItems();
 
-  const [products, inactiveBarcodeRows, matches, departmentIds, storeDefaultPar] = await Promise.all([
+  const [products, inactiveBarcodeRows, matches] = await Promise.all([
     prisma.product.findMany({
       where: { catalogActive: true },
       select: {
@@ -326,20 +318,17 @@ export async function syncPosCatalogForStore(input: {
       where: { connectionId },
       select: { externalItemId: true, productId: true, externalName: true },
     }),
-    loadDepartmentCodeMap(),
-    prisma.storeSetting
-      .findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultParCases: true } })
-      .then((row) => row?.defaultParCases ?? 2),
   ]);
 
   const matchByExternal = new Map(matches.map((row) => [row.externalItemId, row]));
   const indexes = buildCatalogIndexes(products);
   const barcodeReservedIndex = buildBarcodeReservedIndex(indexes.barcodeIndex, inactiveBarcodeRows);
 
-  let created = 0;
+  const created = 0;
   let updated = 0;
   let alreadyLinked = 0;
   let skipped = 0;
+  let needReview = 0;
   const conflicts: CatalogSyncConflict[] = [];
 
   const runCommit = !dryRun;
@@ -371,7 +360,7 @@ export async function syncPosCatalogForStore(input: {
 
     if (plan.kind === 'create') {
       if (!runCommit) {
-        created += 1;
+        needReview += 1;
         if (
           !plan.barcode &&
           preferPosBarcode(item) &&
@@ -387,98 +376,12 @@ export async function syncPosCatalogForStore(input: {
         continue;
       }
 
-      const name = sanitizePlainText(item.name, 160);
-      if (!name) {
-        skipped += 1;
-        continue;
-      }
-
-      let barcode = plan.barcode;
-      if (!barcode && preferPosBarcode(item)) {
-        const candidate = preferPosBarcode(item)!;
-        if (barcodeOwner(candidate, barcodeReservedIndex)) {
-          conflicts.push({
-            externalItemId: item.externalItemId,
-            name: displayName,
-            barcode: candidate,
-            reason: 'Barcode already assigned to another catalog item.',
-          });
-        } else {
-          barcode = candidate;
-        }
-      }
-
-      const createData = {
-        name,
-        department: Department.PRODUCE,
-        ...departmentIdColumns(Department.PRODUCE, departmentIds),
-        unitType: UnitType.UNIT,
-        catalogActive: true,
-        barcode,
-        ...(plan.retailPrice != null
-          ? { retailPrice: plan.retailPrice, regularRetailPrice: plan.retailPrice }
-          : {}),
-        parCases: storeDefaultPar,
-        casePackSize: 1,
-        receivePackSize: 1,
-        splitFactor: 1,
-      };
-
-      let product: {
-        id: string;
-        name: string;
-        barcode: string | null;
-        retailPrice: number | null;
-        regularRetailPrice: number | null;
-      };
-      try {
-        product = await prisma.product.create({
-          data: createData,
-          select: {
-            id: true,
-            name: true,
-            barcode: true,
-            retailPrice: true,
-            regularRetailPrice: true,
-          },
-        });
-      } catch (error) {
-        if (isBarcodeUniqueViolation(error) && createData.barcode) {
-          conflicts.push({
-            externalItemId: item.externalItemId,
-            name: displayName,
-            barcode: createData.barcode,
-            reason: 'Barcode already assigned to another catalog item.',
-          });
-          product = await prisma.product.create({
-            data: { ...createData, barcode: null },
-            select: {
-              id: true,
-              name: true,
-              barcode: true,
-              retailPrice: true,
-              regularRetailPrice: true,
-            },
-          });
-        } else {
-          throw error;
-        }
-      }
-
-      indexes.productsById.set(product.id, product);
-      if (product.barcode?.trim()) {
-        indexes.barcodeIndex.set(product.barcode.trim(), product.id);
-        barcodeReservedIndex.set(product.barcode.trim(), product.id);
-      }
-      indexes.nameIndex.set(exactNameKey(product.name), product.id);
-
-      await upsertPosMatch({
+      await upsertUnmatchedCatalogRow({
         connectionId,
         item,
-        productId: product.id,
         matchByExternal,
       });
-      created += 1;
+      needReview += 1;
       continue;
     }
 
@@ -563,8 +466,92 @@ export async function syncPosCatalogForStore(input: {
     updated,
     alreadyLinked,
     skipped,
+    needReview,
     conflicts,
   };
+}
+
+async function upsertUnmatchedCatalogRow(input: {
+  connectionId: string;
+  item: PosCatalogItem;
+  matchByExternal: Map<string, PosMatchRow>;
+}): Promise<void> {
+  const existing = input.matchByExternal.get(input.item.externalItemId);
+  const externalName = existing
+    ? pickExternalName({
+        incoming: input.item.name,
+        existing: existing.externalName,
+        externalItemId: input.item.externalItemId,
+      })
+    : input.item.name;
+
+  await prisma.posItemMatch.upsert({
+    where: {
+      connectionId_externalItemId: {
+        connectionId: input.connectionId,
+        externalItemId: input.item.externalItemId,
+      },
+    },
+    create: {
+      connectionId: input.connectionId,
+      externalItemId: input.item.externalItemId,
+      externalName,
+      externalSku: input.item.sku,
+      productId: null,
+    },
+    update: {
+      externalName,
+      externalSku: input.item.sku,
+      productId: null,
+    },
+  });
+
+  input.matchByExternal.set(input.item.externalItemId, {
+    externalItemId: input.item.externalItemId,
+    productId: null,
+    externalName,
+  });
+}
+
+export async function createCatalogProductFromPosItem(input: {
+  connectionId: string;
+  externalItemId: string;
+  storeDefaultPar: number;
+}): Promise<string> {
+  const match = await prisma.posItemMatch.findUnique({
+    where: {
+      connectionId_externalItemId: {
+        connectionId: input.connectionId,
+        externalItemId: input.externalItemId,
+      },
+    },
+  });
+  if (!match) throw new Error('POS item not found.');
+  const name = sanitizePlainText(match.externalName ?? match.externalItemId, 160);
+  if (!name) throw new Error('POS item is missing a name.');
+
+  const departmentIds = await loadDepartmentCodeMap();
+  const product = await prisma.product.create({
+    data: {
+      name,
+      department: Department.PRODUCE,
+      ...departmentIdColumns(Department.PRODUCE, departmentIds),
+      unitType: UnitType.UNIT,
+      catalogActive: true,
+      parCases: input.storeDefaultPar,
+      casePackSize: 1,
+      receivePackSize: 1,
+      splitFactor: 1,
+    },
+    select: { id: true },
+  });
+
+  await prisma.posItemMatch.update({
+    where: { id: match.id },
+    data: { productId: product.id },
+  });
+  invalidateInventoryCaches();
+  return product.id;
 }
 
 async function upsertPosMatch(input: {

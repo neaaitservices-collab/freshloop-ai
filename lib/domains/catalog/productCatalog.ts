@@ -21,19 +21,20 @@ export async function searchActiveCatalog(
   return prisma.product.findMany({
     where: {
       catalogActive: true,
+      mergedIntoId: null,
       isManufactured: false,
       ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}),
     },
     orderBy: { name: 'asc' },
     take,
-    select: { id: true, name: true, supplier: true },
+    select: { id: true, name: true, supplier: true, barcode: true },
   });
 }
 
 /** Live product catalog for OCR matching (no in-memory demo fallback). */
 export async function loadProductCatalog(): Promise<CatalogProductRow[]> {
   const dbProducts = await prisma.product.findMany({
-    where: { isManufactured: false, catalogActive: true },
+    where: { isManufactured: false, catalogActive: true, mergedIntoId: null },
     orderBy: { name: 'asc' },
   });
   return dbProducts.map((p) => {
