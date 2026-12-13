@@ -7,12 +7,44 @@ import {
   PRICE_LIST_PDF_MAX_PAGES,
   PriceListOcrTimeoutError,
   assertPriceListPdfBuffer,
+  extractTextFromPriceListPdf,
+  joinPdfTextItemsIntoPageText,
   parsePriceListFromExtractedText,
   parsePriceListPdfBuffer,
+  priceListPdfDigitalExtractionInsufficient,
   priceListPdfLooksScanned,
+  priceListSourceUsesReviewFlow,
   runPriceListOcrWithTimeout,
   validatePriceListLineEdit,
 } from '@/lib/domains/suppliers/priceListPdf';
+
+/** Minimal PDF with selectable Helvetica text (digital, not scanned). */
+function buildPdfWithText(label: string): Buffer {
+  const content = `BT /F1 12 Tf 72 720 Td (${label}) Tj ET`;
+  const stream = `5 0 obj << /Length ${Buffer.byteLength(content)} >> stream\n${content}\nendstream\n`;
+  const chunks = ['%PDF-1.4\n'];
+  const offsets = [0];
+  const add = (body: string) => {
+    offsets.push(Buffer.byteLength(chunks.join('')));
+    chunks.push(body);
+  };
+  add('1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n');
+  add('2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n');
+  add(
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n'
+  );
+  add('4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n');
+  add(stream);
+  const xrefStart = Buffer.byteLength(chunks.join(''));
+  const size = 6;
+  let xref = `xref\n0 ${size}\n0000000000 65535 f \n`;
+  for (let index = 1; index < size; index += 1) {
+    xref += `${String(offsets[index]).padStart(10, '0')} 00000 n \n`;
+  }
+  xref += `trailer << /Size ${size} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  chunks.push(xref);
+  return Buffer.from(chunks.join(''));
+}
 
 function buildPdf(pageCount: number): Buffer {
   const chunks = ['%PDF-1.4\n'];
@@ -37,6 +69,47 @@ function buildPdf(pageCount: number): Buffer {
   chunks.push(xref);
   return Buffer.from(chunks.join(''));
 }
+
+test('extractTextFromPriceListPdf reads text from a minimal digital PDF without worker errors', async () => {
+  const buffer = buildPdfWithText('FreshLoop');
+  const extracted = await extractTextFromPriceListPdf(buffer);
+  assert.equal(extracted.pageCount, 1);
+  assert.match(extracted.text, /FreshLoop/);
+});
+
+test('joinPdfTextItemsIntoPageText groups items by Y into separate table rows', () => {
+  const text = joinPdfTextItemsIntoPageText([
+    { str: 'Apples', transform: [1, 0, 0, 1, 72, 700] },
+    { str: '2.50', transform: [1, 0, 0, 1, 300, 700] },
+    { str: 'Bananas', transform: [1, 0, 0, 1, 72, 680] },
+    { str: '1.80', transform: [1, 0, 0, 1, 300, 682] },
+  ]);
+  const lines = text.split('\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0] ?? '', /Apples/);
+  assert.match(lines[0] ?? '', /2\.50/);
+  assert.match(lines[1] ?? '', /Bananas/);
+  const rows = parsePriceListFromExtractedText(text);
+  assert.equal(rows.length, 2);
+});
+
+test('priceListPdfDigitalExtractionInsufficient detects sparse parsing on dense price text', () => {
+  const dense = Array.from({ length: 8 }, (_, index) => `SKU-${index}  Product ${index}  ${index + 1}.25`).join(
+    '\n'
+  );
+  assert.equal(priceListPdfDigitalExtractionInsufficient(dense, 1, 1), true);
+  assert.equal(priceListPdfDigitalExtractionInsufficient(dense, 1, 8), false);
+});
+
+test('priceListSourceUsesReviewFlow covers pdf image and flagged lines', () => {
+  assert.equal(priceListSourceUsesReviewFlow('list.pdf', [{ unit: 'units' }]), true);
+  assert.equal(priceListSourceUsesReviewFlow('page.jpg', [{ unit: 'units' }]), true);
+  assert.equal(
+    priceListSourceUsesReviewFlow('list.csv', [{ unit: PRICE_LIST_NEEDS_REVIEW_UNIT }]),
+    true
+  );
+  assert.equal(priceListSourceUsesReviewFlow('list.csv', [{ unit: 'units' }]), false);
+});
 
 test('parsePriceListFromExtractedText reads CSV embedded in PDF text', () => {
   const text = `Supplier SKU,Product name,Pack,Unit cost,Unit

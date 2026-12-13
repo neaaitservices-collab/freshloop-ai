@@ -8,7 +8,7 @@ import { prisma } from '@/lib/db/prisma';
 import { ABOVE_PRICE_LIST_NOTE } from '@/lib/domains/suppliers/abovePriceList';
 import { PRICE_LIST_NEEDS_REVIEW_UNIT, PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
-import { POST as uploadPriceList } from '@/app/api/admin/suppliers/[id]/price-lists/route';
+import { GET as getPriceLists, POST as uploadPriceList } from '@/app/api/admin/suppliers/[id]/price-lists/route';
 import { POST as checkInvoice } from '@/app/api/admin/suppliers/[id]/price-lists/check-invoice/route';
 
 const hasDb = canRunDbIntegrationTests();
@@ -81,7 +81,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
     new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'activate', listId: uploaded.list?.id, fileName: 'list.csv' }),
+      body: JSON.stringify({ action: 'activate', listId: uploaded.list?.id }),
     }),
     { params: Promise.resolve({ id: supplier.id }) }
   );
@@ -232,5 +232,100 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
   t.after(async () => {
     await prisma.supplierPriceListLine.deleteMany({ where: { listId: excludeList.id } }).catch(() => undefined);
     await prisma.supplierPriceList.delete({ where: { id: excludeList.id } }).catch(() => undefined);
+  });
+});
+
+test('draft delete, GET listId reopen, and multi-file upload merge', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+    await prisma.supplierPriceList.count();
+  } catch {
+    t.skip('Database unreachable or price list migration not applied.');
+    return;
+  }
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const managerId = `mgr-multi-${stamp}`;
+  const store = await prisma.store.create({
+    data: { slug: `pl-multi-${stamp}`, name: `Multi upload store ${stamp}` },
+  });
+  const supplier = await prisma.supplier.create({ data: { name: `Multi supplier ${stamp}` } });
+  t.after(async () => {
+    setManagerStaffTestAuth(null);
+    await prisma.supplierPriceListLine.deleteMany({ where: { list: { supplierId: supplier.id } } }).catch(() => undefined);
+    await prisma.supplierPriceList.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
+  });
+  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  const csvA = `Supplier SKU,Product name,Pack,Unit cost,Unit\nA1,Alpha,1,1.00,units\n`;
+  const csvB = `Supplier SKU,Product name,Pack,Unit cost,Unit\nB1,Beta,1,2.00,units\n`;
+  const uploadRes = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'upload',
+        files: [
+          { fileName: 'page-a.csv', csvText: csvA },
+          { fileName: 'page-b.csv', csvText: csvB },
+        ],
+      }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  const uploaded = (await uploadRes.json()) as {
+    success?: boolean;
+    list?: { id: string; sourceFileName: string; lines: Array<{ rawName: string }> };
+  };
+  assert.equal(uploadRes.status, 200);
+  assert.equal(uploaded.list?.lines.length, 2);
+  assert.match(uploaded.list?.sourceFileName ?? '', /page-a\.csv.*page-b\.csv/);
+
+  const reopenRes = await getPriceLists(
+    new NextRequest(
+      `http://localhost/api/admin/suppliers/${supplier.id}/price-lists?listId=${uploaded.list?.id}`
+    ),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  const reopened = (await reopenRes.json()) as { success?: boolean; list?: { lines: unknown[] } };
+  assert.equal(reopenRes.status, 200);
+  assert.equal(reopened.list?.lines.length, 2);
+
+  const activeList = await prisma.supplierPriceList.create({
+    data: {
+      storeId: store.id,
+      supplierId: supplier.id,
+      effectiveFrom: new Date(),
+      uploadedBy: managerId,
+      status: 'ACTIVE',
+      sourceFileName: 'active.csv',
+    },
+  });
+  const blockedDelete = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', listId: activeList.id }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(blockedDelete.status, 400);
+
+  const draftId = uploaded.list?.id;
+  assert.ok(draftId);
+  const deleteRes = await uploadPriceList(
+    new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', listId: draftId }),
+    }),
+    { params: Promise.resolve({ id: supplier.id }) }
+  );
+  assert.equal(deleteRes.status, 200);
+  const gone = await prisma.supplierPriceList.findUnique({ where: { id: draftId } });
+  assert.equal(gone, null);
+
+  t.after(async () => {
+    await prisma.supplierPriceList.delete({ where: { id: activeList.id } }).catch(() => undefined);
   });
 });

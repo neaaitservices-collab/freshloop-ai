@@ -7,10 +7,13 @@ import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { matchPriceListRows } from '@/lib/domains/suppliers/priceListMatch';
 import { parsePriceListUpload, type ParsedPriceListRow } from '@/lib/domains/suppliers/priceListParse';
 import {
+  isPriceListImageFileName,
   isPriceListPdfFileName,
+  parsePriceListImageBuffer,
   parsePriceListPdfBuffer,
   PriceListOcrTimeoutError,
   priceListRowNeedsReview,
+  priceListSourceUsesReviewFlow,
   type PdfParsedPriceListRow,
   validatePriceListLineEdit,
 } from '@/lib/domains/suppliers/priceListPdf';
@@ -22,6 +25,8 @@ export const dynamic = 'force-dynamic';
 
 const MAX_CSV_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_BASE64_CHARS = 10 * 1024 * 1024 * 2;
+const MAX_MULTI_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_UPLOAD_FILES = 10;
 
 const lineEditSchema = z
   .object({
@@ -34,19 +39,47 @@ const lineEditSchema = z
   })
   .strict();
 
-const bodySchema = z
+const filePayloadSchema = z
   .object({
-    action: z.enum(['upload', 'activate']),
     fileName: z.string().trim().min(1).max(256),
     csvText: z.string().max(MAX_CSV_BYTES).optional(),
     fileBase64: z.string().max(MAX_PDF_BASE64_CHARS).optional(),
+  })
+  .strict();
+
+const bodySchema = z
+  .object({
+    action: z.enum(['upload', 'activate', 'delete']),
+    fileName: z.string().trim().min(1).max(256).optional(),
+    csvText: z.string().max(MAX_CSV_BYTES).optional(),
+    fileBase64: z.string().max(MAX_PDF_BASE64_CHARS).optional(),
+    files: z.array(filePayloadSchema).min(1).max(MAX_UPLOAD_FILES).optional(),
+    appendToListId: z.string().trim().max(128).optional(),
     listId: z.string().trim().max(128).optional(),
     lineEdits: z.array(lineEditSchema).max(500).optional(),
     excludedLineIds: z.array(z.string().trim().min(1).max(128)).max(500).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    if (body.action === 'upload' && !body.files?.length && !body.fileName) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Upload requires fileName or files.',
+        path: ['fileName'],
+      });
+    }
+    if ((body.action === 'activate' || body.action === 'delete') && !body.listId) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'listId is required for this action.',
+        path: ['listId'],
+      });
+    }
+  });
 
 type RouteParams = { params: Promise<{ id: string }> };
+
+type UploadFileInput = z.infer<typeof filePayloadSchema>;
 
 function pdfUploadErrors(rows: PdfParsedPriceListRow[]): Array<{ line: number; error?: string; needsReview?: boolean }> {
   return rows
@@ -54,10 +87,99 @@ function pdfUploadErrors(rows: PdfParsedPriceListRow[]): Array<{ line: number; e
     .map((row) => ({ line: row.line, error: row.error, needsReview: row.needsReview }));
 }
 
-export async function GET(_req: NextRequest, { params }: RouteParams) {
+function csvUploadErrors(rows: ParsedPriceListRow[]): Array<{ line: number; error?: string }> {
+  return rows.filter((row) => row.error).map((row) => ({ line: row.line, error: row.error }));
+}
+
+function combineSourceFileNames(fileNames: string[]): string {
+  const joined = fileNames.join(' + ');
+  if (joined.length <= 256) return joined;
+  const suffix = '…';
+  return joined.slice(0, 256 - suffix.length) + suffix;
+}
+
+function renumberRows<T extends { line: number }>(rows: T[], startAt: number): T[] {
+  let line = startAt;
+  return rows.map((row) => {
+    line += 1;
+    return { ...row, line };
+  });
+}
+
+async function parseUploadFilePayload(
+  payload: UploadFileInput
+): Promise<{ rows: ParsedPriceListRow[] | PdfParsedPriceListRow[]; byteLength: number; reviewFlow: boolean }> {
+  const { fileName, csvText, fileBase64 } = payload;
+  if (isPriceListPdfFileName(fileName)) {
+    if (!fileBase64) throw new Error('PDF upload requires file content.');
+    const buffer = Buffer.from(fileBase64, 'base64');
+    const parsed = await parsePriceListPdfBuffer(buffer);
+    return { ...parsed, reviewFlow: true };
+  }
+  if (isPriceListImageFileName(fileName)) {
+    if (!fileBase64) throw new Error('Image upload requires file content.');
+    const buffer = Buffer.from(fileBase64, 'base64');
+    const parsed = await parsePriceListImageBuffer(buffer);
+    return { ...parsed, reviewFlow: true };
+  }
+  const parsed = parsePriceListUpload({ fileName, csvText, fileBase64 });
+  return { ...parsed, reviewFlow: false };
+}
+
+function uploadPayloadsFromBody(json: z.infer<typeof bodySchema>): UploadFileInput[] {
+  if (json.files && json.files.length > 0) return json.files;
+  if (json.fileName) {
+    return [
+      {
+        fileName: json.fileName,
+        csvText: json.csvText,
+        fileBase64: json.fileBase64,
+      },
+    ];
+  }
+  return [];
+}
+
+function listErrorsForUpload(
+  rows: Array<ParsedPriceListRow | PdfParsedPriceListRow>,
+  reviewFlow: boolean
+): Array<{ line: number; error?: string; needsReview?: boolean }> {
+  if (reviewFlow) return pdfUploadErrors(rows as PdfParsedPriceListRow[]);
+  return csvUploadErrors(rows as ParsedPriceListRow[]);
+}
+
+export async function GET(req: NextRequest, { params }: RouteParams) {
   try {
     await requireManagerStaff();
     const { id: supplierId } = await params;
+    const listId = req.nextUrl.searchParams.get('listId')?.trim();
+    if (listId) {
+      const list = await prisma.supplierPriceList.findFirst({
+        where: { id: listId, supplierId },
+        include: {
+          lines: {
+            orderBy: { createdAt: 'asc' },
+            include: { product: { select: { id: true, name: true } } },
+          },
+        },
+      });
+      if (!list) {
+        return NextResponse.json({ success: false, error: 'Price list was not found.' }, { status: 404 });
+      }
+      const errors = list.lines
+        .filter((line) => priceListRowNeedsReview(line))
+        .map((line, index) => ({
+          line: index + 1,
+          error: 'Needs review',
+          needsReview: true,
+        }));
+      return NextResponse.json({
+        success: true,
+        list,
+        errors,
+        reviewBlocked: priceListSourceUsesReviewFlow(list.sourceFileName, list.lines),
+      });
+    }
     const rows = await prisma.supplierPriceList.findMany({
       where: { supplierId },
       orderBy: { createdAt: 'desc' },
@@ -90,20 +212,52 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ success: false, error: 'Supplier was not found.' }, { status: 404 });
     }
     const json = bodySchema.parse(await req.json());
+
+    if (json.action === 'delete' && json.listId) {
+      const existing = await prisma.supplierPriceList.findFirst({
+        where: { id: json.listId, supplierId },
+        select: { id: true, status: true },
+      });
+      if (!existing) {
+        return NextResponse.json({ success: false, error: 'Price list was not found.' }, { status: 404 });
+      }
+      if (existing.status !== 'DRAFT') {
+        return NextResponse.json(
+          { success: false, error: 'Only draft price lists can be deleted.' },
+          { status: 400 }
+        );
+      }
+      await prisma.$transaction([
+        prisma.supplierPriceListLine.deleteMany({ where: { listId: existing.id } }),
+        prisma.supplierPriceList.delete({ where: { id: existing.id } }),
+      ]);
+      return NextResponse.json({ success: true });
+    }
+
     if (json.action === 'upload') {
-      const isPdf = isPriceListPdfFileName(json.fileName);
-      let parsed: { rows: ParsedPriceListRow[] | PdfParsedPriceListRow[]; byteLength: number };
+      const payloads = uploadPayloadsFromBody(json);
+      if (payloads.length === 0) {
+        return NextResponse.json({ success: false, error: 'No files to upload.' }, { status: 400 });
+      }
+      let totalBytes = 0;
+      const parsedChunks: Array<{
+        rows: Array<ParsedPriceListRow | PdfParsedPriceListRow>;
+        byteLength: number;
+        reviewFlow: boolean;
+        fileName: string;
+      }> = [];
       try {
-        if (isPdf) {
-          if (!json.fileBase64) throw new Error('PDF upload requires file content.');
-          const buffer = Buffer.from(json.fileBase64, 'base64');
-          parsed = await parsePriceListPdfBuffer(buffer);
-        } else {
-          parsed = parsePriceListUpload({
-            fileName: json.fileName,
-            csvText: json.csvText,
-            fileBase64: json.fileBase64,
-          });
+        for (const payload of payloads) {
+          const parsed = await parseUploadFilePayload(payload);
+          const isPdf = isPriceListPdfFileName(payload.fileName);
+          const isImage = isPriceListImageFileName(payload.fileName);
+          const maxBytes = isPdf || isImage ? 10 * 1024 * 1024 : MAX_CSV_BYTES;
+          const limitMessage = isPdf || isImage ? 'File exceeds 10 MB.' : 'File exceeds 5 MB.';
+          if (parsed.byteLength > maxBytes) {
+            return NextResponse.json({ success: false, error: limitMessage }, { status: 400 });
+          }
+          totalBytes += parsed.byteLength;
+          parsedChunks.push({ ...parsed, fileName: payload.fileName });
         }
       } catch (cause) {
         if (cause instanceof PriceListOcrTimeoutError) {
@@ -113,14 +267,82 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
         const message = cause instanceof Error ? cause.message : 'File could not be parsed.';
         return NextResponse.json({ success: false, error: message }, { status: 400 });
       }
-      const maxBytes = isPdf ? 10 * 1024 * 1024 : MAX_CSV_BYTES;
-      const limitMessage = isPdf ? 'File exceeds 10 MB.' : 'File exceeds 5 MB.';
-      if (parsed.byteLength > maxBytes) {
-        return NextResponse.json({ success: false, error: limitMessage }, { status: 400 });
+      if (totalBytes > MAX_MULTI_UPLOAD_BYTES) {
+        return NextResponse.json({ success: false, error: 'Combined upload exceeds 20 MB.' }, { status: 400 });
       }
-      const matches = await matchPriceListRows(prisma, supplierId, parsed.rows);
+
+      let lineOffset = 0;
+      const combinedRows: Array<ParsedPriceListRow | PdfParsedPriceListRow> = [];
+      let anyReviewFlow = false;
+      for (const chunk of parsedChunks) {
+        const numbered = renumberRows(chunk.rows, lineOffset);
+        lineOffset = numbered.length > 0 ? numbered[numbered.length - 1]!.line : lineOffset;
+        combinedRows.push(...numbered);
+        anyReviewFlow = anyReviewFlow || chunk.reviewFlow;
+      }
+      const sourceFileName = combineSourceFileNames(parsedChunks.map((chunk) => chunk.fileName));
+      const matches = await matchPriceListRows(prisma, supplierId, combinedRows);
       const matchByLine = new Map(matches.map((row) => [row.line, row]));
       const storeId = await callerStoreId(prisma);
+
+      if (json.appendToListId) {
+        const draft = await prisma.supplierPriceList.findFirst({
+          where: { id: json.appendToListId, supplierId, status: 'DRAFT' },
+          include: { _count: { select: { lines: true } } },
+        });
+        if (!draft) {
+          return NextResponse.json({ success: false, error: 'Draft list was not found.' }, { status: 404 });
+        }
+        const existingCount = await prisma.supplierPriceListLine.count({ where: { listId: draft.id } });
+        const appendRows = renumberRows(
+          parsedChunks.flatMap((chunk) => chunk.rows),
+          existingCount
+        );
+        const appendMatches = await matchPriceListRows(prisma, supplierId, appendRows);
+        const appendMatchByLine = new Map(appendMatches.map((row) => [row.line, row]));
+        const mergedSource = combineSourceFileNames([
+          draft.sourceFileName,
+          ...parsedChunks.map((chunk) => chunk.fileName),
+        ]);
+        await prisma.supplierPriceListLine.createMany({
+          data: appendRows.map((row) => ({
+            listId: draft.id,
+            supplierSku: row.supplierSku,
+            rawName: row.rawName,
+            packDescription: row.packDescription,
+            unitCost: row.unitCost,
+            unit: row.unit,
+            productId: appendMatchByLine.get(row.line)?.productId ?? null,
+          })),
+        });
+        const list = await prisma.supplierPriceList.update({
+          where: { id: draft.id },
+          data: { sourceFileName: mergedSource },
+          include: {
+            lines: {
+              orderBy: { createdAt: 'asc' },
+              include: { product: { select: { id: true, name: true } } },
+            },
+          },
+        });
+        const reviewFlow = priceListSourceUsesReviewFlow(list.sourceFileName, list.lines);
+        const errors = list.lines
+          .filter((line) => priceListRowNeedsReview(line))
+          .map((line, index) => ({
+            line: index + 1,
+            error: 'Needs review',
+            needsReview: true,
+          }));
+        const appendErrors = listErrorsForUpload(appendRows, parsedChunks.some((chunk) => chunk.reviewFlow));
+        return NextResponse.json({
+          success: true,
+          list,
+          matches: appendMatches,
+          errors: appendErrors.length > 0 ? appendErrors : errors,
+          reviewBlocked: reviewFlow,
+        });
+      }
+
       const list = await prisma.supplierPriceList.create({
         data: {
           storeId,
@@ -128,9 +350,9 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
           effectiveFrom: new Date(),
           uploadedBy: actor.id,
           status: 'DRAFT',
-          sourceFileName: json.fileName,
+          sourceFileName,
           lines: {
-            create: parsed.rows.map((row) => ({
+            create: combinedRows.map((row) => ({
               supplierSku: row.supplierSku,
               rawName: row.rawName,
               packDescription: row.packDescription,
@@ -146,26 +368,16 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
           },
         },
       });
-      if (isPdf) {
-        const pdfRows = parsed.rows as PdfParsedPriceListRow[];
-        const errors = pdfUploadErrors(pdfRows);
-        return NextResponse.json({
-          success: true,
-          list,
-          matches,
-          errors,
-          reviewBlocked: errors.length > 0,
-        });
-      }
+      const errors = listErrorsForUpload(combinedRows, anyReviewFlow);
       return NextResponse.json({
         success: true,
         list,
         matches,
-        errors: parsed.rows
-          .filter((row) => row.error)
-          .map((row) => ({ line: row.line, error: row.error })),
+        errors,
+        reviewBlocked: anyReviewFlow,
       });
     }
+
     if (json.action === 'activate' && json.listId) {
       const draft = await prisma.supplierPriceList.findFirst({
         where: { id: json.listId, supplierId },
@@ -174,8 +386,8 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       if (!draft) {
         return NextResponse.json({ success: false, error: 'Draft list was not found.' }, { status: 404 });
       }
-      const isPdfDraft = isPriceListPdfFileName(draft.sourceFileName);
-      if (isPdfDraft) {
+      const reviewFlow = priceListSourceUsesReviewFlow(draft.sourceFileName, draft.lines);
+      if (reviewFlow) {
         const excluded = new Set(json.excludedLineIds ?? []);
         if (excluded.size > 0) {
           await prisma.supplierPriceListLine.deleteMany({
@@ -213,7 +425,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
           return NextResponse.json(
             {
               success: false,
-              error: 'Resolve or exclude every flagged PDF line before activating this list.',
+              error: 'Resolve or exclude every flagged line before activating this list.',
             },
             { status: 400 }
           );

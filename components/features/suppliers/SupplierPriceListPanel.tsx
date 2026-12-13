@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { formatCad } from '@/lib/utils/money';
 import { isManager, type RoleName } from '@/lib/utils/roles';
@@ -45,7 +45,14 @@ export function lineNeedsReview(line: PriceListLine): boolean {
   return line.unit === PRICE_LIST_NEEDS_REVIEW_UNIT;
 }
 
+export function priceListUploadUsesReviewFlow(reviewBlocked: boolean | undefined, sourceFileName: string): boolean {
+  if (reviewBlocked) return true;
+  const lower = sourceFileName.toLowerCase();
+  return lower.includes('.pdf') || /\.(jpe?g|png|webp)/.test(lower);
+}
+
 const PREVIEW_MAX_OTHER_LINES = 40;
+const MAX_MULTI_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 /** Flagged rows are always listed first; non-flagged rows are capped separately. */
 export function buildPriceListPreviewDisplayLines(
@@ -102,9 +109,19 @@ export function priceListUnitFieldDisplay(
   return { value: line.unit, placeholder: '', unitInvalid: false };
 }
 
-async function readFilePayload(file: File): Promise<{ fileName: string; csvText?: string; fileBase64?: string }> {
+type FilePayload = { fileName: string; csvText?: string; fileBase64?: string };
+
+async function readFilePayload(file: File): Promise<FilePayload> {
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.pdf')) {
+  if (
+    lower.endsWith('.xlsx') ||
+    lower.endsWith('.xls') ||
+    lower.endsWith('.pdf') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.webp')
+  ) {
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     let binary = '';
@@ -113,6 +130,27 @@ async function readFilePayload(file: File): Promise<{ fileName: string; csvText?
   }
   const csvText = await file.text();
   return { fileName: file.name, csvText };
+}
+
+function perFileMaxBytes(fileName: string): number {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf') || /\.(jpe?g|png|webp)$/.test(lower)) return 10 * 1024 * 1024;
+  return 5 * 1024 * 1024;
+}
+
+function validateSelectedFiles(files: File[]): string | null {
+  if (files.length > 10) return 'Select at most 10 files.';
+  let total = 0;
+  for (const file of files) {
+    const maxBytes = perFileMaxBytes(file.name);
+    if (file.size > maxBytes) {
+      const label = maxBytes === 10 * 1024 * 1024 ? 'PDF/photo must be 10 MB or smaller.' : 'CSV/XLSX must be 5 MB or smaller.';
+      return label;
+    }
+    total += file.size;
+  }
+  if (total > MAX_MULTI_UPLOAD_BYTES) return 'Combined upload must be 20 MB or smaller.';
+  return null;
 }
 
 export function SupplierPriceListPanel({
@@ -130,10 +168,15 @@ export function SupplierPriceListPanel({
   const [reviewLineIds, setReviewLineIds] = useState<Set<string>>(() => new Set());
   const [excludedLineIds, setExcludedLineIds] = useState<Set<string>>(() => new Set());
   const [isPdfPreview, setIsPdfPreview] = useState(false);
+  const [activeListOpen, setActiveListOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [appending, setAppending] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const appendInputRef = useRef<HTMLInputElement>(null);
 
   const refreshLists = useCallback(async () => {
     if (!viewer) {
@@ -167,31 +210,45 @@ export function SupplierPriceListPanel({
         new Set(preview.list.lines.filter((line) => lineNeedsReview(line)).map((line) => line.id))
       );
       setExcludedLineIds(new Set());
-      setIsPdfPreview(Boolean(preview.reviewBlocked));
+      const summary = lists.find((row) => row.id === preview.list.id);
+      setIsPdfPreview(
+        priceListUploadUsesReviewFlow(
+          preview.reviewBlocked,
+          summary?.sourceFileName ?? 'price-list'
+        )
+      );
     } else {
       setDraftLines([]);
       setReviewLineIds(new Set());
       setExcludedLineIds(new Set());
       setIsPdfPreview(false);
     }
-  }, [preview]);
+  }, [preview, lists]);
 
-  const onFile = async (file: File | null) => {
-    if (!file || !uploader) return;
-    const lower = file.name.toLowerCase();
-    const maxBytes = lower.endsWith('.pdf') ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setError(lower.endsWith('.pdf') ? 'PDF must be 10 MB or smaller.' : 'CSV/XLSX must be 5 MB or smaller.');
+  const uploadFiles = async (files: File[], appendToListId?: string) => {
+    if (!uploader || files.length === 0) return;
+    const validationError = validateSelectedFiles(files);
+    if (validationError) {
+      setError(validationError);
       return;
     }
-    setUploading(true);
+    if (appendToListId) setAppending(true);
+    else setUploading(true);
     setError(null);
     try {
-      const payload = await readFilePayload(file);
+      const payloads = await Promise.all(files.map((file) => readFilePayload(file)));
+      const body =
+        payloads.length === 1 && !appendToListId
+          ? { action: 'upload' as const, ...payloads[0] }
+          : {
+              action: 'upload' as const,
+              files: payloads,
+              ...(appendToListId ? { appendToListId } : {}),
+            };
       const response = await fetch(`/api/admin/suppliers/${supplierId}/price-lists`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'upload', ...payload }),
+        body: JSON.stringify(body),
       });
       const json = (await response.json()) as UploadPreview & { success?: boolean; error?: string };
       if (response.status === 504) {
@@ -206,6 +263,59 @@ export function SupplierPriceListPanel({
       setError(cause instanceof Error ? cause.message : 'Upload failed.');
     } finally {
       setUploading(false);
+      setAppending(false);
+    }
+  };
+
+  const onFiles = async (fileList: FileList | null) => {
+    if (!fileList?.length) return;
+    await uploadFiles([...fileList]);
+  };
+
+  const openDraftReview = async (listId: string) => {
+    setReviewingId(listId);
+    setError(null);
+    try {
+      const response = await fetch(
+        `/api/admin/suppliers/${supplierId}/price-lists?listId=${encodeURIComponent(listId)}`,
+        { cache: 'no-store' }
+      );
+      const json = (await response.json()) as UploadPreview & { success?: boolean; error?: string };
+      if (!response.ok || !json.success || !json.list) {
+        throw new Error(json.error || 'Draft could not be opened.');
+      }
+      setPreview({
+        list: json.list,
+        errors: json.errors ?? [],
+        matches: [],
+        reviewBlocked: json.reviewBlocked,
+      });
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'Draft could not be opened.');
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const deleteDraft = async (listId: string) => {
+    setDeletingId(listId);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/suppliers/${supplierId}/price-lists`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', listId }),
+      });
+      const json = (await response.json()) as { success?: boolean; error?: string };
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || 'Delete failed.');
+      }
+      if (preview?.list.id === listId) setPreview(null);
+      await refreshLists();
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'Delete failed.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -276,10 +386,13 @@ export function SupplierPriceListPanel({
       PREVIEW_MAX_OTHER_LINES
   );
 
+  const fileAccept =
+    '.csv,.xlsx,.xls,.pdf,.jpg,.jpeg,.png,.webp,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf,image/jpeg,image/png,image/webp';
+
   return (
     <section className="mt-6 border-t border-slate-800 pt-4" aria-labelledby="supplier-price-list-heading">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <h3 id="supplier-price-list-heading" className="text-sm font-black uppercase tracking-wider text-slate-300">
             Price list
           </h3>
@@ -288,8 +401,17 @@ export function SupplierPriceListPanel({
               ? `Active: ${active.sourceFileName} (${active._count.lines} lines)`
               : 'No active price list.'}
           </p>
+          {active ? (
+            <button
+              type="button"
+              className="mt-1 min-h-11 text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+              onClick={() => setActiveListOpen((open) => !open)}
+            >
+              {activeListOpen ? 'Hide active list details' : `View active list (${active._count.lines} lines)`}
+            </button>
+          ) : null}
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row">
           <a
             href={`/api/admin/suppliers/${supplierId}/price-lists/template`}
             className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-700 px-4 text-sm font-bold text-slate-200 hover:bg-slate-800"
@@ -299,13 +421,17 @@ export function SupplierPriceListPanel({
           </a>
           {uploader ? (
             <label className="min-h-11 cursor-pointer rounded-xl bg-emerald-400 px-4 py-2.5 text-center text-sm font-bold text-slate-950 hover:bg-emerald-300">
-              {uploading ? 'Uploading…' : 'Upload CSV/XLSX/PDF'}
+              {uploading ? 'Uploading…' : 'Upload files'}
               <input
                 type="file"
-                accept=".csv,.xlsx,.xls,.pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf"
+                multiple
+                accept={fileAccept}
                 className="sr-only"
                 disabled={uploading}
-                onChange={(event) => void onFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => {
+                  void onFiles(event.target.files);
+                  event.target.value = '';
+                }}
               />
             </label>
           ) : null}
@@ -320,6 +446,13 @@ export function SupplierPriceListPanel({
 
       {loading ? (
         <p className="mt-3 text-sm text-slate-500">Loading price lists…</p>
+      ) : null}
+
+      {active && activeListOpen ? (
+        <p className="mt-2 break-words text-sm text-slate-400">
+          {active.sourceFileName} · {active._count.lines} lines · effective{' '}
+          {new Date(active.effectiveFrom).toLocaleDateString()}
+        </p>
       ) : null}
 
       {preview ? (
@@ -339,7 +472,33 @@ export function SupplierPriceListPanel({
               All flagged lines are shown at the top — fix or exclude each before activating.
             </p>
           ) : null}
-          <ul className="max-h-96 space-y-2 overflow-y-auto text-sm">
+          {uploader && preview.list.id ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                className="min-h-11"
+                disabled={appending}
+                onClick={() => appendInputRef.current?.click()}
+              >
+                {appending ? 'Adding page…' : 'Add page'}
+              </Button>
+              <input
+                ref={appendInputRef}
+                type="file"
+                multiple
+                accept={fileAccept}
+                className="sr-only"
+                disabled={appending}
+                onChange={(event) => {
+                  const files = event.target.files ? [...event.target.files] : [];
+                  event.target.value = '';
+                  if (files.length > 0) void uploadFiles(files, preview.list.id);
+                }}
+              />
+            </div>
+          ) : null}
+          <ul className="max-h-96 space-y-2 overflow-y-auto overflow-x-hidden text-sm">
             {previewLines.map((line) => {
               const flagged = reviewLineIds.has(line.id);
               const unitField = priceListUnitFieldDisplay(line, flagged);
@@ -451,9 +610,38 @@ export function SupplierPriceListPanel({
 
       {lists.length > 0 && !preview ? (
         <ul className="mt-3 space-y-2 text-sm text-slate-400">
-          {lists.slice(0, 5).map((row) => (
-            <li key={row.id}>
-              {row.status} · {row.sourceFileName} · {row._count.lines} lines
+          {lists.slice(0, 8).map((row) => (
+            <li
+              key={row.id}
+              className="flex flex-col gap-2 rounded-lg border border-slate-800/80 px-2 py-2 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <span className="min-w-0 break-words">
+                {row.status} · {row.sourceFileName} · {row._count.lines} lines
+              </span>
+              {row.status === 'DRAFT' && uploader ? (
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="min-h-11 px-3"
+                    disabled={reviewingId === row.id}
+                    onClick={() => void openDraftReview(row.id)}
+                  >
+                    {reviewingId === row.id ? 'Opening…' : 'Review'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="min-h-11 px-3 text-rose-200"
+                    disabled={deletingId === row.id}
+                    onClick={() => void deleteDraft(row.id)}
+                  >
+                    {deletingId === row.id ? 'Deleting…' : 'Delete'}
+                  </Button>
+                </div>
+              ) : row.status === 'ACTIVE' ? (
+                <span className="text-xs text-slate-500">{row._count.lines} lines</span>
+              ) : null}
             </li>
           ))}
         </ul>
