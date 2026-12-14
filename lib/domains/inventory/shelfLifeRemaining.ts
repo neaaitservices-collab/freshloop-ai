@@ -1,3 +1,4 @@
+import type { EffectiveShelfLifeSettings } from '@/lib/domains/inventory/effectiveShelfLifeSettings';
 import { normalizeRotationMode } from '@/lib/domains/inventory/rotationMode';
 import {
   addCalendarDays,
@@ -31,9 +32,20 @@ export function torontoCalendarDaysLeft(lastGoodDayYmd: string, now = new Date()
   return calendarDaysInclusive(today, lastGoodDayYmd);
 }
 
-export function computeShelfLifeDaysLeft(input: ShelfLifeRowInput, now = new Date()): number | null {
-  const mode = normalizeRotationMode(input.rotationMode);
-  const shelf = input.shelfLifeDays && input.shelfLifeDays > 0 ? input.shelfLifeDays : 7;
+export function computeShelfLifeDaysLeft(
+  input: ShelfLifeRowInput,
+  now = new Date(),
+  effective?: Pick<EffectiveShelfLifeSettings, 'rotationMode' | 'shelfLifeDays' | 'shelfLifeSource'>
+): number | null {
+  const mode = effective?.rotationMode ?? normalizeRotationMode(input.rotationMode);
+  const shelfFromEffective = effective?.shelfLifeDays;
+  const shelfUnset = effective ? effective.shelfLifeSource === 'unset' : !input.shelfLifeSetAt;
+  const shelf =
+    shelfFromEffective !== undefined && shelfFromEffective !== null
+      ? shelfFromEffective
+      : input.shelfLifeDays && input.shelfLifeDays > 0
+        ? input.shelfLifeDays
+        : 7;
   const onHand = input.onHand;
   if (onHand <= 0 && input.hasOpenLots === false) return null;
 
@@ -43,7 +55,7 @@ export function computeShelfLifeDaysLeft(input: ShelfLifeRowInput, now = new Dat
     return torontoCalendarDaysLeft(torontoYmd(exp), now);
   }
 
-  if (!input.shelfLifeSetAt) return null;
+  if (shelfUnset) return null;
   const received = parseDate(input.oldestOpenLotReceivedAt);
   if (!received) return null;
   const lastGood = addCalendarDays(torontoYmd(received), shelf - 1);
@@ -71,9 +83,14 @@ export function formatShelfLifeDisplay(input: {
   row: ShelfLifeRowInput;
   pullDays: number;
   now?: Date;
+  effective?: EffectiveShelfLifeSettings;
 }): ShelfLifeDisplay {
-  const mode = normalizeRotationMode(input.row.rotationMode);
-  const shelf = input.row.shelfLifeDays && input.row.shelfLifeDays > 0 ? input.row.shelfLifeDays : 7;
+  const effective = input.effective;
+  const mode = effective?.rotationMode ?? normalizeRotationMode(input.row.rotationMode);
+  const shelfSource = effective?.shelfLifeSource;
+  const shelf =
+    effective?.shelfLifeDays ??
+    (input.row.shelfLifeDays && input.row.shelfLifeDays > 0 ? input.row.shelfLifeDays : 7);
   const onHand = input.row.onHand;
   const hasOpen =
     input.row.hasOpenLots ??
@@ -83,15 +100,18 @@ export function formatShelfLifeDisplay(input: {
     return { text: '—', muted: true, inPullWindow: false, daysLeft: null };
   }
 
-  if (mode === 'FRESHNESS_WINDOW' && !input.row.shelfLifeSetAt) {
+  const fifoUnset =
+    mode === 'FRESHNESS_WINDOW' &&
+    (shelfSource === 'unset' || (!effective && !input.row.shelfLifeSetAt));
+  if (fifoUnset) {
     return { text: 'Set shelf life', muted: true, inPullWindow: false, daysLeft: null };
   }
 
   if (mode === 'EXPIRATION_DATE' && !parseDate(input.row.earliestOpenLotExpiration)) {
-    return { text: 'Set expiry date', muted: true, inPullWindow: false, daysLeft: null };
+    return { text: 'Add expiry date', muted: true, inPullWindow: false, daysLeft: null };
   }
 
-  const daysLeft = computeShelfLifeDaysLeft(input.row, input.now);
+  const daysLeft = computeShelfLifeDaysLeft(input.row, input.now, effective);
   if (daysLeft === null) {
     return { text: '—', muted: true, inPullWindow: false, daysLeft: null };
   }

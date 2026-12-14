@@ -25,6 +25,7 @@ import {
   setProductBarcode,
   ProductBarcodeConflictError,
   setProductShelfLifeDays,
+  clearProductShelfLifeOverride,
   setProductPluCode,
   assignInStoreBarcode,
   setInventoryLotExpiration,
@@ -150,6 +151,8 @@ export async function PATCH(req: NextRequest) {
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
       body.rotationMode !== undefined ||
+      body.clearRotationOverride !== undefined ||
+      body.clearShelfLifeOverride !== undefined ||
       body.shelfLifeDays !== undefined ||
       body.pluCode !== undefined ||
       typeof body.supplier === 'string';
@@ -224,6 +227,8 @@ export async function PATCH(req: NextRequest) {
       body.origin !== undefined ||
       body.pullSensitivityDays !== undefined ||
       body.rotationMode !== undefined ||
+      body.clearRotationOverride !== undefined ||
+      body.clearShelfLifeOverride !== undefined ||
       body.shelfLifeDays !== undefined ||
       body.pluCode !== undefined ||
       body.parCases !== undefined
@@ -234,6 +239,7 @@ export async function PATCH(req: NextRequest) {
         body.origin !== undefined ||
         body.pullSensitivityDays !== undefined ||
         body.rotationMode !== undefined ||
+        body.clearRotationOverride !== undefined ||
         typeof body.supplier === 'string'
           ? await updateProductCatalogMeta({
               productId,
@@ -243,13 +249,16 @@ export async function PATCH(req: NextRequest) {
               origin: body.origin,
               pullSensitivityDays: body.pullSensitivityDays,
               rotationMode: body.rotationMode,
+              clearRotationOverride: body.clearRotationOverride,
               actorId: actor.id,
             })
           : await getStockLevel(productId);
       if (body.barcode !== undefined) {
         level = await setProductBarcode(productId, body.barcode);
       }
-      if (body.shelfLifeDays !== undefined) {
+      if (body.clearShelfLifeOverride) {
+        level = await clearProductShelfLifeOverride(productId);
+      } else if (body.shelfLifeDays !== undefined) {
         level = await setProductShelfLifeDays(productId, body.shelfLifeDays);
       }
       if (body.pluCode !== undefined) {

@@ -1,5 +1,10 @@
-import { InventoryLocation, Prisma } from '@prisma/client';
+import { Department, InventoryLocation, Prisma } from '@prisma/client';
+import { canonicalDepartmentCode } from '@/lib/domains/inventory/inventoryCatalog';
 import { VOLUMETRIC_SCRAP_REF_PREFIX, excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
+import {
+  effectiveRotationModeForLots,
+  type DepartmentShelfLifeDefaults,
+} from '@/lib/domains/inventory/effectiveShelfLifeSettings';
 import {
   normalizeRotationMode,
   sortLotsForRotation,
@@ -247,12 +252,101 @@ export function fifoOpenLotReadCount(): number {
 
 const OPEN_LOT_DB_ORDER = [{ expirationDate: 'asc' as const }, { receivedAt: 'asc' as const }];
 
+function departmentDefaultsFromRow(row: {
+  defaultRotationMode: string | null;
+  defaultShelfLifeDays: number | null;
+  defaultPullDays: number | null;
+}): DepartmentShelfLifeDefaults {
+  return {
+    defaultRotationMode: row.defaultRotationMode
+      ? normalizeRotationMode(row.defaultRotationMode)
+      : null,
+    defaultShelfLifeDays: row.defaultShelfLifeDays,
+    defaultPullDays: row.defaultPullDays,
+  };
+}
+
+type ProductDepartmentKey = {
+  departmentId: string | null;
+  department: Department;
+};
+
+async function loadDepartmentDefaultsLookup(
+  tx: LotTx,
+  products: ReadonlyArray<ProductDepartmentKey>
+): Promise<{
+  byId: Map<string, DepartmentShelfLifeDefaults>;
+  byCode: Map<string, DepartmentShelfLifeDefaults>;
+}> {
+  const ids = [
+    ...new Set(
+      products.map((row) => row.departmentId).filter((id): id is string => Boolean(id))
+    ),
+  ];
+  const codes = [
+    ...new Set(
+      products
+        .filter((row) => !row.departmentId)
+        .map((row) => canonicalDepartmentCode(row.department))
+    ),
+  ];
+  const or: Prisma.DepartmentRefWhereInput[] = [];
+  if (ids.length > 0) or.push({ id: { in: ids } });
+  if (codes.length > 0) or.push({ code: { in: codes } });
+  if (or.length === 0) {
+    return { byId: new Map(), byCode: new Map() };
+  }
+  const rows = await tx.departmentRef.findMany({
+    where: { OR: or },
+    select: {
+      id: true,
+      code: true,
+      defaultRotationMode: true,
+      defaultShelfLifeDays: true,
+      defaultPullDays: true,
+    },
+  });
+  const byId = new Map<string, DepartmentShelfLifeDefaults>();
+  const byCode = new Map<string, DepartmentShelfLifeDefaults>();
+  for (const row of rows) {
+    const defaults = departmentDefaultsFromRow(row);
+    byId.set(row.id, defaults);
+    byCode.set(row.code, defaults);
+  }
+  return { byId, byCode };
+}
+
+function departmentDefaultsForProduct(
+  product: ProductDepartmentKey,
+  lookup: {
+    byId: Map<string, DepartmentShelfLifeDefaults>;
+    byCode: Map<string, DepartmentShelfLifeDefaults>;
+  }
+): DepartmentShelfLifeDefaults | null {
+  if (product.departmentId) {
+    return lookup.byId.get(product.departmentId) ?? null;
+  }
+  return lookup.byCode.get(canonicalDepartmentCode(product.department)) ?? null;
+}
+
 async function readProductRotationMode(tx: LotTx, productId: string): Promise<RotationMode> {
   const product = await tx.product.findUnique({
     where: { id: productId },
-    select: { rotationMode: true },
+    select: {
+      rotationMode: true,
+      rotationModeSetAt: true,
+      departmentId: true,
+      department: true,
+    },
   });
-  return normalizeRotationMode(product?.rotationMode);
+  if (!product) return 'FRESHNESS_WINDOW';
+  const lookup = await loadDepartmentDefaultsLookup(tx, [product]);
+  const deptDefaults = departmentDefaultsForProduct(product, lookup);
+  return effectiveRotationModeForLots({
+    rotationMode: product.rotationMode,
+    rotationModeSetAt: product.rotationModeSetAt,
+    department: deptDefaults,
+  });
 }
 
 async function loadProductRotationModes(
@@ -263,11 +357,26 @@ async function loadProductRotationModes(
   if (unique.length === 0) return new Map();
   const rows = await tx.product.findMany({
     where: { id: { in: unique } },
-    select: { id: true, rotationMode: true },
+    select: {
+      id: true,
+      rotationMode: true,
+      rotationModeSetAt: true,
+      departmentId: true,
+      department: true,
+    },
   });
+  const lookup = await loadDepartmentDefaultsLookup(tx, rows);
   const modes = new Map<string, RotationMode>();
   for (const row of rows) {
-    modes.set(row.id, normalizeRotationMode(row.rotationMode));
+    const department = departmentDefaultsForProduct(row, lookup);
+    modes.set(
+      row.id,
+      effectiveRotationModeForLots({
+        rotationMode: row.rotationMode,
+        rotationModeSetAt: row.rotationModeSetAt,
+        department,
+      })
+    );
   }
   return modes;
 }

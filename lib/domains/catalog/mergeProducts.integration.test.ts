@@ -329,13 +329,13 @@ describe('mergeCatalogProducts integration', { skip: !hasDb }, () => {
     await deleteProducts([pair.targetId, pair.sourceId]);
   });
 
-  test('rolls back when barcode copy hits a unique conflict', async (t) => {
+  test('rolls back when finalize hook throws', async (t) => {
     if (!(await connectOrSkip(t))) return;
     const barcode = `2${String(Date.now()).slice(-10)}`;
     const pair = await createPair(`${stamp}-rollback`);
     await prisma.product.update({
       where: { id: pair.sourceId },
-      data: { barcode, name: `Merge src ${stamp} __force_rollback__` },
+      data: { barcode, name: `Merge src ${stamp}` },
     });
     await seedSourceWithStock(pair.sourceId);
     const lotCountBefore = await prisma.inventoryLot.count({ where: { productId: pair.sourceId } });
@@ -343,11 +343,19 @@ describe('mergeCatalogProducts integration', { skip: !hasDb }, () => {
 
     await assert.rejects(
       () =>
-        mergeCatalogProducts(prisma, {
-          sourceProductId: pair.sourceId,
-          targetProductId: pair.targetId,
-          actorRole: 'ADMIN',
-        }),
+        mergeCatalogProducts(
+          prisma,
+          {
+            sourceProductId: pair.sourceId,
+            targetProductId: pair.targetId,
+            actorRole: 'ADMIN',
+          },
+          {
+            onBeforeFinalize: async () => {
+              throw new MergeProductsError('Catalog merge was aborted.');
+            },
+          }
+        ),
       (error: unknown) => error instanceof MergeProductsError
     );
 

@@ -67,7 +67,8 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
       setStatus(json);
       const from = json.square?.salesSyncFrom;
       if (from) {
-        setSalesSyncFromInput(from.slice(0, 16));
+        const { salesSyncFromToDatetimeLocal } = await import('@/lib/domains/pos/salesSyncFromLocal');
+        setSalesSyncFromInput(salesSyncFromToDatetimeLocal(from));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load POS status.');
@@ -181,10 +182,11 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
 
   async function saveSalesSyncFrom() {
     if (!salesSyncFromInput) return;
+    const { datetimeLocalToSalesSyncFromIso } = await import('@/lib/domains/pos/salesSyncFromLocal');
     const res = await fetch('/api/admin/pos/connection', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ salesSyncFrom: new Date(salesSyncFromInput).toISOString() }),
+      body: JSON.stringify({ salesSyncFrom: datetimeLocalToSalesSyncFromIso(salesSyncFromInput) }),
     });
     const json = (await res.json()) as { error?: string };
     if (!res.ok) throw new Error(json.error ?? 'Could not save sync start date.');

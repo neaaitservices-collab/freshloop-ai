@@ -575,7 +575,9 @@ export function AdminInventoryWorkspace({
               supplier: payload.supplier,
               origin: payload.origin || null,
               pullSensitivityDays: payload.pullSensitivityDays,
-              rotationMode: payload.rotationMode,
+              ...(payload.rotationMode !== undefined ? { rotationMode: payload.rotationMode } : {}),
+              ...(payload.clearRotationOverride ? { clearRotationOverride: true } : {}),
+              ...(payload.clearShelfLifeOverride ? { clearShelfLifeOverride: true } : {}),
               parCases: payload.parCases,
             }),
           });

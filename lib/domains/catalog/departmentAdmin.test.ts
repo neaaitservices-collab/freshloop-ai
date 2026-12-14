@@ -23,6 +23,9 @@ function row(partial: Partial<DepartmentRefRecord> & Pick<DepartmentRefRecord, '
     name: partial.name ?? partial.code,
     active: partial.active ?? true,
     sortOrder: partial.sortOrder ?? 10,
+    defaultRotationMode: null,
+    defaultShelfLifeDays: null,
+    defaultPullDays: null,
     ...partial,
   };
 }
@@ -255,6 +258,6 @@ test('the department route enforces roles on the server and has no delete handle
   assert.equal(ui.includes('Add department'), false);
   assert.equal(/method:\s*'POST'/.test(ui), false);
   assert.match(ui, /The code stays the same/);
-  assert.match(ui, /Rename department/);
+  assert.match(ui, /Department settings/);
   assert.match(ui, /canEdit \?/);
 });

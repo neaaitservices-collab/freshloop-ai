@@ -1,4 +1,4 @@
-import type { Department } from '@prisma/client';
+import type { Department, RotationMode } from '@prisma/client';
 import { DEPARTMENT_LABELS } from '@/lib/domains/inventory/inventoryCatalog';
 
 /**
@@ -31,6 +31,9 @@ export interface DepartmentRefRecord {
   name: string;
   active: boolean;
   sortOrder: number;
+  defaultRotationMode: RotationMode | null;
+  defaultShelfLifeDays: number | null;
+  defaultPullDays: number | null;
 }
 
 export interface DepartmentRefSeedRow extends DepartmentRefRecord {
@@ -73,6 +76,9 @@ export const DEPARTMENT_REF_SEED: DepartmentRefSeedRow[] = (
   name: DEPARTMENT_LABELS[code],
   active: true,
   sortOrder: (index + 1) * 10,
+  defaultRotationMode: null,
+  defaultShelfLifeDays: null,
+  defaultPullDays: null,
 }));
 
 export const DEPARTMENT_BACKFILL_TABLES = ['products', 'invoice_line_items', 'inventory_items'] as const;

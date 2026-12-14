@@ -13,6 +13,7 @@ import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
+import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,15 +45,17 @@ export default async function AdminStoreSettingsPage() {
         <LiveSettings />
       </Suspense>
 
-      <CollapsibleSection
-        title="Labels"
-        description="Tag size, fields, store logo — deli production printing (Toronto, CAD)."
-        keepMounted
-        sectionId="labels"
-        className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
-      >
-        <LabelSettingsEntryCard />
-      </CollapsibleSection>
+      {isLabelPrintingEnabled() ? (
+        <CollapsibleSection
+          title="Labels"
+          description="Tag size, fields, store logo — deli production printing (Toronto, CAD)."
+          keepMounted
+          sectionId="labels"
+          className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+        >
+          <LabelSettingsEntryCard />
+        </CollapsibleSection>
+      ) : null}
 
       <CollapsibleSection
         title="Connect your POS"

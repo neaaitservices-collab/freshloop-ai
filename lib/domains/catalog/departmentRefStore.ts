@@ -5,6 +5,8 @@ import {
   type DepartmentCatalog,
   type DepartmentRefRecord,
 } from '@/lib/domains/catalog/departmentRef';
+import { parseProductPullOverride } from '@/lib/domains/inventory/pullSensitivity';
+import { normalizeRotationMode } from '@/lib/domains/inventory/rotationMode';
 
 type DepartmentDb = PrismaClient | Prisma.TransactionClient;
 
@@ -14,11 +16,43 @@ const CODE_MAP_TTL_MS = 60_000;
 
 let readyCache: { at: number; ready: boolean } | null = null;
 let codeMapCache: { at: number; map: Map<string, string> } | null = null;
+let shelfDefaultsCache: { at: number; map: Map<string, DepartmentRefRecord> } | null = null;
+
+function mapDepartmentRefRow(row: {
+  id: string;
+  code: string;
+  name: string;
+  active: boolean;
+  sortOrder: number;
+  defaultRotationMode: string | null;
+  defaultShelfLifeDays: number | null;
+  defaultPullDays: number | null;
+}): DepartmentRefRecord {
+  const pull = parseProductPullOverride(row.defaultPullDays);
+  const shelf =
+    row.defaultShelfLifeDays !== null && row.defaultShelfLifeDays !== undefined
+      ? Math.round(row.defaultShelfLifeDays)
+      : null;
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    active: row.active,
+    sortOrder: row.sortOrder,
+    defaultRotationMode: row.defaultRotationMode
+      ? normalizeRotationMode(row.defaultRotationMode)
+      : null,
+    defaultShelfLifeDays:
+      shelf !== null && shelf >= 1 && shelf <= 365 ? shelf : null,
+    defaultPullDays: pull,
+  };
+}
 
 /** Drop readiness and code-map caches after an admin write. */
 export function invalidateDepartmentRefCaches(): void {
   readyCache = null;
   codeMapCache = null;
+  shelfDefaultsCache = null;
 }
 
 function asBool(value: unknown): boolean {
@@ -81,13 +115,7 @@ export async function loadDepartmentRefState(): Promise<DepartmentRefState> {
     });
     return {
       ready: true,
-      rows: rows.map((row) => ({
-        id: row.id,
-        code: row.code,
-        name: row.name,
-        active: row.active,
-        sortOrder: row.sortOrder,
-      })),
+      rows: rows.map((row) => mapDepartmentRefRow(row)),
     };
   } catch {
     return { ready: false, rows: [] };
@@ -107,6 +135,17 @@ export async function loadDepartmentCatalog(): Promise<DepartmentCatalog> {
  * Code → id for dual-writes. Null means the table could not be read, so callers
  * omit departmentId and still write the enum column.
  */
+export async function loadDepartmentRefByIdMap(): Promise<Map<string, DepartmentRefRecord>> {
+  const now = Date.now();
+  if (shelfDefaultsCache && now - shelfDefaultsCache.at < CODE_MAP_TTL_MS) {
+    return shelfDefaultsCache.map;
+  }
+  const state = await loadDepartmentRefState();
+  const map = new Map(state.rows.map((row) => [row.id, row]));
+  shelfDefaultsCache = { at: now, map };
+  return map;
+}
+
 export async function loadDepartmentCodeMap(db?: DepartmentDb): Promise<Map<string, string> | null> {
   const now = Date.now();
   if (codeMapCache && now - codeMapCache.at < CODE_MAP_TTL_MS) return codeMapCache.map;

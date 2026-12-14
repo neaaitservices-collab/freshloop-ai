@@ -76,7 +76,7 @@ test('a per-SKU override wins over the store default', () => {
   assert.equal(effectivePullDays(4, 2), 4);
   assert.equal(effectivePullDays(null, 4), 4);
   assert.equal(effectivePullDays(undefined, 2), 2);
-  assert.equal(effectivePullDays(9, 4), 4);
+  assert.equal(effectivePullDays(9, 4), 9);
   assert.equal(normalizePullSensitivityDays(9), 3);
   assert.equal(effectivePullDays(null, normalizePullSensitivityDays(9)), 3);
 

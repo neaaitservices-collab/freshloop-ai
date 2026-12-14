@@ -1,6 +1,8 @@
+import type { RotationMode } from '@prisma/client';
 import { z } from 'zod';
 import { canEditDepartments, canViewDepartments } from '@/lib/auth/staffCapabilities';
 import type { DepartmentRefRecord } from '@/lib/domains/catalog/departmentRef';
+import { rotationModeSchema } from '@/lib/domains/inventory/rotationMode';
 import type { RoleName } from '@/lib/utils/roles';
 
 export class DepartmentAdminError extends Error {
@@ -37,7 +39,13 @@ export interface DepartmentAdminDb {
   }): Promise<DepartmentRefRecord>;
   update(
     id: string,
-    data: { name?: string; active?: boolean }
+    data: {
+      name?: string;
+      active?: boolean;
+      defaultRotationMode?: RotationMode | null;
+      defaultShelfLifeDays?: number | null;
+      defaultPullDays?: number | null;
+    }
   ): Promise<DepartmentRefRecord | null>;
 }
 
@@ -57,6 +65,9 @@ const patchSchema = z
     name: z.string().trim().min(1).max(NAME_MAX).optional(),
     active: z.boolean().optional(),
     code: z.string().optional(),
+    defaultRotationMode: rotationModeSchema.nullable().optional(),
+    defaultShelfLifeDays: z.number().int().min(1).max(365).nullable().optional(),
+    defaultPullDays: z.number().int().min(0).max(30).nullable().optional(),
   })
   .strict();
 
@@ -103,10 +114,26 @@ export function departmentCodeChangeError(currentCode: string, requested: string
 export function departmentUpdateFields(input: {
   name?: string;
   active?: boolean;
-}): { name?: string; active?: boolean } {
-  const data: { name?: string; active?: boolean } = {};
+  defaultRotationMode?: RotationMode | null;
+  defaultShelfLifeDays?: number | null;
+  defaultPullDays?: number | null;
+}): {
+  name?: string;
+  active?: boolean;
+  defaultRotationMode?: RotationMode | null;
+  defaultShelfLifeDays?: number | null;
+  defaultPullDays?: number | null;
+} {
+  const data: ReturnType<typeof departmentUpdateFields> = {};
   if (input.name !== undefined) data.name = input.name;
   if (input.active !== undefined) data.active = input.active;
+  if (input.defaultRotationMode !== undefined) data.defaultRotationMode = input.defaultRotationMode;
+  if (input.defaultShelfLifeDays !== undefined) {
+    data.defaultShelfLifeDays = input.defaultShelfLifeDays;
+  }
+  if (input.defaultPullDays !== undefined) {
+    data.defaultPullDays = input.defaultPullDays;
+  }
   return data;
 }
 
@@ -186,9 +213,24 @@ export async function runDepartmentAdmin(input: {
     if (!normalized.ok) return { status: 400, body: { success: false, error: normalized.error } };
     name = normalized.value;
   }
-  const data = departmentUpdateFields({ name, active: parsed.data.active });
-  if (data.name === undefined && data.active === undefined) {
-    return { status: 400, body: { success: false, error: 'A name or active flag is required.' } };
+  const data = departmentUpdateFields({
+    name,
+    active: parsed.data.active,
+    defaultRotationMode: parsed.data.defaultRotationMode,
+    defaultShelfLifeDays: parsed.data.defaultShelfLifeDays,
+    defaultPullDays: parsed.data.defaultPullDays,
+  });
+  if (
+    data.name === undefined &&
+    data.active === undefined &&
+    data.defaultRotationMode === undefined &&
+    data.defaultShelfLifeDays === undefined &&
+    data.defaultPullDays === undefined
+  ) {
+    return {
+      status: 400,
+      body: { success: false, error: 'At least one editable field is required.' },
+    };
   }
 
   const department = await input.db.update(current.id, data);

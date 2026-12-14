@@ -50,7 +50,18 @@ test('an empty or unavailable department table falls back to the enum labels', (
   });
   assert.deepEqual(
     resolveDepartmentCatalog({
-      rows: [{ id: 'x', code: 'PRODUCE', name: 'Hidden', active: false, sortOrder: 1 }],
+      rows: [
+        {
+          id: 'x',
+          code: 'PRODUCE',
+          name: 'Hidden',
+          active: false,
+          sortOrder: 1,
+          defaultRotationMode: null,
+          defaultShelfLifeDays: null,
+          defaultPullDays: null,
+        },
+      ],
       unavailable: false,
     }),
     { source: 'enum', departments: fallback }
@@ -64,9 +75,36 @@ test('an empty or unavailable department table falls back to the enum labels', (
 test('picker options come from active table rows in sort order', () => {
   const catalog = resolveDepartmentCatalog({
     rows: [
-      { id: 'g', code: 'GROCERY', name: 'Dry Grocery', active: true, sortOrder: 5 },
-      { id: 'p', code: 'PRODUCE', name: 'Produce', active: true, sortOrder: 20 },
-      { id: 'off', code: 'DAIRY', name: 'Dairy', active: false, sortOrder: 1 },
+      {
+        id: 'g',
+        code: 'GROCERY',
+        name: 'Dry Grocery',
+        active: true,
+        sortOrder: 5,
+        defaultRotationMode: null,
+        defaultShelfLifeDays: null,
+        defaultPullDays: null,
+      },
+      {
+        id: 'p',
+        code: 'PRODUCE',
+        name: 'Produce',
+        active: true,
+        sortOrder: 20,
+        defaultRotationMode: null,
+        defaultShelfLifeDays: null,
+        defaultPullDays: null,
+      },
+      {
+        id: 'off',
+        code: 'DAIRY',
+        name: 'Dairy',
+        active: false,
+        sortOrder: 1,
+        defaultRotationMode: null,
+        defaultShelfLifeDays: null,
+        defaultPullDays: null,
+      },
     ],
   });
   assert.equal(catalog.source, 'table');
@@ -110,8 +148,26 @@ test('a null departmentId or a missing ref falls back to the enum column', () =>
 test('department stats use table names and keep an enum bucket when departmentId is null', () => {
   const slots = orderedDepartmentAlerts({
     rows: [
-      { id: groceryId, code: 'GROCERY', name: 'Dry Grocery', active: true, sortOrder: 10 },
-      { id: produceId, code: 'PRODUCE', name: 'Produce', active: true, sortOrder: 20 },
+      {
+        id: groceryId,
+        code: 'GROCERY',
+        name: 'Dry Grocery',
+        active: true,
+        sortOrder: 10,
+        defaultRotationMode: null,
+        defaultShelfLifeDays: null,
+        defaultPullDays: null,
+      },
+      {
+        id: produceId,
+        code: 'PRODUCE',
+        name: 'Produce',
+        active: true,
+        sortOrder: 20,
+        defaultRotationMode: null,
+        defaultShelfLifeDays: null,
+        defaultPullDays: null,
+      },
     ],
     items: [
       { departmentId: groceryId, enumCode: 'PANTRY' },

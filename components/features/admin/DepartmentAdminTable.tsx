@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, Pencil } from 'lucide-react';
 import type { DepartmentRefRecord } from '@/lib/domains/catalog/departmentRef';
+import type { RotationMode } from '@/lib/domains/inventory/rotationMode';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell, ScrollTable } from '@/components/ui/layout';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils/cn';
@@ -11,7 +12,16 @@ import { partitionDepartmentsByActive } from '@/lib/domains/ui/collapsibleGroups
 const FIELD =
   'mt-1.5 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-500/50';
 
-type Editor = { id: string; code: string; name: string };
+type Editor = {
+  id: string;
+  code: string;
+  name: string;
+  defaultRotationMode: RotationMode | null;
+  defaultShelfLifeDays: number | null;
+  defaultPullDays: number | null;
+  customShelf: string;
+  customPull: string;
+};
 
 function ActivePill({ active }: { active: boolean }) {
   return (
@@ -53,7 +63,17 @@ export function DepartmentAdminTable({
       const response = await fetch('/api/admin/departments', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: editor.id, name: editor.name }),
+        body: JSON.stringify({
+          id: editor.id,
+          name: editor.name,
+          defaultRotationMode: editor.defaultRotationMode,
+          defaultShelfLifeDays: editor.customShelf.trim()
+            ? Math.round(Number(editor.customShelf))
+            : editor.defaultShelfLifeDays,
+          defaultPullDays: editor.customPull.trim()
+            ? Math.round(Number(editor.customPull))
+            : editor.defaultPullDays,
+        }),
       });
       const json = (await response.json()) as {
         success?: boolean;
@@ -105,7 +125,16 @@ export function DepartmentAdminTable({
 
   const openRename = (row: DepartmentRefRecord) => {
     setError(null);
-    setEditor({ id: row.id, code: row.code, name: row.name });
+    setEditor({
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      defaultRotationMode: row.defaultRotationMode,
+      defaultShelfLifeDays: row.defaultShelfLifeDays,
+      defaultPullDays: row.defaultPullDays,
+      customShelf: '',
+      customPull: '',
+    });
   };
 
   const renderActions = (row: DepartmentRefRecord, layout: 'card' | 'table') => {
@@ -300,7 +329,7 @@ export function DepartmentAdminTable({
 
       <ModalShell open={editor !== null} onClose={() => setEditor(null)} width="md" label="Department">
         <ModalHeader className="px-6 py-4">
-          <h2 className="text-lg font-black text-white">Rename department</h2>
+          <h2 className="text-lg font-black text-white">Department settings</h2>
         </ModalHeader>
         <ModalBody className="space-y-4 px-6 py-4">
           <div>
@@ -319,6 +348,103 @@ export function DepartmentAdminTable({
               className={FIELD}
             />
           </label>
+          <div className="border-t border-slate-800 pt-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Rotation (FIFO / FEFO)</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {(
+                [
+                  ['FRESHNESS_WINDOW', 'Freshness window (FIFO)'],
+                  ['EXPIRATION_DATE', 'Expiration date (FEFO)'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() =>
+                    setEditor((current) =>
+                      current ? { ...current, defaultRotationMode: mode } : current
+                    )
+                  }
+                  className={cn(
+                    'min-h-11 rounded-xl border px-3 py-2 text-left text-xs font-bold',
+                    editor?.defaultRotationMode === mode
+                      ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+                      : 'border-slate-800 text-slate-400'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Freshness window</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {[1, 2, 3, 4, 5, 6, 7].map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() =>
+                    setEditor((current) =>
+                      current
+                        ? {
+                            ...current,
+                            defaultShelfLifeDays: days,
+                            customShelf: '',
+                          }
+                        : current
+                    )
+                  }
+                  className={cn(
+                    'min-h-11 min-w-11 rounded-xl border px-3 text-xs font-bold',
+                    editor?.defaultShelfLifeDays === days && !editor.customShelf
+                      ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+                      : 'border-slate-800 text-slate-400'
+                  )}
+                >
+                  {days}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              placeholder="Custom"
+              value={editor?.customShelf ?? ''}
+              onChange={(event) =>
+                setEditor((current) =>
+                  current ? { ...current, customShelf: event.target.value } : current
+                )
+              }
+              className={cn(FIELD, 'mt-2 max-w-[8rem]')}
+            />
+          </div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Flag N days before</p>
+            <input
+              type="number"
+              min={0}
+              max={30}
+              placeholder="Custom"
+              value={editor?.customPull ?? ''}
+              onChange={(event) =>
+                setEditor((current) =>
+                  current
+                    ? {
+                        ...current,
+                        customPull: event.target.value,
+                        defaultPullDays: null,
+                      }
+                    : current
+                )
+              }
+              className={cn(FIELD, 'mt-2 max-w-[8rem]')}
+            />
+            {editor?.defaultPullDays != null && !editor.customPull ? (
+              <p className="mt-1 text-xs text-slate-500">Current: {editor.defaultPullDays}d</p>
+            ) : null}
+          </div>
           {error ? <p className="text-sm text-amber-200">{error}</p> : null}
         </ModalBody>
         <ModalFooter className="gap-3 px-6 py-4">
@@ -332,7 +458,7 @@ export function DepartmentAdminTable({
             disabled={saving || !editor}
             onClick={() => void saveEditor()}
           >
-            {saving ? 'Saving…' : 'Save name'}
+            {saving ? 'Saving…' : 'Save'}
           </Button>
         </ModalFooter>
       </ModalShell>
