@@ -51,11 +51,17 @@ import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { departmentIdColumns, stockRowDepartmentCode } from '@/lib/domains/catalog/departmentRef';
 import {
   loadDepartmentCodeMap,
-  loadDepartmentRefByIdMap,
   loadDepartmentRefState,
 } from '@/lib/domains/catalog/departmentRefStore';
-import { resolveEffectiveShelfLifeSettings } from '@/lib/domains/inventory/effectiveShelfLifeSettings';
-import type { DepartmentRefRecord } from '@/lib/domains/catalog/departmentRef';
+import {
+  resolveEffectiveShelfLifeSettings,
+  type DepartmentShelfLifeDefaults,
+} from '@/lib/domains/inventory/effectiveShelfLifeSettings';
+import {
+  departmentDefaultsForProduct,
+  loadDepartmentDefaultsLookup,
+  type ProductDepartmentKey,
+} from '@/lib/domains/inventory/lots';
 import {
   receivingDepartmentRequiredMessage,
   resolveReceivingDepartment,
@@ -896,15 +902,8 @@ function stockLevelFromRow(
   row: StockLevelRow,
   storePullDefault: PullSensitivityDays,
   storeDefaultParCases: number,
-  departmentRef?: DepartmentRefRecord | null
+  departmentDefaults?: DepartmentShelfLifeDefaults | null
 ): StockLevel {
-  const deptDefaults = departmentRef
-    ? {
-        defaultRotationMode: departmentRef.defaultRotationMode,
-        defaultShelfLifeDays: departmentRef.defaultShelfLifeDays,
-        defaultPullDays: departmentRef.defaultPullDays,
-      }
-    : null;
   const effective = resolveEffectiveShelfLifeSettings({
     product: {
       rotationMode: row.rotationMode,
@@ -913,7 +912,7 @@ function stockLevelFromRow(
       shelfLifeSetAt: row.shelfLifeSetAt,
       pullSensitivityDays: row.pullSensitivityDays,
     },
-    department: deptDefaults,
+    department: departmentDefaults,
     storePullDays: storePullDefault,
   });
   const pullOverride = parseProductPullOverride(row.pullSensitivityDays);
@@ -971,10 +970,10 @@ function stockLevelFromRow(
       : null,
     shelfLifeSetAt: row.shelfLifeSetAt ? new Date(row.shelfLifeSetAt).toISOString() : null,
     rotationModeSetAt: row.rotationModeSetAt ? new Date(row.rotationModeSetAt).toISOString() : null,
-    departmentName: departmentRef?.name ?? null,
-    departmentDefaultRotationMode: departmentRef?.defaultRotationMode ?? null,
-    departmentDefaultShelfLifeDays: departmentRef?.defaultShelfLifeDays ?? null,
-    departmentDefaultPullDays: departmentRef?.defaultPullDays ?? null,
+    departmentName: departmentDefaults ? departmentLabel(row.department) : null,
+    departmentDefaultRotationMode: departmentDefaults?.defaultRotationMode ?? null,
+    departmentDefaultShelfLifeDays: departmentDefaults?.defaultShelfLifeDays ?? null,
+    departmentDefaultPullDays: departmentDefaults?.defaultPullDays ?? null,
     pluCode: row.pluCode ?? null,
     shelfLifeLabel: shelfDisplay.text,
     shelfLifeMuted: shelfDisplay.muted,
@@ -1035,12 +1034,32 @@ function earliestOpenLotExpirationSubselect(): Prisma.Sql {
   )`;
 }
 
-function departmentRefForStockRow(
-  row: Pick<StockLevelRow, 'departmentId'>,
-  deptById: Map<string, DepartmentRefRecord>
-): DepartmentRefRecord | null {
-  if (!row.departmentId) return null;
-  return deptById.get(row.departmentId) ?? null;
+function stockRowDepartmentKey(
+  row: Pick<StockLevelRow, 'departmentId' | 'department'>
+): ProductDepartmentKey {
+  return {
+    departmentId: row.departmentId ?? null,
+    department: row.department as Department,
+  };
+}
+
+async function loadDepartmentDefaultsForStockRows(
+  rows: ReadonlyArray<Pick<StockLevelRow, 'departmentId' | 'department'>>
+): Promise<{
+  byId: Map<string, DepartmentShelfLifeDefaults>;
+  byCode: Map<string, DepartmentShelfLifeDefaults>;
+}> {
+  return loadDepartmentDefaultsLookup(prisma, rows.map(stockRowDepartmentKey));
+}
+
+function departmentDefaultsForStockRow(
+  row: Pick<StockLevelRow, 'departmentId' | 'department'>,
+  lookup: {
+    byId: Map<string, DepartmentShelfLifeDefaults>;
+    byCode: Map<string, DepartmentShelfLifeDefaults>;
+  }
+): DepartmentShelfLifeDefaults | null {
+  return departmentDefaultsForProduct(stockRowDepartmentKey(row), lookup);
 }
 
 function withDepartmentRef(
@@ -1316,17 +1335,16 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
     `,
     loadStoreStockDefaults(),
   ]);
-  const deptById = await loadDepartmentRefByIdMap();
-  const levels = rows
-    .map((row) => withDepartmentRef(row, departmentState))
-    .map((row) =>
-      stockLevelFromRow(
-        row,
-        storeDefaults.pullDays,
-        storeDefaults.defaultParCases,
-        departmentRefForStockRow(row, deptById)
-      )
-    );
+  const mappedRows = rows.map((row) => withDepartmentRef(row, departmentState));
+  const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(mappedRows);
+  const levels = mappedRows.map((row) =>
+    stockLevelFromRow(
+      row,
+      storeDefaults.pullDays,
+      storeDefaults.defaultParCases,
+      departmentDefaultsForStockRow(row, deptDefaultsLookup)
+    )
+  );
   return filterLevelsWithAnyStock(levels).sort(compareStockLevels);
 }
 
@@ -1338,18 +1356,18 @@ const posSalesCache = new Map<
 async function loadStockLevelsWithPosSales(lookbackDays: number): Promise<StockLevel[]> {
   const salesDays = parsePosSalesDaysParam(String(lookbackDays), 7);
   const from = posSalesWindowStart(salesDays);
-  const [rows, storeDefaults, deptById] = await Promise.all([
+  const [rows, storeDefaults] = await Promise.all([
     queryStockLevelRows(undefined, from),
     loadStoreStockDefaults(),
-    loadDepartmentRefByIdMap(),
   ]);
+  const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(rows);
   return rows
     .map((row) => ({
       ...stockLevelFromRow(
         row,
         storeDefaults.pullDays,
         storeDefaults.defaultParCases,
-        departmentRefForStockRow(row, deptById)
+        departmentDefaultsForStockRow(row, deptDefaultsLookup)
       ),
       posSalesDays: salesDays,
       posSoldInWindow: Number(row.posSoldInWindow ?? 0),
@@ -1367,34 +1385,34 @@ export function getStockLevelsWithPosSales(lookbackDays: number): Promise<StockL
 }
 
 async function loadStockLevelById(productId: string): Promise<StockLevel> {
-  const [rows, storeDefaults, deptById] = await Promise.all([
+  const [rows, storeDefaults] = await Promise.all([
     queryStockLevelRows(productId),
     loadStoreStockDefaults(),
-    loadDepartmentRefByIdMap(),
   ]);
   const row = rows[0];
   if (!row) throw new Error('Item was not found.');
+  const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(rows);
   return stockLevelFromRow(
     row,
     storeDefaults.pullDays,
     storeDefaults.defaultParCases,
-    departmentRefForStockRow(row, deptById)
+    departmentDefaultsForStockRow(row, deptDefaultsLookup)
   );
 }
 
 async function loadStockLevels(): Promise<StockLevel[]> {
-  const [rows, storeDefaults, deptById] = await Promise.all([
+  const [rows, storeDefaults] = await Promise.all([
     queryStockLevelRows(),
     loadStoreStockDefaults(),
-    loadDepartmentRefByIdMap(),
   ]);
+  const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(rows);
   return rows
     .map((row) =>
       stockLevelFromRow(
         row,
         storeDefaults.pullDays,
         storeDefaults.defaultParCases,
-        departmentRefForStockRow(row, deptById)
+        departmentDefaultsForStockRow(row, deptDefaultsLookup)
       )
     )
     .sort(compareStockLevels);
@@ -1582,11 +1600,10 @@ export async function setStockCases(
     throw new Error('Cases must be zero or greater.');
   }
   const actor = staffId.trim() || 'staff-admin';
-  const [product, shelf, storeDefaults, deptById] = await Promise.all([
+  const [product, shelf, storeDefaults] = await Promise.all([
     prisma.product.findUnique({ where: { id: productId } }),
     readShelfOnHandPair(productId),
     loadStoreStockDefaults(),
-    loadDepartmentRefByIdMap(),
   ]);
   if (!product) throw new Error('Item was not found.');
   const packFields = normalizeProductPackFields({
@@ -1608,12 +1625,13 @@ export async function setStockCases(
     const storeDefaults = await loadStoreStockDefaults();
     const row = stockRows[0];
     if (!row) throw new Error('Item was not found.');
+    const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(stockRows);
     return {
       level: stockLevelFromRow(
         row,
         storeDefaults.pullDays,
         storeDefaults.defaultParCases,
-        departmentRefForStockRow(row, deptById)
+        departmentDefaultsForStockRow(row, deptDefaultsLookup)
       ),
       audit: await getLastStockOverrideAudit(productId),
     };
@@ -1667,12 +1685,13 @@ export async function setStockCases(
   const rows = await queryStockLevelRows(productId);
   const row = rows[0];
   if (!row) throw new Error('Item was not found.');
+  const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(rows);
   return {
     level: stockLevelFromRow(
       row,
       storeDefaults.pullDays,
       storeDefaults.defaultParCases,
-      departmentRefForStockRow(row, deptById)
+      departmentDefaultsForStockRow(row, deptDefaultsLookup)
     ),
     audit,
   };

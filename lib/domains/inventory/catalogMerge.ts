@@ -38,10 +38,7 @@ function pairMatchScore(a: CatalogProductRef, b: CatalogProductRef): number {
   return Math.max(catalogDuplicateScore(a.name, b.name), catalogDuplicateScore(b.name, a.name));
 }
 
-export {
-  catalogMergeReferenceId,
-  mergeCatalogSkusWithLedger as mergeCatalogProducts,
-} from '@/lib/domains/catalog/mergeProducts';
+export { catalogMergeReferenceId, mergeCatalogSkusWithLedger } from '@/lib/domains/catalog/mergeProducts';
 
 export function pickPrimaryProduct(members: CatalogProductRef[]): CatalogProductRef {
   return [...members].sort((a, b) => {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { InventoryLocation } from '@prisma/client';
 import {
   catalogMergeReferenceId,
-  mergeCatalogProducts,
+  mergeCatalogSkusWithLedger,
 } from '@/lib/domains/inventory/catalogMerge';
 import {
   canRunDbIntegrationTests,
@@ -45,7 +45,7 @@ async function countMergeReferenceRows(referenceIds: string[]): Promise<number> 
   });
 }
 
-test('mergeCatalogProducts moves stock once and stays idempotent', { skip: skipCatalogMerge }, async (t) => {
+test('mergeCatalogSkusWithLedger moves stock once and stays idempotent', { skip: skipCatalogMerge }, async (t) => {
   await connectIntegrationDbOrSkip(() => prisma.$connect(), t.skip.bind(t));
 
   const stamp = `merge-${Date.now()}`;
@@ -109,7 +109,7 @@ test('mergeCatalogProducts moves stock once and stays idempotent', { skip: skipC
     catalogMergeReferenceId(primary.id, source.id, InventoryLocation.Kitchen_Prep),
   ];
 
-  const first = await mergeCatalogProducts({
+  const first = await mergeCatalogSkusWithLedger({
     primaryId: primary.id,
     mergeProductIds: [source.id],
     staffId,
@@ -126,7 +126,7 @@ test('mergeCatalogProducts moves stock once and stays idempotent', { skip: skipC
 
   const rowsAfterFirst = await countMergeReferenceRows(mergeRefs);
 
-  const second = await mergeCatalogProducts({
+  const second = await mergeCatalogSkusWithLedger({
     primaryId: primary.id,
     mergeProductIds: [source.id],
     staffId,
@@ -140,7 +140,7 @@ test('mergeCatalogProducts moves stock once and stays idempotent', { skip: skipC
   }
 });
 
-test('concurrent mergeCatalogProducts cannot double-move stock', { skip: skipCatalogMerge }, async (t) => {
+test('concurrent mergeCatalogSkusWithLedger cannot double-move stock', { skip: skipCatalogMerge }, async (t) => {
   await connectIntegrationDbOrSkip(() => prisma.$connect(), t.skip.bind(t));
 
   const stamp = `merge-race-${Date.now()}`;
@@ -183,7 +183,7 @@ test('concurrent mergeCatalogProducts cannot double-move stock', { skip: skipCat
   const beforeCombined = (await totalOnHand(primary.id)) + (await totalOnHand(source.id));
 
   const payload = { primaryId: primary.id, mergeProductIds: [source.id], staffId };
-  const [a, b] = await Promise.all([mergeCatalogProducts(payload), mergeCatalogProducts(payload)]);
+  const [a, b] = await Promise.all([mergeCatalogSkusWithLedger(payload), mergeCatalogSkusWithLedger(payload)]);
 
   assert.equal(a.unitsMoved + b.unitsMoved, 4);
   assert.equal(await totalOnHand(source.id), 0);
