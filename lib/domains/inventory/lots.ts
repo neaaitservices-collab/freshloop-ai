@@ -266,12 +266,12 @@ function departmentDefaultsFromRow(row: {
   };
 }
 
-type ProductDepartmentKey = {
+export type ProductDepartmentKey = {
   departmentId: string | null;
   department: Department;
 };
 
-async function loadDepartmentDefaultsLookup(
+export async function loadDepartmentDefaultsLookup(
   tx: LotTx,
   products: ReadonlyArray<ProductDepartmentKey>
 ): Promise<{
@@ -316,7 +316,7 @@ async function loadDepartmentDefaultsLookup(
   return { byId, byCode };
 }
 
-function departmentDefaultsForProduct(
+export function departmentDefaultsForProduct(
   product: ProductDepartmentKey,
   lookup: {
     byId: Map<string, DepartmentShelfLifeDefaults>;

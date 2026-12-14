@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { mergeCatalogProducts } from '@/lib/domains/inventory/catalogMerge';
+import { mergeCatalogSkusWithLedger } from '@/lib/domains/inventory/catalogMerge';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireSessionUser } from '@/lib/auth/session';
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     const limited = assertMutationRateLimit(actor.id, 'admin-catalog-merge', 20);
     if (limited) return limited;
     const body = await parseJsonBody(req, mergeBodySchema);
-    const result = await mergeCatalogProducts({
+    const result = await mergeCatalogSkusWithLedger({
       primaryId: body.primaryId,
       mergeProductIds: body.mergeProductIds,
       staffId: actor.id,
