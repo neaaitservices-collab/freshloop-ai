@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import { Department } from '@prisma/client';
 import { departmentDefaultsForProduct } from '@/lib/domains/inventory/lots';
 import { resolveEffectiveShelfLifeSettings } from '@/lib/domains/inventory/effectiveShelfLifeSettings';
+import { resolveEffectiveShelfLifeForStockRow } from '@/lib/domains/inventory/stock';
 
 describe('stock department defaults fallback', () => {
   test('legacy enum code resolves the same department defaults as lots lookup', () => {
@@ -27,30 +28,29 @@ describe('stock department defaults fallback', () => {
 
     const fromLots = departmentDefaultsForProduct(product, lookup);
     assert.ok(fromLots);
-    const fromStockPath = fromLots;
+
+    const productFields = {
+      rotationMode: 'FRESHNESS_WINDOW' as const,
+      rotationModeSetAt: null,
+      shelfLifeDays: 7,
+      shelfLifeSetAt: null,
+      pullSensitivityDays: null,
+    };
 
     const lotsEffective = resolveEffectiveShelfLifeSettings({
-      product: {
-        rotationMode: 'FRESHNESS_WINDOW',
-        rotationModeSetAt: null,
-        shelfLifeDays: 7,
-        shelfLifeSetAt: null,
-        pullSensitivityDays: null,
-      },
+      product: productFields,
       department: fromLots,
       storePullDays: 3,
     });
-    const stockEffective = resolveEffectiveShelfLifeSettings({
-      product: {
-        rotationMode: 'FRESHNESS_WINDOW',
-        rotationModeSetAt: null,
-        shelfLifeDays: 7,
-        shelfLifeSetAt: null,
-        pullSensitivityDays: null,
+    const stockEffective = resolveEffectiveShelfLifeForStockRow(
+      {
+        departmentId: null,
+        department: 'produce',
+        ...productFields,
       },
-      department: fromStockPath,
-      storePullDays: 3,
-    });
+      3,
+      lookup
+    );
 
     assert.deepEqual(stockEffective, lotsEffective);
     assert.equal(stockEffective.rotationMode, 'EXPIRATION_DATE');
@@ -87,5 +87,20 @@ describe('stock department defaults fallback', () => {
       lookup
     );
     assert.equal(defaults?.defaultShelfLifeDays, 4);
+
+    const stockDefaults = resolveEffectiveShelfLifeForStockRow(
+      {
+        departmentId: 'dept-by-id',
+        department: Department.PRODUCE,
+        rotationMode: null,
+        rotationModeSetAt: null,
+        shelfLifeDays: null,
+        shelfLifeSetAt: null,
+        pullSensitivityDays: null,
+      },
+      3,
+      lookup
+    );
+    assert.equal(stockDefaults.shelfLifeDays, 4);
   });
 });

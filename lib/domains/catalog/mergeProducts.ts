@@ -575,15 +575,18 @@ export async function mergeCatalogSkusWithLedger(input: {
 
   await assertCatalogConsolidateAllowed(primaryId, mergeProductIds);
 
-  const primary = await prisma.product.findUnique({
-    where: { id: primaryId },
-    select: mergeProductSelect,
-  });
-  if (!primary) throw new Error('Primary product not found.');
-
   const sources = await prisma.product.findMany({
     where: { id: { in: mergeProductIds } },
     select: { ...mergeProductSelect, standardCost: true },
+  });
+  if (sources.length !== mergeProductIds.length) {
+    throw new Error('One or more duplicate SKUs were not found.');
+  }
+  const sourceById = new Map(sources.map((row) => [row.id, row]));
+  const orderedSources = mergeProductIds.map((id) => {
+    const row = sourceById.get(id);
+    if (!row) throw new Error('One or more duplicate SKUs were not found.');
+    return row;
   });
 
   const actor = input.staffId.trim() || 'staff-admin';
@@ -592,7 +595,11 @@ export async function mergeCatalogSkusWithLedger(input: {
   await prisma.$transaction(async (tx) => {
     await lockCatalogMergeProducts(tx, [primaryId, ...mergeProductIds]);
 
-    for (const source of sources) {
+    for (const source of orderedSources) {
+      const primary = await tx.product.findUniqueOrThrow({
+        where: { id: primaryId },
+        select: mergeProductSelect,
+      });
       const unitCost = await resolveCatalogMergeUnitCost(source.id, source.standardCost);
       const pair = await executeCatalogProductPairMerge(tx, source, primary, {
         archiveStyle: 'catalog_only',

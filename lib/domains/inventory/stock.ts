@@ -1062,6 +1062,40 @@ function departmentDefaultsForStockRow(
   return departmentDefaultsForProduct(stockRowDepartmentKey(row), lookup);
 }
 
+export type StockRowShelfLifeInput = Pick<
+  StockLevelRow,
+  | 'departmentId'
+  | 'department'
+  | 'rotationMode'
+  | 'rotationModeSetAt'
+  | 'shelfLifeDays'
+  | 'shelfLifeSetAt'
+  | 'pullSensitivityDays'
+>;
+
+/** Same department + effective shelf-life resolution path as `stockLevelFromRow`. */
+export function resolveEffectiveShelfLifeForStockRow(
+  row: StockRowShelfLifeInput,
+  storePullDefault: PullSensitivityDays,
+  lookup: {
+    byId: Map<string, DepartmentShelfLifeDefaults>;
+    byCode: Map<string, DepartmentShelfLifeDefaults>;
+  }
+) {
+  const department = departmentDefaultsForStockRow(row, lookup);
+  return resolveEffectiveShelfLifeSettings({
+    product: {
+      rotationMode: row.rotationMode,
+      rotationModeSetAt: row.rotationModeSetAt,
+      shelfLifeDays: row.shelfLifeDays,
+      shelfLifeSetAt: row.shelfLifeSetAt,
+      pullSensitivityDays: row.pullSensitivityDays,
+    },
+    department,
+    storePullDays: storePullDefault,
+  });
+}
+
 function withDepartmentRef(
   row: StockLevelRow,
   state: Awaited<ReturnType<typeof loadDepartmentRefState>>
