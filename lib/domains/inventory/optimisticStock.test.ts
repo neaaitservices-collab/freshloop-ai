@@ -68,6 +68,19 @@ test('applyOptimisticStockCases sets shelf units from cases × pack', () => {
   const next = applyOptimisticStockCases(row, 3);
   assert.equal(next.onHand, 36);
   assert.equal(next.onHandCases, 3);
+  assert.equal(next.productionQty, 0);
+});
+
+test('applyOptimisticStockCases shrinks deli when floor cannot absorb reduction alone', () => {
+  const row = level({
+    productId: 'x',
+    onHand: 10,
+    productionQty: 4,
+    onHandCases: 10 / 12,
+    casePackSize: 12,
+  });
+  const next = applyOptimisticStockCases(row, 1);
+  assert.equal(next.onHand + (next.productionQty ?? 0), 12);
 });
 
 test('applyOptimisticMove supports production_to_floor, production_sale, and production_waste', () => {

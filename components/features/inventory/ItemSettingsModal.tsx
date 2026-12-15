@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, X } from 'lucide-react';
 import { PricingYieldCard } from '@/components/ui/PricingYieldCard';
 import type { StockLevel, StockOverrideAudit } from '@/lib/domains/inventory/stock';
+import { shopperShelfCases, shopperShelfUnits } from '@/lib/domains/inventory/shelfStockMath';
 import {
   applyPresetMarginToUnitPrice,
   displayedCustomFloorAfterRefresh,
@@ -418,11 +419,12 @@ export function ItemSettingsModal({
     setYieldUnit(resolveStoredCatalogUnit(yieldSource, catalog)?.abbreviation ?? '');
   }, [open, row, unitCatalog.ready, unitCatalog.error, unitCatalog.options]);
 
+  const ledgerShelfCases =
+    row?.productId != null ? shopperShelfCases(row) : null;
   useEffect(() => {
-    const onHandCases = row?.onHandCases;
-    if (!open || row?.productId == null || onHandCases === undefined) return;
-    setPhysicalCases(String(onHandCases));
-  }, [open, row?.productId, row?.onHandCases]);
+    if (!open || ledgerShelfCases === null) return;
+    setPhysicalCases(String(ledgerShelfCases));
+  }, [open, row?.productId, ledgerShelfCases]);
 
   useEffect(() => {
     if (!open || !row || caseCostEditing || busy === 'case' || caseCostDirtyRef.current) return;
@@ -611,8 +613,8 @@ export function ItemSettingsModal({
   const packChangedWhileStocked =
     row.onHand > 0 && pack > 0 && Math.abs(pack - savedReceivePack) > 0.0001;
   const sellUnit = retailUnitForUnitType(row.unitType);
-  const systemUnits = row.onHand;
-  const systemCases = row.onHandCases;
+  const systemUnits = shopperShelfUnits(row);
+  const systemCases = shopperShelfCases(row);
   const physicalParsed = physicalCasesInput.safeParse(physicalCases);
   const physicalCasesNum = physicalParsed.success ? physicalParsed.data : null;
   const overrideDiffersFromLedger =
