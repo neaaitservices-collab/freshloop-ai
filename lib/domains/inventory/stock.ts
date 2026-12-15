@@ -22,6 +22,7 @@ import {
   offlineReferenceId,
 } from '@/lib/domains/inventory/offlineMutation';
 import {
+  alignLotsToLedger,
   consumeLotsFifo,
   createLotOnReceive,
   lockProductInventory,
@@ -89,6 +90,7 @@ import {
 import { matchSupplierByName } from '@/lib/domains/suppliers/supplierInvoiceMatch';
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import { planShelfAdjustment } from '@/lib/domains/inventory/shelfStockMath';
 
 export const PAR_CASES = DEFAULT_PAR_CASES;
 
@@ -453,32 +455,11 @@ export function productPackWriteData(
   };
 }
 
-/**
- * How a case-count override moves shopper-facing stock.
- * Adds land on the retail floor. Shrink comes off the floor first, then deli.
- * Kitchen prep is left alone.
- */
-export function planShelfAdjustment(input: {
-  targetUnits: number;
-  floorOnHand: number;
-  deliOnHand: number;
-}): { floorDelta: number; deliDelta: number } {
-  const floor = Number(input.floorOnHand.toFixed(4));
-  const deli = Number(input.deliOnHand.toFixed(4));
-  const target = Number(input.targetUnits.toFixed(4));
-  const delta = Number((target - (floor + deli)).toFixed(4));
-  if (Math.abs(delta) < 0.0001) return { floorDelta: 0, deliDelta: 0 };
-  if (delta > 0) return { floorDelta: delta, deliDelta: 0 };
-
-  let remaining = Math.abs(delta);
-  const floorTake = Number(Math.min(Math.max(0, floor), remaining).toFixed(4));
-  remaining = Number((remaining - floorTake).toFixed(4));
-  const deliTake = Number(Math.min(Math.max(0, deli), remaining).toFixed(4));
-  return {
-    floorDelta: Number((-floorTake).toFixed(4)),
-    deliDelta: Number((-deliTake).toFixed(4)),
-  };
-}
+export {
+  planShelfAdjustment,
+  shopperShelfCases,
+  shopperShelfUnits,
+} from '@/lib/domains/inventory/shelfStockMath';
 
 export function buildStockLevel(input: {
   productId: string;
@@ -531,12 +512,17 @@ export function buildStockLevel(input: {
     input.onHandCases !== null && input.onHandCases !== undefined
       ? Number(input.onHandCases)
       : null;
+  const unitFloorOnHand = Number(input.onHand) || 0;
   const onHandCasesExact =
     ledgerCases !== null && Number.isFinite(ledgerCases)
       ? ledgerCases
-      : input.onHand / casePackSize;
-  const onHand = Number((onHandCasesExact * casePackSize).toFixed(2));
-  const onHandCases = Number(onHandCasesExact.toFixed(2));
+      : unitFloorOnHand / casePackSize;
+  const caseDerivedFloor = Number((onHandCasesExact * casePackSize).toFixed(4));
+  const onHand =
+    Math.abs(unitFloorOnHand - caseDerivedFloor) > 0.05
+      ? Number(unitFloorOnHand.toFixed(2))
+      : Number(caseDerivedFloor.toFixed(2));
+  const onHandCases = Number(onHandCasesExact.toFixed(4));
   const parRated = stockFromPar({
     onHand,
     casePackSize,
@@ -1064,13 +1050,7 @@ function departmentDefaultsForStockRow(
 
 export type StockRowShelfLifeInput = Pick<
   StockLevelRow,
-  | 'departmentId'
-  | 'department'
-  | 'rotationMode'
-  | 'rotationModeSetAt'
-  | 'shelfLifeDays'
-  | 'shelfLifeSetAt'
-  | 'pullSensitivityDays'
+  'departmentId' | 'department' | 'rotationMode' | 'rotationModeSetAt' | 'shelfLifeDays' | 'shelfLifeSetAt' | 'pullSensitivityDays'
 >;
 
 /** Same department + effective shelf-life resolution path as `stockLevelFromRow`. */
@@ -1577,11 +1557,17 @@ async function applyAdminShelfLocationDelta(
   }
 
   const qty = Math.abs(delta);
+  await alignLotsToLedger(tx, {
+    productId: input.productId,
+    location: input.location,
+    unitCost: input.unitCost,
+  });
   await consumeLotsFifo(tx, {
     productId: input.productId,
     location: input.location,
     qty,
     unitCost: input.unitCost,
+    skipLock: true,
   });
   await tx.inventoryTransaction.create({
     data: {
@@ -1647,16 +1633,16 @@ export async function setStockCases(
   });
   const sellable = packFields.casePackSize;
   const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
-  const stockRows = await queryStockLevelRows(productId);
-  const currentCases = Number(stockRows[0]?.onHandCases ?? 0);
+  const currentShelfUnits = Number((shelf.floor + shelf.deli).toFixed(4));
+  const currentCases = Number((currentShelfUnits / sellable).toFixed(4));
   const targetUnits = Number((cases * sellable).toFixed(4));
   const { floorDelta, deliDelta } = planShelfAdjustment({
     targetUnits,
     floorOnHand: shelf.floor,
     deliOnHand: shelf.deli,
   });
+  const stockRows = await queryStockLevelRows(productId);
   if (Math.abs(cases - currentCases) < 0.0001 && Math.abs(floorDelta) < 0.0001 && Math.abs(deliDelta) < 0.0001) {
-    const storeDefaults = await loadStoreStockDefaults();
     const row = stockRows[0];
     if (!row) throw new Error('Item was not found.');
     const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(stockRows);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planShelfAdjustment } from '@/lib/domains/inventory/stock';
+import { planShelfAdjustment } from '@/lib/domains/inventory/shelfStockMath';
 
 test('case overrides add units on the retail floor', () => {
   assert.deepEqual(
