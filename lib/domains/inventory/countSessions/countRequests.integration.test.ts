@@ -26,6 +26,10 @@ import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { addCalendarDays, torontoToday } from '@/lib/domains/stats/storeTime';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
+import {
+  deleteCountApproveIdempotencyForSessionIds,
+  ensureCountSessionsFixtureStore,
+} from '@/lib/domains/inventory/countSessions/testStoreFixture';
 
 const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
@@ -46,7 +50,7 @@ async function upsertCycleCountFreshNow() {
   if (existing) {
     await prisma.storeSetting.update({
       where: { id: existing.id },
-      data: { lastWeeklyCycleCountAt: now, lastMonthlyFullCountAt: now },
+      data: { lastWeeklyCycleCountAt: now },
     });
     return existing.id;
   }
@@ -57,12 +61,7 @@ async function upsertCycleCountFreshNow() {
 }
 
 async function ensureStoreRow() {
-  const found = await prisma.store.findFirst({ orderBy: { createdAt: 'asc' } });
-  if (found) return found;
-  const stamp = `${Date.now()}`;
-  return prisma.store.create({
-    data: { slug: `count-req-${stamp}`, name: `Count request ${stamp}` },
-  });
+  return ensureCountSessionsFixtureStore();
 }
 
 async function clearOutstandingCountRequests(storeId: string, createdBy: string): Promise<void> {
@@ -182,23 +181,11 @@ test('count request API validation and permissions', { skip: !hasCiDb }, async (
   }
 
   const staffId = `mgr-req-${Date.now()}`;
-  const existingStore = await prisma.store.findFirst({ orderBy: { createdAt: 'asc' } });
-  let createdStoreId: string | null = null;
-  if (!existingStore) {
-    const created = await prisma.store.create({
-      data: { slug: `count-req-store-${staffId}`, name: 'Count request test store' },
-    });
-    createdStoreId = created.id;
-  }
+  await ensureCountSessionsFixtureStore();
 
   t.after(() => {
     setManagerStaffTestAuth(null);
     setOperationalStaffTestAuth(null);
-  });
-  t.after(async () => {
-    if (createdStoreId) {
-      await prisma.store.delete({ where: { id: createdStoreId } }).catch(() => undefined);
-    }
   });
 
   setManagerStaffTestAuth(async () => user('FLOOR_STAFF', 'floor-1'));
@@ -227,7 +214,11 @@ test('count request API validation and permissions', { skip: !hasCiDb }, async (
   assert.equal(unknownKey.status, 400);
 
   const created = await readJsonResponse(
-    await postRequest({ dueDate: torontoToday(), scope: 'STORE', note: 'Quarter close' })
+    await postRequest({
+      dueDate: addCalendarDays(torontoToday(), 3),
+      scope: 'STORE',
+      note: 'Quarter close',
+    })
   );
   assert.equal(created.status, 200);
   const requestId = (created.body.request as { id: string }).id;
@@ -279,7 +270,6 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
       where: { id: existingSetting.id },
       data: {
         lastWeeklyCycleCountAt: new Date(),
-        lastMonthlyFullCountAt: new Date(),
         weeklyCycleCountEnabled: true,
         monthlyFullCountEnabled: true,
       },
@@ -289,7 +279,11 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
   t.after(async () => {
     setManagerStaffTestAuth(null);
     setOperationalStaffTestAuth(null);
-    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } }).catch(() => undefined);
+    const sessions = await prisma.countSession.findMany({
+      where: { startedBy: staffId },
+      select: { id: true },
+    });
+    await deleteCountApproveIdempotencyForSessionIds(sessions.map((row) => row.id));
     await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
     await prisma.countRequest
@@ -471,9 +465,11 @@ test('STORE fiscal request completes per active department-wide sessions', { ski
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
   t.after(async () => {
     setManagerStaffTestAuth(null);
-    await prisma.ledgerIdempotencyKey
-      .deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } })
-      .catch(() => undefined);
+    const sessions = await prisma.countSession.findMany({
+      where: { startedBy: staffId },
+      select: { id: true },
+    });
+    await deleteCountApproveIdempotencyForSessionIds(sessions.map((row) => row.id));
     const ownedProductIds = [produceSku.id, dairySku.id, ...extraProductIds];
     await prisma.countLine
       .deleteMany({ where: { productId: { in: ownedProductIds } } })
@@ -617,9 +613,11 @@ test('DEPARTMENTS fiscal request waits for department-wide approved sessions', {
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
   t.after(async () => {
     setManagerStaffTestAuth(null);
-    await prisma.ledgerIdempotencyKey
-      .deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } })
-      .catch(() => undefined);
+    const sessions = await prisma.countSession.findMany({
+      where: { startedBy: staffId },
+      select: { id: true },
+    });
+    await deleteCountApproveIdempotencyForSessionIds(sessions.map((row) => row.id));
     await prisma.countLine
       .deleteMany({
         where: { productId: { in: [produceSku.id, dairySku.id] } },
@@ -729,9 +727,11 @@ test('STORE fiscal request stays open after location-only session without depart
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
   t.after(async () => {
     setManagerStaffTestAuth(null);
-    await prisma.ledgerIdempotencyKey
-      .deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } })
-      .catch(() => undefined);
+    const sessions = await prisma.countSession.findMany({
+      where: { startedBy: staffId },
+      select: { id: true },
+    });
+    await deleteCountApproveIdempotencyForSessionIds(sessions.map((row) => row.id));
     await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
     await prisma.countRequest.deleteMany({ where: { storeId: store.id, createdBy: staffId } }).catch(() => undefined);
