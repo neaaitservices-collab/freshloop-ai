@@ -2,6 +2,7 @@ import {
   CountRequestScope,
   CountRequestStatus,
   Department,
+  InventoryLocation,
   type Prisma,
 } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
@@ -182,6 +183,32 @@ export async function cancelCountRequest(input: {
   return toSummary(row);
 }
 
+export type CountSessionScopeSnapshot = {
+  scopeDepartment: Department | null;
+  scopeLocation: InventoryLocation | null;
+};
+
+/** Department-wide = `scope_department` set and `scope_location` null (single-location sessions do not count). */
+export function departmentWideCoverageDepartment(session: CountSessionScopeSnapshot): Department | null {
+  if (session.scopeDepartment && session.scopeLocation == null) {
+    return session.scopeDepartment;
+  }
+  return null;
+}
+
+export function storeDepartmentsCoverageMet(
+  requiredDepartments: Department[],
+  approvedSessions: CountSessionScopeSnapshot[]
+): boolean {
+  if (requiredDepartments.length === 0) return false;
+  const covered = new Set<Department>();
+  for (const session of approvedSessions) {
+    const department = departmentWideCoverageDepartment(session);
+    if (department) covered.add(department);
+  }
+  return requiredDepartments.every((department) => covered.has(department));
+}
+
 /** Department-wide = `scope_department` set and `scope_location` null (single-location sessions do not count). */
 async function departmentHasApprovedSession(
   tx: Prisma.TransactionClient,
@@ -220,12 +247,11 @@ async function storeScopeDepartmentsFullyCovered(
   storeId: string
 ): Promise<boolean> {
   const required = await departmentsWithActiveItems(tx, storeId);
-  if (required.length === 0) return false;
-  for (const department of required) {
-    const ok = await departmentHasApprovedSession(tx, requestId, department);
-    if (!ok) return false;
-  }
-  return true;
+  const approvedSessions = await tx.countSession.findMany({
+    where: { countRequestId: requestId, status: 'APPROVED' },
+    select: { scopeDepartment: true, scopeLocation: true },
+  });
+  return storeDepartmentsCoverageMet(required, approvedSessions);
 }
 
 export async function findLinkableCountRequest(input: {
