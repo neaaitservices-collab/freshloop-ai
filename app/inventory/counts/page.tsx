@@ -12,12 +12,40 @@ import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/
 import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { isManager } from '@/lib/utils/roles';
 
+const COUNT_DEPARTMENTS = [
+  'PRODUCE',
+  'DAIRY',
+  'BAKERY',
+  'PANTRY',
+  'DELI_KITCHEN',
+  'GROCERY',
+  'BEER_ALCOHOL',
+] as const;
+
+const DEPARTMENT_START_PREFIX = 'dept:';
+
+function departmentStartValue(department: (typeof COUNT_DEPARTMENTS)[number]): string {
+  return `${DEPARTMENT_START_PREFIX}${department}`;
+}
+
+function parseStartChoice(
+  choice: string
+): { scopeLocation?: string | null; scopeDepartment?: string } {
+  if (choice.startsWith(DEPARTMENT_START_PREFIX)) {
+    return {
+      scopeDepartment: choice.slice(DEPARTMENT_START_PREFIX.length),
+      scopeLocation: null,
+    };
+  }
+  return { scopeLocation: choice };
+}
+
 export default function InventoryCountsPage() {
   const { activeUser } = useRole();
   const manager = Boolean(activeUser && isManager(activeUser.role));
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
   const [requests, setRequests] = useState<CountRequestSummary[]>([]);
-  const [location, setLocation] = useState<string>(COUNT_LOCATIONS[0]);
+  const [startChoice, setStartChoice] = useState<string>(COUNT_LOCATIONS[0]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -55,7 +83,7 @@ export default function InventoryCountsPage() {
       const response = await fetch('/api/count-sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scopeLocation: location }),
+        body: JSON.stringify(parseStartChoice(startChoice)),
       });
       const json = (await response.json()) as { session?: CountSessionSummary; error?: string };
       if (!response.ok || !json.session) throw new Error(json.error || 'Could not start count.');
@@ -128,8 +156,8 @@ export default function InventoryCountsPage() {
       <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
         <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Location</label>
         <select
-          value={location}
-          onChange={(event) => setLocation(event.target.value)}
+          value={startChoice}
+          onChange={(event) => setStartChoice(event.target.value)}
           className="mt-2 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
         >
           {COUNT_LOCATIONS.map((value) => (
@@ -137,6 +165,15 @@ export default function InventoryCountsPage() {
               {locationLabel(value)}
             </option>
           ))}
+          {manager ? (
+            <optgroup label="Department (all locations)">
+              {COUNT_DEPARTMENTS.map((department) => (
+                <option key={department} value={departmentStartValue(department)}>
+                  {department.replaceAll('_', ' ')} · all locations
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
         </select>
         <Button type="button" className="mt-4 w-full" disabled={busy} onClick={() => void startCount()}>
           Start count session

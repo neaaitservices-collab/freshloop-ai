@@ -220,6 +220,7 @@ async function storeScopeDepartmentsFullyCovered(
   storeId: string
 ): Promise<boolean> {
   const required = await departmentsWithActiveItems(tx, storeId);
+  if (required.length === 0) return false;
   for (const department of required) {
     const ok = await departmentHasApprovedSession(tx, requestId, department);
     if (!ok) return false;
