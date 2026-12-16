@@ -512,6 +512,7 @@ test('STORE fiscal request completes per active department-wide sessions', { ski
   });
 
   const requiredAfterFirst = await requiredActiveDepartments();
+  assert.ok(requiredAfterFirst.includes('PRODUCE'));
   let row = await prisma.countRequest.findUnique({ where: { id: storeRequest.id } });
   assert.equal(row?.status, 'STARTED');
 
