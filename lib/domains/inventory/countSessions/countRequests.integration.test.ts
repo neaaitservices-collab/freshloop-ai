@@ -259,12 +259,7 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
   }
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  let store = await prisma.store.findFirst({ orderBy: { createdAt: 'asc' } });
-  if (!store) {
-    store = await prisma.store.create({
-      data: { slug: `fiscal-count-${stamp}`, name: `Fiscal count store ${stamp}` },
-    });
-  }
+  const store = await ensureStoreRow();
   const product = await prisma.product.create({
     data: {
       name: `Fiscal sku ${stamp}`,
@@ -618,23 +613,31 @@ test('DEPARTMENTS fiscal request waits for department-wide approved sessions', {
   }
 
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
-  t.after(() => {
+  t.after(async () => {
     setManagerStaffTestAuth(null);
-    void prisma.ledgerIdempotencyKey
+    await prisma.ledgerIdempotencyKey
       .deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } })
       .catch(() => undefined);
-    void prisma.countLine.deleteMany({
-      where: { productId: { in: [produceSku.id, dairySku.id] } },
-    }).catch(() => undefined);
-    void prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
-    void prisma.countRequest.deleteMany({ where: { storeId: store.id, createdBy: staffId } }).catch(() => undefined);
-    void prisma.inventoryLot
+    await prisma.countLine
+      .deleteMany({
+        where: { productId: { in: [produceSku.id, dairySku.id] } },
+      })
+      .catch(() => undefined);
+    await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
+    await prisma.countRequest
+      .deleteMany({ where: { storeId: store.id, createdBy: staffId } })
+      .catch(() => undefined);
+    await prisma.inventoryLot
       .deleteMany({ where: { productId: { in: [produceSku.id, dairySku.id] } } })
       .catch(() => undefined);
-    void prisma.inventoryTransaction.deleteMany({
-      where: { productId: { in: [produceSku.id, dairySku.id] } },
-    }).catch(() => undefined);
-    void prisma.product.deleteMany({ where: { id: { in: [produceSku.id, dairySku.id] } } }).catch(() => undefined);
+    await prisma.inventoryTransaction
+      .deleteMany({
+        where: { productId: { in: [produceSku.id, dairySku.id] } },
+      })
+      .catch(() => undefined);
+    await prisma.product
+      .deleteMany({ where: { id: { in: [produceSku.id, dairySku.id] } } })
+      .catch(() => undefined);
   });
 
   const request = await createCountRequest({
