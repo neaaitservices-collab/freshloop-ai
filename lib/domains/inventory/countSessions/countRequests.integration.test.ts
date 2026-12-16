@@ -292,7 +292,9 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
     await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } }).catch(() => undefined);
     await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
-    await prisma.countRequest.deleteMany({ where: { storeId: store.id } }).catch(() => undefined);
+    await prisma.countRequest
+      .deleteMany({ where: { storeId: store.id, createdBy: staffId } })
+      .catch(() => undefined);
     await prisma.inventoryLot.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
