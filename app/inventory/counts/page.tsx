@@ -1,18 +1,64 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
+import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
+import { RequestFiscalCountModal } from '@/components/features/inventory/RequestFiscalCountModal';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
 import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSessionTypes';
-import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
+import { isManager } from '@/lib/utils/roles';
+
+const COUNT_DEPARTMENTS = [
+  'PRODUCE',
+  'DAIRY',
+  'BAKERY',
+  'PANTRY',
+  'DELI_KITCHEN',
+  'GROCERY',
+  'BEER_ALCOHOL',
+] as const;
+
+const DEPARTMENT_START_PREFIX = 'dept:';
+
+function departmentStartValue(department: (typeof COUNT_DEPARTMENTS)[number]): string {
+  return `${DEPARTMENT_START_PREFIX}${department}`;
+}
+
+function parseStartChoice(
+  choice: string
+): { scopeLocation?: string | null; scopeDepartment?: string } {
+  if (choice.startsWith(DEPARTMENT_START_PREFIX)) {
+    return {
+      scopeDepartment: choice.slice(DEPARTMENT_START_PREFIX.length),
+      scopeLocation: null,
+    };
+  }
+  return { scopeLocation: choice };
+}
 
 export default function InventoryCountsPage() {
+  const { activeUser } = useRole();
+  const manager = Boolean(activeUser && isManager(activeUser.role));
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
-  const [location, setLocation] = useState<string>(COUNT_LOCATIONS[0]);
+  const [requests, setRequests] = useState<CountRequestSummary[]>([]);
+  const [startChoice, setStartChoice] = useState<string>(COUNT_LOCATIONS[0]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const loadRequests = useCallback(() => {
+    if (!manager) return;
+    void fetch('/api/count-requests', { cache: 'no-store' })
+      .then(async (response) => {
+        const json = (await response.json()) as { requests?: CountRequestSummary[] };
+        if (response.ok) setRequests(json.requests ?? []);
+      })
+      .catch(() => undefined);
+  }, [manager]);
 
   useEffect(() => {
     void fetch('/api/count-sessions', { cache: 'no-store' })
@@ -26,6 +72,10 @@ export default function InventoryCountsPage() {
       });
   }, []);
 
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
+
   const startCount = async () => {
     setBusy(true);
     setError(null);
@@ -33,7 +83,7 @@ export default function InventoryCountsPage() {
       const response = await fetch('/api/count-sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scopeLocation: location }),
+        body: JSON.stringify(parseStartChoice(startChoice)),
       });
       const json = (await response.json()) as { session?: CountSessionSummary; error?: string };
       if (!response.ok || !json.session) throw new Error(json.error || 'Could not start count.');
@@ -41,6 +91,18 @@ export default function InventoryCountsPage() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not start count.');
       setBusy(false);
+    }
+  };
+
+  const cancelRequest = async (id: string) => {
+    setError(null);
+    try {
+      const response = await fetch(`/api/count-requests/${id}/cancel`, { method: 'POST' });
+      const json = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(json.error || 'Could not cancel request.');
+      loadRequests();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not cancel request.');
     }
   };
 
@@ -54,11 +116,48 @@ export default function InventoryCountsPage() {
         <CountDueBadge />
       </div>
       {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+      {manager ? (
+        <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
+          <Button type="button" className="w-full" onClick={() => setModalOpen(true)}>
+            Request fiscal count
+          </Button>
+          {requests.length > 0 ? (
+            <ul className="mt-4 divide-y divide-slate-800 border-t border-slate-800">
+              {requests.map((request) => (
+                <li key={request.id} className="flex flex-col gap-2 py-3 text-sm">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      {request.dueDate} ·{' '}
+                      {request.scope === 'STORE'
+                        ? 'Whole store'
+                        : request.departments.join(', ')}
+                    </span>
+                    <span className="text-xs text-slate-400">{request.status}</span>
+                  </div>
+                  {request.note ? <p className="text-xs text-slate-400">{request.note}</p> : null}
+                  {request.status === 'OPEN' ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="w-full"
+                      onClick={() => void cancelRequest(request.id)}
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 text-xs text-slate-500">No open fiscal count requests.</p>
+          )}
+        </section>
+      ) : null}
       <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
         <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Location</label>
         <select
-          value={location}
-          onChange={(event) => setLocation(event.target.value)}
+          value={startChoice}
+          onChange={(event) => setStartChoice(event.target.value)}
           className="mt-2 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
         >
           {COUNT_LOCATIONS.map((value) => (
@@ -66,6 +165,15 @@ export default function InventoryCountsPage() {
               {locationLabel(value)}
             </option>
           ))}
+          {manager ? (
+            <optgroup label="Department (all locations)">
+              {COUNT_DEPARTMENTS.map((department) => (
+                <option key={department} value={departmentStartValue(department)}>
+                  {department.replaceAll('_', ' ')} · all locations
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
         </select>
         <Button type="button" className="mt-4 w-full" disabled={busy} onClick={() => void startCount()}>
           Start count session
@@ -87,6 +195,13 @@ export default function InventoryCountsPage() {
           </li>
         ))}
       </ul>
+      {manager ? (
+        <RequestFiscalCountModal
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          onSaved={loadRequests}
+        />
+      ) : null}
     </div>
   );
 }

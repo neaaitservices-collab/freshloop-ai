@@ -28,6 +28,10 @@ import {
   type CountReviewLine,
 } from '@/lib/domains/inventory/countSessions/countVariance';
 import { approveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprove';
+import {
+  findLinkableCountRequest,
+  linkCountSessionToRequest,
+} from '@/lib/domains/inventory/countSessions/countRequests';
 
 const lineInclude = {
   product: { select: { id: true, name: true, barcode: true } },
@@ -169,15 +173,34 @@ export async function createCountSession(input: {
   }
   if (input.scopeLocation) assertCountLocation(input.scopeLocation);
   const storeId = await callerStoreId(prisma);
-  const row = await prisma.countSession.create({
-    data: {
-      storeId,
-      scopeLocation: input.scopeLocation ?? null,
-      scopeDepartment: input.scopeDepartment ?? null,
-      status: 'DRAFT',
-      startedBy: input.actorId,
-    },
-    include: { _count: { select: { lines: true } } },
+  const scopeDepartment = input.scopeDepartment ?? null;
+  const match = await findLinkableCountRequest({ storeId, scopeDepartment });
+  const linkTarget = match
+    ? await prisma.countRequest.findUnique({
+        where: { id: match.id },
+        select: { id: true, scope: true },
+      })
+    : null;
+
+  const row = await prisma.$transaction(async (tx) => {
+    const created = await tx.countSession.create({
+      data: {
+        storeId,
+        scopeLocation: input.scopeLocation ?? null,
+        scopeDepartment,
+        status: 'DRAFT',
+        startedBy: input.actorId,
+      },
+      include: { _count: { select: { lines: true } } },
+    });
+    if (linkTarget) {
+      await linkCountSessionToRequest(tx, {
+        sessionId: created.id,
+        requestId: linkTarget.id,
+        scope: linkTarget.scope,
+      });
+    }
+    return created;
   });
   return toSummary(row);
 }
