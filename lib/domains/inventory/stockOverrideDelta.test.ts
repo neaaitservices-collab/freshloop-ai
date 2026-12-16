@@ -4,13 +4,14 @@ import { computePhysicalCountOverride } from '@/lib/domains/inventory/stockOverr
 import { signedCaseDeltaFromSellableQty } from '@/lib/domains/inventory/stock';
 
 test('override from 48 units to 1 case at 12 per case yields -36 unit shrink', () => {
-  const { shelfDelta, targetUnits } = computePhysicalCountOverride({
+  const { targetUnits, currentCases } = computePhysicalCountOverride({
     countedCases: 1,
     currentShelfUnits: 48,
     sellablePerCase: 12,
   });
   assert.equal(targetUnits, 12);
-  assert.equal(shelfDelta, -36);
+  assert.equal(currentCases, 4);
+  assert.equal(Number((targetUnits - 48).toFixed(4)), -36);
   const { qtyCases } = signedCaseDeltaFromSellableQty(-36, {
     receivePackSize: 12,
     splitFactor: 1,
@@ -20,13 +21,14 @@ test('override from 48 units to 1 case at 12 per case yields -36 unit shrink', (
 });
 
 test('override from 0 to 2.83 cases at 12 per case adds fractional units and cases', () => {
-  const { shelfDelta, targetUnits } = computePhysicalCountOverride({
+  const { targetUnits, currentCases } = computePhysicalCountOverride({
     countedCases: 2.83,
     currentShelfUnits: 0,
     sellablePerCase: 12,
   });
   assert.equal(targetUnits, 33.96);
-  assert.equal(shelfDelta, 33.96);
+  assert.equal(currentCases, 0);
+  assert.equal(Number((targetUnits - 0).toFixed(4)), 33.96);
   const { qtyCases } = signedCaseDeltaFromSellableQty(33.96, {
     receivePackSize: 12,
     splitFactor: 1,
