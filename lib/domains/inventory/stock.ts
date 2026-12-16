@@ -91,6 +91,7 @@ import { matchSupplierByName } from '@/lib/domains/suppliers/supplierInvoiceMatc
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 import { planShelfAdjustment } from '@/lib/domains/inventory/shelfStockMath';
+import { rescaleOnHandForPackChange } from '@/lib/domains/inventory/packSizeRescale';
 import { computePhysicalCountOverride } from '@/lib/domains/inventory/stockOverrideDelta';
 
 export const PAR_CASES = DEFAULT_PAR_CASES;
@@ -1961,7 +1962,13 @@ export async function updateCase(input: {
 }): Promise<StockLevel> {
   const existing = await prisma.product.findUnique({
     where: { id: input.productId },
-    select: { standardCost: true, yieldMultiplier: true },
+    select: {
+      standardCost: true,
+      yieldMultiplier: true,
+      casePackSize: true,
+      receivePackSize: true,
+      splitFactor: true,
+    },
   });
   if (!existing) {
     throw new Error('Product not found.');
@@ -2022,34 +2029,53 @@ export async function updateCase(input: {
       throw new YieldPricingError(warning, true);
     }
   }
-  await prisma.product.update({
-    where: { id: input.productId },
-    data: {
-      ...packData,
-      unitType: unitTypeFor(resolvedYield?.abbreviation ?? yieldUnit),
-      ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
-      ...(input.packMeasureUnit !== undefined
-        ? {
-            packMeasureUnit: resolvedPack?.abbreviation ?? input.packMeasureUnit,
-            ...(resolvedPack ? { packUnitId: resolvedPack.id } : {}),
-          }
-        : {}),
-      ...(input.yieldMeasureUnit !== undefined
-        ? {
-            yieldMeasureUnit: resolvedYield?.abbreviation ?? input.yieldMeasureUnit,
-            ...(resolvedYield ? { yieldUnitId: resolvedYield.id } : {}),
-          }
-        : {}),
-      ...(input.retailPrice !== undefined
-        ? { retailPrice: input.retailPrice > 0 ? input.retailPrice : null }
-        : {}),
-      ...(caseRetail !== undefined ? { caseRetailPrice: caseRetail } : {}),
-      ...(standardCost !== undefined ? { standardCost } : {}),
-      ...(input.caseCost !== undefined && Number.isFinite(input.caseCost) && input.caseCost >= 0
-        ? { receiveCaseCost: Number(input.caseCost.toFixed(4)) }
-        : {}),
-    },
+  const oldPackFields = normalizeProductPackFields({
+    receivePackSize: existing.receivePackSize,
+    splitFactor: existing.splitFactor,
+    casePackSize: existing.casePackSize,
+    multiplier,
   });
+  const packSizeChanged =
+    Math.abs(oldPackFields.casePackSize - packData.casePackSize) >= 0.000_000_1;
+
+  await prisma.$transaction(async (tx) => {
+    if (packSizeChanged) {
+      await rescaleOnHandForPackChange(
+        tx,
+        input.productId,
+        oldPackFields.casePackSize,
+        packData.casePackSize
+      );
+    }
+    await tx.product.update({
+      where: { id: input.productId },
+      data: {
+        ...packData,
+        unitType: unitTypeFor(resolvedYield?.abbreviation ?? yieldUnit),
+        ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
+        ...(input.packMeasureUnit !== undefined
+          ? {
+              packMeasureUnit: resolvedPack?.abbreviation ?? input.packMeasureUnit,
+              ...(resolvedPack ? { packUnitId: resolvedPack.id } : {}),
+            }
+          : {}),
+        ...(input.yieldMeasureUnit !== undefined
+          ? {
+              yieldMeasureUnit: resolvedYield?.abbreviation ?? input.yieldMeasureUnit,
+              ...(resolvedYield ? { yieldUnitId: resolvedYield.id } : {}),
+            }
+          : {}),
+        ...(input.retailPrice !== undefined
+          ? { retailPrice: input.retailPrice > 0 ? input.retailPrice : null }
+          : {}),
+        ...(caseRetail !== undefined ? { caseRetailPrice: caseRetail } : {}),
+        ...(standardCost !== undefined ? { standardCost } : {}),
+        ...(input.caseCost !== undefined && Number.isFinite(input.caseCost) && input.caseCost >= 0
+          ? { receiveCaseCost: Number(input.caseCost.toFixed(4)) }
+          : {}),
+      },
+    });
+  }, LEDGER_WRITE_TX);
   invalidateInventoryCaches();
   return readStockLevel(input.productId);
 }

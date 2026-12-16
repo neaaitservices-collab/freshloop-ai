@@ -73,6 +73,9 @@ test(
       confirmUnitCostChange: true,
     });
 
+    shelf = await readShelfOnHandPair(product.id);
+    assert.equal(Number((shelf.floor + shelf.deli).toFixed(2)), 24);
+
     const second = await postReceipt({
       itemName: product.name,
       productId: product.id,
@@ -91,10 +94,10 @@ test(
     }
 
     shelf = await readShelfOnHandPair(product.id);
-    assert.equal(Number((shelf.floor + shelf.deli).toFixed(2)), 26);
+    assert.equal(Number((shelf.floor + shelf.deli).toFixed(2)), 48);
     let level = await getStockLevel(product.id);
-    assert.equal(shopperShelfUnits(level), 26);
-    assert.equal(shopperShelfCases(level), Number((26 / 12).toFixed(4)));
+    assert.equal(shopperShelfUnits(level), 48);
+    assert.equal(shopperShelfCases(level), 4);
     assert.ok(shopperShelfUnits(level) >= 0);
     assert.ok(shopperShelfCases(level) >= 0);
 
@@ -110,8 +113,8 @@ test(
       orderBy: { timestamp: 'desc' },
     });
     assert.ok(shrink);
-    assert.equal(Number(shrink.qtyChange), -14);
-    assert.equal(Number(shrink.qtyCases), Number((-14 / 12).toFixed(6)));
+    assert.equal(Number(shrink.qtyChange), -36);
+    assert.equal(Number(shrink.qtyCases), Number((-36 / 12).toFixed(6)));
     assert.equal(shrink.transactionType, TransactionType.Adjustment);
 
     level = await getStockLevel(product.id);
