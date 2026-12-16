@@ -1,18 +1,36 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
+import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
+import { RequestFiscalCountModal } from '@/components/features/inventory/RequestFiscalCountModal';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
 import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSessionTypes';
-import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
+import { isManager } from '@/lib/utils/roles';
 
 export default function InventoryCountsPage() {
+  const { activeUser } = useRole();
+  const manager = Boolean(activeUser && isManager(activeUser.role));
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
+  const [requests, setRequests] = useState<CountRequestSummary[]>([]);
   const [location, setLocation] = useState<string>(COUNT_LOCATIONS[0]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const loadRequests = useCallback(() => {
+    if (!manager) return;
+    void fetch('/api/count-requests', { cache: 'no-store' })
+      .then(async (response) => {
+        const json = (await response.json()) as { requests?: CountRequestSummary[] };
+        if (response.ok) setRequests(json.requests ?? []);
+      })
+      .catch(() => undefined);
+  }, [manager]);
 
   useEffect(() => {
     void fetch('/api/count-sessions', { cache: 'no-store' })
@@ -25,6 +43,10 @@ export default function InventoryCountsPage() {
         setError(err instanceof Error ? err.message : 'Could not load sessions.');
       });
   }, []);
+
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
 
   const startCount = async () => {
     setBusy(true);
@@ -44,6 +66,18 @@ export default function InventoryCountsPage() {
     }
   };
 
+  const cancelRequest = async (id: string) => {
+    setError(null);
+    try {
+      const response = await fetch(`/api/count-requests/${id}/cancel`, { method: 'POST' });
+      const json = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(json.error || 'Could not cancel request.');
+      loadRequests();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not cancel request.');
+    }
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 py-6">
       <Link href="/inventory" className="text-sm font-semibold text-emerald-300">
@@ -54,6 +88,43 @@ export default function InventoryCountsPage() {
         <CountDueBadge />
       </div>
       {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+      {manager ? (
+        <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
+          <Button type="button" className="w-full" onClick={() => setModalOpen(true)}>
+            Request fiscal count
+          </Button>
+          {requests.length > 0 ? (
+            <ul className="mt-4 divide-y divide-slate-800 border-t border-slate-800">
+              {requests.map((request) => (
+                <li key={request.id} className="flex flex-col gap-2 py-3 text-sm">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      {request.dueDate} ·{' '}
+                      {request.scope === 'STORE'
+                        ? 'Whole store'
+                        : request.departments.join(', ')}
+                    </span>
+                    <span className="text-xs text-slate-400">{request.status}</span>
+                  </div>
+                  {request.note ? <p className="text-xs text-slate-400">{request.note}</p> : null}
+                  {request.status === 'OPEN' ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="w-full"
+                      onClick={() => void cancelRequest(request.id)}
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 text-xs text-slate-500">No open fiscal count requests.</p>
+          )}
+        </section>
+      ) : null}
       <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
         <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Location</label>
         <select
@@ -87,6 +158,13 @@ export default function InventoryCountsPage() {
           </li>
         ))}
       </ul>
+      {manager ? (
+        <RequestFiscalCountModal
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          onSaved={loadRequests}
+        />
+      ) : null}
     </div>
   );
 }

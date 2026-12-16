@@ -28,6 +28,7 @@ import {
   type CountReviewLine,
 } from '@/lib/domains/inventory/countSessions/countVariance';
 import { approveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprove';
+import { touchCountRequestOnSessionCreate } from '@/lib/domains/inventory/countSessions/countRequests';
 
 const lineInclude = {
   product: { select: { id: true, name: true, barcode: true } },
@@ -178,6 +179,11 @@ export async function createCountSession(input: {
       startedBy: input.actorId,
     },
     include: { _count: { select: { lines: true } } },
+  });
+  await touchCountRequestOnSessionCreate({
+    sessionId: row.id,
+    storeId,
+    scopeDepartment: input.scopeDepartment ?? null,
   });
   return toSummary(row);
 }

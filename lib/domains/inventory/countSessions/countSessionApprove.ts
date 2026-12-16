@@ -11,6 +11,7 @@ import {
 import { countLineVarianceUnits } from '@/lib/domains/inventory/countSessions/countVariance';
 import { buildCountReviewLines } from '@/lib/domains/inventory/countSessions/countVariance';
 import { touchCycleCountTimestampsOnApprove } from '@/lib/domains/inventory/countSessions/cycleCountDue';
+import { touchCountRequestOnApprove } from '@/lib/domains/inventory/countSessions/countRequests';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
 
@@ -268,6 +269,10 @@ export async function approveCountSession(input: {
       approvedAt,
       scopeLocation: session.scopeLocation,
       scopeDepartment: session.scopeDepartment,
+    });
+    await touchCountRequestOnApprove(tx, {
+      sessionId: session.id,
+      countRequestId: session.countRequestId,
     });
   }, LEDGER_WRITE_TX);
 

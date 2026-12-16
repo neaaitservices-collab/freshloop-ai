@@ -3,6 +3,13 @@ import { getStockLevels } from '@/lib/domains/inventory/stock';
 import type { Department, InventoryLocation } from '@prisma/client';
 import { addCalendarDays, torontoToday, torontoYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
+import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import {
+  fiscalCountRequestDue,
+  formatFiscalCountDueLabel,
+  mergeDueLabels,
+} from '@/lib/domains/inventory/countSessions/fiscalCountDue';
+import { listDueFiscalCountRequests } from '@/lib/domains/inventory/countSessions/countRequests';
 
 export const WEEKLY_CYCLE_COUNT_CALENDAR_DAYS = 7;
 export const MONTHLY_FULL_COUNT_CALENDAR_DAYS = 30;
@@ -12,6 +19,8 @@ export type CycleCountDue = {
   label: string;
   weeklyDue: boolean;
   monthlyDue: boolean;
+  fiscalDue: boolean;
+  fiscalLabels: string[];
 };
 
 export function isCycleCountDue(
@@ -49,17 +58,34 @@ export async function loadCycleCountDue(now = new Date()): Promise<CycleCountDue
     setting?.monthlyFullCountEnabled !== false &&
     isCycleCountDue(setting?.lastMonthlyFullCountAt, MONTHLY_FULL_COUNT_CALENDAR_DAYS, today);
 
-  if (!weeklyDue && !monthlyDue) {
-    return { due: false, label: '', weeklyDue: false, monthlyDue: false };
+  const storeId = await callerStoreId(prisma);
+  const fiscalRows = await listDueFiscalCountRequests(storeId, today);
+  const fiscalLabels = fiscalRows
+    .filter((row) => fiscalCountRequestDue(row.dueDateYmd, today, row.status))
+    .map((row) => formatFiscalCountDueLabel(row.scope, row.departments));
+  const fiscalDue = fiscalLabels.length > 0;
+
+  if (!weeklyDue && !monthlyDue && !fiscalDue) {
+    return {
+      due: false,
+      label: '',
+      weeklyDue: false,
+      monthlyDue: false,
+      fiscalDue: false,
+      fiscalLabels: [],
+    };
   }
   const parts: string[] = [];
   if (weeklyDue) parts.push('weekly cycle count');
   if (monthlyDue) parts.push('monthly full count');
+  if (fiscalDue) parts.push(...fiscalLabels);
   return {
     due: true,
-    label: parts.join(' + '),
+    label: mergeDueLabels(parts),
     weeklyDue,
     monthlyDue,
+    fiscalDue,
+    fiscalLabels,
   };
 }
 
