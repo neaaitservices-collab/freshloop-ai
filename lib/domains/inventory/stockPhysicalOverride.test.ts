@@ -29,7 +29,7 @@ test('planShelfAdjustment shrinks deli when floor is negative and total must dro
   );
 });
 
-test('buildStockLevel prefers unit ledger when case aggregate drifts', () => {
+test('buildStockLevel derives cases from unit on-hand when case aggregate drifts', () => {
   const level = buildStockLevel({
     productId: 'p',
     name: 'Bananas',
@@ -37,9 +37,9 @@ test('buildStockLevel prefers unit ledger when case aggregate drifts', () => {
     unitType: 'EACH',
     casePackSize: 12,
     unitCost: 1,
-    onHand: 0,
-    onHandCases: -1.9,
+    onHand: 48,
+    onHandCases: -4.25,
   });
-  assert.equal(level.onHand, 0);
-  assert.equal(level.onHandCases, -1.9);
+  assert.equal(level.onHand, 48);
+  assert.equal(level.onHandCases, 4);
 });

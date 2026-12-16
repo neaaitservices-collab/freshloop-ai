@@ -617,10 +617,15 @@ export function ItemSettingsModal({
   const systemCases = shopperShelfCases(row);
   const physicalParsed = physicalCasesInput.safeParse(physicalCases);
   const physicalCasesNum = physicalParsed.success ? physicalParsed.data : null;
+  const physicalCountNegative =
+    physicalCases.trim() !== '' &&
+    Number.isFinite(Number(physicalCases)) &&
+    Number(physicalCases) < 0;
   const overrideDiffersFromLedger =
     physicalCasesNum !== null && Math.abs(physicalCasesNum - systemCases) >= 0.01;
-  const physicalCaseHint =
-    physicalCasesNum === null
+  const physicalCaseHint = physicalCountNegative
+    ? { primary: "Count can't be negative.", detail: 'Enter zero or a positive case count.' }
+    : physicalCasesNum === null
       ? { primary: 'Enter the counted cases.', detail: 'Blank is not saved as zero.' }
       : formatFractionalCases(physicalCasesNum * ledgerUnitsPerCase, ledgerUnitsPerCase);
 
@@ -1172,7 +1177,9 @@ export function ItemSettingsModal({
                   <button
                     type="button"
                     aria-busy={busy === 'stock'}
-                    disabled={!canOverride || busy === 'stock' || physicalCasesNum === null}
+                    disabled={
+                      !canOverride || busy === 'stock' || physicalCasesNum === null || physicalCountNegative
+                    }
                     onClick={() => {
                       if (physicalCasesNum === null) {
                         setError('Enter the cases on hand. A blank field is not saved as zero.');
