@@ -207,9 +207,12 @@ export async function PATCH(req: NextRequest) {
           { status: 403 }
         );
       }
-      const casesOnHand = Number(body.casesOnHand);
-      if (!Number.isFinite(casesOnHand) || casesOnHand < 0) {
-        return NextResponse.json({ success: false, error: 'Cases must be zero or greater.' }, { status: 400 });
+      const casesOnHand = body.casesOnHand;
+      if (casesOnHand === undefined || !Number.isFinite(casesOnHand) || casesOnHand < 0) {
+        return NextResponse.json(
+          { success: false, error: "Count can't be negative." },
+          { status: 400 }
+        );
       }
       const { level, audit } = await setStockCases(
         productId,

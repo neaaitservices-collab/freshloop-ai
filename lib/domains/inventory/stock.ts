@@ -91,6 +91,7 @@ import { matchSupplierByName } from '@/lib/domains/suppliers/supplierInvoiceMatc
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 import { planShelfAdjustment } from '@/lib/domains/inventory/shelfStockMath';
+import { computePhysicalCountOverride } from '@/lib/domains/inventory/stockOverrideDelta';
 
 export const PAR_CASES = DEFAULT_PAR_CASES;
 
@@ -477,7 +478,7 @@ export function buildStockLevel(input: {
   yieldMeasureUnit?: string | null;
   unitCost: number | null;
   onHand: number;
-  /** Ledger case balance when available (source of truth for cases on-hand). */
+  /** Ignored for display; cases are derived from unit on-hand ÷ pack size. */
   onHandCases?: number | null;
   kitchenPrepQty?: number;
   productionQty?: number;
@@ -508,21 +509,9 @@ export function buildStockLevel(input: {
   const kitchenPrepQty = Number((input.kitchenPrepQty ?? 0).toFixed(2));
   const productionQty = Number((input.productionQty ?? 0).toFixed(2));
   const isManufactured = input.isManufactured === true;
-  const ledgerCases =
-    input.onHandCases !== null && input.onHandCases !== undefined
-      ? Number(input.onHandCases)
-      : null;
   const unitFloorOnHand = Number(input.onHand) || 0;
-  const onHandCasesExact =
-    ledgerCases !== null && Number.isFinite(ledgerCases)
-      ? ledgerCases
-      : unitFloorOnHand / casePackSize;
-  const caseDerivedFloor = Number((onHandCasesExact * casePackSize).toFixed(4));
-  const onHand =
-    Math.abs(unitFloorOnHand - caseDerivedFloor) > 0.05
-      ? Number(unitFloorOnHand.toFixed(2))
-      : Number(caseDerivedFloor.toFixed(2));
-  const onHandCases = Number(onHandCasesExact.toFixed(4));
+  const onHand = Number(unitFloorOnHand.toFixed(2));
+  const onHandCases = Number((unitFloorOnHand / casePackSize).toFixed(4));
   const parRated = stockFromPar({
     onHand,
     casePackSize,
@@ -1586,15 +1575,8 @@ async function applyAdminShelfLocationDelta(
 }
 
 async function retailShelfSellableOnHand(productId: string): Promise<number> {
-  const rows = await queryStockLevelRows(productId);
-  const row = rows[0];
-  if (!row) return 0;
-  const pack = normalizeProductPackFields({
-    receivePackSize: row.receivePackSize,
-    splitFactor: row.splitFactor,
-    casePackSize: row.casePackSize,
-  });
-  return Number((Number(row.onHandCases) * pack.casePackSize).toFixed(2));
+  const shelf = await readShelfOnHandPair(productId);
+  return Number((shelf.floor + shelf.deli).toFixed(2));
 }
 
 export interface SetStockCasesResult {
@@ -1634,8 +1616,11 @@ export async function setStockCases(
   const sellable = packFields.casePackSize;
   const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
   const currentShelfUnits = Number((shelf.floor + shelf.deli).toFixed(4));
-  const currentCases = Number((currentShelfUnits / sellable).toFixed(4));
-  const targetUnits = Number((cases * sellable).toFixed(4));
+  const { targetUnits, currentCases } = computePhysicalCountOverride({
+    countedCases: cases,
+    currentShelfUnits,
+    sellablePerCase: sellable,
+  });
   const { floorDelta, deliDelta } = planShelfAdjustment({
     targetUnits,
     floorOnHand: shelf.floor,
