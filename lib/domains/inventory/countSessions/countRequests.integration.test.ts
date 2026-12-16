@@ -65,9 +65,9 @@ async function ensureStoreRow() {
   });
 }
 
-async function clearOutstandingCountRequests(storeId: string): Promise<void> {
+async function clearOutstandingCountRequests(storeId: string, createdBy: string): Promise<void> {
   const open = await prisma.countRequest.findMany({
-    where: { storeId, status: { in: ['OPEN', 'STARTED'] } },
+    where: { storeId, createdBy, status: { in: ['OPEN', 'STARTED'] } },
     select: { id: true },
   });
   if (open.length === 0) return;
@@ -324,6 +324,8 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
     },
   });
 
+  await clearOutstandingCountRequests(store.id, staffId);
+
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
   const futureDue = addCalendarDays(torontoToday(), 3);
   const future = await readJsonResponse(
@@ -492,7 +494,7 @@ test('STORE fiscal request completes per active department-wide sessions', { ski
       .catch(() => undefined);
   });
 
-  await clearOutstandingCountRequests(store.id);
+  await clearOutstandingCountRequests(store.id, staffId);
 
   const storeRequest = await createCountRequest({
     actorId: staffId,
@@ -733,7 +735,7 @@ test('STORE fiscal request stays open after location-only session without depart
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
   });
 
-  await clearOutstandingCountRequests(store.id);
+  await clearOutstandingCountRequests(store.id, staffId);
 
   const storeRequest = await createCountRequest({
     actorId: staffId,
