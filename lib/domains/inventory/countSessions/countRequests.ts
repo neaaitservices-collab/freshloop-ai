@@ -7,8 +7,14 @@ import {
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
-import { torontoToday, torontoYmd, isValidYmd } from '@/lib/domains/stats/storeTime';
+import { isFullCountSession } from '@/lib/domains/inventory/countSessions/cycleCountDue';
+import { torontoToday, isValidYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
+
+/** Calendar day for `@db.Date` values (UTC midnight), not Toronto zoned conversion. */
+export function dueDateYmdFromDb(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
 
 export type CountRequestSummary = {
   id: string;
@@ -49,7 +55,7 @@ function toSummary(row: {
   return {
     id: row.id,
     storeId: row.storeId,
-    dueDate: torontoYmd(row.dueDate),
+    dueDate: dueDateYmdFromDb(row.dueDate),
     scope: row.scope,
     departments: row.departments,
     note: row.note,
@@ -141,7 +147,7 @@ export async function listDueFiscalCountRequests(
     id: row.id,
     scope: row.scope,
     departments: row.departments,
-    dueDateYmd: torontoYmd(row.dueDate),
+    dueDateYmd: dueDateYmdFromDb(row.dueDate),
     status: row.status,
   }));
 }
@@ -154,7 +160,6 @@ export async function cancelCountRequest(input: {
   const storeId = await callerStoreId(prisma);
   const existing = await prisma.countRequest.findFirst({
     where: { id: input.requestId, storeId },
-    include: { linkedSessions: { select: { id: true }, take: 1 } },
   });
   if (!existing) {
     throw new InventoryLedgerError('Count request not found.', 'COUNT_REQUEST_NOT_FOUND', 404);
@@ -165,15 +170,15 @@ export async function cancelCountRequest(input: {
   if (existing.status === 'COMPLETED') {
     throw new InventoryLedgerError('Completed count requests cannot be cancelled.', 'COUNT_REQUEST_STATUS', 409);
   }
-  if (existing.status === 'STARTED' || existing.linkedSessions.length > 0 || existing.countSessionId) {
+  const updated = await prisma.countRequest.updateMany({
+    where: { id: input.requestId, storeId, status: 'OPEN' },
+    data: { status: 'CANCELLED' },
+  });
+  if (updated.count === 0) {
     throw new InventoryLedgerError('Count request has already started.', 'COUNT_REQUEST_STATUS', 409);
   }
-  if (existing.status !== 'OPEN') {
-    throw new InventoryLedgerError('Only open count requests can be cancelled.', 'COUNT_REQUEST_STATUS', 409);
-  }
-  const row = await prisma.countRequest.update({
-    where: { id: existing.id },
-    data: { status: 'CANCELLED' },
+  const row = await prisma.countRequest.findFirstOrThrow({
+    where: { id: input.requestId, storeId },
   });
   return toSummary(row);
 }
@@ -215,11 +220,16 @@ export async function findLinkableCountRequest(input: {
   });
   for (const candidate of candidates) {
     if (candidate.scope === 'STORE') {
-      const approved = await prisma.countSession.findFirst({
-        where: { countRequestId: candidate.id, status: 'APPROVED' },
+      const approvedFull = await prisma.countSession.findFirst({
+        where: {
+          countRequestId: candidate.id,
+          status: 'APPROVED',
+          scopeLocation: null,
+          scopeDepartment: null,
+        },
         select: { id: true },
       });
-      if (!approved) return { id: candidate.id };
+      if (!approvedFull) return { id: candidate.id };
       continue;
     }
     if (!input.scopeDepartment) continue;
@@ -255,35 +265,15 @@ export async function linkCountSessionToRequest(
   }
 }
 
-export async function touchCountRequestOnSessionCreate(input: {
-  sessionId: string;
-  storeId: string;
-  scopeDepartment: Department | null;
-}): Promise<void> {
-  const match = await findLinkableCountRequest({
-    storeId: input.storeId,
-    scopeDepartment: input.scopeDepartment,
-  });
-  if (!match) return;
-  const request = await prisma.countRequest.findUnique({
-    where: { id: match.id },
-    select: { scope: true },
-  });
-  if (!request) return;
-  await prisma.$transaction(async (tx) => {
-    await linkCountSessionToRequest(tx, {
-      sessionId: input.sessionId,
-      requestId: match.id,
-      scope: request.scope,
-    });
-  });
-}
-
 export async function touchCountRequestOnApprove(
   tx: LotTx,
   input: { sessionId: string; countRequestId: string | null }
 ): Promise<void> {
   if (!input.countRequestId) return;
+  const session = await tx.countSession.findUnique({
+    where: { id: input.sessionId },
+    select: { scopeLocation: true, scopeDepartment: true },
+  });
   const request = await tx.countRequest.findUnique({
     where: { id: input.countRequestId },
     select: { id: true, scope: true, departments: true, status: true },
@@ -291,10 +281,18 @@ export async function touchCountRequestOnApprove(
   if (!request || request.status === 'COMPLETED' || request.status === 'CANCELLED') return;
 
   if (request.scope === 'STORE') {
-    await tx.countRequest.update({
-      where: { id: request.id },
-      data: { status: 'COMPLETED' },
-    });
+    if (
+      session &&
+      isFullCountSession({
+        scopeLocation: session.scopeLocation,
+        scopeDepartment: session.scopeDepartment,
+      })
+    ) {
+      await tx.countRequest.update({
+        where: { id: request.id },
+        data: { status: 'COMPLETED' },
+      });
+    }
     return;
   }
 
