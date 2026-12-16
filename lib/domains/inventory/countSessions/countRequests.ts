@@ -7,7 +7,6 @@ import {
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
-import { isFullCountSession } from '@/lib/domains/inventory/countSessions/cycleCountDue';
 import { torontoToday, isValidYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 
@@ -183,6 +182,7 @@ export async function cancelCountRequest(input: {
   return toSummary(row);
 }
 
+/** Department-wide = `scope_department` set and `scope_location` null (single-location sessions do not count). */
 async function departmentHasApprovedSession(
   tx: Prisma.TransactionClient,
   requestId: string,
@@ -192,11 +192,39 @@ async function departmentHasApprovedSession(
     where: {
       countRequestId: requestId,
       scopeDepartment: department,
+      scopeLocation: null,
       status: 'APPROVED',
     },
     select: { id: true },
   });
   return Boolean(hit);
+}
+
+async function departmentsWithActiveItems(
+  tx: Prisma.TransactionClient,
+  _storeId: string
+): Promise<Department[]> {
+  void _storeId;
+  const rows = await tx.product.findMany({
+    where: { catalogActive: true, mergedIntoId: null },
+    distinct: ['department'],
+    select: { department: true },
+    orderBy: { department: 'asc' },
+  });
+  return rows.map((row) => row.department);
+}
+
+async function storeScopeDepartmentsFullyCovered(
+  tx: Prisma.TransactionClient,
+  requestId: string,
+  storeId: string
+): Promise<boolean> {
+  const required = await departmentsWithActiveItems(tx, storeId);
+  for (const department of required) {
+    const ok = await departmentHasApprovedSession(tx, requestId, department);
+    if (!ok) return false;
+  }
+  return true;
 }
 
 export async function findLinkableCountRequest(input: {
@@ -220,17 +248,18 @@ export async function findLinkableCountRequest(input: {
   });
   for (const candidate of candidates) {
     if (candidate.scope === 'STORE') {
-      const approvedFull = await prisma.countSession.findFirst({
-        where: {
-          countRequestId: candidate.id,
-          status: 'APPROVED',
-          scopeLocation: null,
-          scopeDepartment: null,
-        },
-        select: { id: true },
-      });
-      if (!approvedFull) return { id: candidate.id };
-      continue;
+      const storeId = input.storeId;
+      const fullyCovered = await storeScopeDepartmentsFullyCovered(prisma, candidate.id, storeId);
+      if (fullyCovered) continue;
+      if (input.scopeDepartment) {
+        const deptCovered = await departmentHasApprovedSession(
+          prisma,
+          candidate.id,
+          input.scopeDepartment
+        );
+        if (deptCovered) continue;
+      }
+      return { id: candidate.id };
     }
     if (!input.scopeDepartment) continue;
     if (!candidate.departments.includes(input.scopeDepartment)) continue;
@@ -244,15 +273,16 @@ export async function linkCountSessionToRequest(
   tx: LotTx,
   input: { sessionId: string; requestId: string; scope: CountRequestScope }
 ): Promise<void> {
+  const request = await tx.countRequest.findUnique({
+    where: { id: input.requestId },
+    select: { status: true, countSessionId: true, scope: true, storeId: true },
+  });
+  if (!request) return;
+  if (request.status !== 'OPEN' && request.status !== 'STARTED') return;
   await tx.countSession.update({
     where: { id: input.sessionId },
     data: { countRequestId: input.requestId },
   });
-  const request = await tx.countRequest.findUnique({
-    where: { id: input.requestId },
-    select: { status: true, countSessionId: true, scope: true },
-  });
-  if (!request) return;
   const data: Prisma.CountRequestUpdateInput = {};
   if (request.status === 'OPEN') {
     data.status = 'STARTED';
@@ -270,24 +300,16 @@ export async function touchCountRequestOnApprove(
   input: { sessionId: string; countRequestId: string | null }
 ): Promise<void> {
   if (!input.countRequestId) return;
-  const session = await tx.countSession.findUnique({
-    where: { id: input.sessionId },
-    select: { scopeLocation: true, scopeDepartment: true },
-  });
   const request = await tx.countRequest.findUnique({
     where: { id: input.countRequestId },
-    select: { id: true, scope: true, departments: true, status: true },
+    select: { id: true, scope: true, departments: true, status: true, storeId: true },
   });
   if (!request || request.status === 'COMPLETED' || request.status === 'CANCELLED') return;
+  if (request.status !== 'OPEN' && request.status !== 'STARTED') return;
 
   if (request.scope === 'STORE') {
-    if (
-      session &&
-      isFullCountSession({
-        scopeLocation: session.scopeLocation,
-        scopeDepartment: session.scopeDepartment,
-      })
-    ) {
+    const fullyCovered = await storeScopeDepartmentsFullyCovered(tx, request.id, request.storeId);
+    if (fullyCovered) {
       await tx.countRequest.update({
         where: { id: request.id },
         data: { status: 'COMPLETED' },
