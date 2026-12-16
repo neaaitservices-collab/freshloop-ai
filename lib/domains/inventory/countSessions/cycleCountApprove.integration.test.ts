@@ -13,6 +13,10 @@ import {
 import { loadCycleCountDue } from '@/lib/domains/inventory/countSessions/cycleCountDue';
 import { addCalendarDays, torontoYmd } from '@/lib/domains/stats/storeTime';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
+import {
+  deleteCountApproveIdempotencyForSessionIds,
+  ensureCountSessionsFixtureStore,
+} from '@/lib/domains/inventory/countSessions/testStoreFixture';
 
 const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
@@ -36,9 +40,7 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
   }
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const store = await prisma.store.create({
-    data: { slug: `cycle-due-${stamp}`, name: `Cycle due store ${stamp}` },
-  });
+  await ensureCountSessionsFixtureStore();
   const product = await prisma.product.create({
     data: {
       name: `Cycle due sku ${stamp}`,
@@ -52,25 +54,37 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
   const staffId = `mgr-cycle-${stamp}`;
   const oldLast = new Date('2026-01-01T05:00:00.000Z');
   const existingSetting = await prisma.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' } });
-  if (existingSetting) {
-    await prisma.storeSetting.update({
-      where: { id: existingSetting.id },
-      data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
-    });
-  } else {
-    await prisma.storeSetting.create({
-      data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
-    });
-  }
+  const settingId = existingSetting
+    ? (
+        await prisma.storeSetting.update({
+          where: { id: existingSetting.id },
+          data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
+        })
+      ).id
+    : (
+        await prisma.storeSetting.create({
+          data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
+        })
+      ).id;
 
+  let approvedSessionId: string | null = null;
   t.after(async () => {
     setManagerStaffTestAuth(null);
-    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'COUNT-APPROVE-' } } }).catch(() => undefined);
+    if (approvedSessionId) {
+      await deleteCountApproveIdempotencyForSessionIds([approvedSessionId]);
+    }
     await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
     await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
-    await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
+    if (existingSetting) {
+      await prisma.storeSetting
+        .update({
+          where: { id: settingId },
+          data: { lastWeeklyCycleCountAt: oldLast, lastMonthlyFullCountAt: oldLast },
+        })
+        .catch(() => undefined);
+    }
   });
 
   await prisma.inventoryTransaction.create({
@@ -96,6 +110,7 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
     actorId: staffId,
     scopeLocation: InventoryLocation.Main_Storage,
   });
+  approvedSessionId = session.id;
   await upsertCountLine({
     sessionId: session.id,
     actorId: staffId,
@@ -110,8 +125,8 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
   const dueAfter = await loadCycleCountDue();
   assert.equal(dueAfter.weeklyDue, false);
 
-  const refreshed = await prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
+  const refreshed = await prisma.storeSetting.findUnique({
+    where: { id: settingId },
     select: { lastWeeklyCycleCountAt: true, lastMonthlyFullCountAt: true },
   });
   assert.ok(refreshed?.lastWeeklyCycleCountAt);

@@ -7,8 +7,7 @@ import { useStableNavRole } from '@/hooks/use-stable-nav-role';
 import { InventoryFilterBar } from '@/components/features/inventory/InventoryFilterBar';
 import { InventoryDataGrid } from '@/components/features/inventory/InventoryDataGrid';
 import { ItemSettingsModal } from '@/components/features/inventory/ItemSettingsModal';
-import { CatalogImportModal } from '@/components/features/inventory/CatalogImportModal';
-import { Button } from '@/components/ui/Button';
+import { CountsLinkButton } from '@/components/features/inventory/CountsLinkButton';
 import {
   applyInventoryFilters,
   EMPTY_INVENTORY_FILTERS,
@@ -100,8 +99,6 @@ export function AdminInventoryWorkspace({
   const canRemoveFromCatalog = effectiveRole === 'ADMIN';
   const isAdmin = effectiveRole === 'ADMIN';
   const canSetStorePull = effectiveRole != null && isManager(effectiveRole);
-  const canImportCatalog = canSetStorePull;
-  const [importOpen, setImportOpen] = useState(false);
   const shownPullDays = pendingPullDays ?? pullDays;
 
   const saveStorePull = async (days: PullSensitivityDays) => {
@@ -495,11 +492,7 @@ export function AdminInventoryWorkspace({
           onReset={() => setGroupBy('department')}
         />
         </div>
-        {canImportCatalog ? (
-          <Button type="button" variant="secondary" className="shrink-0" onClick={() => setImportOpen(true)}>
-            Import catalog
-          </Button>
-        ) : null}
+        <CountsLinkButton visible={canSetStorePull} />
       </div>
 
       {groupBy === 'none' ? (
@@ -703,24 +696,6 @@ export function AdminInventoryWorkspace({
         }}
       />
 
-      <CatalogImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImported={() => {
-          preferLocalSliceRef.current = false;
-          void loadCatalogPage(catalogOffset);
-          void (async () => {
-            try {
-              const rows = await fetchInventoryLevelsAll();
-              setFullCatalog(rows);
-              initialCatalogRef.current = rows;
-            } catch {
-              /* keep partial refresh */
-            }
-          })();
-          notifyInventoryUpdated({ source: 'level-patch' });
-        }}
-      />
     </section>
   );
 }
