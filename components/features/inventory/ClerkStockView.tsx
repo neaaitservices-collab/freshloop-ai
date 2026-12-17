@@ -13,6 +13,10 @@ import {
   listLoadFailure,
 } from '@/lib/domains/http/clientLoadFailure';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
+import {
+  catalogStockTotals,
+  formatCatalogStockBreakdown,
+} from '@/lib/domains/inventory/catalogStockTotals';
 import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
 import { cn } from '@/lib/utils/cn';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
@@ -61,7 +65,7 @@ export function ClerkStockView({
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return levels
-      .filter((row) => row.onHand > 0 || row.kitchenPrepQty > 0)
+      .filter((row) => catalogStockTotals(row).total > 0)
       .filter((row) => {
         if (!needle) return true;
         return (
@@ -168,8 +172,11 @@ export function ClerkStockView({
                     <p className="text-[11px] text-slate-500">{row.supplier || '—'}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-right">
-                    <span className="font-mono text-sm font-bold text-slate-200">
-                      {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)} floor
+                    <span className="min-w-0 font-mono text-sm font-bold text-slate-200">
+                      {formatUnits(catalogStockTotals(row).total)} {stockUnitLabel(row.unitType)}
+                      <span className="block truncate text-[10px] font-normal text-slate-500">
+                        {formatCatalogStockBreakdown(catalogStockTotals(row))}
+                      </span>
                     </span>
                     {row.retailPrice !== null ? (
                       <span className="text-[11px] text-slate-400">{formatCurrency(row.retailPrice)}</span>

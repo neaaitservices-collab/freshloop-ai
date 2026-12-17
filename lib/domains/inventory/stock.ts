@@ -201,6 +201,8 @@ export interface StockLevel {
   kitchenPrepQty: number;
   /** Produced / BOM finished stock in the dedicated Production bucket (`Deli_Grab_N_Go`). */
   productionQty?: number;
+  /** Back-room stock in `Main_Storage` (catalog total breakdown only; `onHand` stays floor). */
+  storageQty?: number;
   /** True when this catalog item is an in-house manufactured recipe output SKU. */
   isManufactured?: boolean;
   parUnits: number;
@@ -483,6 +485,7 @@ export function buildStockLevel(input: {
   onHandCases?: number | null;
   kitchenPrepQty?: number;
   productionQty?: number;
+  storageQty?: number;
   isManufactured?: boolean;
   parCases?: number | null;
   receiveCaseCost?: number | null;
@@ -509,6 +512,8 @@ export function buildStockLevel(input: {
   const unitCost = input.unitCost && input.unitCost > 0 ? input.unitCost : 0;
   const kitchenPrepQty = Number((input.kitchenPrepQty ?? 0).toFixed(2));
   const productionQty = Number((input.productionQty ?? 0).toFixed(2));
+  const storageQty =
+    input.storageQty != null ? Number(Number(input.storageQty).toFixed(2)) : undefined;
   const isManufactured = input.isManufactured === true;
   const unitFloorOnHand = Number(input.onHand) || 0;
   const onHand = Number(unitFloorOnHand.toFixed(2));
@@ -569,6 +574,7 @@ export function buildStockLevel(input: {
     unitCost,
     kitchenPrepQty,
     productionQty,
+    ...(storageQty !== undefined ? { storageQty } : {}),
     isManufactured,
     onHand,
     receiveCaseCost:
@@ -863,6 +869,7 @@ interface StockLevelRow {
   onHandCases: number;
   kitchenPrepQty: number;
   productionQty: number;
+  storageQty: number;
   isManufactured: boolean;
   hasStockHistory: boolean;
   posSoldInWindow?: number | null;
@@ -931,6 +938,7 @@ function stockLevelFromRow(
       onHandCases: Number(row.onHandCases) || 0,
       kitchenPrepQty: Number(row.kitchenPrepQty) || 0,
       productionQty: Number(row.productionQty) || 0,
+      storageQty: Number(row.storageQty) || 0,
       isManufactured: row.isManufactured === true,
       parCases: resolveParCases(row.parCases, storeDefaultParCases),
       receiveCaseCost: row.receiveCaseCost,
@@ -1160,6 +1168,13 @@ async function queryStockLevelRows(
             ELSE 0
           END
         ), 0)::float8 AS "productionQty",
+        COALESCE(SUM(
+          CASE
+            WHEN t."To_Location" = 'Main_Storage'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+            WHEN t."From_Location" = 'Main_Storage'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+            ELSE 0
+          END
+        ), 0)::float8 AS "storageQty",
         p."isManufactured" AS "isManufactured",
         (COUNT(t.id) > 0) AS "hasStockHistory"
       FROM products p
@@ -1240,6 +1255,13 @@ async function queryStockLevelRows(
           ELSE 0
         END
       ), 0)::float8 AS "productionQty",
+      COALESCE(SUM(
+        CASE
+          WHEN t."To_Location" = 'Main_Storage'::"InventoryLocation" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+          WHEN t."From_Location" = 'Main_Storage'::"InventoryLocation" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+          ELSE 0
+        END
+      ), 0)::float8 AS "storageQty",
       p."isManufactured" AS "isManufactured",
       (COUNT(t.id) > 0) AS "hasStockHistory",
       ${posCol} AS "posSoldInWindow"

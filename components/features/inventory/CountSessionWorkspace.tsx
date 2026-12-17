@@ -191,20 +191,22 @@ export function CountSessionWorkspace({
               ))}
             </ul>
           ) : null}
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <label className="text-xs text-slate-400">
-              Location
-              <select
-                value={location}
-                onChange={(event) => setLocation(event.target.value)}
-                className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-2 text-sm text-white"
-              >
-                <option value="Main_Storage">{locationLabel('Main_Storage')}</option>
-                <option value="Retail_Floor">{locationLabel('Retail_Floor')}</option>
-                <option value="Kitchen_Prep">{locationLabel('Kitchen_Prep')}</option>
-                <option value="Deli_Grab_N_Go">{locationLabel('Deli_Grab_N_Go')}</option>
-              </select>
-            </label>
+          <div className={session.scopeLocation ? 'mt-4 grid grid-cols-2 gap-3' : 'mt-4'}>
+            {session.scopeLocation ? (
+              <label className="text-xs text-slate-400">
+                Location
+                <select
+                  value={location}
+                  onChange={(event) => setLocation(event.target.value)}
+                  className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-2 text-sm text-white"
+                >
+                  <option value="Main_Storage">{locationLabel('Main_Storage')}</option>
+                  <option value="Retail_Floor">{locationLabel('Retail_Floor')}</option>
+                  <option value="Kitchen_Prep">{locationLabel('Kitchen_Prep')}</option>
+                  <option value="Deli_Grab_N_Go">{locationLabel('Deli_Grab_N_Go')}</option>
+                </select>
+              </label>
+            ) : null}
             <label className="text-xs text-slate-400">
               Unit
               <select
@@ -275,6 +277,7 @@ export function CountSessionWorkspace({
         <CountSessionReviewPanel
           sessionId={sessionId}
           status={session.status}
+          scopeLocation={session.scopeLocation}
           busy={busy}
           setBusy={setBusy}
           setError={setError}

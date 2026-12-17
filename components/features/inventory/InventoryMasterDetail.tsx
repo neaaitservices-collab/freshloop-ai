@@ -21,6 +21,10 @@ import { cn } from '@/lib/utils/cn';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
 import { canOverrideInventoryStock } from '@/lib/auth/staffCapabilities';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
+import {
+  catalogStockTotals,
+  formatCatalogStockBreakdown,
+} from '@/lib/domains/inventory/catalogStockTotals';
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import {
@@ -133,7 +137,7 @@ export function InventoryMasterDetail({
   const catalog = useMemo(() => {
     const needle = (query || localQuery).trim().toLowerCase();
     return levels
-      .filter((row) => row.onHand > 0 || (row.productionQty ?? 0) > 0)
+      .filter((row) => catalogStockTotals(row).total > 0)
       .filter(departmentFilter)
       .filter((row) => {
         if (!needle) return true;
@@ -377,7 +381,7 @@ export function InventoryMasterDetail({
   };
 
   if (catalog.length === 0) {
-    const storeEmpty = levels.every((row) => !(row.onHand > 0 || (row.productionQty ?? 0) > 0));
+    const storeEmpty = levels.every((row) => catalogStockTotals(row).total <= 0);
     return (
       <Card className="border-dashed">
         <CardBody className="px-4 py-12 text-center sm:px-6">
@@ -466,14 +470,13 @@ export function InventoryMasterDetail({
                               <p className="truncate text-sm font-bold text-slate-100">{row.name}</p>
                               <p className="truncate text-[11px] text-slate-400">{row.supplier || '—'}</p>
                             </div>
-                            <p className="font-mono text-[11px] leading-tight text-slate-300 sm:text-right">
-                              {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)}
+                            <p className="min-w-0 font-mono text-[11px] leading-tight text-slate-300 sm:text-right">
+                              {formatUnits(catalogStockTotals(row).total)}{' '}
+                              {stockUnitLabel(row.unitType)}
+                              <span className="block truncate text-[10px] font-normal text-slate-500">
+                                {formatCatalogStockBreakdown(catalogStockTotals(row))}
+                              </span>
                               <span className="block text-slate-500">{casesLabel(row.onHandCases)} cs</span>
-                              {(row.productionQty ?? 0) > 0 ? (
-                                <span className="block text-cyan-300">
-                                  Prod {formatUnits(row.productionQty ?? 0)} {stockUnitLabel(row.unitType)}
-                                </span>
-                              ) : null}
                             </p>
                             <p
                               className={cn(

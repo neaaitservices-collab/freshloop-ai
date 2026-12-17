@@ -14,6 +14,10 @@ import { ScrollTable } from '@/components/ui/layout';
 import { OfflineSyncBadge } from '@/components/ui/OfflineSyncBadge';
 import { cn } from '@/lib/utils/cn';
 import { isGroupOpen, summarizeGroup, type GroupCollapseState } from '@/lib/domains/ui/collapsibleGroups';
+import {
+  catalogStockTotals,
+  formatCatalogStockBreakdown,
+} from '@/lib/domains/inventory/catalogStockTotals';
 
 const CATALOG_COLUMN_COUNT = 8;
 
@@ -59,16 +63,20 @@ function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
   };
 }
 
+function CatalogOnHandBreakdown({ row }: { row: StockLevel }) {
+  const totals = catalogStockTotals(row);
+  return (
+    <span className="block truncate text-[10px] font-normal text-slate-500">
+      {formatCatalogStockBreakdown(totals)}
+    </span>
+  );
+}
+
 function OnHandBadges({ row }: { row: StockLevel }) {
-  const prodQty = row.productionQty ?? 0;
+  const totals = catalogStockTotals(row);
   return (
     <>
-      {prodQty > 0 ? (
-        <span className="ml-2 rounded-md border border-cyan-500/30 bg-cyan-950/60 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
-          Prod {formatUnits(prodQty)}
-        </span>
-      ) : null}
-      {row.onHand <= 0 && prodQty <= 0 ? (
+      {totals.total <= 0 ? (
         <span className="ml-2 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-400">
           Out
         </span>
@@ -123,17 +131,18 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
             {row.onHandCases > 0 ? `${formatUnits(row.onHandCases)} cases` : '—'}
           </dd>
         </div>
-        <div>
+        <div className="min-w-0 sm:col-span-2">
           <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">On hand</dt>
-          <dd className="font-mono font-bold tabular-nums text-slate-200">
-            {row.onHand > 0 ? (
+          <dd className="min-w-0 font-mono font-bold tabular-nums text-slate-200">
+            {catalogStockTotals(row).total > 0 ? (
               <>
-                {formatUnits(row.onHand)} {unit}
+                {formatUnits(catalogStockTotals(row).total)} {unit}
               </>
             ) : (
               <span className="text-slate-500">—</span>
             )}
             <OnHandBadges row={row} />
+            {catalogStockTotals(row).total > 0 ? <CatalogOnHandBreakdown row={row} /> : null}
           </dd>
         </div>
         <div>
@@ -390,15 +399,18 @@ function GroupTableBlock({
                 <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-300">
                   {row.onHandCases > 0 ? `${formatUnits(row.onHandCases)} cases` : '—'}
                 </td>
-                <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-200">
-                  {row.onHand > 0 ? (
-                    <>
-                      {formatUnits(row.onHand)} {unit}
-                    </>
-                  ) : (
-                    <span className="text-slate-500">—</span>
-                  )}
-                  <OnHandBadges row={row} />
+                <td className="max-w-[9rem] px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-200">
+                  <div className="min-w-0">
+                    {catalogStockTotals(row).total > 0 ? (
+                      <>
+                        {formatUnits(catalogStockTotals(row).total)} {unit}
+                      </>
+                    ) : (
+                      <span className="text-slate-500">—</span>
+                    )}
+                    <OnHandBadges row={row} />
+                    {catalogStockTotals(row).total > 0 ? <CatalogOnHandBreakdown row={row} /> : null}
+                  </div>
                 </td>
                 <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-300">
                   {displayCaseCost(row)}

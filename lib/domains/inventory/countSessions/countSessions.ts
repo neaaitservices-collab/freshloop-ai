@@ -15,6 +15,10 @@ import {
   productSellableBaseUnit,
 } from '@/lib/domains/inventory/countSessions/countUnitConversion';
 import { getStockAtTimestamp } from '@/lib/domains/inventory/countSessions/stockAtTimestamp';
+import {
+  buildAllLocationsCountReviewLines,
+  sumOnHandAllCountLocations,
+} from '@/lib/domains/inventory/countSessions/countAllLocations';
 import type {
   CountLineStaffView,
   CountLineView,
@@ -154,8 +158,12 @@ async function resolveExpectedQty(input: {
   location: InventoryLocation;
   countedAt: Date;
   pendingVendorCredit: boolean;
+  allLocations: boolean;
 }): Promise<number | null> {
   if (input.pendingVendorCredit) return null;
+  if (input.allLocations) {
+    return sumOnHandAllCountLocations(input.productId, input.countedAt, prisma);
+  }
   return getStockAtTimestamp(input.productId, input.location, input.countedAt, prisma);
 }
 
@@ -282,6 +290,7 @@ export async function upsertCountLine(input: {
     location: input.location,
     countedAt,
     pendingVendorCredit,
+    allLocations: session.scopeLocation == null,
   });
 
   const row = await prisma.countLine.upsert({
@@ -327,10 +336,15 @@ export async function getCountSessionReview(sessionId: string): Promise<{
     orderBy: { updatedAt: 'desc' },
     select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
   });
-  const lines = buildCountReviewLines(detail.lines as CountLineView[], {
+  const thresholds = {
     thresholdPct: setting?.countVarianceThresholdPct ?? 10,
     thresholdCad: setting?.countVarianceThresholdCad ?? 25,
-  });
+  };
+  const lineViews = detail.lines as CountLineView[];
+  const lines =
+    detail.session.scopeLocation == null
+      ? await buildAllLocationsCountReviewLines(lineViews, thresholds, prisma)
+      : buildCountReviewLines(lineViews, thresholds);
   return { session: detail.session, lines };
 }
 
