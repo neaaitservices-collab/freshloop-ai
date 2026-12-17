@@ -101,16 +101,6 @@ async function clearOutstandingCountRequests(storeId: string, createdBy: string)
   await prisma.countRequest.deleteMany({ where: { id: { in: ids } } });
 }
 
-async function requiredActiveDepartments(): Promise<Department[]> {
-  const rows = await prisma.product.findMany({
-    where: { catalogActive: true, mergedIntoId: null },
-    distinct: ['department'],
-    select: { department: true },
-    orderBy: { department: 'asc' },
-  });
-  return rows.map((row) => row.department);
-}
-
 test('department-wide approve posts count loss and sets on hand to counted qty', { skip: !hasCiDb }, async (t) => {
   try {
     await prisma.$connect();
@@ -614,6 +604,17 @@ test('STORE linked request stays STARTED until every active department is depart
       catalogActive: true,
     },
   });
+  const dairySku = await prisma.product.create({
+    data: {
+      name: `Store dairy ${stamp}`,
+      department: 'DAIRY',
+      unitType: 'UNIT',
+      standardCost: 1,
+      retailPrice: 2,
+      catalogActive: true,
+    },
+  });
+  const ownedProductIds = [produceSku.id, dairySku.id];
 
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
   t.after(async () => {
@@ -623,26 +624,33 @@ test('STORE linked request stays STARTED until every active department is depart
       select: { id: true },
     });
     await deleteCountApproveIdempotencyForSessionIds(sessions.map((row) => row.id));
-    await prisma.countLine.deleteMany({ where: { productId: produceSku.id } }).catch(() => undefined);
+    await prisma.countLine.deleteMany({ where: { productId: { in: ownedProductIds } } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
     await prisma.countRequest.deleteMany({ where: { storeId, createdBy: staffId } }).catch(() => undefined);
-    await prisma.inventoryLot.deleteMany({ where: { productId: produceSku.id } }).catch(() => undefined);
-    await prisma.inventoryTransaction.deleteMany({ where: { productId: produceSku.id } }).catch(() => undefined);
-    await prisma.product.delete({ where: { id: produceSku.id } }).catch(() => undefined);
+    await prisma.inventoryLot.deleteMany({ where: { productId: { in: ownedProductIds } } }).catch(() => undefined);
+    await prisma.inventoryTransaction
+      .deleteMany({ where: { productId: { in: ownedProductIds } } })
+      .catch(() => undefined);
+    await prisma.product.deleteMany({ where: { id: { in: ownedProductIds } } }).catch(() => undefined);
   });
 
-  await prisma.inventoryTransaction.create({
-    data: {
-      productId: produceSku.id,
-      staffId,
-      qtyChange: 2,
-      transactionType: TransactionType.Receive,
-      fromLocation: InventoryLocation.External_Vendor,
-      toLocation: InventoryLocation.Main_Storage,
-      unitCostAtTime: 1,
-      referenceId: `RCV-${stamp}`,
-    },
-  });
+  for (const [productId, ref] of [
+    [produceSku.id, `P-${stamp}`],
+    [dairySku.id, `D-${stamp}`],
+  ] as const) {
+    await prisma.inventoryTransaction.create({
+      data: {
+        productId,
+        staffId,
+        qtyChange: 2,
+        transactionType: TransactionType.Receive,
+        fromLocation: InventoryLocation.External_Vendor,
+        toLocation: InventoryLocation.Main_Storage,
+        unitCostAtTime: 1,
+        referenceId: `RCV-${ref}`,
+      },
+    });
+  }
 
   await clearOutstandingCountRequests(storeId, staffId);
   const storeRequest = await createCountRequest({
@@ -650,9 +658,6 @@ test('STORE linked request stays STARTED until every active department is depart
     dueDate: torontoToday(),
     scope: 'STORE',
   });
-
-  const required = await requiredActiveDepartments();
-  assert.ok(required.length > 1, 'catalog needs multiple departments for STORE partial coverage');
 
   const produceWide = await createCountSession({
     actorId: staffId,
