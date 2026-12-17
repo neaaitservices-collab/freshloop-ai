@@ -6,6 +6,7 @@ import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
 import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
 import { RequestFiscalCountModal } from '@/components/features/inventory/RequestFiscalCountModal';
+import { canStartCountSession } from '@/lib/domains/auth/roleVisibility';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
@@ -43,6 +44,7 @@ function parseStartChoice(
 export default function InventoryCountsPage() {
   const { activeUser } = useRole();
   const manager = Boolean(activeUser && isManager(activeUser.role));
+  const canStartCount = Boolean(activeUser && canStartCountSession(activeUser.role));
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
   const [requests, setRequests] = useState<CountRequestSummary[]>([]);
   const [startChoice, setStartChoice] = useState<string>(COUNT_LOCATIONS[0]);
@@ -153,32 +155,34 @@ export default function InventoryCountsPage() {
           )}
         </section>
       ) : null}
-      <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
-        <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Location</label>
-        <select
-          value={startChoice}
-          onChange={(event) => setStartChoice(event.target.value)}
-          className="mt-2 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
-        >
-          {COUNT_LOCATIONS.map((value) => (
-            <option key={value} value={value}>
-              {locationLabel(value)}
-            </option>
-          ))}
-          {manager ? (
-            <optgroup label="Department (all locations)">
-              {COUNT_DEPARTMENTS.map((department) => (
-                <option key={department} value={departmentStartValue(department)}>
-                  {department.replaceAll('_', ' ')} · all locations
-                </option>
-              ))}
-            </optgroup>
-          ) : null}
-        </select>
-        <Button type="button" className="mt-4 w-full" disabled={busy} onClick={() => void startCount()}>
-          Start count session
-        </Button>
-      </section>
+      {canStartCount ? (
+        <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
+          <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Location</label>
+          <select
+            value={startChoice}
+            onChange={(event) => setStartChoice(event.target.value)}
+            className="mt-2 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
+          >
+            {COUNT_LOCATIONS.map((value) => (
+              <option key={value} value={value}>
+                {locationLabel(value)}
+              </option>
+            ))}
+            {manager ? (
+              <optgroup label="Department (all locations)">
+                {COUNT_DEPARTMENTS.map((department) => (
+                  <option key={department} value={departmentStartValue(department)}>
+                    {department.replaceAll('_', ' ')} · all locations
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+          </select>
+          <Button type="button" className="mt-4 w-full" disabled={busy} onClick={() => void startCount()}>
+            Start count session
+          </Button>
+        </section>
+      ) : null}
       <ul className="divide-y divide-slate-800 rounded-2xl border border-slate-800">
         {sessions.map((session) => (
           <li key={session.id}>

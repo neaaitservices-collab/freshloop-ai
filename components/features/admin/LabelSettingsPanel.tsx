@@ -5,6 +5,7 @@ import { ImageIcon, Loader2, Trash2, Upload } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { DeliLabelSurface } from '@/components/features/labels/DeliLabelSurface';
 import { Button } from '@/components/ui/Button';
+import { canSaveLabelFormat } from '@/lib/domains/auth/roleVisibility';
 import { cn } from '@/lib/utils/cn';
 import { SAMPLE_DELI_LABEL_RECIPE } from '@/lib/domains/labels/sampleLabelRecipe';
 import { canShowDeliUnitPrice } from '@/lib/domains/labels/deliLabelUnitPrice';
@@ -45,6 +46,7 @@ export function LabelSettingsPanel({
 }) {
   const { activeUser } = useRole();
   const isAdmin = activeUser?.role === 'ADMIN';
+  const canEditLabels = Boolean(activeUser && canSaveLabelFormat(activeUser.role));
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [draft, setDraft] = useState<StoreLabelSettingsResponse | null>(null);
@@ -100,12 +102,13 @@ export function LabelSettingsPanel({
   const unitPriceAvailable = canShowDeliUnitPrice(previewRecipe);
 
   const patchDraft = (patch: Partial<StoreLabelSettingsResponse>) => {
+    if (!canEditLabels) return;
     setDraft((current) => (current ? { ...current, ...patch } : current));
     setMessage(null);
   };
 
   const save = async () => {
-    if (!draft) return;
+    if (!draft || !canEditLabels) return;
     setSaving(true);
     setMessage(null);
     setError(null);
@@ -203,7 +206,7 @@ export function LabelSettingsPanel({
 
       <div className={layout === 'modal' ? 'grid gap-6 lg:grid-cols-2' : 'mt-6 grid gap-6 lg:grid-cols-2'}>
         <div className="space-y-4">
-          <fieldset className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+          <fieldset disabled={!canEditLabels} className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
             <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Store logo
             </legend>
@@ -253,7 +256,7 @@ export function LabelSettingsPanel({
             )}
           </fieldset>
 
-          <fieldset className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+          <fieldset disabled={!canEditLabels} className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
             <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Tag size
             </legend>
@@ -262,6 +265,7 @@ export function LabelSettingsPanel({
               <select
                 className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100"
                 value={draft.sizePreset}
+                disabled={!canEditLabels}
                 onChange={(e) =>
                   patchDraft({ sizePreset: e.target.value as StoreLabelSettingsResponse['sizePreset'] })
                 }
@@ -286,6 +290,7 @@ export function LabelSettingsPanel({
                     min={10}
                     max={500}
                     step={0.1}
+                    disabled={!canEditLabels}
                     className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm"
                     value={draft.customWidthMm ?? ''}
                     onChange={(e) =>
@@ -302,6 +307,7 @@ export function LabelSettingsPanel({
                     min={10}
                     max={500}
                     step={0.1}
+                    disabled={!canEditLabels}
                     className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm"
                     value={draft.customHeightMm ?? ''}
                     onChange={(e) =>
@@ -315,7 +321,7 @@ export function LabelSettingsPanel({
             ) : null}
           </fieldset>
 
-          <fieldset className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+          <fieldset disabled={!canEditLabels} className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
             <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Layout
             </legend>
@@ -325,6 +331,7 @@ export function LabelSettingsPanel({
                 <select
                   className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm"
                   value={draft.logoPosition}
+                  disabled={!canEditLabels}
                   onChange={(e) =>
                     patchDraft({
                       logoPosition: e.target.value as StoreLabelSettingsResponse['logoPosition'],
@@ -343,6 +350,7 @@ export function LabelSettingsPanel({
                 <select
                   className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm"
                   value={draft.fontScale}
+                  disabled={!canEditLabels}
                   onChange={(e) =>
                     patchDraft({ fontScale: e.target.value as StoreLabelSettingsResponse['fontScale'] })
                   }
@@ -359,6 +367,7 @@ export function LabelSettingsPanel({
                 <select
                   className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm"
                   value={draft.textAlign}
+                  disabled={!canEditLabels}
                   onChange={(e) =>
                     patchDraft({ textAlign: e.target.value as StoreLabelSettingsResponse['textAlign'] })
                   }
@@ -373,13 +382,14 @@ export function LabelSettingsPanel({
             </div>
           </fieldset>
 
-          <fieldset className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+          <fieldset disabled={!canEditLabels} className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
             <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
               Fields on tag
             </legend>
             <ul className="mt-2 space-y-2">
               {TOGGLE_FIELDS.map(({ key, label }) => {
-                const disabled = key === 'showUnitPrice' && !unitPriceAvailable;
+                const unitPriceUnavailable = key === 'showUnitPrice' && !unitPriceAvailable;
+                const disabled = !canEditLabels || unitPriceUnavailable;
                 return (
                   <li key={key}>
                     <label
@@ -399,7 +409,7 @@ export function LabelSettingsPanel({
                       />
                       {label}
                     </label>
-                    {disabled ? (
+                    {unitPriceUnavailable ? (
                       <p className="ml-7 text-xs text-slate-500">
                         Add portion weight on the recipe to show price per 100 g.
                       </p>
@@ -410,10 +420,12 @@ export function LabelSettingsPanel({
             </ul>
           </fieldset>
 
-          <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={saving} onClick={() => void save()}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Save label format
-          </Button>
+          {canEditLabels ? (
+            <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={saving} onClick={() => void save()}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Save label format
+            </Button>
+          ) : null}
         </div>
 
         <div>

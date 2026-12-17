@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
+import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
 import { ModalBody, ModalHeader, ModalShell } from '@/components/ui/layout';
+import { canViewPosConnection } from '@/lib/domains/auth/roleVisibility';
 import { formatPosSyncFailedSummary } from '@/lib/domains/pos/posSyncFailedSummary';
 
 type UnmatchedRow = {
@@ -46,6 +48,8 @@ export interface PosConnectionModalProps {
 
 export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps) {
   const router = useRouter();
+  const { activeUser, loading: roleLoading } = useRole();
+  const allowed = Boolean(activeUser && canViewPosConnection(activeUser.role));
   const [status, setStatus] = useState<PosStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +62,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
 
   const refresh = useCallback(async () => {
+    if (!allowed) return;
     setLoading(true);
     setError(null);
     try {
@@ -75,11 +80,12 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [allowed]);
 
   useEffect(() => {
-    if (isOpen) void refresh();
-  }, [isOpen, refresh]);
+    if (!isOpen || roleLoading || !allowed) return;
+    void refresh();
+  }, [isOpen, roleLoading, allowed, refresh]);
 
   async function runCatalogSync(dryRun: boolean) {
     setCatalogSyncing(true);
@@ -223,6 +229,12 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
         </div>
       </ModalHeader>
       <ModalBody className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 pt-2 sm:px-5">
+        {roleLoading ? <p className="text-sm text-slate-400">Loading…</p> : null}
+        {!roleLoading && !allowed ? (
+          <p className="text-sm text-slate-400">Admin only</p>
+        ) : null}
+        {allowed ? (
+          <>
         {error ? (
           <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-sm text-rose-200">
             {error}
@@ -453,6 +465,8 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
             </ul>
           </section>
         </div>
+          </>
+        ) : null}
       </ModalBody>
     </ModalShell>
   );
