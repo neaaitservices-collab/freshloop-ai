@@ -7,6 +7,7 @@ import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountLineStaffView, CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { YIELD_MEASURE_UNITS } from '@/lib/domains/receiving/units';
 import { isManager, type RoleName } from '@/lib/utils/roles';
+import { CountSessionReviewPanel } from '@/components/features/inventory/CountSessionReviewPanel';
 
 const UNITS = [...YIELD_MEASURE_UNITS];
 
@@ -269,6 +270,17 @@ export function CountSessionWorkspace({
           ))}
         </ul>
       </section>
+
+      {manager && session && (session.status === 'SUBMITTED' || session.status === 'APPROVED') ? (
+        <CountSessionReviewPanel
+          sessionId={sessionId}
+          status={session.status}
+          busy={busy}
+          setBusy={setBusy}
+          setError={setError}
+          onSessionChange={load}
+        />
+      ) : null}
     </div>
   );
 }
