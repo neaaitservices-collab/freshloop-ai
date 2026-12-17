@@ -12,10 +12,12 @@ import { countLineVarianceUnits } from '@/lib/domains/inventory/countSessions/co
 import { buildCountReviewLines } from '@/lib/domains/inventory/countSessions/countVariance';
 import { touchCycleCountTimestampsOnApprove } from '@/lib/domains/inventory/countSessions/cycleCountDue';
 import { touchCountRequestOnApprove } from '@/lib/domains/inventory/countSessions/countRequests';
+import { postDepartmentWideCountVariances } from '@/lib/domains/inventory/countSessions/countAllLocationsPosting';
+import type { CountLineView } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
 
-async function postCountLossPair(
+export async function postCountLossPair(
   tx: LotTx,
   input: {
     productId: string;
@@ -77,7 +79,7 @@ async function postCountLossPair(
   });
 }
 
-async function postCountGainPair(
+export async function postCountGainPair(
   tx: LotTx,
   input: {
     productId: string;
@@ -206,54 +208,63 @@ export async function approveCountSession(input: {
       );
     }
 
-    const reviewLines = buildCountReviewLines(
-      session.lines.map((line) => ({
-        id: line.id,
-        sessionId: line.sessionId,
-        productId: line.productId,
-        productName: line.product.name,
-        barcode: line.product.barcode,
-        location: line.location,
-        countedQty: line.countedQty,
-        unit: line.unit,
-        countedAt: line.countedAt.toISOString(),
-        countedBy: line.countedBy,
-        expectedQtyAtCount: line.expectedQtyAtCount,
-        unitCostAtCount: line.unitCostAtCount,
-        reasonCode: line.reasonCode,
-        reasonNote: line.reasonNote,
-        recountRequested: line.recountRequested,
-        pendingVendorCredit: line.pendingVendorCredit,
-      })),
-      { thresholdPct, thresholdCad }
-    );
+    const lineViews: CountLineView[] = session.lines.map((line) => ({
+      id: line.id,
+      sessionId: line.sessionId,
+      productId: line.productId,
+      productName: line.product.name,
+      barcode: line.product.barcode,
+      location: line.location,
+      countedQty: line.countedQty,
+      unit: line.unit,
+      countedAt: line.countedAt.toISOString(),
+      countedBy: line.countedBy,
+      expectedQtyAtCount: line.expectedQtyAtCount,
+      unitCostAtCount: line.unitCostAtCount,
+      reasonCode: line.reasonCode,
+      reasonNote: line.reasonNote,
+      recountRequested: line.recountRequested,
+      pendingVendorCredit: line.pendingVendorCredit,
+    }));
 
     await tx.ledgerIdempotencyKey.create({ data: { key: idempotencyKey } });
-    for (const line of reviewLines) {
-      const variance = countLineVarianceUnits(line);
-      if (variance == null || Math.abs(variance) < 0.0001) continue;
-      const qty = Math.abs(variance);
-      const referenceId = `COUNT-LINE-${line.id}`;
-      if (variance < 0) {
-        await postCountLossPair(tx, {
-          productId: line.productId,
-          staffId: input.actorId,
-          location: line.location,
-          qty,
-          unitCost: line.unitCostAtCount,
-          referenceId,
-          countLineId: line.id,
-        });
-      } else {
-        await postCountGainPair(tx, {
-          productId: line.productId,
-          staffId: input.actorId,
-          location: line.location,
-          qty,
-          unitCost: line.unitCostAtCount,
-          referenceId,
-          countLineId: line.id,
-        });
+    if (session.scopeLocation == null) {
+      await postDepartmentWideCountVariances(tx, {
+        lines: lineViews,
+        actorId: input.actorId,
+        thresholdPct,
+        thresholdCad,
+        postCountLossPair,
+        postCountGainPair,
+      });
+    } else {
+      const reviewLines = buildCountReviewLines(lineViews, { thresholdPct, thresholdCad });
+      for (const line of reviewLines) {
+        const variance = countLineVarianceUnits(line);
+        if (variance == null || Math.abs(variance) < 0.0001) continue;
+        const qty = Math.abs(variance);
+        const referenceId = `COUNT-LINE-${line.id}`;
+        if (variance < 0) {
+          await postCountLossPair(tx, {
+            productId: line.productId,
+            staffId: input.actorId,
+            location: line.location,
+            qty,
+            unitCost: line.unitCostAtCount,
+            referenceId,
+            countLineId: line.id,
+          });
+        } else {
+          await postCountGainPair(tx, {
+            productId: line.productId,
+            staffId: input.actorId,
+            location: line.location,
+            qty,
+            unitCost: line.unitCostAtCount,
+            referenceId,
+            countLineId: line.id,
+          });
+        }
       }
     }
     const approvedAt = new Date();

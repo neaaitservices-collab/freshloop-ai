@@ -30,6 +30,7 @@ function formatSignedCurrency(value: number | null): string {
 export function CountSessionReviewPanel({
   sessionId,
   status,
+  scopeLocation,
   busy,
   setBusy,
   setError,
@@ -37,6 +38,7 @@ export function CountSessionReviewPanel({
 }: {
   sessionId: string;
   status: CountSessionStatus;
+  scopeLocation: string | null;
   busy: boolean;
   setBusy: (value: boolean) => void;
   setError: (value: string | null) => void;
@@ -111,7 +113,9 @@ export function CountSessionReviewPanel({
                       </span>
                     ) : null}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-slate-300">{locationLabel(line.location)}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-slate-300">
+                    {scopeLocation == null ? 'All locations' : locationLabel(line.location)}
+                  </td>
                   <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-300">
                     {line.expectedQtyAtCount == null ? '—' : formatUnits(line.expectedQtyAtCount)}
                   </td>

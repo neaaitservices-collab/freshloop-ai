@@ -160,7 +160,7 @@ export function FloorTransferPage({
             onSuccess={handleSuccess}
             onError={setErrorMessage}
           />
-          <details className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/60">
+          <details open className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/60">
             <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-slate-300">
               All floor items
             </summary>
