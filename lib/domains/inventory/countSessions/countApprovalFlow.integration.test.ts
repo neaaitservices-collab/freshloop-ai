@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
-import { Department, InventoryLocation, TransactionType } from '@prisma/client';
+import { InventoryLocation, TransactionType } from '@prisma/client';
 import { PATCH as patchCountSession } from '@/app/api/count-sessions/[id]/route';
 import { GET as getCountSessionReviewRoute } from '@/app/api/count-sessions/[id]/review/route';
 import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
@@ -23,11 +23,11 @@ import { getCurrentStock } from '@/lib/domains/inventory/ledger';
 import { torontoToday } from '@/lib/domains/stats/storeTime';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
-import { deleteCountApproveIdempotencyForSessionIds } from '@/lib/domains/inventory/countSessions/testStoreFixture';
+import {
+  deleteCountApproveIdempotencyForSessionIds,
+  ensureCountSessionsFixtureStore,
+} from '@/lib/domains/inventory/countSessions/testStoreFixture';
 import { ROLES, type RoleName } from '@/lib/utils/roles';
-
-const COUNT_APPROVAL_FLOW_FIXTURE_SLUG = 'freshloop-ci-count-approval-flow-fixture';
-const FIXTURE_CREATED_AT = new Date(0);
 
 const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
@@ -40,34 +40,6 @@ function user(role: AuthSessionUser['role'], id: string): AuthSessionUser {
     position: 'Staff',
     hourlyRate: null,
   };
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code: unknown }).code === 'P2002'
-  );
-}
-
-async function ensureCountApprovalFlowFixtureStore() {
-  try {
-    return await prisma.store.upsert({
-      where: { slug: COUNT_APPROVAL_FLOW_FIXTURE_SLUG },
-      update: {},
-      create: {
-        slug: COUNT_APPROVAL_FLOW_FIXTURE_SLUG,
-        name: 'CI count approval flow fixture store',
-        createdAt: FIXTURE_CREATED_AT,
-      },
-    });
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-    const found = await prisma.store.findUnique({ where: { slug: COUNT_APPROVAL_FLOW_FIXTURE_SLUG } });
-    if (!found) throw error;
-    return found;
-  }
 }
 
 async function bindSessionToCountRequest(sessionId: string, requestId: string): Promise<void> {
@@ -109,7 +81,7 @@ test('department-wide approve posts count loss and sets on hand to counted qty',
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `approve-flow-${stamp}`;
   const product = await prisma.product.create({
@@ -201,7 +173,7 @@ test('second approve is idempotent and posts no additional count ledger rows', {
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `approve-idem-${stamp}`;
   const product = await prisma.product.create({
@@ -278,7 +250,7 @@ test('non-managers receive 403 on approve PATCH and review GET', { skip: !hasCiD
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}`;
   const managerId = `mgr-http-${stamp}`;
   const product = await prisma.product.create({
@@ -371,7 +343,7 @@ test('zero-variance line posts no count ledger rows', { skip: !hasCiDb }, async 
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}`;
   const staffId = `zero-var-${stamp}`;
   const product = await prisma.product.create({
@@ -442,7 +414,7 @@ test('linked count requests complete after department-wide approval', { skip: !h
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const storeId = await callerStoreId(prisma);
   const stamp = `${Date.now()}`;
   const staffId = `req-flow-${stamp}`;
@@ -589,7 +561,7 @@ test('STORE linked request stays STARTED until every active department is depart
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const storeId = await callerStoreId(prisma);
   const stamp = `${Date.now()}`;
   const staffId = `store-req-${stamp}`;
@@ -687,7 +659,7 @@ test('getCountSessionReview exposes variance units and dollars on submitted sess
     return;
   }
 
-  await ensureCountApprovalFlowFixtureStore();
+  await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}`;
   const staffId = `review-${stamp}`;
   const product = await prisma.product.create({
