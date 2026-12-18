@@ -105,7 +105,7 @@ export function OrdersSupplierCard({
       {open ? (
         <div className="border-t border-slate-800/80">
           <div className="flex items-center gap-2 px-3 py-3">
-            <Button type="button" variant="primary" className="min-w-0 flex-1 text-xs" disabled={reviewDisabled} onClick={onReview}>
+            <Button type="button" variant="success" className="min-w-0 flex-1 border-emerald-400 bg-emerald-500 text-xs text-emerald-950 hover:bg-emerald-400" disabled={reviewDisabled} onClick={onReview}>
               Review & send PO
             </Button>
             <Button type="button" variant="secondary" className="shrink-0 text-xs" disabled={pdfDisabled} onClick={onPdf} aria-label="Print order PDF">
