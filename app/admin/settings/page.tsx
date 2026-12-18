@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { SettingsForm } from '@/components/features/admin/AccountPage';
 import { UserManagementTable } from '@/components/features/admin/UserManagementTable';
 import { LabelSettingsEntryCard } from '@/components/features/admin/LabelSettingsEntryCard';
@@ -39,7 +39,7 @@ export default async function AdminStoreSettingsPage() {
       <PageIntro
         step="Settings"
         title="Store"
-        description="Waste goal, pull window, production scrap and labor, receiving alerts, and the staff roster. Purchase orders open from the Orders section on this page."
+        description="Waste goal, pull window, production scrap and labor, receiving alerts, and the staff roster."
       />
       <Suspense fallback={<SettingsForm settings={null} layout="page" />}>
         <LiveSettings />
@@ -59,7 +59,7 @@ export default async function AdminStoreSettingsPage() {
 
       <CollapsibleSection
         title="Connect your POS"
-        description="Square sync for daily sales (Toronto, CAD). Sales CSV stays available as a fallback."
+        description="Square sync for daily sales (Toronto, CAD)."
         keepMounted
         sectionId="pos"
         className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
@@ -75,24 +75,6 @@ export default async function AdminStoreSettingsPage() {
       >
         <UnitsCatalogPanel />
       </CollapsibleSection>
-
-      <div id="orders" className="mt-4 scroll-mt-24">
-        <CollapsibleSection
-          title="Orders"
-          description="Purchase orders used to sit under More. Open the order list, or start one from an Overview alert."
-          keepMounted
-          sectionId="orders"
-        >
-          <Link
-            href="/orders"
-            prefetch={false}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-black text-slate-950"
-          >
-            Open orders
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        </CollapsibleSection>
-      </div>
 
       <div id="staff" className="mt-4 scroll-mt-24">
         <CollapsibleSection

@@ -117,7 +117,8 @@ test('active BOM summary, recipe edit, header actions, and full catalog toggle',
     'components/features/production/ProductionRecipeCatalogSection.tsx',
     'utf8'
   );
-  assert.match(header, /grid-cols-3/);
+  assert.match(header, /grid-cols-2/);
+  assert.match(header, /col-span-2/);
   assert.equal(header.includes('overflow-x-auto'), false);
   assert.match(header, /bg-amber-400\/90/);
   assert.match(dashboard, /ProductionActiveBomPanel/);
@@ -185,7 +186,7 @@ test('active BOM summary, recipe edit, header actions, and full catalog toggle',
     assert.equal(labels.includes('New BOM'), true);
     assert.equal(labels.includes('Execute batch'), true);
     assert.equal(labels.includes('Print labels'), true);
-    assert.match(toolbar.className, /grid-cols-3/);
+    assert.match(toolbar.className, /grid-cols-2/);
     const execute = [...toolbar.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('Execute batch')
     );

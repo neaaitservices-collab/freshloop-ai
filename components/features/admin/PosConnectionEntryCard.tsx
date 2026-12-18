@@ -22,7 +22,7 @@ export function PosConnectionEntryCard() {
             <div className="min-w-0">
               <h2 className="text-lg font-black text-white">Connect your POS</h2>
               <p className="mt-1 text-sm text-slate-400">
-                Square sync for daily sales (Toronto, CAD). Sales CSV stays available as a fallback.
+                Square sync for daily sales (Toronto, CAD).
               </p>
             </div>
           </div>

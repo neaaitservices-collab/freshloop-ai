@@ -8,14 +8,13 @@ function read(path: string): string {
   return readFileSync(path, 'utf8');
 }
 
-test('settings page holds store settings, staff, profile, and the orders home', () => {
+test('settings page holds store settings, staff, and profile without an orders section', () => {
   const page = read('app/admin/settings/page.tsx');
   assert.match(page, /SettingsForm/);
   assert.match(page, /UserManagementTable/);
   assert.match(page, /ProfileForm/);
-  assert.match(page, /id="orders"/);
+  assert.equal(page.includes('id="orders"'), false);
   assert.match(page, /id="staff"/);
-  assert.match(page, /href="\/orders"/);
   assert.match(page, /guardFreshPage\('\/admin\/settings'\)/);
   assert.equal(/\bkitchen\b/i.test(page), false);
   assert.equal(page.includes('prisma'), false);
@@ -46,14 +45,18 @@ test('overview is stats and alerts, and the catalogue bookmark leaves admin', ()
   assert.equal(read('app/admin/users/page.tsx').includes("redirect('/admin/settings#staff')"), true);
 });
 
-test('the phone bar does not keep More, and orders stay reachable from settings', () => {
+test('the phone bar does not keep More, and orders sit on the bar for admins', () => {
   const nav = read('components/layout/Navigation.tsx');
   assert.equal(nav.includes('aria-label="More"'), false);
   assert.equal(nav.includes('phoneBarItems'), true);
   assert.equal(nav.includes('splitPhoneNav'), false);
   const admin = navItemsForRole('ADMIN');
   const bar = phoneBarItems(admin);
-  assert.equal(bar.some((item) => item.id === 'orders' || item.id === 'suppliers'), false);
+  assert.deepEqual(
+    bar.map((item) => item.id),
+    ['account', 'receive', 'inventory', 'orders', 'production']
+  );
+  assert.equal(bar.some((item) => item.id === 'suppliers'), false);
   assert.equal(admin.some((item) => item.href === PHONE_NAV_HOMES.suppliers), true);
   assert.equal(admin.some((item) => item.href === '/orders'), true);
   assert.equal(admin.some((item) => item.href === '/inventory'), true);
