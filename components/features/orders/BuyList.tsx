@@ -1,8 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Check, ChevronDown, Mail, Plus, Printer, Search } from 'lucide-react';
 import { LazyPoEmailPanel } from '@/components/modals/lazyModals';
+import { OrderRowMenu } from '@/components/features/orders/OrderRowMenu';
+import { OrdersCompactHeader } from '@/components/features/orders/OrdersCompactHeader';
+import { OrdersSupplierCard, type OrdersCardRow } from '@/components/features/orders/OrdersSupplierCard';
+import { OrdersSupplierChips } from '@/components/features/orders/OrdersSupplierChips';
 import { PurchaseOrderHistory } from '@/components/features/orders/PurchaseOrderHistory';
 import { usePurchaseOrders } from '@/components/features/orders/usePurchaseOrders';
 import {
@@ -39,8 +43,35 @@ import {
   rowsForOrderAlert,
   type OrderAlertFocus,
 } from '@/lib/domains/orders/orderAlertLink';
+import {
+  defaultOpenSupplier,
+  filterGroupsByChip,
+  filterGroupsBySearch,
+  groupRowsBySupplier,
+  moneyTotal,
+  summaryStrip,
+  supplierChips,
+  supplierRowPreview,
+  type OrdersLayoutRow,
+} from '@/lib/domains/orders/ordersLayoutView';
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
+
+const PAR_QUANTITY_MIN = 0;
+const PAR_QUANTITY_MAX = 999;
+const PAR_QUANTITY_STEP = 1;
+
+function useDesktopOrdersLayout(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = window.matchMedia('(min-width: 768px)');
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia('(min-width: 768px)').matches,
+    () => false
+  );
+}
 
 const parCasesInput = numericInput(z.number().finite().min(0).max(999));
 
@@ -181,6 +212,12 @@ export function BuyList({
   const forecastTouched = useRef(false);
   const forecastRequest = useRef(0);
   const [forecastSyncing, setForecastSyncing] = useState(false);
+  const desktopLayout = useDesktopOrdersLayout();
+  const [supplierChip, setSupplierChip] = useState('all');
+  const [openOverride, setOpenOverride] = useState<{ key: string; supplier: string | null } | null>(null);
+  const [expandedSuppliers, setExpandedSuppliers] = useState<Record<string, boolean>>({});
+  const [historySupplier, setHistorySupplier] = useState<string | null>(null);
+  const [printSupplier, setPrintSupplier] = useState<string | null>(null);
 
   const {
     orders: purchaseOrders,
@@ -204,6 +241,19 @@ export function BuyList({
   useEffect(() => {
     setPrintedAt(new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
   }, []);
+
+  useEffect(() => {
+    if (!printSupplier) return;
+    const frame = window.requestAnimationFrame(() => {
+      window.print();
+    });
+    const done = () => setPrintSupplier(null);
+    window.addEventListener('afterprint', done);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('afterprint', done);
+    };
+  }, [printSupplier]);
 
   useEffect(() => {
     if (!purchaseOrders) return;
@@ -543,45 +593,6 @@ export function BuyList({
 
     return (
       <>
-        <ul className="divide-y divide-slate-800/80 md:hidden">
-          {visible.map((row) => (
-            <li key={row.productId} className="space-y-2 px-3 py-3">
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-sm font-bold leading-snug text-slate-100">{row.name}</p>
-                <StatusBadge row={row} mark={marks[row.productId]} />
-              </div>
-              <SupplierField
-                row={row}
-                saving={savingSupplierId === row.productId}
-                onCommit={(value) => void saveSupplier(row, value)}
-              />
-              <p className="font-mono text-[11px] text-slate-400">
-                {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)} / {casesLabel(row.onHandCases)}{' '}
-                {caseWord(row.onHandCases)}
-              </p>
-              <div className="flex items-center justify-between gap-3">
-                <OrderAmount row={row} />
-                <ParForecastField
-                  row={row}
-                  saving={savingId === row.productId}
-                  onChange={changePar}
-                  onCommit={(value) => commitPar(row, value)}
-                />
-              </div>
-              <LineActions
-                row={row}
-                mark={marks[row.productId]}
-                onOrder={onThisOrder(row)}
-                onAdd={() => addToOrder(row.productId)}
-                onEmail={() =>
-                  openDrafts([draftForSupplier(supplier, [row], supplierDirectory)])
-                }
-                locked={!historyReady}
-                onApprove={() => approve(row.productId)}
-              />
-            </li>
-          ))}
-        </ul>
         <ScrollTable className="hidden md:block">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="bg-slate-950/80 text-[10px] uppercase tracking-wider text-slate-500">
@@ -720,6 +731,349 @@ export function BuyList({
     );
   };
 
+  const layoutRow = (row: StockLevel): OrdersLayoutRow => ({
+    id: row.productId,
+    name: row.name,
+    supplier: row.supplier,
+    belowPar: row.low,
+    lineCost: row.orderCost,
+  });
+  const summaryRows = (alertFocus ? supplierNames : orderingNames).flatMap((supplier) =>
+    (grouped[supplier] ?? [])
+      .filter((row) => Boolean(alertFocus) || needsAttention(row, marks[row.productId]))
+      .map(layoutRow)
+  );
+  const phoneSummary = summaryStrip(summaryRows);
+  const phoneRows = (alertFocus || query.trim() ? supplierNames : orderingNames).flatMap((supplier) => {
+    const rows = filtered[supplier] ?? [];
+    const shown = alertFocus || query.trim() ? rows : rows.filter((row) => needsAttention(row, marks[row.productId]));
+    return shown.map(layoutRow);
+  });
+  const phoneGroups = filterGroupsBySearch(groupRowsBySupplier(phoneRows), query);
+  const phoneChipOptions = supplierChips(phoneGroups).map((chip) => ({
+    id: chip.id,
+    label: chip.supplier ?? 'All',
+    count: chip.count,
+  }));
+  const activeChip = phoneChipOptions.some((chip) => chip.id === supplierChip) ? supplierChip : 'all';
+  const visiblePhoneGroups = filterGroupsByChip(phoneGroups, activeChip);
+  const focusSupplier = alertFocus ? (orderingLevels[0]?.supplier ?? null) : null;
+  const openKey = `${focusSupplier ?? ''}|${activeChip}|${visiblePhoneGroups.map((group) => group.supplier).join('\n')}`;
+  const openSupplier =
+    openOverride?.key === openKey ? openOverride.supplier : defaultOpenSupplier(visiblePhoneGroups, focusSupplier);
+  const reviewSupplier = drafts[activeDraftIndex]?.supplier ?? null;
+  const levelById = new Map(orderingLevels.map((row) => [row.productId, row]));
+  const sheetOrders = printSupplier
+    ? activeOrders.filter((group) => group.supplier === printSupplier)
+    : activeOrders;
+  const sheetTotal = sheetOrders.reduce((sum, group) => sum + group.suggested, 0);
+
+  const stepPar = (productId: string, direction: -1 | 1) => {
+    const row = levelById.get(productId);
+    if (!row) return;
+    const next = Math.min(
+      PAR_QUANTITY_MAX,
+      Math.max(PAR_QUANTITY_MIN, row.parCases + direction * PAR_QUANTITY_STEP)
+    );
+    if (next === row.parCases) return;
+    commitPar(row, String(next));
+  };
+
+  const setForecastControls = (next: ForecastControls) => {
+    forecastTouched.current = true;
+    setForecast(next);
+  };
+
+  const emailPanel =
+    drafts.length > 0 ? (
+      <LazyPoEmailPanel
+        drafts={drafts}
+        activeIndex={activeDraftIndex}
+        onActiveIndex={setDraftIndex}
+        onChange={(next) =>
+          setDrafts((current) => current.map((item, index) => (index === activeDraftIndex ? next : item)))
+        }
+        sendEnabled={historyReady}
+        onClose={() => {
+          setDrafts([]);
+          setDraftIndex(0);
+        }}
+        onDelivered={(item) => {
+          void savePurchaseOrder({
+            supplier: item.supplier,
+            supplierId: item.supplierId ?? null,
+            to: item.to,
+            subject: item.subject,
+            body: item.body,
+            productIds: item.productIds,
+            status: 'SENT',
+          });
+        }}
+      />
+    ) : null;
+
+  const renderSearchMatches = () =>
+    needle ? (
+      <Card className="overflow-hidden">
+        {matches.length === 0 ? (
+          <CardBody className="py-4 text-sm text-slate-400">No item matches that search.</CardBody>
+        ) : (
+          <ul>
+            {matches.map((row) => {
+              const listed = onThisOrder(row);
+              return (
+                <li
+                  key={row.productId}
+                  className="flex flex-col gap-2 border-b border-slate-800/80 px-4 py-3 last:border-0 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-slate-100">{row.name}</p>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)} on hand
+                    </p>
+                  </div>
+                  <SupplierField
+                    row={row}
+                    saving={savingSupplierId === row.productId}
+                    onCommit={(value) => void saveSupplier(row, value)}
+                  />
+                  <Button
+                    variant={listed ? 'secondary' : 'success'}
+                    className="text-xs"
+                    disabled={listed}
+                    onClick={() => addToOrder(row.productId)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {listed ? 'On the order' : 'Add to order'}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+    ) : null;
+
+  const renderPhoneCard = (supplier: string, rows: readonly OrdersLayoutRow[]) => {
+    const preview = supplierRowPreview(rows, expandedSuppliers[supplier] === true);
+    const stockRows = rows.flatMap((item) => {
+      const row = levelById.get(item.id);
+      return row ? [row] : [];
+    });
+    const toOrder = openOrderRows(stockRows, marks);
+    const approved = approvedOrderRows(stockRows, marks);
+    const groupSend = approved.length > 0 ? approved : toOrder;
+    const directoryMatch = supplierDirectory.find(
+      (entry) => entry.name.trim().toLowerCase() === supplier.trim().toLowerCase()
+    );
+    const history = ordersForSupplier(supplier, directoryMatch?.id ?? null, purchaseOrders ?? []);
+    const toCardRow = (row: StockLevel): OrdersCardRow => {
+      const mark = marks[row.productId];
+      return {
+        id: row.productId,
+        name: row.name,
+        onHandLine: `${formatUnits(row.onHand)} on hand · ${casesLabel(row.onHandCases)} cs`,
+        costLabel: formatCurrency(row.orderCost),
+        quantityLabel: casesLabel(row.parCases),
+        canDecrease: row.parCases > PAR_QUANTITY_MIN,
+        canIncrease: row.parCases < PAR_QUANTITY_MAX,
+        saving: savingId === row.productId,
+        approveLabel: mark === 'approved' || mark === 'sent' ? 'Approved' : 'Approve',
+        approveDisabled: !historyReady || mark === 'sent' || mark === 'approved' || !row.low,
+        supplierControl: (
+          <OrderRowMenu
+            itemName={row.name}
+            supplierControl={
+              <SupplierField
+                row={row}
+                saving={savingSupplierId === row.productId}
+                onCommit={(value) => void saveSupplier(row, value)}
+                compact
+              />
+            }
+          />
+        ),
+      };
+    };
+    const cardRows = preview.visible.flatMap((item) => {
+      const row = levelById.get(item.id);
+      return row ? [toCardRow(row)] : [];
+    });
+    const approvalRows = stockRows.map(toCardRow);
+    const itemLabel = rows.length === 1 ? 'item' : 'items';
+    return (
+      <OrdersSupplierCard
+        key={supplier}
+        supplier={supplier}
+        meta={`${rows.length} ${itemLabel} · ${formatCurrency(moneyTotal(rows.map((row) => row.lineCost)))}`}
+        open={openSupplier === supplier}
+        onToggle={() =>
+          setOpenOverride({
+            key: openKey,
+            supplier: openSupplier === supplier ? null : supplier,
+          })
+        }
+        onReview={() => {
+          setOpenOverride({ key: openKey, supplier });
+          if (quietNames.includes(supplier)) setQuietOpen(true);
+          openDrafts([draftForSupplier(supplier, groupSend, supplierDirectory)]);
+        }}
+        reviewDisabled={groupSend.length === 0}
+        onPdf={() => setPrintSupplier(supplier)}
+        pdfDisabled={toOrder.length === 0}
+        onShowHistory={() => setHistorySupplier((current) => (current === supplier ? null : supplier))}
+        history={
+          historySupplier === supplier ? <PurchaseOrderHistory orders={history} loading={ordersLoading} /> : null
+        }
+        reviewing={reviewSupplier === supplier}
+        onApproveGroup={() => approveRows(toOrder)}
+        approveGroupDisabled={
+          !historyReady || savingPoSupplier === supplier || toOrder.length === 0 || approved.length === toOrder.length
+        }
+        rows={cardRows}
+        approvals={approvalRows}
+        moreLabel={preview.moreLabel}
+        onShowMore={() => setExpandedSuppliers((current) => ({ ...current, [supplier]: true }))}
+        onDecrease={(id) => stepPar(id, -1)}
+        onIncrease={(id) => stepPar(id, 1)}
+        onApprove={(id) => approve(id)}
+        issue={supplierIssues[supplier] ?? null}
+        emailPanel={null}
+      />
+    );
+  };
+
+  const phoneLayout = (
+    <div className="space-y-3 md:hidden">
+      {error ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-900/50 bg-rose-950/30 px-4 py-3">
+          <p className="text-sm font-semibold text-rose-400">{error}</p>
+          {!historyReady && !ordersLoading ? (
+            <Button type="button" variant="secondary" className="text-xs" disabled={historyLoading} onClick={retryHistory}>
+              Retry
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {levelSyncWarning ? (
+        <p className="rounded-xl border border-amber-900/50 bg-amber-950/30 px-4 py-3 text-sm text-amber-200">
+          {levelSyncWarning}
+        </p>
+      ) : null}
+      <OrdersCompactHeader
+        forecastLabel={`Forecast ${forecast.lookbackDays}d · ${forecast.leadTimeDays}d · ${forecast.safetyDays}d`}
+        loading={loading}
+        summary={{
+          belowPar: phoneSummary.belowPar,
+          totalLabel: formatCurrency(phoneSummary.total),
+          suppliers: phoneSummary.suppliers,
+        }}
+        forecastControls={
+          <>
+            <ForecastBar fieldsOnly value={forecast} onChange={setForecastControls} />
+            <div className="mt-3 flex flex-col gap-2">
+              <Button
+                variant="primary"
+                className="text-xs"
+                disabled={!historyReady || forecastSyncing || forecastLines.length === 0}
+                onClick={approveAllForecasted}
+              >
+                <Check className="h-3.5 w-3.5" />
+                {forecastSyncing ? 'Syncing list…' : 'Approve forecasted POs'}
+              </Button>
+              <Button
+                variant="success"
+                className="text-xs"
+                disabled={openCount === 0}
+                onClick={() =>
+                  openDrafts(
+                    draftsForSuppliers(
+                      activeOrders.map((group) => ({
+                        supplier: group.supplier,
+                        rows: group.open,
+                      })),
+                      supplierDirectory
+                    )
+                  )
+                }
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Draft bulk email
+              </Button>
+            </div>
+          </>
+        }
+      />
+      {alertFocus ? (
+        <p className="rounded-xl border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-sm text-emerald-100">
+          {alertFocus.name} ·{' '}
+          {alertFocus.alert === 'below-par'
+            ? `${orderingLevels.length} below par, filled to par on a new order.`
+            : alertFocus.alert === 'short-dated'
+              ? `${orderingLevels.length} short-dated, on this order so the next order can be cut.`
+              : `${orderingLevels.length} flagged. Below-par lines are filled to par. Short-dated lines are here to cut.`}
+        </p>
+      ) : null}
+      <label className="relative block w-full">
+        <span className="sr-only">Search orders</span>
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+        <Input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search item or supplier"
+          className="py-2.5 pl-9 text-sm"
+        />
+      </label>
+      {renderSearchMatches()}
+      <OrdersSupplierChips chips={phoneChipOptions} selectedId={activeChip} onSelect={setSupplierChip} />
+      {loading ? (
+        <div className="space-y-2">
+          {Array.from({ length: 4 }, (_, index) => (
+            <span key={index} className="block h-16 animate-pulse rounded-2xl bg-slate-800/80" />
+          ))}
+        </div>
+      ) : null}
+      {!loading && visiblePhoneGroups.length === 0 ? (
+        <p className="py-6 text-center text-sm text-slate-400">
+          {query.trim() ? 'Nothing matches that search.' : 'Nothing to order right now.'}
+        </p>
+      ) : null}
+      {visiblePhoneGroups.map((group) => (
+        <div key={group.supplier} className="space-y-3">
+          {renderPhoneCard(group.supplier, group.rows)}
+          {!desktopLayout && reviewSupplier === group.supplier ? emailPanel : null}
+        </div>
+      ))}
+      {!loading && !query.trim() && !alertFocus && activeChip === 'all' && quietNames.length > 0 ? (
+        <Card className="overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setQuietOpen((current) => !current)}
+            className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-3 text-left"
+          >
+            <span>
+              <span className="block text-sm font-bold text-slate-100">In stock</span>
+              <span className="text-xs text-slate-400">
+                {quietNames.length} supplier{quietNames.length === 1 ? '' : 's'} at or above the alert level
+              </span>
+            </span>
+            <ChevronDown className={`h-4 w-4 text-slate-400 transition ${quietOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {quietOpen ? (
+            <div className="space-y-3 border-t border-slate-800/80 p-3">
+              {quietNames.map((supplier) => (
+                <div key={supplier} className="space-y-3">
+                  {renderPhoneCard(supplier, (grouped[supplier] ?? []).map(layoutRow))}
+                  {!desktopLayout && reviewSupplier === supplier ? emailPanel : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
+    </div>
+  );
+
   return (
     <>
       <style>{`
@@ -742,6 +1096,13 @@ export function BuyList({
       `}</style>
       <PageMain className="bg-slate-950">
         <div className="no-print">
+          <datalist id="order-suppliers">
+            {supplierChoices.map((supplier) => (
+              <option key={supplier} value={supplier} />
+            ))}
+          </datalist>
+          {phoneLayout}
+          <div className="hidden md:block">
           <PageIntro
             step="Orders"
             title="What to buy"
@@ -904,11 +1265,6 @@ export function BuyList({
               )}
             </Card>
           ) : null}
-          <datalist id="order-suppliers">
-            {supplierChoices.map((supplier) => (
-              <option key={supplier} value={supplier} />
-            ))}
-          </datalist>
 
           <div className="mt-4 grid items-start gap-4 lg:grid-cols-[3fr_1fr]">
             <div className="space-y-3">
@@ -1004,35 +1360,9 @@ export function BuyList({
                 </ul>
                 </CardBody>
               </Card>
-              {drafts.length > 0 ? (
-                <LazyPoEmailPanel
-                  drafts={drafts}
-                  activeIndex={activeDraftIndex}
-                  onActiveIndex={setDraftIndex}
-                  onChange={(next) =>
-                    setDrafts((current) =>
-                      current.map((item, index) => (index === activeDraftIndex ? next : item))
-                    )
-                  }
-                  sendEnabled={historyReady}
-                  onClose={() => {
-                    setDrafts([]);
-                    setDraftIndex(0);
-                  }}
-                  onDelivered={(item) => {
-                    void savePurchaseOrder({
-                      supplier: item.supplier,
-                      supplierId: item.supplierId ?? null,
-                      to: item.to,
-                      subject: item.subject,
-                      body: item.body,
-                      productIds: item.productIds,
-                      status: 'SENT',
-                    });
-                  }}
-                />
-              ) : null}
+              {desktopLayout ? emailPanel : null}
             </aside>
+          </div>
           </div>
         </div>
 
@@ -1046,10 +1376,10 @@ export function BuyList({
               </div>
               <p className="text-sm text-zinc-600">{printedAt}</p>
             </header>
-            {activeOrders.length === 0 ? (
+            {sheetOrders.length === 0 ? (
               <p className="py-8 text-sm text-zinc-600">No cases to order.</p>
             ) : (
-              activeOrders.map((group) => (
+              sheetOrders.map((group) => (
                 <section key={group.supplier} className="mt-6">
                   <h3 className="text-lg font-black">{group.supplier}</h3>
                   <ScrollTable className="mt-2">
@@ -1093,7 +1423,7 @@ export function BuyList({
               ))
             )}
             <p className="mt-6 border-t border-zinc-300 pt-3 text-right text-base font-black">
-              Order total {formatCurrency(orderCost)}
+              Order total {formatCurrency(sheetTotal)}
             </p>
           </article>
         )}
@@ -1288,23 +1618,19 @@ function LineActions({
 function ForecastBar({
   value,
   onChange,
+  fieldsOnly = false,
 }: {
   value: ForecastControls;
   onChange: (next: ForecastControls) => void;
+  fieldsOnly?: boolean;
 }) {
-  return (
-    <details className="group mt-4 rounded-xl border border-slate-800 bg-slate-900/70">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 marker:content-none [&::-webkit-details-marker]:hidden">
-        <span className="text-sm font-semibold text-slate-100">Forecast</span>
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-xs text-slate-400">
-            {value.lookbackDays}d lookback · {value.leadTimeDays}d lead · {value.safetyDays}d safety · ×
-            {value.seasonalFactor.toFixed(1)}
-          </span>
-          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180" aria-hidden />
-        </span>
-      </summary>
-      <div className="grid grid-cols-2 gap-3 border-t border-slate-800 px-4 py-3 sm:grid-cols-4">
+  const fields = (
+    <div
+      className={cn(
+        'grid grid-cols-2 gap-3 sm:grid-cols-4',
+        fieldsOnly ? '' : 'border-t border-slate-800 px-4 py-3'
+      )}
+    >
         <ForecastNumber
           label="Lookback days"
           value={value.lookbackDays}
@@ -1341,6 +1667,21 @@ function ForecastBar({
           onCommit={(next) => onChange({ ...value, seasonalFactor: next })}
         />
       </div>
+  );
+  if (fieldsOnly) return fields;
+  return (
+    <details className="group mt-4 rounded-xl border border-slate-800 bg-slate-900/70">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 marker:content-none [&::-webkit-details-marker]:hidden">
+        <span className="text-sm font-semibold text-slate-100">Forecast</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-mono text-xs text-slate-400">
+            {value.lookbackDays}d lookback · {value.leadTimeDays}d lead · {value.safetyDays}d safety · ×
+            {value.seasonalFactor.toFixed(1)}
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180" aria-hidden />
+        </span>
+      </summary>
+      {fields}
     </details>
   );
 }
