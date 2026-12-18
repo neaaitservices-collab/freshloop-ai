@@ -61,7 +61,7 @@ export function ProductionDashboardHeader({
             <div
               role="toolbar"
               aria-label="Production actions"
-              className="grid w-full min-w-0 grid-cols-3 gap-2 sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:justify-end"
+              className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:justify-end"
             >
               {canEditBom ? (
                 <Button
@@ -89,7 +89,7 @@ export function ProductionDashboardHeader({
                 <Button
                   type="button"
                   variant="secondary"
-                  className={`${actionClass} border-emerald-500/35 bg-emerald-500/10 font-bold text-emerald-200`}
+                  className={`${actionClass} col-span-2 border-emerald-500/35 bg-emerald-500/10 font-bold text-emerald-200 sm:col-span-1`}
                   onClick={onPrintLabels}
                 >
                   <Printer className="h-4 w-4 shrink-0" aria-hidden />

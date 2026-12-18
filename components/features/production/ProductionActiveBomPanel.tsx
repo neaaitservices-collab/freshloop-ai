@@ -399,11 +399,14 @@ export const ProductionActiveBomPanel = forwardRef<
             tone: 'text-emerald-400',
           },
         ].map((item) => (
-          <div key={item.label} className="min-w-0 bg-slate-950/90 px-4 py-3 sm:px-5 sm:py-4">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-300">
+          <div
+            key={item.label}
+            className="flex min-w-0 flex-col bg-slate-950/90 px-4 py-3 sm:px-5 sm:py-4"
+          >
+            <p className="min-h-[2.5rem] text-xs font-bold uppercase leading-snug tracking-wider text-slate-300">
               {item.label}
             </p>
-            <p className={cn('mt-1 font-mono text-lg font-black tabular-nums', item.tone)}>
+            <p className={cn('font-mono text-lg font-black tabular-nums leading-none', item.tone)}>
               {item.value}
             </p>
           </div>
@@ -412,7 +415,7 @@ export const ProductionActiveBomPanel = forwardRef<
 
       {/* Table */}
       {rows.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 px-4 py-12 text-center sm:px-8">
+        <div className="flex flex-col items-center gap-3 px-4 py-12 pb-[max(3rem,var(--freshloop-mobile-nav-h,3.5rem))] text-center sm:px-8 md:pb-12">
           <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-3 text-emerald-400">
             <ChefHat className="h-8 w-8" aria-hidden />
           </div>

@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState, useTransition, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Settings } from 'lucide-react';
 import {
   resolveDisplaySelection,
   settlePendingSelection,
@@ -14,15 +14,15 @@ const TABS = [
   { href: '/admin', label: 'Overview' },
   { href: '/admin/suppliers', label: 'Suppliers' },
   { href: '/admin/departments', label: 'Departments' },
-  { href: '/admin/sales-import', label: 'Sales CSV' },
 ] as const;
+
+export const ADMIN_SETTINGS_TAB_HREF = '/admin/settings' as const;
 
 export type AdminViewHref = (typeof TABS)[number]['href'];
 
 export function isAdminViewTabActive(pathname: string, href: AdminViewHref): boolean {
   if (href === '/admin/suppliers') return pathname.startsWith('/admin/suppliers');
   if (href === '/admin/departments') return pathname.startsWith('/admin/departments');
-  if (href === '/admin/sales-import') return pathname.startsWith('/admin/sales-import');
   return pathname === '/admin';
 }
 
@@ -145,6 +145,23 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
             </li>
           );
         })}
+        <li className="shrink-0">
+          <Link
+            href={ADMIN_SETTINGS_TAB_HREF}
+            prefetch={false}
+            aria-current={pathname.startsWith(ADMIN_SETTINGS_TAB_HREF) ? 'page' : undefined}
+            className={cn(
+              'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 mr-2.5 py-2 text-[13px] font-bold',
+              focusRing,
+              pathname.startsWith(ADMIN_SETTINGS_TAB_HREF)
+                ? 'border-emerald-400 text-slate-50'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            )}
+          >
+            <Settings className="size-3.5 shrink-0" aria-hidden />
+            Settings
+          </Link>
+        </li>
       </ul>
     </nav>
   );

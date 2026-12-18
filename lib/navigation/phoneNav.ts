@@ -1,15 +1,15 @@
 /** Phone bar destinations, in the order the admin phone shows them. */
-export const PHONE_BAR_IDS = ['account', 'receive', 'inventory', 'production'] as const;
+export const PHONE_BAR_IDS = ['account', 'receive', 'inventory', 'orders', 'production'] as const;
 
 export type PhoneBarId = (typeof PHONE_BAR_IDS)[number];
 
 /**
  * Destinations that used to sit on the phone bar or under More, and where they live now.
- * Suppliers is an Admin tab. Orders was the only item that lived only under More.
+ * Suppliers is an Admin tab.
  */
 export const PHONE_NAV_HOMES = {
   suppliers: '/admin/suppliers',
-  orders: '/admin/settings#orders',
+  orders: '/orders',
 } as const;
 
 /** The phone destinations the role is allowed to open. No overflow menu. */

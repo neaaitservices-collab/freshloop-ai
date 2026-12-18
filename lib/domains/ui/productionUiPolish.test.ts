@@ -13,16 +13,16 @@ import {
   selectedAdminViewHref,
 } from '@/components/features/admin/AdminViewTabs';
 
-test('phone nav is Admin, Receive, Inventory, and Production', () => {
+test('phone nav is Admin, Receive, Inventory, Orders, and Production for managers', () => {
   for (const role of ['ADMIN', 'STORE_MANAGER'] as const) {
     const bar = phoneBarItems(navItemsForRole(role));
     assert.deepEqual(
       bar.map((item) => item.label),
-      ['Admin', 'Receive', 'Inventory', 'Production'],
+      ['Admin', 'Receive', 'Inventory', 'Orders', 'Production'],
       role
     );
     assert.equal(bar.some((item) => item.label === 'Suppliers' || item.label === 'More'), false);
-    assert.equal(bar.some((item) => item.href === '/orders'), false);
+    assert.equal(bar.find((item) => item.id === 'orders')?.href, '/orders');
     assert.equal(bar.find((item) => item.id === 'inventory')?.href, '/inventory');
   }
 
@@ -42,7 +42,7 @@ test('phone nav is Admin, Receive, Inventory, and Production', () => {
   const deli = phoneBarItems(navItemsForRole('DELI_CHEF'));
   assert.deepEqual(deli.map((item) => item.href), ['/profile', '/production']);
 
-  assert.equal(PHONE_NAV_HOMES.orders, '/admin/settings#orders');
+  assert.equal(PHONE_NAV_HOMES.orders, '/orders');
   assert.equal(PHONE_NAV_HOMES.suppliers, '/admin/suppliers');
 });
 
@@ -69,13 +69,12 @@ test('phone polish screens use at least 12px text', () => {
   }
 });
 
-test('admin views are inline tabs for Overview, Suppliers, Departments, and Sales CSV', () => {
+test('admin views are inline tabs for Overview, Suppliers, Departments, and Settings on the tab row', () => {
   assert.equal(selectedAdminViewHref('/admin'), '/admin');
   assert.equal(selectedAdminViewHref('/admin/executive'), '');
   assert.equal(selectedAdminViewHref('/admin/executive/detail'), '');
   assert.equal(selectedAdminViewHref('/admin/suppliers'), '/admin/suppliers');
   assert.equal(selectedAdminViewHref('/admin/departments'), '/admin/departments');
-  assert.equal(selectedAdminViewHref('/admin/sales-import'), '/admin/sales-import');
   assert.equal(selectedAdminViewHref('/admin/settings'), '');
   assert.equal(selectedAdminViewHref('/receive'), '');
   assert.equal(isAdminViewTabActive('/admin/suppliers', '/admin'), false);
@@ -89,13 +88,8 @@ test('admin views are inline tabs for Overview, Suppliers, Departments, and Sale
   pushAdminView(push, '/admin/suppliers');
   pushAdminView(push, '/production');
   pushAdminView(push, '/admin/departments');
-  pushAdminView(push, '/admin/sales-import');
-  assert.deepEqual(pushed, [
-    '/admin',
-    '/admin/suppliers',
-    '/admin/departments',
-    '/admin/sales-import',
-  ]);
+  pushAdminView(push, '/admin/settings');
+  assert.deepEqual(pushed, ['/admin', '/admin/suppliers', '/admin/departments']);
 
   const views = readFileSync('components/features/admin/AdminViewTabs.tsx', 'utf8');
   assert.equal(views.includes('<select'), false);
@@ -105,7 +99,10 @@ test('admin views are inline tabs for Overview, Suppliers, Departments, and Sale
   assert.equal(views.includes('ROI'), false);
   assert.match(views, /Suppliers/);
   assert.match(views, /Departments/);
-  assert.match(views, /Sales CSV/);
+  assert.equal(views.includes('Sales CSV'), false);
+  assert.equal(views.includes('/admin/sales-import'), false);
+  assert.match(views, /ADMIN_SETTINGS_TAB_HREF/);
+  assert.match(views, />\s*Settings\s*</);
   assert.match(views, /aria-label="Admin views"/);
   assert.match(views, /aria-current=\{active \? 'page' : undefined\}/);
   assert.match(views, /border-emerald-400 text-slate-50/);
@@ -114,17 +111,15 @@ test('admin views are inline tabs for Overview, Suppliers, Departments, and Sale
   assert.equal(/text-\[(?:8|9|10|11)px\]/.test(views), false);
 
   const header = readFileSync('components/features/admin/AdminSectionHeader.tsx', 'utf8');
-  assert.match(header, /href="\/admin\/settings"/);
-  assert.match(header, /aria-label="Settings"/);
-  assert.match(header, />\s*Settings\s*</);
+  assert.equal(header.includes('href="/admin/settings"'), false);
   assert.equal(/\bkitchen\b/i.test(header), false);
 });
 
-test('phone bar lists four destinations without a voice tab', () => {
+test('phone bar lists five destinations without a voice tab', () => {
   const bar = phoneBarItems(navItemsForRole('ADMIN'));
   assert.deepEqual(
     bar.map((item) => item.id),
-    ['account', 'receive', 'inventory', 'production']
+    ['account', 'receive', 'inventory', 'orders', 'production']
   );
 });
 

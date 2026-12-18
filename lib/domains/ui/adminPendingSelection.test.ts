@@ -97,7 +97,7 @@ test('admin date filter and tabs use pending selection helpers and busy indicato
   assert.match(tabs, /adminPendingSelection/);
   assert.match(tabs, /aria-busy/);
   assert.match(tabs, /Loader2|animate-spin/);
-  for (const label of ['Overview', 'Suppliers', 'Departments', 'Sales CSV']) {
+  for (const label of ['Overview', 'Suppliers', 'Departments', 'Settings']) {
     assert.match(tabs, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 
