@@ -12,7 +12,7 @@ export interface ParsedInvoiceIdentity {
 
 export interface ParsedInvoiceLineFields {
   name: string;
-  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL';
+  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL' | 'UNCATEGORIZED';
   quantity: number;
   unit: string;
   departmentAssumed: boolean;

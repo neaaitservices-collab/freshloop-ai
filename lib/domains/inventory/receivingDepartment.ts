@@ -14,7 +14,11 @@ export const RECEIVING_DEPARTMENTS = [
 
 export type ReceivingDepartment = (typeof RECEIVING_DEPARTMENTS)[number];
 
-type MissingReceivingDepartment = Exclude<DepartmentType, ReceivingDepartment>;
+type ReceivingDepartmentsExcludedFromPicker = 'UNCATEGORIZED';
+type MissingReceivingDepartment = Exclude<
+  DepartmentType,
+  ReceivingDepartment | ReceivingDepartmentsExcludedFromPicker
+>;
 const _allReceivingDepartments: [MissingReceivingDepartment] extends [never] ? true : never = true;
 void _allReceivingDepartments;
 

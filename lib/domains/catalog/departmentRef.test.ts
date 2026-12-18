@@ -68,7 +68,7 @@ test('an empty or unavailable department table falls back to the enum labels', (
   );
   assert.deepEqual(
     fallback.map((row) => row.code),
-    ['PRODUCE', 'DAIRY', 'BAKERY', 'PANTRY', 'DELI_KITCHEN', 'GROCERY', 'BEER_ALCOHOL']
+    ['PRODUCE', 'DAIRY', 'BAKERY', 'PANTRY', 'DELI_KITCHEN', 'GROCERY', 'BEER_ALCOHOL', 'UNCATEGORIZED']
   );
 });
 

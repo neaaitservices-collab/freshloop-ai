@@ -5,6 +5,7 @@ import { DEPARTMENT_LABELS } from '@/lib/domains/inventory/inventoryCatalog';
  * Department list moved onto `department_refs` while the Department enum stays.
  * Migration: prisma/migrations/20261111120000_department_ref/migration.sql
  * Beer & Alcohol: prisma/migrations/20261204140000_department_beer_alcohol/migration.sql
+ * Uncategorized: prisma/migrations/20261218180000_department_uncategorized/migration.sql
  * Re-runnable data step: scripts/backfill-department-refs.sql
  * The backfill script contains departmentRefSeedSql() and departmentBackfillSql() verbatim.
  * The original department_ref migration keeps its six-row seed. Do not rewrite it.
@@ -23,6 +24,7 @@ export const DEPARTMENT_REF_IDS = {
   DELI_KITCHEN: 'd1000000-0000-4000-8000-000000000005',
   GROCERY: 'd1000000-0000-4000-8000-000000000006',
   BEER_ALCOHOL: 'd1000000-0000-4000-8000-000000000007',
+  UNCATEGORIZED: 'd1000000-0000-4000-8000-000000000008',
 } as const satisfies Record<Department, string>;
 
 export interface DepartmentRefRecord {

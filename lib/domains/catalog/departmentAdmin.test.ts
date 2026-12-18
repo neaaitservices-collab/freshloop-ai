@@ -4,9 +4,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { canEditDepartments, canViewDepartments } from '@/lib/auth/staffCapabilities';
 import {
+  DEPARTMENT_BUILT_IN_NOT_DELETED,
+  isBuiltInDepartmentCode,
+} from '@/lib/domains/catalog/departmentDeleteRules';
+import {
   DEPARTMENT_CODE_PERMANENT,
-  DEPARTMENT_CREATE_DISABLED,
-  DEPARTMENT_NOT_DELETED,
+  DEPARTMENT_CODE_TAKEN,
   departmentCodeChangeError,
   departmentUpdateFields,
   normalizeDepartmentCode,
@@ -69,6 +72,17 @@ function memoryDb(seed: DepartmentRefRecord[] = []): DepartmentAdminDb & {
       rows[index] = saved;
       return { ...saved };
     },
+    async countReferences() {
+      calls.push('countReferences');
+      return 0;
+    },
+    async deleteIfUnused(target) {
+      calls.push('deleteIfUnused');
+      const index = rows.findIndex((item) => item.id === target.id);
+      if (index < 0) return 'not_found';
+      rows.splice(index, 1);
+      return 'deleted';
+    },
   };
 }
 
@@ -102,9 +116,9 @@ test('department roles: admin edits, store manager reads, everyone else is refus
       assert.equal(create.status, 401);
     } else if (role === 'ADMIN') {
       assert.equal(view.status, 200);
-      assert.equal(create.status, 405);
-      assert.equal(create.body.error, DEPARTMENT_CREATE_DISABLED);
-      assert.equal(db.calls.includes('insert'), false);
+      assert.equal(create.status, 201);
+      assert.equal(create.body.success, true);
+      assert.equal(db.calls.includes('insert'), true);
       assert.equal(rename.status, 200);
     } else if (role === 'STORE_MANAGER') {
       assert.equal(view.status, 200);
@@ -122,28 +136,34 @@ test('department roles: admin edits, store manager reads, everyone else is refus
   }
 });
 
-test('departments are not deleted', async () => {
+test('safe delete refuses built-in departments and uses deleteIfUnused for custom rows', async () => {
   const db = memoryDb([row({ id: PRODUCE_ID, code: 'PRODUCE' })]);
   const result = await runDepartmentAdmin({ role: 'ADMIN', method: 'DELETE', body: { id: PRODUCE_ID }, db });
-  assert.equal(result.status, 405);
-  assert.equal(result.body.error, DEPARTMENT_NOT_DELETED);
-  assert.deepEqual(db.calls, []);
-  assert.equal('delete' in db, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.body.error, DEPARTMENT_BUILT_IN_NOT_DELETED);
+  assert.equal(db.calls.includes('deleteIfUnused'), false);
+  assert.ok(isBuiltInDepartmentCode('PRODUCE'));
 
-  const files = [
-    'app/api/admin/departments/route.ts',
-    'lib/domains/catalog/departmentAdmin.ts',
-    'lib/domains/catalog/departmentAdminStore.ts',
-    'components/features/admin/DepartmentAdminTable.tsx',
-    'app/admin/departments/page.tsx',
-  ];
-  for (const file of files) {
-    const source = fs.readFileSync(path.join(process.cwd(), file), 'utf8');
-    assert.equal(source.includes('export async function DELETE'), false, file);
-    assert.equal(source.includes('.delete('), false, file);
-    assert.equal(source.includes('deleteMany'), false, file);
-    assert.equal(/method:\s*['"]DELETE['"]/.test(source), false, file);
-  }
+  const page = fs.readFileSync(path.join(process.cwd(), 'app/admin/departments/page.tsx'), 'utf8');
+  assert.equal(page.includes('export async function DELETE'), false);
+  assert.equal(page.includes('.delete('), false);
+  assert.equal(page.includes('deleteMany'), false);
+  assert.equal(/method:\s*['"]DELETE['"]/.test(page), false);
+
+  const admin = fs.readFileSync(path.join(process.cwd(), 'lib/domains/catalog/departmentAdmin.ts'), 'utf8');
+  assert.match(admin, /deleteIfUnused/);
+  assert.match(admin, /isBuiltInDepartmentCode/);
+
+  const store = fs.readFileSync(path.join(process.cwd(), 'lib/domains/catalog/departmentAdminStore.ts'), 'utf8');
+  assert.match(store, /deleteIfUnused/);
+  assert.match(store, /deleteMany/);
+
+  const table = fs.readFileSync(
+    path.join(process.cwd(), 'components/features/admin/DepartmentAdminTable.tsx'),
+    'utf8'
+  );
+  assert.match(table, /method:\s*'DELETE'/);
+  assert.match(table, /isBuiltInDepartmentCode/);
 });
 
 test('department code is permanent and updates never write it', async () => {
@@ -199,7 +219,7 @@ test('department code is permanent and updates never write it', async () => {
   assert.equal(restored.body.department?.active, true);
 });
 
-test('adding a department is rejected until the department enum is retired', async () => {
+test('adding a department validates code and name', async () => {
   assert.deepEqual(normalizeDepartmentCode(' floral '), { ok: true, value: 'FLORAL' });
   assert.equal(normalizeDepartmentCode('1FLORAL').ok, false);
   assert.equal(normalizeDepartmentCode('FLORAL_').ok, false);
@@ -209,29 +229,37 @@ test('adding a department is rejected until the department enum is retired', asy
   const before = await db.list();
   db.calls.length = 0;
 
-  for (const body of [
-    { code: 'floral', name: '  Floral  ' },
-    { code: 'PRODUCE', name: 'Produce again' },
-    { code: 'bad code', name: 'Bad' },
-    {},
-  ]) {
-    const created = await runDepartmentAdmin({
-      role: 'ADMIN',
-      method: 'POST',
-      body,
-      db,
-    });
-    assert.equal(created.status, 405);
-    assert.equal(created.body.success, false);
-    assert.equal(created.body.error, DEPARTMENT_CREATE_DISABLED);
-    assert.equal(created.body.department, undefined);
+  const floral = await runDepartmentAdmin({
+    role: 'ADMIN',
+    method: 'POST',
+    body: { code: 'floral', name: '  Floral  ' },
+    db,
+  });
+  assert.equal(floral.status, 201);
+  assert.equal(floral.body.success, true);
+  assert.equal(floral.body.department?.code, 'FLORAL');
+  assert.equal(floral.body.department?.name, 'Floral');
+
+  const duplicate = await runDepartmentAdmin({
+    role: 'ADMIN',
+    method: 'POST',
+    body: { code: 'PRODUCE', name: 'Produce again' },
+    db,
+  });
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.body.error, DEPARTMENT_CODE_TAKEN);
+
+  for (const body of [{ code: 'bad code', name: 'Bad' }, {}]) {
+    const rejected = await runDepartmentAdmin({ role: 'ADMIN', method: 'POST', body, db });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.success, false);
+    assert.equal(rejected.body.department, undefined);
   }
 
-  assert.deepEqual(db.calls, []);
-  assert.deepEqual(await db.list(), before);
+  assert.notDeepEqual(await db.list(), before);
 });
 
-test('the department route enforces roles on the server and has no delete handler', () => {
+test('the department route enforces roles on the server and exposes admin create/delete UI', () => {
   const route = fs.readFileSync(path.join(process.cwd(), 'app/api/admin/departments/route.ts'), 'utf8');
   const page = fs.readFileSync(path.join(process.cwd(), 'app/admin/departments/page.tsx'), 'utf8');
   const ui = fs.readFileSync(
@@ -241,22 +269,25 @@ test('the department route enforces roles on the server and has no delete handle
 
   const getAt = route.indexOf('export async function GET');
   const postAt = route.indexOf('export async function POST');
+  const deleteAt = route.indexOf('export async function DELETE');
   const patchAt = route.indexOf('export async function PATCH');
-  assert.ok(getAt >= 0 && postAt > getAt && patchAt > postAt);
+  assert.ok(getAt >= 0 && postAt > getAt && patchAt > postAt && deleteAt > patchAt);
   assert.ok(route.indexOf('requireDepartmentViewer', getAt) < route.indexOf('runDepartmentAdmin', getAt));
   assert.ok(route.indexOf('requireDepartmentEditor', postAt) < route.indexOf('runDepartmentAdmin', postAt));
   assert.ok(route.indexOf('requireDepartmentEditor', patchAt) < route.indexOf('runDepartmentAdmin', patchAt));
+  assert.ok(route.indexOf('requireDepartmentEditor', deleteAt) < route.indexOf('runDepartmentAdmin', deleteAt));
   assert.match(route, /role: actor\.role/);
-  assert.equal(route.includes('export async function DELETE'), false);
+  assert.match(route, /export async function DELETE/);
+  assert.match(route, /admin-departments-delete/);
 
   const guardAt = page.indexOf('guardFreshPage');
   const loadAt = page.indexOf('loadAdminDepartments');
   assert.ok(guardAt >= 0 && loadAt > guardAt);
   assert.match(page, /canEditDepartments\(user\.role\)/);
-  assert.equal(ui.includes('method: \'DELETE\''), false);
-  assert.equal(ui.includes('>Delete<'), false);
-  assert.equal(ui.includes('Add department'), false);
-  assert.equal(/method:\s*'POST'/.test(ui), false);
+  assert.match(ui, /method:\s*'DELETE'/);
+  assert.match(ui, /Delete/);
+  assert.match(ui, /Add department/);
+  assert.match(ui, /DepartmentAddModal/);
   assert.match(ui, /The code stays the same/);
   assert.match(ui, /Department settings/);
   assert.match(ui, /canEdit \?/);
