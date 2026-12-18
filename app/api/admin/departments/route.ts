@@ -74,3 +74,22 @@ export async function PATCH(req: NextRequest) {
     return apiErrorFromUnknown(error, 'Department could not be saved.');
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const actor = await requireDepartmentEditor();
+    const limited = assertMutationRateLimit(actor.id, 'admin-departments-delete', 30);
+    if (limited) return limited;
+    const result = await runDepartmentAdmin({
+      role: actor.role,
+      method: 'DELETE',
+      body: await readBody(req),
+      db: departmentAdminDb,
+    });
+    return jsonResult(result);
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Department could not be deleted.');
+  }
+}

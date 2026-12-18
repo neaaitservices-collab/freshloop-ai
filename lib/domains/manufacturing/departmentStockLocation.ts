@@ -53,6 +53,7 @@ export function inventoryLocationForDepartment(department: Department): Inventor
     case Department.PANTRY:
     case Department.GROCERY:
     case Department.BEER_ALCOHOL:
+    case Department.UNCATEGORIZED:
       return InventoryLocation.Main_Storage;
     default:
       throw new DepartmentPrepLocationError(String(department));
@@ -96,6 +97,7 @@ function resolveDepartment(department: Department | string | null | undefined): 
     case Department.DELI_KITCHEN:
     case Department.GROCERY:
     case Department.BEER_ALCOHOL:
+    case Department.UNCATEGORIZED:
       return department;
     case null:
     case undefined:

@@ -52,6 +52,7 @@ export const DEPARTMENT_LABELS = {
   DELI_KITCHEN: 'Deli / Production',
   GROCERY: 'Grocery',
   BEER_ALCOHOL: 'Beer & Alcohol',
+  UNCATEGORIZED: 'Uncategorized',
 } satisfies Record<Department, string>;
 
 /** Every catalogue department, in label order. Prompts must use this list. */

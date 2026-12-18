@@ -1,4 +1,5 @@
-import { Prisma } from '@prisma/client';
+import { Department, Prisma } from '@prisma/client';
+import { isBuiltInDepartmentCode } from '@/lib/domains/catalog/departmentDeleteRules';
 import { prisma } from '@/lib/db/prisma';
 import {
   DepartmentAdminError,
@@ -13,6 +14,14 @@ import {
 
 import { parseProductPullOverride } from '@/lib/domains/inventory/pullSensitivity';
 import { normalizeRotationMode } from '@/lib/domains/inventory/rotationMode';
+
+function referenceWhere(row: { id: string; code: string }) {
+  const or: Array<{ departmentId: string } | { department: Department }> = [{ departmentId: row.id }];
+  if (isBuiltInDepartmentCode(row.code)) {
+    or.push({ department: row.code as Department });
+  }
+  return { OR: or };
+}
 
 function toRecord(row: {
   id: string;
@@ -82,6 +91,38 @@ export const departmentAdminDb: DepartmentAdminDb = {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         return null;
+      }
+      throw error;
+    }
+  },
+  async countReferences(row) {
+    const where = referenceWhere(row);
+    const [products, invoiceLines, inventoryItems] = await Promise.all([
+      prisma.product.count({ where }),
+      prisma.invoiceLineItem.count({ where }),
+      prisma.inventoryItem.count({ where }),
+    ]);
+    return products + invoiceLines + inventoryItems;
+  },
+  async deleteIfUnused(row) {
+    try {
+      const outcome = await prisma.$transaction(async (tx) => {
+        const where = referenceWhere(row);
+        const [products, invoiceLines, inventoryItems] = await Promise.all([
+          tx.product.count({ where }),
+          tx.invoiceLineItem.count({ where }),
+          tx.inventoryItem.count({ where }),
+        ]);
+        if (products + invoiceLines + inventoryItems > 0) return 'in_use' as const;
+        const deleted = await tx.departmentRef.deleteMany({ where: { id: row.id } });
+        if (deleted.count === 0) return 'not_found' as const;
+        return 'deleted' as const;
+      });
+      if (outcome === 'deleted') invalidateDepartmentRefCaches();
+      return outcome;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        return 'in_use';
       }
       throw error;
     }

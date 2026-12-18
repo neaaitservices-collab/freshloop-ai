@@ -82,6 +82,7 @@ enum Department {
   DELI_KITCHEN
   GROCERY
   BEER_ALCOHOL
+  UNCATEGORIZED
 }
 
 enum UnitType {

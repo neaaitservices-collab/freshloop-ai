@@ -1,6 +1,11 @@
 import type { RotationMode } from '@prisma/client';
 import { z } from 'zod';
 import { canEditDepartments, canViewDepartments } from '@/lib/auth/staffCapabilities';
+import {
+  DEPARTMENT_BUILT_IN_NOT_DELETED,
+  DEPARTMENT_IN_USE_NOT_DELETED,
+  isBuiltInDepartmentCode,
+} from '@/lib/domains/catalog/departmentDeleteRules';
 import type { DepartmentRefRecord } from '@/lib/domains/catalog/departmentRef';
 import { rotationModeSchema } from '@/lib/domains/inventory/rotationMode';
 import type { RoleName } from '@/lib/utils/roles';
@@ -47,6 +52,8 @@ export interface DepartmentAdminDb {
       defaultPullDays?: number | null;
     }
   ): Promise<DepartmentRefRecord | null>;
+  countReferences(row: { id: string; code: string }): Promise<number>;
+  deleteIfUnused(row: { id: string; code: string }): Promise<'deleted' | 'in_use' | 'not_found'>;
 }
 
 export interface DepartmentAdminResult {
@@ -70,6 +77,10 @@ const patchSchema = z
     defaultPullDays: z.number().int().min(0).max(30).nullable().optional(),
   })
   .strict();
+
+const postSchema = z.object({ code: z.string(), name: z.string() }).strict();
+
+const deleteSchema = z.object({ id: z.string().uuid() }).strict();
 
 export function normalizeDepartmentCode(
   raw: string
@@ -158,10 +169,6 @@ export async function runDepartmentAdmin(input: {
 }): Promise<DepartmentAdminResult> {
   const method = input.method.toUpperCase();
 
-  if (method === 'DELETE') {
-    return denied(DEPARTMENT_NOT_DELETED, 405);
-  }
-
   if (!input.role) {
     return denied('Unauthorized — sign in required.', 401);
   }
@@ -177,6 +184,45 @@ export async function runDepartmentAdmin(input: {
     return { status: 200, body: { success: true, departments } };
   }
 
+  if (method === 'DELETE') {
+    if (!canEditDepartments(input.role)) {
+      return denied('Only an admin can change departments.', 403);
+    }
+    if (!(await input.db.ready())) {
+      return { status: 503, body: { success: false, error: DEPARTMENT_TABLE_UNAVAILABLE } };
+    }
+    const parsedDelete = deleteSchema.safeParse(input.body);
+    if (!parsedDelete.success) return invalidBody(parsedDelete.error);
+    const currentDelete = (await input.db.list()).find((row) => row.id === parsedDelete.data.id);
+    if (!currentDelete) {
+      return { status: 404, body: { success: false, error: 'Department was not found.' } };
+    }
+    if (isBuiltInDepartmentCode(currentDelete.code)) {
+      return {
+        status: 409,
+        body: { success: false, error: DEPARTMENT_BUILT_IN_NOT_DELETED },
+      };
+    }
+    const references = await input.db.countReferences(currentDelete);
+    if (references > 0) {
+      return {
+        status: 409,
+        body: { success: false, error: DEPARTMENT_IN_USE_NOT_DELETED },
+      };
+    }
+    const outcome = await input.db.deleteIfUnused(currentDelete);
+    if (outcome === 'not_found') {
+      return { status: 404, body: { success: false, error: 'Department was not found.' } };
+    }
+    if (outcome === 'in_use') {
+      return {
+        status: 409,
+        body: { success: false, error: DEPARTMENT_IN_USE_NOT_DELETED },
+      };
+    }
+    return { status: 200, body: { success: true, department: currentDelete } };
+  }
+
   if (method !== 'POST' && method !== 'PATCH') {
     return denied('Method not allowed.', 405);
   }
@@ -186,10 +232,40 @@ export async function runDepartmentAdmin(input: {
   }
 
   if (method === 'POST') {
-    return {
-      status: 405,
-      body: { success: false, error: DEPARTMENT_CREATE_DISABLED },
-    };
+    if (!(await input.db.ready())) {
+      return { status: 503, body: { success: false, error: DEPARTMENT_TABLE_UNAVAILABLE } };
+    }
+    const parsedPost = postSchema.safeParse(input.body);
+    if (!parsedPost.success) return invalidBody(parsedPost.error);
+    const codeResult = normalizeDepartmentCode(parsedPost.data.code);
+    if (!codeResult.ok) {
+      return { status: 400, body: { success: false, error: codeResult.error } };
+    }
+    const nameResult = normalizeDepartmentName(parsedPost.data.name);
+    if (!nameResult.ok) {
+      return { status: 400, body: { success: false, error: nameResult.error } };
+    }
+    const code = codeResult.value;
+    const name = nameResult.value;
+    const existing = await input.db.list();
+    if (existing.some((row) => row.code === code)) {
+      return { status: 409, body: { success: false, error: DEPARTMENT_CODE_TAKEN } };
+    }
+    const sortOrder = Math.max(0, ...existing.map((row) => row.sortOrder)) + 10;
+    try {
+      const department = await input.db.insert({
+        code,
+        name,
+        active: true,
+        sortOrder,
+      });
+      return { status: 201, body: { success: true, department } };
+    } catch (error) {
+      if (error instanceof DepartmentAdminError) {
+        return { status: error.status, body: { success: false, error: error.message } };
+      }
+      throw error;
+    }
   }
 
   if (!(await input.db.ready())) {

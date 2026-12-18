@@ -7,7 +7,9 @@ import type { RotationMode } from '@/lib/domains/inventory/rotationMode';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell, ScrollTable } from '@/components/ui/layout';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils/cn';
+import { isBuiltInDepartmentCode } from '@/lib/domains/catalog/departmentDeleteRules';
 import { partitionDepartmentsByActive } from '@/lib/domains/ui/collapsibleGroups';
+import { DepartmentAddModal } from '@/components/features/admin/DepartmentAddModal';
 
 const FIELD =
   'mt-1.5 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-500/50';
@@ -52,6 +54,8 @@ export function DepartmentAdminTable({
   const [error, setError] = useState<string | null>(null);
   const [activeOpen, setActiveOpen] = useState(true);
   const [inactiveOpen, setInactiveOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const { active, inactive } = useMemo(() => partitionDepartmentsByActive(departments), [departments]);
 
@@ -137,32 +141,94 @@ export function DepartmentAdminTable({
     });
   };
 
+  const deleteDepartment = async (row: DepartmentRefRecord) => {
+    setBusyId(row.id);
+    setError(null);
+    try {
+      const response = await fetch('/api/admin/departments', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: row.id }),
+      });
+      const json = (await response.json()) as { success?: boolean; error?: string };
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || 'Department could not be deleted.');
+      }
+      setDepartments((current) => current.filter((item) => item.id !== row.id));
+      setConfirmDeleteId(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Department could not be deleted.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const renderActions = (row: DepartmentRefRecord, layout: 'card' | 'table') => {
     if (!canEdit) return null;
+    const confirming = confirmDeleteId === row.id;
+    const custom = !isBuiltInDepartmentCode(row.code);
     return (
       <div
         className={cn(
-          'flex items-center gap-2',
-          layout === 'card' ? 'mt-3 grid grid-cols-2' : 'justify-end'
+          'flex flex-wrap items-center gap-2',
+          layout === 'card' ? 'mt-3' : 'justify-end'
         )}
       >
-        <button
-          type="button"
-          onClick={() => openRename(row)}
-          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-slate-400 hover:bg-slate-800 hover:text-emerald-300"
-          aria-label={`Rename ${row.name}`}
-        >
-          <Pencil className="h-4 w-4" />
-          Rename
-        </button>
-        <button
-          type="button"
-          disabled={busyId === row.id}
-          onClick={() => void setActive(row, !row.active)}
-          className="inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
-        >
-          {row.active ? 'Deactivate' : 'Reactivate'}
-        </button>
+        {confirming ? (
+          <div className={cn('flex flex-wrap items-center gap-2', layout === 'card' && 'w-full')}>
+            <span className="text-sm text-slate-300">
+              Delete <span className="font-semibold text-white">{row.name}</span>?
+            </span>
+            <button
+              type="button"
+              disabled={busyId === row.id}
+              onClick={() => void deleteDepartment(row)}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-rose-300 hover:bg-slate-800 hover:text-rose-200 disabled:opacity-50"
+            >
+              Delete
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteId(null)}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => openRename(row)}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-slate-400 hover:bg-slate-800 hover:text-emerald-300"
+              aria-label={`Rename ${row.name}`}
+            >
+              <Pencil className="h-4 w-4" />
+              Rename
+            </button>
+            <button
+              type="button"
+              disabled={busyId === row.id}
+              onClick={() => void setActive(row, !row.active)}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
+            >
+              {row.active ? 'Deactivate' : 'Reactivate'}
+            </button>
+            {custom ? (
+              <button
+                type="button"
+                disabled={busyId === row.id}
+                onClick={() => {
+                  setConfirmDeleteId(row.id);
+                  setError(null);
+                }}
+                className="inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-rose-300 hover:bg-slate-800 hover:text-rose-200 disabled:opacity-50"
+              >
+                Delete
+              </button>
+            ) : null}
+          </>
+        )}
       </div>
     );
   };
@@ -221,11 +287,22 @@ export function DepartmentAdminTable({
 
   return (
     <>
-      <p className="text-sm text-slate-400">
-        {canEdit
-          ? 'Rename a department, or change whether it is active.'
-          : 'You can view departments. An admin can rename a department or change whether it is active.'}
-      </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <p className="text-sm text-slate-400">
+          {canEdit
+            ? 'Add a custom department, rename a department, deactivate one, or delete an unused custom department.'
+            : 'You can view departments. An admin can add, rename, deactivate, or delete unused custom departments.'}
+        </p>
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 text-sm font-bold text-emerald-200 hover:bg-emerald-950/70"
+          >
+            Add department
+          </button>
+        ) : null}
+      </div>
       {error && !editor ? <p className="mt-3 text-sm text-amber-200">{error}</p> : null}
 
       {departments.length === 0 ? (
@@ -326,6 +403,17 @@ export function DepartmentAdminTable({
           </ScrollTable>
         </>
       )}
+
+      <DepartmentAddModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onCreated={(department) => {
+          setDepartments((current) => {
+            const next = [...current, department];
+            return next.sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code));
+          });
+        }}
+      />
 
       <ModalShell open={editor !== null} onClose={() => setEditor(null)} width="md" label="Department">
         <ModalHeader className="px-6 py-4">
