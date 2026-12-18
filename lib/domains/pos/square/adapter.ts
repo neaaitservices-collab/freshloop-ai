@@ -17,11 +17,21 @@ interface SquareCatalogItemVariation extends SquareCatalogVariationLike {
   id?: string;
 }
 
+interface SquareCatalogCategoryRef {
+  id?: string;
+}
+
 interface SquareCatalogObject {
   id?: string;
   type?: string;
+  category_data?: {
+    name?: string;
+  };
   item_data?: {
     name?: string;
+    reporting_category?: SquareCatalogCategoryRef;
+    categories?: SquareCatalogCategoryRef[];
+    category_id?: string;
     variations?: SquareCatalogItemVariation[];
   };
 }
@@ -45,6 +55,7 @@ export function createSquareAdapter(input: {
       do {
         const payload = await request<{
           objects?: SquareCatalogObject[];
+          related_objects?: SquareCatalogObject[];
           cursor?: string;
         }>({
           method: 'POST',
@@ -52,11 +63,24 @@ export function createSquareAdapter(input: {
           accessToken,
           body: {
             object_types: ['ITEM'],
+            include_related_objects: true,
             cursor,
           },
         });
+        const categoryNameById = new Map<string, string>();
+        for (const related of payload.related_objects ?? []) {
+          if (related.type !== 'CATEGORY' || !related.id) continue;
+          const name = related.category_data?.name?.trim();
+          if (name) categoryNameById.set(related.id, name);
+        }
         for (const object of payload.objects ?? []) {
           if (object.type !== 'ITEM' || !object.id) continue;
+          const categoryId =
+            object.item_data?.reporting_category?.id ??
+            object.item_data?.categories?.[0]?.id ??
+            object.item_data?.category_id ??
+            null;
+          const categoryName = categoryId ? (categoryNameById.get(categoryId) ?? null) : null;
           const variations = object.item_data?.variations ?? [];
           for (const variation of variations) {
             const variationId = variation.id ?? object.id;
@@ -66,6 +90,7 @@ export function createSquareAdapter(input: {
               name: object.item_data?.name ?? variationId,
               sku: fields.sku,
               barcode: fields.barcode,
+              categoryName,
               ...(fields.retailPrice != null ? { retailPrice: fields.retailPrice } : {}),
             });
           }
@@ -75,6 +100,7 @@ export function createSquareAdapter(input: {
               name: object.item_data?.name ?? object.id,
               sku: null,
               barcode: null,
+              categoryName,
             });
           }
         }
