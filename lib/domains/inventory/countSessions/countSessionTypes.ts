@@ -42,3 +42,11 @@ export type CountLineView = {
 };
 
 export type CountLineStaffView = Omit<CountLineView, 'expectedQtyAtCount'>;
+
+/** Department-scoped count queue row (no stock/cost fields). */
+export type CountQueueProduct = {
+  id: string;
+  name: string;
+  barcode: string | null;
+  defaultUnit: string;
+};
