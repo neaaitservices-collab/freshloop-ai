@@ -80,6 +80,7 @@ import {
   prepareImageFileForOcr,
   type OcrPageImage,
 } from '@/lib/utils/prepareImageForOcr';
+import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
 import { isManager } from '@/lib/utils/roles';
 
 type Step = 'choose' | 'pages' | 'scanning' | 'review';
@@ -429,10 +430,10 @@ export function InvoicePageScanSheet({
       setPreparing(true);
       setError(null);
       try {
+        const preparedFiles = await mapWithConcurrency(files, 3, (file) => prepareImageFileForOcr(file));
         const gathered: OcrPageImage[] = [];
         const previews: string[] = [];
-        for (const file of files) {
-          const prepared = await prepareImageFileForOcr(file);
+        for (const prepared of preparedFiles) {
           for (const page of prepared.pages) {
             gathered.push(page);
             previews.push(page.dataUrl);
