@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 
 /** Longest edge sent to Gemini for invoice photos. Matches the client prepare edge. */
-export const INVOICE_PHOTO_MAX_EDGE = 2000;
+export const INVOICE_PHOTO_MAX_EDGE = 1500;
 export const INVOICE_PHOTO_JPEG_QUALITY = 72;
 /** Decoded upload cap, checked before sharp runs. */
 export const INVOICE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
@@ -135,14 +135,15 @@ export async function prepareInvoicePagesForModel(
   if (pages.length > INVOICE_PDF_MAX_PAGES) {
     throw new Error(`This PDF has too many pages. Send ${INVOICE_PDF_MAX_PAGES} pages or fewer.`);
   }
-  const prepared: Array<{ data: string; mimeType: 'image/jpeg' }> = [];
-  for (const page of pages) {
-    const one = await downscaleInvoicePhoto(page.base64, page.mimeType || 'image/jpeg');
-    if (one.mimeType !== 'image/jpeg') {
-      throw new Error('Could not prepare the photo. Send the PDF as page images and try again.');
-    }
-    prepared.push({ data: one.data, mimeType: 'image/jpeg' });
-  }
+  const prepared = await Promise.all(
+    pages.map(async (page) => {
+      const one = await downscaleInvoicePhoto(page.base64, page.mimeType || 'image/jpeg');
+      if (one.mimeType !== 'image/jpeg') {
+        throw new Error('Could not prepare the photo. Send the PDF as page images and try again.');
+      }
+      return { data: one.data, mimeType: 'image/jpeg' as const };
+    })
+  );
   return prepared;
 }
 
@@ -171,6 +172,17 @@ export async function downscaleInvoicePhoto(
     const meta = await image.metadata();
     if (!invoicePhotoWithinPixelCap(meta.width ?? 0, meta.height ?? 0)) {
       throw new Error('Could not prepare the photo. The image is too large.');
+    }
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    const orientation = meta.orientation;
+    if (
+      invoicePhotoKind(input) === 'jpeg' &&
+      width <= INVOICE_PHOTO_MAX_EDGE &&
+      height <= INVOICE_PHOTO_MAX_EDGE &&
+      (orientation === undefined || orientation === 1)
+    ) {
+      return { data: payload, mimeType: 'image/jpeg' };
     }
     const output = await image
       .rotate()

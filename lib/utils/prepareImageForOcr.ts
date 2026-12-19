@@ -1,4 +1,6 @@
-export const OCR_IMAGE_MAX_EDGE = 2000;
+import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
+
+export const OCR_IMAGE_MAX_EDGE = 1500;
 export const OCR_IMAGE_JPEG_QUALITY = 0.78;
 /** PDF pages use the same long edge as photos and the server JPEG quality. */
 export const OCR_PDF_JPEG_QUALITY = 0.72;
@@ -149,7 +151,7 @@ async function openPdfDocument(bytes: Uint8Array): Promise<PdfDocumentLike> {
   }).promise;
 }
 
-/** One JPEG per page, longest edge 2000px, quality about 0.72. */
+/** One JPEG per page, longest edge 1500px, quality about 0.72. */
 export async function rasterizePdfBytes(
   bytes: Uint8Array,
   options?: { maxEdge?: number; quality?: number; maxPages?: number }
@@ -165,9 +167,9 @@ export async function rasterizePdfBytes(
     if (typeof document === 'undefined') {
       throw new Error('Could not prepare the photo. Open this PDF in the browser and try again.');
     }
-    const pages: OcrPageImage[] = [];
-    for (let number = 1; number <= doc.numPages; number += 1) {
-      const page = await doc.getPage(number);
+    const pageNumbers = Array.from({ length: doc.numPages }, (_, index) => index + 1);
+    const pages = await mapWithConcurrency(pageNumbers, 3, async (number) => {
+      const page = await doc!.getPage(number);
       const base = page.getViewport({ scale: 1 });
       const longest = Math.max(base.width, base.height);
       const viewport = page.getViewport({ scale: longest > 0 ? maxEdge / longest : 1 });
@@ -181,8 +183,8 @@ export async function rasterizePdfBytes(
       if (!dataUrl.startsWith('data:image/jpeg')) {
         throw new Error('Could not prepare the photo. This browser could not encode the PDF page.');
       }
-      pages.push({ dataUrl, mimeType: 'image/jpeg' });
-    }
+      return { dataUrl, mimeType: 'image/jpeg' } satisfies OcrPageImage;
+    });
     return pages;
   } catch (error) {
     if (error instanceof Error && /too many pages|Could not prepare the photo|This PDF/.test(error.message)) {
