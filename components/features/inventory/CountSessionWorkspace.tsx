@@ -89,6 +89,7 @@ export function CountSessionWorkspace({
   const [pendingCredit, setPendingCredit] = useState(false);
   const qtyRef = useRef<HTMLInputElement>(null);
   const queueBootstrapped = useRef(false);
+  const lastPrefilled = useRef<{ index: number; productId: string } | null>(null);
 
   const lineByProduct = useMemo(() => {
     const map = new Map<string, CountLineStaffView>();
@@ -145,6 +146,13 @@ export function CountSessionWorkspace({
     if (!queueActive) return;
     const item = queueState.items[queueIndex];
     if (!item) return;
+    if (
+      lastPrefilled.current?.index === queueIndex &&
+      lastPrefilled.current?.productId === item.product.id
+    ) {
+      return;
+    }
+    lastPrefilled.current = { index: queueIndex, productId: item.product.id };
     const line = lineByProduct.get(item.product.id);
     const filled = prefillFor(item.product, line);
     setProductId(item.product.id);
@@ -301,9 +309,12 @@ export function CountSessionWorkspace({
   };
 
   const submitSession = async () => {
-    if (queueActive && queueState.counts.uncounted > 0) {
-      const left = queueState.counts.uncounted;
-      const ok = window.confirm(`${left} item${left === 1 ? '' : 's'} not counted — submit anyway?`);
+    const openItems = queueState.counts.uncounted + queueState.counts.skipped;
+    if (queueActive && openItems > 0) {
+      const { uncounted, skipped } = queueState.counts;
+      const ok = window.confirm(
+        `${uncounted} not counted, ${skipped} skipped — submit anyway?`
+      );
       if (!ok) return;
     }
     setBusy(true);
@@ -475,7 +486,9 @@ export function CountSessionWorkspace({
                       value={quantity}
                       onChange={(event) => setQuantity(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') void saveAndNext();
+                        if (event.key !== 'Enter') return;
+                        if (busy || quantity.trim() === '') return;
+                        void (allCounted ? saveLine() : saveAndNext());
                       }}
                       className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 font-mono text-sm text-white"
                     />
