@@ -19,7 +19,6 @@ async function LiveInventory({
   settingsPromise: ReturnType<typeof getPlatformSettingsRsc>;
   isManagerRole: boolean;
 }) {
-  await guardFreshPage('/inventory');
   const [settings, levels] = await Promise.all([settingsPromise, getStockLevelsRsc()]);
   const storePullDays = normalizePullSensitivityDays(settings.pullSensitivityDays);
   if (isManagerRole) {

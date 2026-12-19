@@ -185,17 +185,21 @@ function statusVariant(row: StockLevel, mark: LineMark | undefined): BadgeVarian
 export function BuyList({
   levels: initialLevels,
   alertFocus = null,
+  initialSuppliers,
 }: {
   levels: StockLevel[] | null;
   alertFocus?: OrderAlertFocus | null;
+  initialSuppliers?: SupplierDirectoryEntry[];
 }) {
   const loading = initialLevels === null;
   const [levels, setLevels] = useState<StockLevel[]>(() => initialLevels ?? []);
   const [error, setError] = useState<string | null>(null);
   const [levelSyncWarning, setLevelSyncWarning] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [supplierDirectory, setSupplierDirectory] = useState<SupplierDirectoryEntry[]>([]);
-  const [directoryReady, setDirectoryReady] = useState(false);
+  const [supplierDirectory, setSupplierDirectory] = useState<SupplierDirectoryEntry[]>(
+    () => initialSuppliers ?? []
+  );
+  const [directoryReady, setDirectoryReady] = useState(() => initialSuppliers !== undefined);
   const [drafts, setDrafts] = useState<PoDraft[]>([]);
   const [draftIndex, setDraftIndex] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -270,6 +274,7 @@ export function BuyList({
   }, [purchaseOrders]);
 
   useEffect(() => {
+    if (initialSuppliers !== undefined) return;
     let cancelled = false;
     void fetch('/api/admin/suppliers', { cache: 'no-store' })
       .then(async (response) => {
@@ -298,7 +303,7 @@ export function BuyList({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialSuppliers]);
 
   const replaceFromBuyList = useCallback((controls: ForecastControls) => {
     const requestId = ++forecastRequest.current;

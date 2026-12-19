@@ -1,4 +1,5 @@
 import { Department, InventoryLocation, Prisma, TransactionType, UnitType } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { ReceivingDeliveryConflict } from '@/lib/domains/receiving/deliveryIdentity';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import { parsePosSalesDaysParam, posSalesWindowStart } from '@/lib/domains/inventory/posSalesUnits';
@@ -1861,10 +1862,7 @@ export async function assignInStoreBarcode(
       }
     } catch (error) {
       lastError = error;
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
+      if (prismaErrorCode(error) === 'P2002') {
         continue;
       }
       throw error;

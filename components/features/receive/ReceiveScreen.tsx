@@ -54,9 +54,11 @@ import { useDepartmentOptions } from '@/hooks/use-department-options';
 export function ReceiveScreen({
   initial,
   openScan = null,
+  initialSuppliers,
 }: {
   initial: ReceivingDeliveryListResult;
   openScan?: RestoredInvoiceScan | null;
+  initialSuppliers?: SupplierRecord[];
 }) {
   const pageScanActive = Boolean(openScan?.pageScan);
   const restoredLogs = openScan && !pageScanActive ? restoredScanLogs(openScan) : [];
@@ -68,7 +70,7 @@ export function ReceiveScreen({
     restoredLogs.length ? SUPPLIER_REQUIRED_ERROR : null
   );
   const [discarding, setDiscarding] = useState(false);
-  const [suppliers, setSuppliers] = useState<SupplierRecord[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierRecord[]>(() => initialSuppliers ?? []);
   const [selectedSupplierId, setSelectedSupplierId] = useState('');
   const [screenDepartment, setScreenDepartment] = useState<ReceivingDepartment | ''>('');
   const departmentOptions = useDepartmentOptions();
@@ -101,7 +103,9 @@ export function ReceiveScreen({
   }, []);
 
   useEffect(() => {
-    loadSuppliers();
+    if (initialSuppliers === undefined) {
+      loadSuppliers();
+    }
     const stashed = consumeStashedReceivingScan();
     if (!stashed?.logs.length) {
       const choice = readOpenScanChoice();
@@ -131,7 +135,7 @@ export function ReceiveScreen({
         manualReviewOverride: stashed.logs.some((log) => log.manualReviewOverride),
       });
     }
-  }, [loadSuppliers, openScanDraftId]);
+  }, [initialSuppliers, loadSuppliers, openScanDraftId]);
 
   const invoiceIdentityKey = useMemo(
     () =>

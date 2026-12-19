@@ -4,6 +4,8 @@ import { PurchaseOrderErrorBoundary } from '@/components/features/orders/Purchas
 import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { parseOrderAlertSearch } from '@/lib/domains/orders/orderAlertLink';
 import { getBuyListLevelsRsc } from '@/lib/domains/serverDataCache';
+import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
+import type { SupplierDirectoryEntry } from '@/components/features/orders/supplierMail';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,14 +15,35 @@ function oneParam(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
+function supplierDirectoryEntries(
+  suppliers: Awaited<ReturnType<typeof listSuppliers>>
+): SupplierDirectoryEntry[] {
+  const next: SupplierDirectoryEntry[] = [];
+  for (const row of suppliers) {
+    const name = row.name?.trim();
+    if (!name) continue;
+    next.push({
+      id: row.id,
+      name,
+      contactEmail: row.contactEmail ?? null,
+    });
+  }
+  return next;
+}
+
 async function LiveOrders({
   alertFocus,
 }: {
   alertFocus: ReturnType<typeof parseOrderAlertSearch>;
 }) {
-  await guardFreshPage('/orders');
-  const levels = await loadOrdersBuyList();
-  return <BuyList levels={levels} alertFocus={alertFocus} />;
+  const [levels, suppliers] = await Promise.all([loadOrdersBuyList(), listSuppliers()]);
+  return (
+    <BuyList
+      levels={levels}
+      alertFocus={alertFocus}
+      initialSuppliers={supplierDirectoryEntries(suppliers)}
+    />
+  );
 }
 
 export default async function OrdersPage({

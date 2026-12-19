@@ -17,7 +17,7 @@ const dashboard = fs.readFileSync(
 test('receive page renders the posted delivery list inside the pricing screen', () => {
   assert.match(page, /loadReceivePageBootstrapRsc\(actorId\)/);
   assert.match(page, /ReceiveScreenSkeleton/);
-  assert.match(page, /<ReceiveScreen initial=\{initial\} openScan=\{openScan\} \/>/);
+  assert.match(page, /<ReceiveScreen initial=\{initial\} openScan=\{openScan\} initialSuppliers=\{suppliers\} \/>/);
   assert.match(screen, /title="Price the delivery"/);
   assert.match(screen, /<YieldPricingDashboard/);
   assert.match(screen, /initialLogs=\{initial\.logs\}/);

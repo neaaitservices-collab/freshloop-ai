@@ -1,3 +1,4 @@
+import type { Department } from '@prisma/client';
 import { z } from 'zod';
 import { mergedPageInvoiceNumber } from '@/lib/domains/receiving/invoiceDeliveryId';
 import { INVOICE_OCR_JSON_ERROR, interpretInvoiceOcrModel } from '@/lib/domains/receiving/invoiceOcrModel';
@@ -49,15 +50,7 @@ export const PAGE_CAP_MESSAGE = '8 pages max per invoice';
 export type InvoicePageStatus = 'pending' | 'scanning' | 'read' | 'failed';
 export type InvoiceScanStatus = 'scanning' | 'ready' | 'failed';
 
-export type InvoicePageDepartment =
-  | 'PRODUCE'
-  | 'DAIRY'
-  | 'BAKERY'
-  | 'PANTRY'
-  | 'DELI_KITCHEN'
-  | 'GROCERY'
-  | 'BEER_ALCOHOL'
-  | 'UNCATEGORIZED';
+export type InvoicePageDepartment = Department;
 
 export interface InvoicePageLine {
   page: number;

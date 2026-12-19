@@ -1,4 +1,5 @@
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { convertUnitCostBetweenMeasures } from '@/lib/domains/inventory/countSessions/countUnitConversion';
 
 export const ABOVE_PRICE_LIST_NOTE = 'Above price list';
@@ -193,7 +194,7 @@ export async function loadActivePriceListLines(
     });
     return list?.lines ?? [];
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2021') return [];
+    if (prismaErrorCode(error) === 'P2021') return [];
     throw error;
   }
 }

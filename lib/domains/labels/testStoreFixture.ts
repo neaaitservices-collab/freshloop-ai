@@ -1,29 +1,30 @@
 import { prisma } from '@/lib/db/prisma';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 
 /** Stable slug so label-settings integration tests share one store they never delete. */
 export const LABEL_SETTINGS_FIXTURE_STORE_SLUG = 'freshloop-ci-label-settings-fixture';
+
+/** Older than the count-sessions fixture (`new Date(0)`) so callerStoreId resolves here. */
+const FIXTURE_CREATED_AT = new Date(-86_400_000);
 
 /**
  * Prisma errors from the createRequire client are not instanceof the ESM
  * PrismaClientKnownRequestError, so a code check is what CI actually sees.
  */
 function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code: unknown }).code === 'P2002'
-  );
+  return prismaErrorCode(error) === 'P2002';
 }
 
 export async function ensureLabelSettingsFixtureStore() {
+  let row;
   try {
-    return await prisma.store.upsert({
+    row = await prisma.store.upsert({
       where: { slug: LABEL_SETTINGS_FIXTURE_STORE_SLUG },
       update: {},
       create: {
         slug: LABEL_SETTINGS_FIXTURE_STORE_SLUG,
         name: 'CI label settings fixture store',
+        createdAt: FIXTURE_CREATED_AT,
       },
     });
   } catch (error) {
@@ -36,8 +37,22 @@ export async function ensureLabelSettingsFixtureStore() {
     if (!found) {
       throw error;
     }
+    if (found.createdAt.getTime() !== FIXTURE_CREATED_AT.getTime()) {
+      return prisma.store.update({
+        where: { id: found.id },
+        data: { createdAt: FIXTURE_CREATED_AT },
+      });
+    }
     return found;
   }
+
+  if (row.createdAt.getTime() !== FIXTURE_CREATED_AT.getTime()) {
+    return prisma.store.update({
+      where: { id: row.id },
+      data: { createdAt: FIXTURE_CREATED_AT },
+    });
+  }
+  return row;
 }
 
 /** One store-setting row for the fixture store. Left in place across runs. */

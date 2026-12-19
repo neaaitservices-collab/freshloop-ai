@@ -3,10 +3,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 /** Guard must appear before the sensitive call inside the same async function. */
-const boundaries: Array<[string, string]> = [
+/** Segment layout guards once; inner Live* loaders rely on that outer check. */
+const layoutGuardOnly: Array<[string, string]> = [
   ['app/orders/page.tsx', 'loadOrdersBuyList('],
   ['app/receive/page.tsx', 'loadReceivePageBootstrapRsc('],
   ['app/inventory/page.tsx', 'getStockLevelsRsc('],
+];
+
+const boundaries: Array<[string, string]> = [
   ['app/inventory/floor/page.tsx', 'getStockLevelsRsc('],
   ['app/admin/page.tsx', 'getAdminStoreStatsBundleRsc('],
   ['app/admin/settings/page.tsx', 'getPlatformSettings('],
@@ -18,6 +22,12 @@ const boundaries: Array<[string, string]> = [
 ];
 
 test('protected pages guard before sensitive loaders', () => {
+  for (const [file, loader] of layoutGuardOnly) {
+    const src = readFileSync(file, 'utf8');
+    const defaultPart = src.split('export default async function')[1] ?? '';
+    assert.ok(defaultPart.includes('guardFreshPage'), `${file} layout must call guardFreshPage`);
+    assert.ok(!defaultPart.includes(loader), `${file} layout must not call ${loader} before the Live* boundary`);
+  }
   for (const [file, loader] of boundaries) {
     const src = readFileSync(file, 'utf8');
     const parts = src.split(/(?=async function |export default async function )/);

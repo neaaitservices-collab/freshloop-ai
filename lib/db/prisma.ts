@@ -4,6 +4,9 @@ import { createRequire } from 'node:module';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
+
+export { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { isTemplateStrings, rebuildSqlValue } from '@/lib/db/sqlFragment';
 
 type PrismaGlobal = {
@@ -111,8 +114,7 @@ function getPrismaClient(): PrismaClient {
 export function isLivePrismaKnownRequestError(
   error: unknown,
 ): error is { code: string; meta?: unknown } {
-  const { Prisma } = loadPrismaModule();
-  return error instanceof Prisma.PrismaClientKnownRequestError;
+  return prismaErrorCode(error) !== null;
 }
 
 /**

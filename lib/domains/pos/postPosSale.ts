@@ -1,5 +1,5 @@
 import { InventoryLocation, Prisma, TransactionType, type PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 import { logServerError } from '@/lib/domains/ai/apiError';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { lockProductInventory } from '@/lib/domains/inventory/lots';
@@ -26,11 +26,12 @@ export interface PostPosSalesResult {
 }
 
 function isPosSaleImportUniqueConflict(error: unknown): boolean {
+  if (prismaErrorCode(error) !== 'P2002') return false;
+  if (typeof error !== 'object' || error === null || !('meta' in error)) return false;
+  const meta = error.meta as Record<string, unknown> | undefined;
   return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2002' &&
-    (error.meta?.modelName === 'PosSaleImport' ||
-      String(error.meta?.target ?? '').includes('pos_sale_imports'))
+    meta?.modelName === 'PosSaleImport' ||
+    String(meta?.target ?? '').includes('pos_sale_imports')
   );
 }
 
