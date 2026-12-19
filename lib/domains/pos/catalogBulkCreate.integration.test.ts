@@ -72,7 +72,7 @@ test('import_all creates linked products with departments and prices', { skip: !
         },
         {
           externalItemId: extFallback,
-          name: 'Mystery item',
+          name: `Mystery item ${stamp}`,
           sku: null,
           barcode: null,
           categoryName: 'Gift Cards',
@@ -126,14 +126,14 @@ test('import_all creates linked products with departments and prices', { skip: !
   assert.equal(mapped?.departmentId, DEPARTMENT_REF_IDS.PRODUCE);
   assert.equal(mapped?.retailPrice, 4.5);
   assert.equal(mapped?.regularRetailPrice, 4.5);
-  const fallback = await prisma.product.findFirst({ where: { name: 'Mystery item' } });
+  const fallback = await prisma.product.findFirst({ where: { name: `Mystery item ${stamp}` } });
   assert.equal(fallback?.department, Department.UNCATEGORIZED);
   assert.equal(fallback?.departmentId, DEPARTMENT_REF_IDS.UNCATEGORIZED);
 
   const second = await bulkCreatePosCatalogForStore({
     storeId: store.id,
     staffId: 'bulk-staff',
-    mode: 'import_all',
+    mode: 'create_unmatched',
     adapterOverride: adapter,
   });
   assert.equal(second.created, 0);
