@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { ModalBody, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { canViewPosConnection } from '@/lib/domains/auth/roleVisibility';
 import { formatPosSyncFailedSummary } from '@/lib/domains/pos/posSyncFailedSummary';
+import { PosCatalogBulkImportActions } from '@/components/features/admin/PosCatalogBulkImportActions';
 
 type UnmatchedRow = {
   id: string;
@@ -26,6 +27,7 @@ type SuggestedRow = {
 };
 
 type PosStatus = {
+  activeProducts?: number;
   square: {
     status: string;
     connected: boolean;
@@ -57,6 +59,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [syncFailedSummary, setSyncFailedSummary] = useState<string | null>(null);
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [catalogSyncSummary, setCatalogSyncSummary] = useState<string | null>(null);
+  const [catalogPreviewTotal, setCatalogPreviewTotal] = useState<number | undefined>(undefined);
   const [salesSyncSummary, setSalesSyncSummary] = useState<string | null>(null);
   const [salesSyncFromInput, setSalesSyncFromInput] = useState('');
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
@@ -104,12 +107,14 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
         alreadyLinked?: number;
         skipped?: number;
         needReview?: number;
+        totalPosItems?: number;
         conflicts?: { externalItemId: string; name: string; reason: string }[];
         dryRun?: boolean;
       };
       if (!res.ok) throw new Error(json.error ?? 'Catalog sync failed.');
       const summary = `${json.created ?? 0} created · ${json.updated ?? 0} linked/updated · ${json.alreadyLinked ?? 0} already linked · ${json.needReview ?? 0} need review · ${json.conflicts?.length ?? 0} conflicts`;
       if (dryRun) {
+        setCatalogPreviewTotal(json.totalPosItems);
         setCatalogSyncSummary(`Preview: ${summary}`);
       } else {
         setCatalogSyncSummary(summary);
@@ -264,6 +269,15 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
             {catalogSyncSummary}
           </p>
         ) : null}
+        {square?.connected ? (
+          <PosCatalogBulkImportActions
+            mode="import_all"
+            squareConnected={Boolean(square?.connected)}
+            activeProducts={status?.activeProducts ?? 0}
+            totalPosItems={catalogPreviewTotal}
+            onDone={refresh}
+          />
+        ) : null}
 
         <div className="space-y-4">
           <article className="rounded-xl border border-slate-700 bg-slate-950/60 p-4">
@@ -368,6 +382,13 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
               Name suggestions never auto-link. Approve a match, merge duplicates, create a new catalog SKU,
               or skip.
             </p>
+            <PosCatalogBulkImportActions
+              mode="create_unmatched"
+              squareConnected={Boolean(square?.connected)}
+              activeProducts={status?.activeProducts ?? 0}
+              totalPosItems={catalogPreviewTotal}
+              onDone={refresh}
+            />
             <ul className="mt-3 max-h-72 space-y-3 overflow-y-auto">
               {(status?.suggestedMatches ?? [])
                 .filter((row) => row.suggestions.length > 0)

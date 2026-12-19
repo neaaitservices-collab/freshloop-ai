@@ -14,6 +14,9 @@ export async function GET() {
     await requireAdminStaff();
     const connection = await getCallerSquareConnection();
     const storeId = await callerStoreId(prisma);
+    const activeProducts = await prisma.product.count({
+      where: { catalogActive: true, mergedIntoId: null },
+    });
     const [unmatched, suggestedMatches] = connection
       ? await Promise.all([
           prisma.posItemMatch.findMany({
@@ -33,6 +36,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       storeId,
+      activeProducts,
       ...serializePosStatus(connection),
       unmatched,
       suggestedMatches,
