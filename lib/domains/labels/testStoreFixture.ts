@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 
 /** Stable slug so label-settings integration tests share one store they never delete. */
 export const LABEL_SETTINGS_FIXTURE_STORE_SLUG = 'freshloop-ci-label-settings-fixture';
@@ -8,12 +9,7 @@ export const LABEL_SETTINGS_FIXTURE_STORE_SLUG = 'freshloop-ci-label-settings-fi
  * PrismaClientKnownRequestError, so a code check is what CI actually sees.
  */
 function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code: unknown }).code === 'P2002'
-  );
+  return prismaErrorCode(error) === 'P2002';
 }
 
 export async function ensureLabelSettingsFixtureStore() {

@@ -20,6 +20,7 @@ import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivin
 import { normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { Prisma, Role } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { z, ZodError } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import {
@@ -143,15 +144,20 @@ export function receivingPostFailureReason(error: unknown): string {
     const message = `${path}${issue.message}`.trim();
     return message && !looksLikeInternalDetail(message) ? message : RECEIVING_VALIDATION_REASON;
   }
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    const labels = prismaLabels(error);
-    if (error.code === 'P2003' || error.code === 'P2025') {
+  const prismaCode = prismaErrorCode(error);
+  if (prismaCode) {
+    const labels = prismaLabels(
+      typeof error === 'object' && error !== null
+        ? (error as { message?: string; meta?: unknown })
+        : {}
+    );
+    if (prismaCode === 'P2003' || prismaCode === 'P2025') {
       if (mentionsProduct(labels)) return UNMATCHED_PRODUCT_REASON;
       if (mentionsLocation(labels)) return MISSING_LOCATION_REASON;
       return STOCK_NOT_UPDATED;
     }
-    if (error.code === 'P2002') return 'This delivery is already recorded.';
-    if (error.code === 'P2028') return RECEIPT_TIMEOUT_REASON;
+    if (prismaCode === 'P2002') return 'This delivery is already recorded.';
+    if (prismaCode === 'P2028') return RECEIPT_TIMEOUT_REASON;
     return STOCK_NOT_UPDATED;
   }
   if (

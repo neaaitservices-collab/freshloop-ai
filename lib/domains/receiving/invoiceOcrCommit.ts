@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Department, InventoryLocation, Prisma } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
@@ -1276,10 +1277,10 @@ export async function commitInvoiceOcrReceipts(input: {
     if (error instanceof ReceivingDeliveryConflict) {
       throw new InventoryLedgerError(error.message, 'DELIVERY_CONFLICT', 409, { committed: false });
     }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') {
+    if (prismaErrorCode(error) === 'P2028') {
       throw new InventoryLedgerError(RECEIPT_TIMEOUT_REASON, 'DELIVERY_CONFLICT', 409, { committed: false });
     }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    if (prismaErrorCode(error) === 'P2002') {
       throw new InventoryLedgerError(RECEIPT_COLLISION_REASON, 'DELIVERY_CONFLICT', 409, { committed: false });
     }
     throw error;

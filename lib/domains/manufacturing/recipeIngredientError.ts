@@ -1,5 +1,4 @@
-import { Prisma } from '@prisma/client';
-import { isLivePrismaKnownRequestError } from '@/lib/db/prisma';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 
 export const UNKNOWN_INGREDIENT_MESSAGE = 'Ingredient not found';
 
@@ -14,9 +13,15 @@ function metaField(meta: Record<string, unknown>, key: string): string {
 }
 
 function knownRequestError(error: unknown): { code: string; meta?: unknown } | null {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error;
-  if (isLivePrismaKnownRequestError(error)) return error;
-  return null;
+  const code = prismaErrorCode(error);
+  if (!code) return null;
+  if (typeof error === 'object' && error !== null) {
+    return {
+      code,
+      meta: 'meta' in error ? (error as { meta?: unknown }).meta : undefined,
+    };
+  }
+  return { code };
 }
 
 /** True when Prisma rejected a BOM write because ingredientProductId is not a product. */

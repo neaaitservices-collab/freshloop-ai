@@ -1,8 +1,7 @@
 import 'server-only';
 
-import { Prisma } from '@prisma/client';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 import {
   ADMIN_INVOICE_PAGE_SIZE,
   buildAdminInvoiceListQuery,
@@ -140,7 +139,7 @@ function defaultReader(): AdminInvoiceReader {
 }
 
 function isMissingRecord(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025';
+  return prismaErrorCode(error) === 'P2025';
 }
 
 function toListItem(row: ListRow): AdminInvoiceListItem {

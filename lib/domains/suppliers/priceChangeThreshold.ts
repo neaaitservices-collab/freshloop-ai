@@ -1,5 +1,4 @@
-import { Prisma } from '@prisma/client';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 
 /** Used when the store has no settings row yet. */
 export const DEFAULT_PRICE_CHANGE_THRESHOLD_PCT = 8;
@@ -14,7 +13,7 @@ export function resolvePriceChangeThresholdPct(stored: number | null | undefined
 export function isMissingPriceChangeColumn(error: unknown): boolean {
   const message = error instanceof Error ? error.message : '';
   if (!/price_change_threshold_pct|priceChangeThresholdPct/.test(message)) return false;
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2022') return true;
+  if (prismaErrorCode(error) === 'P2022') return true;
   return /does not exist|not available/i.test(message);
 }
 

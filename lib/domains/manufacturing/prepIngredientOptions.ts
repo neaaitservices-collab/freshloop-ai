@@ -1,5 +1,9 @@
 import { type InventoryLocation } from '@prisma/client';
 import { excludeVolumetricScrapFromStock, prisma } from '@/lib/domains/inventory/ledger';
+import {
+  callerStoreId,
+  IMPLICIT_STORE_ID,
+} from '@/lib/domains/inventory/saleStoreScope';
 import type { BomIngredientOption } from '@/lib/domains/manufacturing/bomIngredientOptions';
 import {
   batchConsumeLocationForDepartment,
@@ -16,16 +20,8 @@ export type PrepIngredientOptions = {
 
 /** The store whose ledger this process serves. Null when the database has no store row yet. */
 export async function resolveInventoryStoreId(): Promise<string | null> {
-  const setting = await prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
-    select: { storeId: true },
-  });
-  if (setting?.storeId) return setting.storeId;
-  const store = await prisma.store.findFirst({
-    orderBy: { createdAt: 'asc' },
-    select: { id: true },
-  });
-  return store?.id ?? null;
+  const id = await callerStoreId(prisma);
+  return id === IMPLICIT_STORE_ID ? null : id;
 }
 
 function positiveQty(value: number | null | undefined): number {

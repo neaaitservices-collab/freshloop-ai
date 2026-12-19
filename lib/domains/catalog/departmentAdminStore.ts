@@ -1,6 +1,6 @@
-import { Department, Prisma } from '@prisma/client';
+import { Department } from '@prisma/client';
 import { isBuiltInDepartmentCode } from '@/lib/domains/catalog/departmentDeleteRules';
-import { prisma } from '@/lib/db/prisma';
+import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 import {
   DepartmentAdminError,
   DEPARTMENT_CODE_TAKEN,
@@ -74,7 +74,7 @@ export const departmentAdminDb: DepartmentAdminDb = {
       invalidateDepartmentRefCaches();
       return toRecord(saved);
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      if (prismaErrorCode(error) === 'P2002') {
         throw new DepartmentAdminError(DEPARTMENT_CODE_TAKEN, 409);
       }
       throw error;
@@ -89,7 +89,7 @@ export const departmentAdminDb: DepartmentAdminDb = {
       invalidateDepartmentRefCaches();
       return toRecord(saved);
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      if (prismaErrorCode(error) === 'P2025') {
         return null;
       }
       throw error;
@@ -121,7 +121,7 @@ export const departmentAdminDb: DepartmentAdminDb = {
       if (outcome === 'deleted') invalidateDepartmentRefCaches();
       return outcome;
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      if (prismaErrorCode(error) === 'P2003') {
         return 'in_use';
       }
       throw error;

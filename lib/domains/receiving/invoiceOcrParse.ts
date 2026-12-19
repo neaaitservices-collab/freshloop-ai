@@ -1,3 +1,4 @@
+import type { Department } from '@prisma/client';
 import { CATALOG_DEPARTMENTS } from '@/lib/domains/inventory/inventoryCatalog';
 import type { DepartmentType } from '@/lib/types';
 import { canonicalInvoiceDate } from '@/lib/domains/receiving/invoiceDeliveryId';
@@ -12,7 +13,7 @@ export interface ParsedInvoiceIdentity {
 
 export interface ParsedInvoiceLineFields {
   name: string;
-  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL' | 'UNCATEGORIZED';
+  department: Department;
   quantity: number;
   unit: string;
   departmentAssumed: boolean;

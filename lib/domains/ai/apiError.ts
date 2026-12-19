@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { ZodError } from 'zod';
 import { AuthError } from '@/lib/auth/session';
 import { InvalidJsonBodyError } from '@/lib/security/parseJsonBody';
@@ -109,11 +110,8 @@ function isClientSafeMessage(message: string): boolean {
 }
 
 export function prismaSetupHint(error: unknown): string | null {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
-  if (error.code === 'P2021') {
-    return 'This feature is temporarily unavailable while database storage is being updated.';
-  }
-  return null;
+  if (prismaErrorCode(error) !== 'P2021') return null;
+  return 'This feature is temporarily unavailable while database storage is being updated.';
 }
 
 export function apiErrorFromUnknown(
@@ -143,20 +141,25 @@ export function apiErrorFromUnknown(
     });
     return apiError(error.message, error.statusCode);
   }
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+  const prismaCode = prismaErrorCode(error);
+  if (prismaCode) {
+    const meta =
+      typeof error === 'object' && error !== null && 'meta' in error
+        ? (error as { meta?: unknown }).meta
+        : undefined;
     logServerError('prisma', error, {
       route: context?.route,
       path: context?.path,
       actorId: context?.actorId,
-      prismaCode: error.code,
-      meta: error.meta,
+      prismaCode,
+      meta,
     });
     const setupHint = prismaSetupHint(error);
     if (setupHint) return apiError(setupHint, 503);
-    if (error.code === 'P2002') {
+    if (prismaCode === 'P2002') {
       return apiError('A record with that value already exists.', 409);
     }
-    if (error.code === 'P2025') {
+    if (prismaCode === 'P2025') {
       return apiError('The requested record was not found.', 404);
     }
     return apiError(fallback, 500);

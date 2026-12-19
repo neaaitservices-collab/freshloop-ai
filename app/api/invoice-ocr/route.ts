@@ -130,7 +130,7 @@ export interface InvoiceOcrLineItemWithGuardrail {
   item_name: string;
   product_id: string | null;
   matched_product_name: string | null;
-  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL' | 'UNCATEGORIZED';
+  department: Department;
   quantity: number;
   unit: string;
   case_pack_size: number;
@@ -195,7 +195,7 @@ export interface InvoiceOcrApiResponse {
     lineItems: Array<{
       name: string;
       deliveryId?: string;
-      department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL' | 'UNCATEGORIZED';
+      department: Department;
       quantity: number;
       unit: string;
       casePackSize: number;
@@ -264,7 +264,7 @@ async function loadCatalogForCostComparison(): Promise<CatalogLookupEntry[]> {
 type RawOcrLineItem = {
   name: string;
   code?: string;
-  department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL' | 'UNCATEGORIZED';
+  department: Department;
   quantity: number;
   unit: string;
   casePackSize: number;
@@ -522,7 +522,7 @@ async function extractInvoiceWithGemini15FlashVision(
   lineItems: Array<{
     name: string;
     code?: string;
-    department: 'PRODUCE' | 'DAIRY' | 'BAKERY' | 'PANTRY' | 'DELI_KITCHEN' | 'GROCERY' | 'BEER_ALCOHOL' | 'UNCATEGORIZED';
+    department: Department;
     quantity: number;
     unit: string;
     casePackSize: number;
