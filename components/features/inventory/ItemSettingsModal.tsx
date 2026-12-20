@@ -1000,6 +1000,7 @@ export function ItemSettingsModal({
                                 value={expiryYmd}
                                 minYmd={torontoYmd(new Date(lot.receivedAt))}
                                 overdue={overdue}
+                                zIndexClass="z-[130]"
                                 onChange={(ymd) => {
                                   if (!row?.productId) return;
                                   const expirationDate = ymd ? `${ymd}T12:00:00.000Z` : null;
@@ -1011,14 +1012,23 @@ export function ItemSettingsModal({
                                       lotId: lot.id,
                                       expirationDate,
                                     }),
-                                  }).then((res) => {
-                                    if (!res.ok) return;
-                                    setOpenLots((prev) =>
-                                      prev.map((entry) =>
-                                        entry.id === lot.id ? { ...entry, expirationDate } : entry
-                                      )
-                                    );
-                                  });
+                                  })
+                                    .then(async (res) => {
+                                      if (res.ok) {
+                                        setError(null);
+                                        setOpenLots((prev) =>
+                                          prev.map((entry) =>
+                                            entry.id === lot.id ? { ...entry, expirationDate } : entry
+                                          )
+                                        );
+                                        return;
+                                      }
+                                      const body = (await res.json().catch(() => null)) as {
+                                        error?: string;
+                                      } | null;
+                                      setError(body?.error ?? 'Expiration date could not be saved.');
+                                    })
+                                    .catch(() => setError('Expiration date could not be saved.'));
                                 }}
                               />
                             </div>

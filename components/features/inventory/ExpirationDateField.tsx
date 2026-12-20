@@ -21,7 +21,7 @@ export function ExpirationDateField({
   disabled = false,
   overdue = false,
   placeholder = 'Set expiration date',
-  zIndexClass = 'z-[80]',
+  zIndexClass = 'z-[130]',
 }: {
   value: string;
   minYmd: string;
