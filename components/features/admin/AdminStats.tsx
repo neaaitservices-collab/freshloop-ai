@@ -29,6 +29,7 @@ import {
 /** Former <details> “Waste by department” section; collapsible dept stats live in AdminStatsByDepartment. */
 import { AdminStatsByDepartment, StatsUnitToggle, type StatsUnit } from '@/components/features/admin/AdminStatsByDepartment';
 import { AdminStatsReportActions } from '@/components/features/admin/AdminStatsReportActions';
+import { AdminStatsReportView } from '@/components/features/admin/AdminStatsReportView';
 import {
   departmentProfitability,
   formatStatsMoney,
@@ -479,6 +480,8 @@ function AdminStatsLive({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unit, setUnit] = useState<StatsUnit>('usd');
+  const [statsOpen, setStatsOpen] = useState(true);
+  const statsBodyId = useId();
   const [storeMeta, setStoreMeta] = useState<{ storeName: string; countReportEmail: string | null }>({
     storeName: 'Store',
     countReportEmail: null,
@@ -717,35 +720,60 @@ function AdminStatsLive({
       </div>
       <DashboardCard className="p-4" aria-label="Stats">
         <header className="flex items-start justify-between gap-3 pb-1">
-          <div>
-            <h2 className="pt-1 text-base font-black text-slate-50">Stats</h2>
-            <p className="text-xs font-semibold text-slate-500">{periodLabel}</p>
+          <div className="min-w-0 flex-1">
+            <h2 className="m-0">
+              <button
+                type="button"
+                onClick={() => setStatsOpen((o) => !o)}
+                aria-expanded={statsOpen}
+                aria-controls={statsBodyId}
+                className="flex min-h-11 w-full items-start gap-2 text-left"
+              >
+                {statsOpen ? (
+                  <ChevronDown className="mt-1.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                ) : (
+                  <ChevronRight className="mt-1.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                )}
+                <span className="min-w-0">
+                  <span className="block pt-1 text-base font-black text-slate-50">Stats</span>
+                  <span className="block text-xs font-semibold text-slate-500">{periodLabel}</span>
+                </span>
+              </button>
+            </h2>
             {showingSameChip ? (
               <p className="text-xs font-semibold text-slate-500" role="status">
                 Updating
               </p>
             ) : null}
           </div>
-          <StatsUnitToggle unit={unit} onChange={setUnit} />
+          {statsOpen ? <StatsUnitToggle unit={unit} onChange={setUnit} /> : null}
         </header>
-        {reportModel ? (
-          <AdminStatsReportActions model={reportModel} defaultEmail={storeMeta.countReportEmail} />
+        {statsOpen ? (
+          <div id={statsBodyId}>
+            {reportModel ? (
+              <AdminStatsReportActions model={reportModel} defaultEmail={storeMeta.countReportEmail} />
+            ) : null}
+            <div className={cn(showingSameChip && 'opacity-80')}>
+              {reportModel ? (
+                <AdminStatsReportView model={reportModel} unit={unit} />
+              ) : (
+                <StatsScorecardRows
+                  periodPending={periodPending}
+                  rescued={visibleFigures?.rescuedValue ?? null}
+                  inventoryValue={onHand}
+                  sales={visibleFigures?.sales ?? null}
+                  wastePctStockHandled={wastePctStockHandled}
+                  totalWasteValue={wasteDollars}
+                  unexplainedLossLastCount={stats ? stats.unexplainedLossLastCount : undefined}
+                  countLossDollars={visibleFigures?.countLossDollars ?? null}
+                  countGainDollars={visibleFigures?.countGainDollars ?? null}
+                  unit={unit}
+                  profitability={periodPending ? null : profitability}
+                />
+              )}
+            </div>
+          </div>
         ) : null}
-        <div className={cn(showingSameChip && 'opacity-80')}>
-          <StatsScorecardRows
-            periodPending={periodPending}
-            rescued={visibleFigures?.rescuedValue ?? null}
-            inventoryValue={onHand}
-            sales={visibleFigures?.sales ?? null}
-            wastePctStockHandled={wastePctStockHandled}
-            totalWasteValue={wasteDollars}
-            unexplainedLossLastCount={stats ? stats.unexplainedLossLastCount : undefined}
-            countLossDollars={visibleFigures?.countLossDollars ?? null}
-            countGainDollars={visibleFigures?.countGainDollars ?? null}
-            unit={unit}
-            profitability={periodPending ? null : profitability}
-          />
-        </div>
       </DashboardCard>
       <AdminStatsByDepartment
         rows={departmentRows}

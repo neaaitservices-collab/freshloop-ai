@@ -7,14 +7,19 @@ import { buildCountReportCompose, COUNT_REPORT_TRUNCATED_NOTE } from '@/lib/doma
 import {
   buildStatsReportCsv,
   buildStatsReportMail,
+  STATS_REPORT_DEPARTMENT_NOTE,
   STATS_REPORT_FOOTNOTE,
+  statsReportBalanceMemoItems,
+  statsReportDepartmentTotal,
   statsReportFileDate,
   statsReportFileName,
+  statsReportPrintPnlRows,
   type StatsReportModel,
 } from '@/lib/domains/stats/adminStatsReportExport';
 import { formatStatsMoney, formatStatsPct } from '@/lib/domains/stats/adminStatsProfitability';
 
-const PRINT_STYLE = `@media print {
+const PRINT_STYLE = `@page { size: Letter; margin: 0.45in; }
+@media print {
   body * { visibility: hidden !important; }
   #admin-stats-report-print, #admin-stats-report-print * { visibility: visible !important; }
   #admin-stats-report-print {
@@ -24,7 +29,12 @@ const PRINT_STYLE = `@media print {
     width: 100%;
     background: #fff;
     color: #000;
+    font-size: 11.5px;
+    line-height: 1.32;
   }
+  #admin-stats-report-print table,
+  #admin-stats-report-print tr { break-inside: avoid; }
+  #admin-stats-report-print p { orphans: 3; widows: 3; }
 }`;
 
 export function AdminStatsReportActions({
@@ -98,13 +108,6 @@ export function AdminStatsReportActions({
     anchor.click();
     URL.revokeObjectURL(url);
   };
-
-  const kpis = [
-    model.storeRows.find((r) => r.label === 'Net sales'),
-    model.storeRows.find((r) => r.label === 'Gross profit (before shrink)'),
-    model.storeRows.find((r) => r.label === 'Total shrink'),
-    model.storeRows.find((r) => r.label === 'Gross profit after shrink'),
-  ];
 
   return (
     <>
@@ -182,39 +185,41 @@ export function AdminStatsReportActions({
       {children}
       <div
         id="admin-stats-report-print"
-        className="hidden space-y-4 rounded-2xl border border-slate-800 bg-white p-4 text-black print:block print:border-0 print:p-6"
+        className="hidden space-y-4 rounded-2xl border border-slate-800 bg-white p-4 text-black print:block print:border-0 print:space-y-3 print:p-0"
       >
-        {model.storeName ? <p className="text-lg font-bold text-black">{model.storeName}</p> : null}
-        <p className="text-base font-bold text-black">Stats Report</p>
-        <p className="text-sm text-black">{model.periodLabel}</p>
-        <p className="text-sm text-black">Printed {model.printedAtLabel}</p>
-        <div className="grid grid-cols-2 gap-3 border-b border-slate-300 pb-3 print:grid-cols-4">
-          {kpis.map((kpi) =>
-            kpi ? (
-              <div key={kpi.label}>
-                <p className="text-xs font-bold uppercase text-slate-600">{kpi.label}</p>
-                <p className="text-lg font-bold text-black">{formatStatsMoney(kpi.usd)}</p>
-                {kpi.pct != null ? <p className="text-xs text-black">{formatStatsPct(kpi.pct)} of sales</p> : null}
-              </div>
-            ) : null
-          )}
+        <div className="flex items-end justify-between border-b border-slate-300 pb-2">
+          <div>
+            {model.storeName ? <p className="text-[17px] font-bold text-black">{model.storeName}</p> : null}
+            <p className="text-[12.5px] font-semibold text-slate-700">General Store &amp; Department Report</p>
+          </div>
+          <div className="text-right text-[10.5px] text-slate-600">
+            <p className="font-bold text-black">{model.periodLabel}</p>
+            <p>Printed {model.printedAtLabel}</p>
+          </div>
         </div>
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+          1. General Store Metrics (P&amp;L)
+        </p>
         <PrintStoreTable model={model} />
-        <div className="rounded border border-slate-300 p-3 text-sm text-black">
-          <p className="font-bold">Rescued (memo · outside P&amp;L)</p>
-          <p>
-            {formatStatsMoney(model.storeRows.find((r) => r.label === 'Rescued')?.usd ?? null)} · Recovery{' '}
-            {formatStatsPct(model.storeRows.find((r) => r.label === 'Recovery rate')?.pct ?? null)}
-          </p>
+        <div className="grid grid-cols-3 gap-2 break-inside-avoid rounded border border-slate-300 bg-slate-50 p-2">
+          {statsReportBalanceMemoItems(model).map((item) => (
+            <div key={item.key}>
+              <p className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-600">{item.label}</p>
+              <p className="text-[13px] font-bold text-black">{formatStatsMoney(item.usd)}</p>
+              <p className="text-[9.5px] text-slate-500">{item.caption}</p>
+            </div>
+          ))}
         </div>
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-700">2. Metrics by Department</p>
         <PrintDepartmentTable model={model} />
-        <p className="text-xs text-black">{STATS_REPORT_FOOTNOTE}</p>
+        <p className="border-t border-slate-200 pt-2 text-[9.5px] text-slate-500">{STATS_REPORT_FOOTNOTE}</p>
       </div>
     </>
   );
 }
 
 function PrintStoreTable({ model }: { model: StatsReportModel }) {
+  const rows = statsReportPrintPnlRows(model);
   return (
     <table className="w-full text-left text-sm text-black">
       <thead>
@@ -225,9 +230,23 @@ function PrintStoreTable({ model }: { model: StatsReportModel }) {
         </tr>
       </thead>
       <tbody>
-        {model.storeRows.map((row) => (
-          <tr key={row.label} className="border-t border-slate-200">
-            <td className="py-1 pr-2">{row.label}</td>
+        {rows.map((row) => (
+          <tr
+            key={row.key}
+            className={
+              row.emphasis === 'subtotal'
+                ? 'border-y border-slate-400 bg-slate-50 font-bold'
+                : row.emphasis === 'total'
+                  ? 'border-y-2 border-slate-600 font-bold'
+                  : 'border-t border-slate-200'
+            }
+          >
+            <td className="py-1 pr-2">
+              {row.label}
+              {row.subLine ? (
+                <span className="block text-[9.5px] font-normal text-slate-500">{row.subLine}</span>
+              ) : null}
+            </td>
             <td className="py-1 pr-2 text-right font-mono tabular-nums">{formatStatsMoney(row.usd)}</td>
             <td className="py-1 text-right font-mono tabular-nums">{formatStatsPct(row.pct)}</td>
           </tr>
@@ -238,36 +257,59 @@ function PrintStoreTable({ model }: { model: StatsReportModel }) {
 }
 
 function PrintDepartmentTable({ model }: { model: StatsReportModel }) {
+  const total = model.departments.length > 0 ? statsReportDepartmentTotal(model) : null;
   return (
-    <table className="w-full text-left text-xs text-black">
-      <thead>
-        <tr className="border-b border-slate-300">
-          <th className="py-1 pr-1">Department</th>
-          <th className="py-1 pr-1 text-right">Sales</th>
-          <th className="py-1 pr-1 text-right">Margin</th>
-          <th className="py-1 pr-1 text-right">Discard</th>
-          <th className="py-1 pr-1 text-right">Scrap</th>
-          <th className="py-1 pr-1 text-right">After waste</th>
-          <th className="py-1 text-right">After margin</th>
-        </tr>
-      </thead>
-      <tbody>
-        {model.departments.map((row) => (
-          <tr key={row.label} className="border-t border-slate-200">
-            <td className="py-1 pr-1">{row.label}</td>
-            <td className="py-1 pr-1 text-right font-mono tabular-nums">
-              {formatStatsMoney(row.sales.usd)} / {formatStatsPct(row.salesShare.pct)}
-            </td>
-            <td className="py-1 pr-1 text-right font-mono tabular-nums">
-              {formatStatsMoney(row.grossProfit.usd)} / {formatStatsPct(row.margin.pct)}
-            </td>
-            <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(row.discard.usd)}</td>
-            <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(row.scrap.usd)}</td>
-            <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(row.afterWasteProfit.usd)}</td>
-            <td className="py-1 text-right font-mono tabular-nums">{formatStatsPct(row.afterWasteMargin.pct)}</td>
+    <>
+      <table className="w-full text-left text-xs text-black">
+        <thead>
+          <tr className="border-b border-slate-300">
+            <th className="py-1 pr-1">Department</th>
+            <th className="py-1 pr-1 text-right">Sales / Share</th>
+            <th className="py-1 pr-1 text-right">Gross profit / Margin</th>
+            <th className="py-1 pr-1 text-right">Discard</th>
+            <th className="py-1 pr-1 text-right">Scrap</th>
+            <th className="py-1 pr-1 text-right">After waste</th>
+            <th className="py-1 text-right">After margin</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {model.departments.map((row) => (
+            <tr key={row.label} className="border-t border-slate-200">
+              <td className="py-1 pr-1">{row.label}</td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">
+                {formatStatsMoney(row.sales.usd)} / {formatStatsPct(row.salesShare.pct)}
+              </td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">
+                {formatStatsMoney(row.grossProfit.usd)} / {formatStatsPct(row.margin.pct)}
+              </td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(row.discard.usd)}</td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(row.scrap.usd)}</td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">
+                {formatStatsMoney(row.afterWasteProfit.usd)}
+              </td>
+              <td className="py-1 text-right font-mono tabular-nums">{formatStatsPct(row.afterWasteMargin.pct)}</td>
+            </tr>
+          ))}
+          {total ? (
+            <tr className="border-y-2 border-slate-600 font-bold">
+              <td className="py-1 pr-1">{total.label}</td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">
+                {formatStatsMoney(total.sales.usd)} / {formatStatsPct(total.salesShare.pct)}
+              </td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">
+                {formatStatsMoney(total.grossProfit.usd)} / {formatStatsPct(total.margin.pct)}
+              </td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(total.discard.usd)}</td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">{formatStatsMoney(total.scrap.usd)}</td>
+              <td className="py-1 pr-1 text-right font-mono tabular-nums">
+                {formatStatsMoney(total.afterWasteProfit.usd)}
+              </td>
+              <td className="py-1 text-right font-mono tabular-nums">{formatStatsPct(total.afterWasteMargin.pct)}</td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      {total ? <p className="text-[10px] text-slate-600">{STATS_REPORT_DEPARTMENT_NOTE}</p> : null}
+    </>
   );
 }

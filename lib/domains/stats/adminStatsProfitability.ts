@@ -141,6 +141,8 @@ export function departmentProfitability(
 }
 
 export type StoreProfitability = {
+  /** Sum of department cogs, same rows as grossProfit. null when sales/departments are unavailable. */
+  cogs?: number | null;
   grossProfit: number | null;
   discardCost: number | null;
   scrapCost: number | null;
@@ -176,6 +178,7 @@ export function storeProfitability(input: {
 
   if (sales == null || departments == null || departments === undefined) {
     return {
+      cogs: null,
       grossProfit: null,
       discardCost: null,
       scrapCost: null,
@@ -205,16 +208,19 @@ export function storeProfitability(input: {
   }
 
   let grossProfit = 0;
+  let cogsSum = 0;
   let marginSalesSum = 0;
   let discardCost = 0;
   let scrapCost = 0;
   for (const row of departments) {
     grossProfit += row.marginSales - row.cogs;
+    cogsSum += row.cogs;
     marginSalesSum += row.marginSales;
     discardCost += row.discardDollars;
     scrapCost += row.scrapDollars;
   }
   grossProfit = round2(grossProfit);
+  const cogs = round2(cogsSum);
   discardCost = round2(discardCost);
   scrapCost = round2(scrapCost);
 
@@ -247,6 +253,7 @@ export function storeProfitability(input: {
   const costCoveragePct = sales > 0 ? pctOf(marginSalesSum, sales) : null;
 
   return {
+    cogs,
     grossProfit,
     discardCost,
     scrapCost,

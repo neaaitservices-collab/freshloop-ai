@@ -8,6 +8,35 @@ export const STATS_REPORT_FOOTNOTE =
 
 type MetricCell = { usd: number | null; pct: number | null; note?: string };
 
+export type StatsReportSection = 'pnl' | 'balance' | 'memo';
+
+export const STATS_REPORT_DEPARTMENT_NOTE =
+  'After waste = gross profit − discard − scrap. Excludes count variance.';
+
+export type StatsReportPrintPnlRow = {
+  key:
+    | 'netSales'
+    | 'cogs'
+    | 'grossProfit'
+    | 'knownWaste'
+    | 'netCountVariance'
+    | 'totalShrink'
+    | 'grossProfitAfterShrink';
+  label: string;
+  usd: number | null;
+  pct: number | null;
+  subLine?: string;
+  emphasis?: 'subtotal' | 'total';
+  pilot?: boolean;
+};
+
+export type StatsReportBalanceItem = {
+  key: 'inventory' | 'unexplained' | 'rescued';
+  label: string;
+  usd: number | null;
+  caption: string;
+};
+
 export type StatsReportStoreRow = {
   label: string;
   usd: number | null;
@@ -15,6 +44,9 @@ export type StatsReportStoreRow = {
   basisNote?: string;
   pilot?: boolean;
   memo?: boolean;
+  section?: StatsReportSection;
+  stockHandledPct?: number | null;
+  subLine?: string;
 };
 
 export type StatsReportDepartmentRow = {
@@ -67,6 +99,178 @@ function numCell(n: number | null): string | number {
   return n;
 }
 
+function findStoreRow(model: StatsReportModel, label: string): StatsReportStoreRow | undefined {
+  return model.storeRows.find((r) => r.label === label);
+}
+
+export function statsReportRowsBySection(
+  model: StatsReportModel,
+  section: StatsReportSection
+): StatsReportStoreRow[] {
+  return model.storeRows.filter((row) => (row.section ?? 'pnl') === section);
+}
+
+export function statsReportPrintPnlRows(model: StatsReportModel): StatsReportPrintPnlRow[] {
+  const pick = (label: string) => findStoreRow(model, label);
+  const netSales = pick('Net sales');
+  const cogsRow = pick('Cost of goods sold (COGS)');
+  const gp = pick('Gross profit (before shrink)');
+  const knownTotal = pick('Known waste (total)');
+  const discard = pick('Product discard (at cost)');
+  const scrap = pick('Scrap buckets (at cost)');
+  const countNet = pick('Count variance (net)');
+  const loss = pick('Gross count loss');
+  const gain = pick('Gross count gain');
+  const shrink = pick('Total shrink');
+  const gpAfter = pick('Gross profit after shrink');
+
+  let knownSub: string | undefined;
+  if (discard?.usd != null && scrap?.usd != null) {
+    knownSub = `Product discard ${formatStatsMoney(discard.usd)} (${formatStatsPct(discard.pct)}) · Scrap buckets ${formatStatsMoney(scrap.usd)} (${formatStatsPct(scrap.pct)})`;
+  }
+
+  let varianceSub: string | undefined;
+  if (loss?.usd != null && gain?.usd != null) {
+    varianceSub = `Count loss ${formatStatsMoney(loss.usd)} · Count gain ${formatStatsMoney(gain.usd)}`;
+  }
+
+  let shrinkSub = 'Known waste + net count loss';
+  if (shrink?.stockHandledPct != null) {
+    shrinkSub += ` · ${formatStatsPct(shrink.stockHandledPct)} of stock handled (pilot mode, sales < $1,000)`;
+  }
+
+  return [
+    {
+      key: 'netSales',
+      label: 'Net sales',
+      usd: netSales?.usd ?? null,
+      pct: netSales?.pct ?? null,
+    },
+    {
+      key: 'cogs',
+      label: 'Cost of goods sold (COGS)',
+      usd: cogsRow?.usd ?? null,
+      pct: cogsRow?.pct ?? null,
+      subLine: cogsRow?.subLine,
+    },
+    {
+      key: 'grossProfit',
+      label: 'Gross profit (before shrink)',
+      usd: gp?.usd ?? null,
+      pct: gp?.pct ?? null,
+      emphasis: 'subtotal',
+    },
+    {
+      key: 'knownWaste',
+      label: 'Known waste',
+      usd: knownTotal?.usd ?? null,
+      pct: knownTotal?.pct ?? null,
+      subLine: knownSub,
+    },
+    {
+      key: 'netCountVariance',
+      label: 'Net count variance',
+      usd: countNet?.usd ?? null,
+      pct: countNet?.pct ?? null,
+      subLine: varianceSub,
+    },
+    {
+      key: 'totalShrink',
+      label: 'Total shrink',
+      usd: shrink?.usd ?? null,
+      pct: shrink?.pct ?? null,
+      pilot: shrink?.pilot,
+      subLine: shrinkSub,
+    },
+    {
+      key: 'grossProfitAfterShrink',
+      label: 'Gross profit after shrink',
+      usd: gpAfter?.usd ?? null,
+      pct: gpAfter?.pct ?? null,
+      emphasis: 'total',
+    },
+  ];
+}
+
+export function statsReportBalanceMemoItems(model: StatsReportModel): StatsReportBalanceItem[] {
+  const unexplained = findStoreRow(model, 'Unexplained loss (last count)');
+  const inventory = findStoreRow(model, 'Inventory value (on hand now)');
+  const rescued = findStoreRow(model, 'Rescued');
+  const recovery = findStoreRow(model, 'Recovery rate');
+
+  const unexplainedCaption =
+    unexplained?.pct != null
+      ? `${formatStatsPct(unexplained.pct)} of sales · audit note`
+      : 'audit note';
+
+  const rescuedCaption =
+    recovery?.pct != null
+      ? `${formatStatsPct(recovery.pct)} recovery of waste + rescued`
+      : 'memo · outside P&L';
+
+  return [
+    {
+      key: 'inventory',
+      label: 'Inventory on hand',
+      usd: inventory?.usd ?? null,
+      caption: 'Current stock value · outside P&L',
+    },
+    {
+      key: 'unexplained',
+      label: 'Unexplained loss (last count)',
+      usd: unexplained?.usd ?? null,
+      caption: unexplainedCaption,
+    },
+    {
+      key: 'rescued',
+      label: 'Rescued (memo)',
+      usd: rescued?.usd ?? null,
+      caption: rescuedCaption,
+    },
+  ];
+}
+
+export function statsReportDepartmentTotal(model: StatsReportModel): StatsReportDepartmentRow {
+  let totalSales = 0;
+  let totalGross = 0;
+  let totalDiscard = 0;
+  let totalScrap = 0;
+  let totalWaste = 0;
+  let totalAfter = 0;
+  for (const d of model.departments) {
+    totalSales += d.sales.usd ?? 0;
+    totalGross += d.grossProfit.usd ?? 0;
+    totalDiscard += d.discard.usd ?? 0;
+    totalScrap += d.scrap.usd ?? 0;
+    totalWaste += d.knownWaste.usd ?? 0;
+    totalAfter += d.afterWasteProfit.usd ?? 0;
+  }
+  totalSales = Number(totalSales.toFixed(2));
+  totalGross = Number(totalGross.toFixed(2));
+  totalDiscard = Number(totalDiscard.toFixed(2));
+  totalScrap = Number(totalScrap.toFixed(2));
+  totalWaste = Number(totalWaste.toFixed(2));
+  totalAfter = Number(totalAfter.toFixed(2));
+
+  const marginPct = totalSales > 0 ? Number(((totalGross / totalSales) * 100).toFixed(2)) : null;
+  const wastePct = totalSales > 0 ? Number(((totalWaste / totalSales) * 100).toFixed(2)) : null;
+  const afterMarginPct = totalSales > 0 ? Number(((totalAfter / totalSales) * 100).toFixed(2)) : null;
+
+  return {
+    label: 'Store total',
+    sales: { usd: totalSales, pct: null },
+    salesShare: { usd: null, pct: totalSales > 0 ? 100 : null },
+    grossProfit: { usd: totalGross, pct: marginPct },
+    margin: { usd: null, pct: marginPct },
+    discard: { usd: totalDiscard, pct: null },
+    scrap: { usd: totalScrap, pct: null },
+    knownWaste: { usd: totalWaste, pct: wastePct },
+    wastePct: { usd: null, pct: wastePct },
+    afterWasteProfit: { usd: totalAfter, pct: null },
+    afterWasteMargin: { usd: null, pct: afterMarginPct },
+  };
+}
+
 export function buildStatsReportModel(input: {
   storeName: string;
   periodLabel: string;
@@ -83,43 +287,94 @@ export function buildStatsReportModel(input: {
   const pct = (value: number | null) =>
     sales != null && sales > 0 && value != null ? (value / sales) * 100 : null;
 
+  const cogsSubLine =
+    p.costCoveragePct != null && p.costCoveragePct < 99.95
+      ? `Cost data covers ${formatStatsPct(p.costCoveragePct)} of sales · gross profit uses covered sales only`
+      : undefined;
+
   const storeRows: StatsReportStoreRow[] = [
-    { label: 'Net sales', usd: sales, pct: sales != null && sales > 0 ? 100 : null },
-    { label: 'Gross profit (before shrink)', usd: p.grossProfit, pct: pct(p.grossProfit) },
-    { label: 'Product discard (at cost)', usd: p.discardCost, pct: pct(p.discardCost) },
-    { label: 'Scrap buckets (at cost)', usd: p.scrapCost, pct: pct(p.scrapCost) },
-    { label: 'Known waste (total)', usd: p.knownWasteCost, pct: pct(p.knownWasteCost) },
+    { label: 'Net sales', usd: sales, pct: sales != null && sales > 0 ? 100 : null, section: 'pnl' },
+    {
+      label: 'Cost of goods sold (COGS)',
+      usd: p.cogs ?? null,
+      pct: pct(p.cogs ?? null),
+      subLine: cogsSubLine,
+      section: 'pnl',
+    },
+    {
+      label: 'Gross profit (before shrink)',
+      usd: p.grossProfit,
+      pct: pct(p.grossProfit),
+      section: 'pnl',
+    },
+    {
+      label: 'Product discard (at cost)',
+      usd: p.discardCost,
+      pct: pct(p.discardCost),
+      section: 'pnl',
+    },
+    {
+      label: 'Scrap buckets (at cost)',
+      usd: p.scrapCost,
+      pct: pct(p.scrapCost),
+      section: 'pnl',
+    },
+    {
+      label: 'Known waste (total)',
+      usd: p.knownWasteCost,
+      pct: pct(p.knownWasteCost),
+      section: 'pnl',
+    },
     {
       label: 'Count variance (net)',
       usd: p.countVarianceNet,
       pct: pct(p.countVarianceNet),
+      section: 'pnl',
     },
-    { label: 'Gross count loss', usd: p.grossCountLoss, pct: pct(p.grossCountLoss) },
-    { label: 'Gross count gain', usd: p.grossCountGain, pct: pct(p.grossCountGain) },
-    { label: 'Net count loss (used in shrink)', usd: p.netCountLoss, pct: pct(p.netCountLoss) },
+    {
+      label: 'Gross count loss',
+      usd: p.grossCountLoss,
+      pct: pct(p.grossCountLoss),
+      section: 'pnl',
+    },
+    {
+      label: 'Gross count gain',
+      usd: p.grossCountGain,
+      pct: pct(p.grossCountGain),
+      section: 'pnl',
+    },
+    {
+      label: 'Net count loss (used in shrink)',
+      usd: p.netCountLoss,
+      pct: pct(p.netCountLoss),
+      section: 'pnl',
+    },
     {
       label: 'Total shrink',
       usd: p.totalShrinkCost,
-      pct: p.shrinkPct,
+      pct: pct(p.totalShrinkCost),
+      stockHandledPct: p.shrinkMode === 'pilot' ? p.shrinkPct : null,
       basisNote: p.shrinkBasisLabel,
       pilot: p.shrinkMode === 'pilot',
+      section: 'pnl',
     },
     {
       label: 'Gross profit after shrink',
       usd: p.grossProfitAfterShrink,
-      pct: p.adjustedGrossMarginPct,
+      pct: pct(p.grossProfitAfterShrink),
+      section: 'pnl',
     },
     {
       label: 'Unexplained loss (last count)',
       usd: input.unexplainedLoss,
       pct: pct(input.unexplainedLoss),
-      memo: true,
+      section: 'balance',
     },
     {
       label: 'Inventory value (on hand now)',
       usd: input.inventoryValue,
       pct: null,
-      memo: true,
+      section: 'balance',
     },
     {
       label: 'Rescued',
@@ -127,12 +382,15 @@ export function buildStatsReportModel(input: {
       pct: null,
       memo: true,
       basisNote: 'OUTSIDE P&L',
+      section: 'memo',
     },
     {
       label: 'Recovery rate',
       usd: null,
       pct: p.recoveryRatePct,
       memo: true,
+      basisNote: 'of known waste + rescued',
+      section: 'memo',
     },
   ];
 
@@ -181,13 +439,53 @@ export function buildStatsReportCsv(model: StatsReportModel): string {
   lines.push(crlf(['Store summary']));
   lines.push(crlf(['Metric', 'Amount (CAD)', '% of sales', 'Basis / note']));
   lines.push('');
-  for (const row of model.storeRows) {
+  for (const row of statsReportRowsBySection(model, 'pnl')) {
     const note = [row.basisNote, row.pilot ? 'PILOT' : null, row.memo ? 'MEMO' : null]
       .filter(Boolean)
       .join(' · ');
     lines.push(
       crlf([row.label, numCell(row.usd), row.pct != null ? numCell(Number(row.pct.toFixed(1))) : '', note])
     );
+  }
+  const shrinkPilotRow = model.storeRows.find((r) => r.label === 'Total shrink');
+  if (shrinkPilotRow?.stockHandledPct != null) {
+    lines.push('');
+    lines.push(crlf(['Shrink basis (% of stock handled)']));
+    lines.push(crlf(['Metric', 'Value', 'Basis']));
+    lines.push(
+      crlf([
+        'Total shrink % of stock handled',
+        numCell(Number(shrinkPilotRow.stockHandledPct.toFixed(1))),
+        '% of stock handled',
+      ])
+    );
+  }
+  lines.push('');
+  lines.push(crlf(['Balance & Audit Notes (outside P&L)']));
+  lines.push(crlf(['Metric', 'Amount (CAD)', '% of sales', 'Basis / note']));
+  lines.push('');
+  for (const row of statsReportRowsBySection(model, 'balance')) {
+    const note = [row.basisNote, row.pilot ? 'PILOT' : null, row.memo ? 'MEMO' : null]
+      .filter(Boolean)
+      .join(' · ');
+    lines.push(
+      crlf([row.label, numCell(row.usd), row.pct != null ? numCell(Number(row.pct.toFixed(1))) : '', note])
+    );
+  }
+  lines.push('');
+  lines.push(crlf(['Memo (outside P&L)']));
+  lines.push(crlf(['Metric', 'Value', 'Unit', 'Basis / note']));
+  lines.push('');
+  for (const row of statsReportRowsBySection(model, 'memo')) {
+    const note = [row.basisNote, row.memo ? 'MEMO' : null].filter(Boolean).join(' · ');
+    const isPct = row.label === 'Recovery rate';
+    const value = isPct
+      ? row.pct != null
+        ? numCell(Number(row.pct.toFixed(1)))
+        : ''
+      : numCell(row.usd);
+    const unit = isPct ? '%' : row.usd != null ? 'CAD' : '';
+    lines.push(crlf([row.label, value, unit, note]));
   }
   lines.push('');
   lines.push(crlf(['Stats by department']));
@@ -207,19 +505,7 @@ export function buildStatsReportCsv(model: StatsReportModel): string {
     ])
   );
   lines.push('');
-  let totalSales = 0;
-  let totalGross = 0;
-  let totalDiscard = 0;
-  let totalScrap = 0;
-  let totalWaste = 0;
-  let totalAfter = 0;
   for (const d of model.departments) {
-    totalSales += d.sales.usd ?? 0;
-    totalGross += d.grossProfit.usd ?? 0;
-    totalDiscard += d.discard.usd ?? 0;
-    totalScrap += d.scrap.usd ?? 0;
-    totalWaste += d.knownWaste.usd ?? 0;
-    totalAfter += d.afterWasteProfit.usd ?? 0;
     lines.push(
       crlf([
         d.label,
@@ -236,21 +522,23 @@ export function buildStatsReportCsv(model: StatsReportModel): string {
       ])
     );
   }
+  const storeTotal = statsReportDepartmentTotal(model);
   lines.push(
     crlf([
-      'Store total',
-      numCell(totalSales),
-      '',
-      numCell(totalGross),
-      '',
-      numCell(totalDiscard),
-      numCell(totalScrap),
-      numCell(totalWaste),
-      '',
-      numCell(totalAfter),
-      '',
+      storeTotal.label,
+      numCell(storeTotal.sales.usd),
+      numCell(storeTotal.salesShare.pct),
+      numCell(storeTotal.grossProfit.usd),
+      numCell(storeTotal.margin.pct),
+      numCell(storeTotal.discard.usd),
+      numCell(storeTotal.scrap.usd),
+      numCell(storeTotal.knownWaste.usd),
+      numCell(storeTotal.wastePct.pct),
+      numCell(storeTotal.afterWasteProfit.usd),
+      numCell(storeTotal.afterWasteMargin.pct),
     ])
   );
+  lines.push(crlf(['Note', STATS_REPORT_DEPARTMENT_NOTE]));
   return lines.join('\r\n');
 }
 

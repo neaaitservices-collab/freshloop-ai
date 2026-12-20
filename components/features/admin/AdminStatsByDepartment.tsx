@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { DepartmentStatsModal } from '@/components/features/admin/DepartmentStatsModal';
 import type { DepartmentProfitability } from '@/lib/domains/stats/adminStatsProfitability';
+import { STATS_REPORT_DEPARTMENT_NOTE } from '@/lib/domains/stats/adminStatsReportExport';
 import {
   STORE_TOTAL_DEPARTMENT_ID,
   departmentListHeadline,
@@ -168,6 +169,7 @@ export function AdminStatsByDepartment({
               ) : null}
             </ul>
           )}
+          <p className="pt-3 text-xs font-semibold text-slate-400">{STATS_REPORT_DEPARTMENT_NOTE}</p>
           <p className="pt-3 text-xs font-semibold text-slate-500">
             Discard and scrap at cost. Scrap buckets have no department of their own and are counted in Kitchen. In %
             mode Sales is the share of store sales; other percentages are of that department&apos;s sales.
