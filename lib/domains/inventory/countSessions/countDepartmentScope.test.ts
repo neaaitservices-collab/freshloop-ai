@@ -30,13 +30,23 @@ test('unified departments: effectiveScopeDepartment falls back to enum', () => {
   assert.equal(effectiveScopeDepartment({ scopeDepartment: 'DAIRY', scopeDepartmentCode: null }), 'DAIRY');
 });
 
-test('unified departments: effectiveRequestDepartments unions and dedupes', () => {
+test('unified departments: effectiveRequestDepartments uses departmentCodes when present', () => {
   assert.deepEqual(
     effectiveRequestDepartments({
-      departmentCodes: ['A', 'B'],
-      departments: ['B', 'C'],
+      departmentCodes: ['A', 'B', 'A'],
+      departments: ['B', 'C', 'UNCATEGORIZED'],
     }),
-    ['A', 'B', 'C']
+    ['A', 'B']
+  );
+});
+
+test('unified departments: effectiveRequestDepartments custom-only excludes UNCATEGORIZED enum leak', () => {
+  assert.deepEqual(
+    effectiveRequestDepartments({
+      departmentCodes: ['FRESH_MEALS'],
+      departments: ['UNCATEGORIZED'],
+    }),
+    ['FRESH_MEALS']
   );
 });
 

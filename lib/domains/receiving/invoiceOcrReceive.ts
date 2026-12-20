@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { receivingDepartment, receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepartment';
+import { receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepartment';
 import { departmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 import {
   applyOcrDraftResolutions,
@@ -330,10 +330,8 @@ function gapResolutions(
     const line = payload.lines[item.index];
     const department = receivingDepartmentCode(item.department, knownDepartmentCodes);
     if (!line || !department) continue;
-    const enumDepartment = receivingDepartment(department);
-    if (!enumDepartment) continue;
     if (line.department_assumed || !line.department) {
-      lines.push({ index: item.index, department: enumDepartment });
+      lines.push({ index: item.index, department });
     }
   }
   return lines.length > 0 ? { lines } : {};
@@ -584,7 +582,9 @@ export async function receiveAcceptedInvoiceOcr(input: {
       index: edit.index,
       line_name: edit.line_name,
       quantity: edit.quantity,
-      department: edit.department ? receivingDepartment(edit.department) ?? undefined : undefined,
+      department: edit.department
+        ? receivingDepartmentCode(edit.department, knownDepartmentCodes) ?? undefined
+        : undefined,
       unit_cost: edit.unit_cost,
       case_pack_size: edit.case_pack_size,
       product_id: edit.product_id,

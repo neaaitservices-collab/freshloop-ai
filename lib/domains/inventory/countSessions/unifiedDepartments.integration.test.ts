@@ -7,6 +7,8 @@ import { isFullCountSession } from '@/lib/domains/inventory/countSessions/cycleC
 import {
   createCountRequest,
   findLinkableCountRequest,
+  linkCountSessionToRequest,
+  touchCountRequestOnApprove,
 } from '@/lib/domains/inventory/countSessions/countRequests';
 import { createCountSession } from '@/lib/domains/inventory/countSessions/countSessions';
 import { torontoToday } from '@/lib/domains/stats/storeTime';
@@ -163,4 +165,63 @@ test('unified departments integration on PG', { skip }, async (t) => {
       }),
     (error: unknown) => error instanceof Error && error.message === 'Invalid department.'
   );
+});
+
+test('unified departments: custom-only count request completes after approved session', { skip }, async (t) => {
+  let connected = true;
+  await connectIntegrationDbOrSkip(() => prisma.$connect(), (message) => {
+    connected = false;
+    t.skip(message);
+  });
+  if (!connected) return;
+  await ensureCountSessionsFixtureStore();
+
+  const suffix = stamp();
+  const customCode = `UD_ONLY_${suffix}`.replace(/[^A-Z0-9_]/g, '_').slice(0, 32);
+  const managerId = `mgr-only-${suffix}`;
+
+  const customRef = await departmentAdminDb.insert({
+    code: customCode,
+    name: `Only ${suffix}`,
+    active: true,
+    sortOrder: 9979,
+  });
+
+  t.after(async () => {
+    await prisma.countSession.deleteMany({ where: { scopeDepartmentCode: customCode } });
+    await prisma.countRequest.deleteMany({ where: { departmentCodes: { has: customCode } } });
+    await prisma.departmentRef.deleteMany({ where: { id: customRef.id } }).catch(() => undefined);
+  });
+
+  const request = await createCountRequest({
+    actorId: managerId,
+    dueDate: torontoToday(),
+    scope: 'DEPARTMENTS',
+    departments: [customCode],
+  });
+  assert.deepEqual(request.departments, [customCode]);
+
+  const session = await createCountSession({
+    actorId: managerId,
+    scopeDepartment: customCode,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    await linkCountSessionToRequest(tx, {
+      sessionId: session.id,
+      requestId: request.id,
+      scope: 'DEPARTMENTS',
+    });
+    await tx.countSession.update({
+      where: { id: session.id },
+      data: { status: 'APPROVED', countRequestId: request.id },
+    });
+    await touchCountRequestOnApprove(tx, {
+      sessionId: session.id,
+      countRequestId: request.id,
+    });
+  });
+
+  const done = await prisma.countRequest.findUniqueOrThrow({ where: { id: request.id } });
+  assert.equal(done.status, 'COMPLETED');
 });

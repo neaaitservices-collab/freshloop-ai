@@ -14,16 +14,18 @@ export function effectiveRequestDepartments(row: {
   departments: readonly string[];
   departmentCodes?: readonly string[];
 }): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const push = (code: string) => {
-    if (!code || seen.has(code)) return;
-    seen.add(code);
-    out.push(code);
-  };
-  for (const code of row.departmentCodes ?? []) push(code);
-  for (const code of row.departments) push(code);
-  return out;
+  const codes = row.departmentCodes ?? [];
+  if (codes.length > 0) {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const code of codes) {
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      out.push(code);
+    }
+    return out;
+  }
+  return [...row.departments];
 }
 
 export function planCountScopeWrite(

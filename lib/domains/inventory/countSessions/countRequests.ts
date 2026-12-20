@@ -242,15 +242,20 @@ async function departmentHasApprovedSession(
   requestId: string,
   department: string
 ): Promise<boolean> {
+  const isBuiltInDepartment = (Object.values(Department) as string[]).includes(department);
+  const scopeMatch: Prisma.CountSessionWhereInput[] = [{ scopeDepartmentCode: department }];
+  if (isBuiltInDepartment) {
+    scopeMatch.push({
+      scopeDepartmentCode: null,
+      scopeDepartment: department as Department,
+    });
+  }
   const hit = await tx.countSession.findFirst({
     where: {
       countRequestId: requestId,
       scopeLocation: null,
       status: 'APPROVED',
-      OR: [
-        { scopeDepartmentCode: department },
-        { scopeDepartmentCode: null, scopeDepartment: department as Department },
-      ],
+      OR: scopeMatch,
     },
     select: { id: true },
   });

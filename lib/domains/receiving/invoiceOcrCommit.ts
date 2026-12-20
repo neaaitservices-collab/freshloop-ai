@@ -9,7 +9,10 @@ import {
   loadDepartmentWriteRefs,
   planDepartmentWrite,
 } from '@/lib/domains/inventory/departmentWrite';
-import { receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepartment';
+import {
+  activeReceivingDepartmentCodes,
+  receivingDepartmentCode,
+} from '@/lib/domains/inventory/receivingDepartment';
 import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import {
@@ -943,6 +946,8 @@ export async function commitInvoiceOcrReceipts(input: {
     managerPriceOverride: input.managerPriceOverride,
     priceOverrideAuditNote: priceOverrideNote,
   });
+  const receivingDepartmentRefs = await loadDepartmentWriteRefs(prisma);
+  const knownDepartmentCodes = activeReceivingDepartmentCodes(receivingDepartmentRefs);
   const existingProductIds = [
     ...new Set(
       confirmedItems
@@ -1034,7 +1039,7 @@ export async function commitInvoiceOcrReceipts(input: {
               { committed: false }
             );
           }
-          storedLines = readStoredDraftLines(held?.payload);
+          storedLines = readStoredDraftLines(held?.payload, knownDepartmentCodes);
           assertStoredDraftPrices(storedLines);
           await assertManagerNotStocked(
             input.staffId,
