@@ -1,4 +1,4 @@
-# FreshLoop AI — Developer guide
+# FreshLoop — Developer guide
 
 Technical overview for engineers working in this repo: architecture, data model, API surface, domain modules, and where legacy demo code still appears.
 

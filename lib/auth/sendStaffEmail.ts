@@ -9,7 +9,7 @@ type SendEmailInput = {
 
 export async function sendStaffEmail(input: SendEmailInput): Promise<{ sent: boolean; devLogged?: boolean }> {
   const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.EMAIL_FROM ?? 'FreshLoop AI <onboarding@resend.dev>';
+  const from = process.env.EMAIL_FROM ?? 'FreshLoop <onboarding@resend.dev>';
 
   if (!apiKey) {
     if (process.env.NODE_ENV === 'development') {
