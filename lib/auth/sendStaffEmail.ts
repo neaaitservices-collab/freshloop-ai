@@ -1,3 +1,5 @@
+import { escapeHtml } from '@/lib/security/escapeHtml';
+
 type SendEmailInput = {
   to: string;
   subject: string;
@@ -34,7 +36,7 @@ export async function sendStaffEmail(input: SendEmailInput): Promise<{ sent: boo
       to: [input.to],
       subject: input.subject,
       text: input.text,
-      html: input.html ?? `<pre style="font-family:sans-serif">${input.text}</pre>`,
+      html: input.html ?? `<pre style="font-family:sans-serif">${escapeHtml(input.text)}</pre>`,
     }),
   });
 

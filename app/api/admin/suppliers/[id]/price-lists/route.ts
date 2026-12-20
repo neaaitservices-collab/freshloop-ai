@@ -122,7 +122,7 @@ async function parseUploadFilePayload(
     const parsed = await parsePriceListImageBuffer(buffer);
     return { ...parsed, reviewFlow: true };
   }
-  const parsed = parsePriceListUpload({ fileName, csvText, fileBase64 });
+  const parsed = await parsePriceListUpload({ fileName, csvText, fileBase64 });
   return { ...parsed, reviewFlow: false };
 }
 

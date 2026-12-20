@@ -5,6 +5,7 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { forgotPasswordBodySchema } from '@/lib/security/schemas/auth';
 import { assertMutationRateLimit, clientIpKey } from '@/lib/security/rateLimit';
+import { escapeHtml } from '@/lib/security/escapeHtml';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
           '',
           'If you did not request this, ignore this email.',
         ].join('\n'),
-        html: `<p>You asked to reset your FreshLoop staff password.</p><p><a href="${link}">Reset password</a></p><p>This link expires in 1 hour.</p>`,
+        html: `<p>You asked to reset your FreshLoop staff password.</p><p><a href="${escapeHtml(link)}">Reset password</a></p><p>This link expires in 1 hour.</p>`,
       });
     } catch (error) {
       console.warn('[FreshLoop] Forgot-password email failed', {
@@ -60,14 +61,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const isDev = process.env.NODE_ENV === 'development';
     return NextResponse.json({
       success: true,
-      message: emailResult.devLogged
-        ? 'Email is not configured (no RESEND_API_KEY). Use the reset link below — it was not sent to your inbox.'
-        : GENERIC_OK,
-      ...(process.env.NODE_ENV === 'development' && emailResult.devLogged
-        ? { devResetLink: link }
-        : {}),
+      message:
+        isDev && emailResult.devLogged
+          ? 'Email is not configured (no RESEND_API_KEY). Use the reset link below — it was not sent to your inbox.'
+          : GENERIC_OK,
+      ...(isDev && emailResult.devLogged ? { devResetLink: link } : {}),
     });
   } catch (error) {
     return apiErrorFromUnknown(error, 'Could not send reset email.');
