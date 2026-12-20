@@ -14,6 +14,7 @@ import { getStockLevels } from '@/lib/domains/inventory/stock';
 import type { AdminPeriodFigures, DepartmentAlert, StoreStats } from '@/lib/domains/stats/storeStatsTypes';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import { logServerError } from '@/lib/domains/ai/apiError';
+import { loadApprovedCountVarianceForRange } from '@/lib/domains/inventory/countSessions/countVarianceSummary';
 import { unexplainedLossSinceLastApprovedCount } from '@/lib/domains/inventory/countSessions/lossReport';
 import { rescueRatePct } from '@/lib/domains/stats/rescueCards';
 import {
@@ -434,7 +435,7 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment, margin] =
+  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment, margin, countVariance] =
     await Promise.all([
       loadPeriodRescueTotals(range),
       loadPeriodScrapTotals(range, scrapInputs),
@@ -444,6 +445,10 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
         rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
       ),
       loadAdminSalesMargin(range),
+      loadApprovedCountVarianceForRange(range).catch((error: unknown) => {
+        logServerError('store-stats.period-count-variance', error);
+        return null;
+      }),
     ]);
   return {
     rescuedValue: money(rescue.rescued),
@@ -455,6 +460,8 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     wasteByDepartment,
     marginPct: margin.marginPct,
     marginSales: margin.marginSales,
+    countLossDollars: countVariance?.lossDollars ?? null,
+    countGainDollars: countVariance?.gainDollars ?? null,
   };
 }
 

@@ -127,7 +127,15 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
     : [];
   const marginSales = Number(row.marginSales ?? 0);
   const marginPct = row.marginPct == null ? null : Number(row.marginPct);
+  const countLossDollars = row.countLossDollars == null ? null : Number(row.countLossDollars);
+  const countGainDollars = row.countGainDollars == null ? null : Number(row.countGainDollars);
   if (!Number.isFinite(marginSales) || (marginPct != null && !Number.isFinite(marginPct))) {
+    return null;
+  }
+  if (
+    (countLossDollars != null && !Number.isFinite(countLossDollars)) ||
+    (countGainDollars != null && !Number.isFinite(countGainDollars))
+  ) {
     return null;
   }
   return {
@@ -140,6 +148,8 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
     wasteByDepartment,
     marginPct,
     marginSales,
+    countLossDollars,
+    countGainDollars,
   };
 }
 

@@ -112,6 +112,12 @@ export function WasteByDepartmentTable({
   );
 }
 
+function countVarianceNetLabel(net: number): string {
+  if (net === 0) return formatScoreMoney(0, 2);
+  const magnitude = formatScoreMoney(Math.abs(net), 2);
+  return net > 0 ? `+${magnitude}` : `−${magnitude}`;
+}
+
 export function StatsScorecardRows({
   rescued,
   inventoryValue,
@@ -120,6 +126,8 @@ export function StatsScorecardRows({
   wastePctStockHandled = null,
   totalWasteValue = null,
   unexplainedLossLastCount = null,
+  countLossDollars = null,
+  countGainDollars = null,
 }: {
   rescued: number | null;
   /** Live on-hand dollars. Not the date-range rescued or sales figure. */
@@ -130,7 +138,19 @@ export function StatsScorecardRows({
   totalWasteValue?: number | null;
   /** Undefined while stats are loading; null when the metric could not be loaded. */
   unexplainedLossLastCount?: number | null;
+  countLossDollars?: number | null;
+  countGainDollars?: number | null;
 }) {
+  const countVariancePending = periodPending;
+  const countVarianceUnavailable = countLossDollars == null || countGainDollars == null;
+  const countVarianceNet = countVarianceUnavailable
+    ? null
+    : Number((countGainDollars - countLossDollars).toFixed(2));
+  const lossLabel = countLossDollars == null ? '—' : formatScoreMoney(countLossDollars, 2);
+  const gainLabel = countGainDollars == null ? '—' : formatScoreMoney(countGainDollars, 2);
+  const countVarianceDetail = countVarianceUnavailable
+    ? 'Counts approved in this range'
+    : `Loss ${lossLabel} · Gain ${gainLabel} · counts approved in range`;
   return (
     <div>
       <Row
@@ -153,6 +173,19 @@ export function StatsScorecardRows({
             '—'
           ) : (
             formatScoreMoney(unexplainedLossLastCount, 2)
+          )
+        }
+      />
+      <Row
+        label="Count variance (net)"
+        detail={countVarianceDetail}
+        value={
+          countVariancePending ? (
+            <Pulse />
+          ) : countVarianceUnavailable || countVarianceNet == null ? (
+            '—'
+          ) : (
+            countVarianceNetLabel(countVarianceNet)
           )
         }
       />
@@ -339,6 +372,8 @@ function AdminStatsLive({
             wastePctStockHandled={wastePctStockHandled}
             totalWasteValue={wasteDollars}
             unexplainedLossLastCount={stats ? stats.unexplainedLossLastCount : undefined}
+            countLossDollars={visibleFigures?.countLossDollars ?? null}
+            countGainDollars={visibleFigures?.countGainDollars ?? null}
           />
         </div>
       </DashboardCard>

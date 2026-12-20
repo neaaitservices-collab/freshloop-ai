@@ -6,6 +6,7 @@ import {
   torontoYmd,
   type StoreInstantRange,
 } from '@/lib/domains/stats/storeTime';
+import { loadCountLossForLatestApprovedSession } from '@/lib/domains/inventory/countSessions/countVarianceSummary';
 import { loadOpenVendorCreditsSummary } from '@/lib/domains/inventory/countSessions/openCreditsTotal';
 
 export type LossReportRangeKey = 'today' | '7d' | '30d' | '90d' | 'mtd' | 'custom';
@@ -120,18 +121,11 @@ export async function unexplainedLossSinceLastApprovedCount(): Promise<number> {
   const last = await prisma.countSession.findFirst({
     where: { status: 'APPROVED' },
     orderBy: { approvedAt: 'desc' },
-    select: { approvedAt: true },
+    select: { id: true, approvedAt: true },
   });
   if (!last?.approvedAt) return 0;
-  const rows = await prisma.inventoryTransaction.findMany({
-    where: {
-      transactionType: TransactionType.COUNT_LOSS,
-      qtyChange: { lt: 0 },
-      timestamp: { gte: last.approvedAt },
-    },
-    select: { qtyChange: true, unitCostAtTime: true },
+  return loadCountLossForLatestApprovedSession({
+    sessionId: last.id,
+    approvedAt: last.approvedAt,
   });
-  return Number(
-    rows.reduce((sum, row) => sum + Math.abs(row.qtyChange) * row.unitCostAtTime, 0).toFixed(2)
-  );
 }

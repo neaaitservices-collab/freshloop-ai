@@ -48,6 +48,10 @@ export interface AdminPeriodFigures {
   wasteByDepartment: DepartmentWasteRow[];
   marginPct: number | null;
   marginSales: number;
+  /** Approved-count shortage $ (COUNT_LOSS at unit cost) for sessions approved in this range. Null when the query failed. */
+  countLossDollars: number | null;
+  /** Approved-count overage $ (COUNT_GAIN at unit cost) for sessions approved in this range. Null when the query failed. */
+  countGainDollars: number | null;
 }
 
 export interface StoreStats {
