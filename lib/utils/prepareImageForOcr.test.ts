@@ -46,8 +46,8 @@ test('a small jpeg already fits and a pdf payload does not', () => {
   assert.equal(ocrPayloadFitsUpload('image/jpeg', 'x'.repeat(1_800_001)), false);
   assert.match(pdfTooManyPagesMessage(), /8 pages or fewer/);
   assert.equal(OCR_PDF_MAX_PAGES, 8);
-  assert.equal(OCR_PDF_JPEG_QUALITY, 0.72);
-  assert.equal(OCR_IMAGE_MAX_EDGE, 1500);
+  assert.equal(OCR_PDF_JPEG_QUALITY, 0.85);
+  assert.equal(OCR_IMAGE_MAX_EDGE, 2000);
 });
 
 test('createImageBitmap downscales a photo and marks the upload ready', async () => {

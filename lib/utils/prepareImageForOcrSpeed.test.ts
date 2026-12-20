@@ -5,8 +5,8 @@ import test from 'node:test';
 import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
 import { OCR_IMAGE_MAX_EDGE } from '@/lib/utils/prepareImageForOcr';
 
-test('client OCR max edge is 1500', () => {
-  assert.equal(OCR_IMAGE_MAX_EDGE, 1500);
+test('client OCR max edge is 2000', () => {
+  assert.equal(OCR_IMAGE_MAX_EDGE, 2000);
 });
 
 test('mapWithConcurrency preserves order when tasks finish out of order', async () => {
@@ -22,5 +22,5 @@ test('mapWithConcurrency preserves order when tasks finish out of order', async 
 test('pdf rasterization uses bounded concurrency and writes results by page index', () => {
   const source = fs.readFileSync(path.join(process.cwd(), 'lib/utils/prepareImageForOcr.ts'), 'utf8');
   assert.match(source, /mapWithConcurrency\(pageNumbers, 3/);
-  assert.match(source, /1500px/);
+  assert.match(source, /2000px/);
 });

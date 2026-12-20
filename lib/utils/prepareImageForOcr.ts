@@ -1,15 +1,15 @@
 import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
 
-export const OCR_IMAGE_MAX_EDGE = 1500;
-export const OCR_IMAGE_JPEG_QUALITY = 0.78;
+export const OCR_IMAGE_MAX_EDGE = 2000;
+export const OCR_IMAGE_JPEG_QUALITY = 0.85;
 /** PDF pages use the same long edge as photos and the server JPEG quality. */
-export const OCR_PDF_JPEG_QUALITY = 0.72;
+export const OCR_PDF_JPEG_QUALITY = 0.85;
 export const OCR_PDF_MAX_PAGES = 8;
 /** Stay under Vercel's ~4.5MB function body limit. */
 export const OCR_UPLOAD_BODY_MAX_BYTES = 4 * 1024 * 1024;
 /** One tighter pass when the JSON body is over the cap. */
-export const OCR_UPLOAD_TIGHTEN_EDGE = 800;
-export const OCR_UPLOAD_TIGHTEN_QUALITY = 0.5;
+export const OCR_UPLOAD_TIGHTEN_EDGE = 1200;
+export const OCR_UPLOAD_TIGHTEN_QUALITY = 0.7;
 
 export const OCR_PAGES_NOT_READY_ERROR =
   'Could not prepare every invoice page. Try a smaller photo or PDF.';
@@ -151,7 +151,7 @@ async function openPdfDocument(bytes: Uint8Array): Promise<PdfDocumentLike> {
   }).promise;
 }
 
-/** One JPEG per page, longest edge 1500px, quality about 0.72. */
+/** One JPEG per page, longest edge 2000px, quality about 0.85. */
 export async function rasterizePdfBytes(
   bytes: Uint8Array,
   options?: { maxEdge?: number; quality?: number; maxPages?: number }
