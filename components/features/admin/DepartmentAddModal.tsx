@@ -5,6 +5,7 @@ import type { DepartmentRefRecord } from '@/lib/domains/catalog/departmentRef';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils/cn';
+import { invalidateDepartmentOptions } from '@/hooks/use-department-options';
 
 const FIELD =
   'mt-1.5 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-500/50';
@@ -67,6 +68,7 @@ export function DepartmentAddModal({
       if (!response.ok || !json.success || !json.department) {
         throw new Error(json.error || 'Department could not be added.');
       }
+      invalidateDepartmentOptions();
       onCreated(json.department);
       onClose();
     } catch (cause) {
