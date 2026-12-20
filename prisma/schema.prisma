@@ -1214,6 +1214,7 @@ model CountRequest {
   dueDate        DateTime             @map("due_date") @db.Date
   scope          CountRequestScope
   departments    Department[]
+  departmentCodes String[]          @default([]) @map("department_codes")
   note           String?
   status         CountRequestStatus   @default(OPEN)
   createdBy      String               @map("created_by")
@@ -1234,6 +1235,7 @@ model CountSession {
   countRequest     CountRequest?      @relation(fields: [countRequestId], references: [id], onDelete: SetNull)
   scopeLocation    InventoryLocation? @map("scope_location")
   scopeDepartment  Department?        @map("scope_department")
+  scopeDepartmentCode String?         @map("scope_department_code")
   status           CountSessionStatus @default(DRAFT)
   startedBy        String             @map("started_by")
   submittedBy      String?            @map("submitted_by")
