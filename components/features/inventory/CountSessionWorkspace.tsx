@@ -598,22 +598,24 @@ export function CountSessionWorkspace({
         </Button>
       ) : null}
 
-      <section className="rounded-2xl border border-slate-800">
-        <h2 className="border-b border-slate-800 px-4 py-3 text-sm font-bold text-slate-200">
-          {lines.length} line{lines.length === 1 ? '' : 's'}
-        </h2>
-        <ul className="divide-y divide-slate-800">
-          {lines.map((line) => (
-            <li key={line.id} className="px-4 py-3">
-              <p className="truncate text-sm font-bold text-white">{line.productName}</p>
-              <p className="font-mono text-xs text-slate-400">
-                {line.countedQty} {line.unit} · {locationLabel(line.location)}
-                {line.pendingVendorCredit ? ' · pending credit' : ''}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {!(manager && session && session.status !== 'DRAFT') ? (
+        <section className="rounded-2xl border border-slate-800">
+          <h2 className="border-b border-slate-800 px-4 py-3 text-sm font-bold text-slate-200">
+            {lines.length} line{lines.length === 1 ? '' : 's'}
+          </h2>
+          <ul className="divide-y divide-slate-800">
+            {lines.map((line) => (
+              <li key={line.id} className="px-4 py-3">
+                <p className="truncate text-sm font-bold text-white">{line.productName}</p>
+                <p className="font-mono text-xs text-slate-400">
+                  {line.countedQty} {line.unit} · {locationLabel(line.location)}
+                  {line.pendingVendorCredit ? ' · pending credit' : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {manager && session && (session.status === 'SUBMITTED' || session.status === 'APPROVED') ? (
         <CountSessionReviewPanel
