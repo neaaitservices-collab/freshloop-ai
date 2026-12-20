@@ -5,6 +5,7 @@ import { isManager } from '@/lib/utils/roles';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import {
   approveCountSession,
+  deleteCountSession,
   getCountSessionDetail,
   submitCountSession,
 } from '@/lib/domains/inventory/countSessions/countSessions';
@@ -55,5 +56,21 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
     return apiErrorFromUnknown(error, 'Could not update count session.');
+  }
+}
+
+export async function DELETE(_req: NextRequest, { params }: RouteParams) {
+  try {
+    const actor = await requireManagerStaff();
+    const limited = assertMutationRateLimit(actor.id, 'count-session-delete', 20);
+    if (limited) return limited;
+    const { id } = await params;
+    const sessionId = countSessionIdSchema.parse(id);
+    await deleteCountSession({ sessionId, actorId: actor.id });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    const authRes = authErrorResponse(error);
+    if (authRes) return authRes;
+    return apiErrorFromUnknown(error, 'Could not delete count session.');
   }
 }

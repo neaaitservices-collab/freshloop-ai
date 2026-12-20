@@ -322,6 +322,32 @@ export async function linkCountSessionToRequest(
   }
 }
 
+export async function unlinkCountSessionFromRequest(
+  tx: LotTx,
+  input: { sessionId: string; countRequestId: string }
+): Promise<void> {
+  const request = await tx.countRequest.findUnique({
+    where: { id: input.countRequestId },
+    select: { status: true, countSessionId: true },
+  });
+  if (!request) return;
+
+  const otherLinkedCount = await tx.countSession.count({
+    where: { countRequestId: input.countRequestId, id: { not: input.sessionId } },
+  });
+
+  const data: Prisma.CountRequestUpdateInput = {};
+  if (request.countSessionId === input.sessionId) {
+    data.countSessionId = null;
+  }
+  if (request.status === 'STARTED' && otherLinkedCount === 0) {
+    data.status = 'OPEN';
+  }
+  if (Object.keys(data).length > 0) {
+    await tx.countRequest.update({ where: { id: input.countRequestId }, data });
+  }
+}
+
 export async function touchCountRequestOnApprove(
   tx: LotTx,
   input: { sessionId: string; countRequestId: string | null }

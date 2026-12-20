@@ -29,6 +29,7 @@ export default function InventoryCountsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadRequests = useCallback(() => {
     if (!manager) return;
@@ -83,6 +84,24 @@ export default function InventoryCountsPage() {
       loadRequests();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not cancel request.');
+    }
+  };
+
+  const deleteSession = async (session: CountSessionSummary) => {
+    const lineText = session.lineCount === 1 ? '1 line' : `${session.lineCount} lines`;
+    if (!window.confirm(`Delete this draft count and its ${lineText}?`)) return;
+    setError(null);
+    setDeletingId(session.id);
+    try {
+      const response = await fetch(`/api/count-sessions/${session.id}`, { method: 'DELETE' });
+      const json = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(json.error || 'Could not delete count.');
+      setSessions((current) => current.filter((row) => row.id !== session.id));
+      loadRequests();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not delete count.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -156,10 +175,10 @@ export default function InventoryCountsPage() {
       ) : null}
       <ul className="divide-y divide-slate-800 rounded-2xl border border-slate-800">
         {sessions.map((session) => (
-          <li key={session.id}>
+          <li key={session.id} className="flex items-stretch">
             <Link
               href={`/inventory/counts/${session.id}`}
-              className="flex min-h-11 items-center justify-between px-4 py-3 text-sm hover:bg-slate-900/50"
+              className="flex min-h-11 min-w-0 flex-1 items-center justify-between px-4 py-3 text-sm hover:bg-slate-900/50"
             >
               <span className="font-semibold text-white">
                 {session.scopeLocation ? locationLabel(session.scopeLocation) : 'Department'}{' '}
@@ -167,6 +186,17 @@ export default function InventoryCountsPage() {
               </span>
               <span className="text-xs text-slate-400">{session.status}</span>
             </Link>
+            {manager && session.status === 'DRAFT' ? (
+              <button
+                type="button"
+                aria-label="Delete draft count"
+                disabled={deletingId === session.id}
+                onClick={() => void deleteSession(session)}
+                className="min-h-11 shrink-0 px-4 text-xs font-bold text-rose-300 hover:bg-rose-950/30 disabled:opacity-50"
+              >
+                {deletingId === session.id ? 'Deleting…' : 'Delete'}
+              </button>
+            ) : null}
           </li>
         ))}
       </ul>

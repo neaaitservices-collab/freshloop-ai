@@ -35,6 +35,7 @@ import { approveCountSession } from '@/lib/domains/inventory/countSessions/count
 import {
   findLinkableCountRequest,
   linkCountSessionToRequest,
+  unlinkCountSessionFromRequest,
 } from '@/lib/domains/inventory/countSessions/countRequests';
 
 const lineInclude = {
@@ -405,4 +406,43 @@ export async function submitCountSession(input: {
     include: { _count: { select: { lines: true } } },
   });
   return toSummary(row);
+}
+
+export async function deleteCountSession(input: {
+  sessionId: string;
+  actorId: string;
+}): Promise<void> {
+  void input.actorId;
+  const storeId = await callerStoreId(prisma);
+  await prisma.$transaction(async (tx) => {
+    const session = await tx.countSession.findUnique({
+      where: { id: input.sessionId },
+      select: { id: true, storeId: true, status: true, countRequestId: true },
+    });
+    if (!session) {
+      throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
+    }
+    if (session.storeId !== storeId) {
+      throw new InventoryLedgerError(
+        'That count session is outside this store.',
+        'STORE_SCOPE',
+        403
+      );
+    }
+    if (session.status !== 'DRAFT') {
+      throw new InventoryLedgerError('Only draft counts can be deleted.', 'COUNT_STATUS', 409);
+    }
+    if (session.countRequestId) {
+      await unlinkCountSessionFromRequest(tx, {
+        sessionId: session.id,
+        countRequestId: session.countRequestId,
+      });
+    }
+    const deleted = await tx.countSession.deleteMany({
+      where: { id: session.id, status: 'DRAFT' },
+    });
+    if (deleted.count !== 1) {
+      throw new InventoryLedgerError('Only draft counts can be deleted.', 'COUNT_STATUS', 409);
+    }
+  });
 }
