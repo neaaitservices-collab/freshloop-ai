@@ -250,6 +250,27 @@ export function SettingsForm({
             </div>
           </fieldset>
 
+          <fieldset className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
+            <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
+              Count report
+            </legend>
+            <label className="mt-2 block text-xs font-bold text-slate-400">
+              Count report email
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                maxLength={320}
+                value={draft.countReportEmail ?? ''}
+                onChange={(event) => update({ countReportEmail: event.target.value })}
+                className={FIELD}
+              />
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Default recipient for the Physical Count report. Leave blank to type one each time.
+              </span>
+            </label>
+          </fieldset>
+
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="submit"

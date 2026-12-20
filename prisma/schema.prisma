@@ -433,6 +433,8 @@ model StoreSetting {
   monthlyFullCountEnabled   Boolean  @default(true) @map("monthly_full_count_enabled")
   lastWeeklyCycleCountAt    DateTime? @map("last_weekly_cycle_count_at")
   lastMonthlyFullCountAt    DateTime? @map("last_monthly_full_count_at")
+  /// Default recipient for the Physical Count report email. Null means the buyer types one.
+  countReportEmail          String?  @map("count_report_email")
   updatedAt                 DateTime @updatedAt
 
   @@index([updatedAt(sort: Desc)], map: "store_settings_updatedAt_idx")

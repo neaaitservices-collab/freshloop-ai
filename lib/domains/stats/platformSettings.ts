@@ -15,6 +15,7 @@ import {
   getPriceChangeThresholdPct,
   isMissingPriceChangeColumn,
 } from '@/lib/domains/suppliers/priceChangeThreshold';
+import { getCountReportEmail, saveCountReportEmail } from '@/lib/domains/stats/countReportEmail';
 
 export type { PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
 export { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettingsDefaults';
@@ -90,11 +91,12 @@ const platformSettingsCache = new Map<
 const PLATFORM_SETTINGS_CACHE_MS = 30_000;
 
 async function loadPlatformSettings(): Promise<PlatformSettings> {
-  const [row, priceChangeThresholdPct] = await Promise.all([
+  const [row, priceChangeThresholdPct, countReportEmail] = await Promise.all([
     findLatestStoreSetting(),
     getPriceChangeThresholdPct(),
+    getCountReportEmail(),
   ]);
-  if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct };
+  if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct, countReportEmail };
   return {
     storeName: row.storeName,
     targetWastePct: row.targetWastePct,
@@ -106,6 +108,7 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
     costGuardrailVariancePct: row.costGuardrailVariancePct,
     priceChangeThresholdPct,
     defaultParCases: row.defaultParCases ?? PLATFORM_DEFAULTS.defaultParCases,
+    countReportEmail,
   };
 }
 
@@ -164,6 +167,10 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     });
   }
 
+  if (settings.countReportEmail !== undefined) {
+    await saveCountReportEmail(saved.id, settings.countReportEmail);
+  }
+
   invalidateInventoryCaches();
   invalidateStoreStats();
   return {
@@ -177,5 +184,6 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     costGuardrailVariancePct: saved.costGuardrailVariancePct,
     priceChangeThresholdPct: await getPriceChangeThresholdPct(),
     defaultParCases: saved.defaultParCases,
+    countReportEmail: await getCountReportEmail(),
   };
 }

@@ -11,6 +11,8 @@ export interface PlatformSettings {
   priceChangeThresholdPct: number;
   /** Default minimum stock in cases (Orders par / low-stock alerts). */
   defaultParCases: number;
+  /** Default Physical Count report recipient. Omitted until loaded or set. */
+  countReportEmail?: string | null;
 }
 
 export const PLATFORM_DEFAULTS: PlatformSettings = {

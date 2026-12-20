@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 import type { PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
+import { normalizeCountReportEmailInput } from '@/lib/domains/stats/countReportEmailInput';
 
 export const adminSettingsPatchBodySchema = z
   .object({
@@ -68,5 +69,17 @@ export const adminSettingsPatchBodySchema = z
         .min(0, 'Minimum stock must be between 0 and 999 cases.')
         .max(999, 'Minimum stock must be between 0 and 999 cases.')
     ).transform((value) => Math.round(value)),
+    countReportEmail: z
+      .union([z.string(), z.null()])
+      .optional()
+      .transform((value, ctx) => {
+        if (value === undefined) return undefined;
+        const normalized = normalizeCountReportEmailInput(value);
+        if (!normalized.ok) {
+          ctx.addIssue({ code: 'custom', message: normalized.error });
+          return z.NEVER;
+        }
+        return normalized.value;
+      }),
   })
   .strict() satisfies z.ZodType<PlatformSettings, unknown>;
