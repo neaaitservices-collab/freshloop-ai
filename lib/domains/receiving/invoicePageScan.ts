@@ -74,6 +74,7 @@ export interface InvoicePageLine {
   unitInvalid?: boolean;
   lineTotalMismatch?: boolean;
   lineTotalNote?: string | null;
+  qtyPriceSwap?: boolean;
 }
 
 export interface ScanPageState {

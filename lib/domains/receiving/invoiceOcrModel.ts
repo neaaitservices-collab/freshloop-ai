@@ -157,6 +157,8 @@ export interface InterpretedInvoiceLine {
   unitInvalid: boolean;
   lineTotalMismatch: boolean;
   lineTotalNote: string | null;
+  /** Quantity and unit cost columns may be swapped on the printed invoice. */
+  qtyPriceSwap?: boolean;
   postsStock: boolean;
   lineKind: 'stock' | 'charge' | 'zero';
   gaps: string[];
@@ -282,12 +284,14 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
   }
 
   let extractionConfidence = pick(record, 'extractionConfidence', 'extraction_confidence', 'confidence');
+  let qtyPriceSwap = false;
   if (
     !quantityUnreadable &&
     !costUnreadable &&
     !lineTotalMismatch &&
     looksLikeQtyPriceSwap({ quantity, unitCost, unit })
   ) {
+    qtyPriceSwap = true;
     gaps.push(qtyPriceSwapGap(lineNumber, quantity, unitCost));
     extractionConfidence = capSwapConfidence(extractionConfidence);
   }
@@ -314,6 +318,7 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
     unitInvalid: false,
     lineTotalMismatch,
     lineTotalNote,
+    ...(qtyPriceSwap ? { qtyPriceSwap: true } : {}),
     postsStock: true,
     lineKind: 'stock',
     gaps,

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { CATALOG_DEPARTMENTS } from '@/lib/domains/inventory/inventoryCatalog';
 import {
   INVOICE_OCR_CONFIDENCE_THRESHOLD,
+  combineLineConfidence,
   lineNeedsManualReview,
   normalizeExtractionConfidence,
 } from '@/lib/domains/receiving/invoiceOcrConfidence';
@@ -178,6 +179,52 @@ test('capSwapConfidence and invoiceNotesGap', () => {
 test('swap review confidence sits below manual review threshold', () => {
   assert.equal(lineNeedsManualReview(INVOICE_OCR_SWAP_REVIEW_CONFIDENCE), true);
   assert.ok(INVOICE_OCR_SWAP_REVIEW_CONFIDENCE < INVOICE_OCR_CONFIDENCE_THRESHOLD);
+});
+
+/** Mirrors `evaluateCostGuardrailSync` confidence rules after the qty/price swap fix. */
+function guardrailReviewForLinkMatch(
+  line: { qtyPriceSwap?: boolean; extractionConfidence: unknown; quantityUnreadable: boolean },
+  linkMatch: boolean
+): { lineConfidence: number; needsManualReview: boolean } {
+  const extractionConfidence = normalizeExtractionConfidence(line.extractionConfidence, 'photo');
+  const matchConfidence = linkMatch ? 1 : null;
+  const lineConfidence = line.qtyPriceSwap
+    ? Math.min(extractionConfidence, INVOICE_OCR_SWAP_REVIEW_CONFIDENCE)
+    : linkMatch
+      ? 1
+      : combineLineConfidence(extractionConfidence, matchConfidence);
+  const needsManualReview =
+    line.qtyPriceSwap === true ||
+    lineNeedsManualReview(lineConfidence) ||
+    line.quantityUnreadable === true;
+  return { lineConfidence, needsManualReview };
+}
+
+test('swapped line matched by supplier code stays below review threshold', () => {
+  const model = interpretInvoiceOcrModel({
+    vendorName: 'Cold Springs Brewery',
+    invoiceNumber: 'IN00152',
+    invoiceDate: '2026-12-01',
+    lineItems: [
+      {
+        name: 'Biscuit Lager SKU A',
+        code: 'CS-LAGER-01',
+        department: beerDepartment,
+        quantity: 3.5,
+        unit: 'cases',
+        unitCost: 8,
+        totalCost: 28,
+        extractionConfidence: 0.99,
+      },
+    ],
+  });
+  const line = model.lineItems[0];
+  assert.ok(line);
+  assert.equal(line.qtyPriceSwap, true);
+  const review = guardrailReviewForLinkMatch(line, true);
+  assert.ok(review.lineConfidence < INVOICE_OCR_CONFIDENCE_THRESHOLD);
+  assert.equal(review.needsManualReview, true);
+  assert.equal(review.lineConfidence, INVOICE_OCR_SWAP_REVIEW_CONFIDENCE);
 });
 
 test('invoicePageLinesMissing detects production zero-line reads', () => {

@@ -76,6 +76,7 @@ import {
   matchConfidenceFromCatalogScore,
   normalizeExtractionConfidence,
 } from '@/lib/domains/receiving/invoiceOcrConfidence';
+import { INVOICE_OCR_SWAP_REVIEW_CONFIDENCE } from '@/lib/domains/receiving/invoiceOcrReadChecks';
 import { CATALOG_DEPARTMENTS, departmentPromptUnion } from '@/lib/domains/inventory/inventoryCatalog';
 import {
   INVOICE_OCR_JSON_ERROR,
@@ -287,6 +288,7 @@ type RawOcrLineItem = {
   unitInvalid?: boolean;
   lineTotalMismatch?: boolean;
   lineTotalNote?: string | null;
+  qtyPriceSwap?: boolean;
 };
 
 function evaluateCostGuardrailSync(
@@ -355,8 +357,13 @@ function evaluateCostGuardrailSync(
     : matchScore !== null
       ? matchConfidenceFromCatalogScore(matchScore)
       : null;
-  const lineConfidence = linkMatch ? 1 : combineLineConfidence(extractionConfidence, matchConfidence);
+  const lineConfidence = rawItem.qtyPriceSwap
+    ? Math.min(extractionConfidence, INVOICE_OCR_SWAP_REVIEW_CONFIDENCE)
+    : linkMatch
+      ? 1
+      : combineLineConfidence(extractionConfidence, matchConfidence);
   const needsManualReview =
+    rawItem.qtyPriceSwap === true ||
     lineNeedsManualReview(lineConfidence) ||
     rawItem.quantityUnreadable === true ||
     rawItem.departmentAssumed === true ||
@@ -544,6 +551,7 @@ async function extractInvoiceWithGemini15FlashVision(
     unitInvalid?: boolean;
     lineTotalMismatch?: boolean;
     lineTotalNote?: string | null;
+    qtyPriceSwap?: boolean;
   }>;
   modelNote: string;
   gaps: string[];
@@ -579,6 +587,7 @@ async function extractInvoiceWithGemini15FlashVision(
       unitInvalid: line.unitInvalid,
       lineTotalMismatch: line.lineTotalMismatch,
       lineTotalNote: line.lineTotalNote,
+      qtyPriceSwap: line.qtyPriceSwap,
     })),
     modelNote: [`Read from the photo with ${modelUsed}.`, ...model.gaps].filter(Boolean).join(' '),
     gaps: model.gaps,
@@ -735,6 +744,7 @@ async function extractInvoicePageForBatch(
         unitInvalid: line.unitInvalid,
         lineTotalMismatch: line.lineTotalMismatch,
         lineTotalNote: line.lineTotalNote,
+        qtyPriceSwap: line.qtyPriceSwap,
       })),
     };
   } catch (error) {
@@ -813,6 +823,7 @@ async function auditMultiPageLines(scan: PageScanRecord, lines: InvoicePageLine[
       unitInvalid: line.unitInvalid,
       lineTotalMismatch: line.lineTotalMismatch,
       lineTotalNote: line.lineTotalNote,
+      qtyPriceSwap: line.qtyPriceSwap,
     })),
     catalog,
     guardrailThresholdPct,
