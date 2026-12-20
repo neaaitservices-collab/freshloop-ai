@@ -156,6 +156,7 @@ test('the pull window is loaded from store settings and is not seeded with 3', (
   const inventory = readFileSync('app/inventory/page.tsx', 'utf8');
   const production = readFileSync('app/production/page.tsx', 'utf8');
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
+  const accountSettings = readFileSync('components/features/admin/AccountPage.tsx', 'utf8');
   const workspace = readFileSync('components/features/inventory/AdminInventoryWorkspace.tsx', 'utf8');
   assert.equal(hook.includes('useState<StorePullSensitivityDays>(3)'), false);
   assert.equal(hook.includes('useState(3)'), false);
@@ -164,7 +165,8 @@ test('the pull window is loaded from store settings and is not seeded with 3', (
   assert.match(inventory, /getPlatformSettings/);
   assert.match(production, /normalizePullSensitivityDays/);
   assert.equal(dashboard.includes('useState<2 | 3 | 4>(3)'), false);
-  assert.match(workspace, /method: 'PATCH'/);
-  assert.match(workspace, /\/api\/admin\/settings/);
-  assert.match(workspace, /pullSensitivityDays: days/);
+  assert.match(accountSettings, /method: 'PATCH'/);
+  assert.match(accountSettings, /\/api\/admin\/settings/);
+  assert.match(accountSettings, /pullSensitivityDays/);
+  assert.equal(workspace.includes('title="Store pull window"'), false);
 });

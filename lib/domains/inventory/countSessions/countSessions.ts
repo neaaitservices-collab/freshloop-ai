@@ -331,11 +331,13 @@ export async function getCountSessionReview(sessionId: string): Promise<{
   session: CountSessionSummary;
   lines: CountReviewLine[];
 }> {
-  const detail = await getCountSessionDetail({ sessionId, hideExpected: false });
-  const setting = await prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
-    select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
-  });
+  const [detail, setting] = await Promise.all([
+    getCountSessionDetail({ sessionId, hideExpected: false }),
+    prisma.storeSetting.findFirst({
+      orderBy: { updatedAt: 'desc' },
+      select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
+    }),
+  ]);
   const thresholds = {
     thresholdPct: setting?.countVarianceThresholdPct ?? 10,
     thresholdCad: setting?.countVarianceThresholdCad ?? 25,
