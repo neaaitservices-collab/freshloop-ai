@@ -2,8 +2,15 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { DepartmentStatsModal } from '@/components/features/admin/DepartmentStatsModal';
 import type { DepartmentProfitability } from '@/lib/domains/stats/adminStatsProfitability';
-import { formatStatsMoney, formatStatsPct } from '@/lib/domains/stats/adminStatsProfitability';
+import {
+  STORE_TOTAL_DEPARTMENT_ID,
+  departmentListHeadline,
+  departmentListSubtitle,
+  departmentModalModel,
+  storeTotalProfitability,
+} from '@/lib/domains/stats/adminStatsDepartmentList';
 import { cn } from '@/lib/utils/cn';
 
 export type StatsUnit = 'usd' | 'pct';
@@ -40,14 +47,6 @@ export function StatsUnitToggle({
   );
 }
 
-function cellValue(unit: StatsUnit, usd: number | null, pct: number | null): string {
-  return unit === 'usd' ? formatStatsMoney(usd) : formatStatsPct(pct);
-}
-
-function wasteSubPct(sales: number, cost: number): number | null {
-  return sales > 0 ? (cost / sales) * 100 : null;
-}
-
 export function AdminStatsByDepartment({
   rows,
   storeSales,
@@ -55,6 +54,8 @@ export function AdminStatsByDepartment({
   unit,
   onUnitChange,
   departmentSalesAvailable = true,
+  periodLabel,
+  defaultOpen = false,
 }: {
   rows: DepartmentProfitability[] | null;
   storeSales: number;
@@ -62,8 +63,20 @@ export function AdminStatsByDepartment({
   unit: StatsUnit;
   onUnitChange: (unit: StatsUnit) => void;
   departmentSalesAvailable?: boolean;
+  periodLabel: string;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const storeTotal = rows ? storeTotalProfitability(rows, storeSales) : null;
+  const listRows = rows ?? [];
+  const selectedRow =
+    selectedId == null
+      ? null
+      : selectedId === STORE_TOTAL_DEPARTMENT_ID
+        ? storeTotal
+        : listRows.find((row) => row.id === selectedId) ?? null;
 
   return (
     <section className="rounded-2xl border border-slate-800/90 bg-slate-900/80">
@@ -90,117 +103,87 @@ export function AdminStatsByDepartment({
           ) : rows.length === 0 ? (
             <p className="text-sm text-slate-400">No department activity in this range.</p>
           ) : (
-            <DepartmentTable
-              rows={rows}
-              storeSales={storeSales}
-              unit={unit}
-              departmentSalesAvailable={departmentSalesAvailable}
-            />
+            <ul role="list" className="divide-y divide-slate-800">
+              {listRows.map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    className="flex min-h-14 w-full items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-slate-800/50"
+                    onClick={() => setSelectedId(row.id)}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-base font-black text-slate-50">{row.label}</p>
+                      <p className="text-sm font-semibold text-slate-400">
+                        {departmentListSubtitle(row, unit, departmentSalesAvailable)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="text-right">
+                        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">After waste</p>
+                        <p
+                          className={cn(
+                            'text-lg font-black tabular-nums',
+                            row.afterWasteProfit < 0 ? 'text-rose-300' : 'text-slate-50'
+                          )}
+                        >
+                          {departmentListHeadline(row, unit, departmentSalesAvailable)}
+                        </p>
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden />
+                    </div>
+                  </button>
+                </li>
+              ))}
+              {storeTotal ? (
+                <li className="border-t border-slate-700 bg-slate-950/40">
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    className="flex min-h-14 w-full items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-slate-800/50"
+                    onClick={() => setSelectedId(STORE_TOTAL_DEPARTMENT_ID)}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-base font-black text-slate-50">{storeTotal.label}</p>
+                      <p className="text-sm font-semibold text-slate-400">
+                        {departmentListSubtitle(storeTotal, unit, departmentSalesAvailable)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="text-right">
+                        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">After waste</p>
+                        <p
+                          className={cn(
+                            'text-lg font-black tabular-nums',
+                            storeTotal.afterWasteProfit < 0 ? 'text-rose-300' : 'text-slate-50'
+                          )}
+                        >
+                          {departmentListHeadline(storeTotal, unit, departmentSalesAvailable)}
+                        </p>
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden />
+                    </div>
+                  </button>
+                </li>
+              ) : null}
+            </ul>
           )}
           <p className="pt-3 text-xs font-semibold text-slate-500">
-            Discard and scrap at cost. Scrap buckets have no department of their own and are counted in Kitchen.
+            Discard and scrap at cost. Scrap buckets have no department of their own and are counted in Kitchen. In %
+            mode Sales is the share of store sales; other percentages are of that department&apos;s sales.
           </p>
         </div>
       ) : null}
+      {selectedRow && !pending ? (
+        <DepartmentStatsModal
+          model={departmentModalModel({
+            row: selectedRow,
+            periodLabel,
+            salesAvailable: departmentSalesAvailable,
+          })}
+          onClose={() => setSelectedId(null)}
+        />
+      ) : null}
     </section>
-  );
-}
-
-function salesCell(
-  unit: StatsUnit,
-  usd: number,
-  pct: number | null,
-  departmentSalesAvailable: boolean
-): string {
-  if (!departmentSalesAvailable && (usd === 0 || pct == null)) return '—';
-  return cellValue(unit, usd, pct);
-}
-
-function DepartmentTable({
-  rows,
-  storeSales,
-  unit,
-  departmentSalesAvailable,
-}: {
-  rows: DepartmentProfitability[];
-  storeSales: number;
-  unit: StatsUnit;
-  departmentSalesAvailable: boolean;
-}) {
-  const totals = rows.reduce(
-    (acc, row) => {
-      acc.sales += row.sales;
-      acc.grossProfit += row.grossProfit;
-      acc.wasteCost += row.wasteCost;
-      acc.afterWasteProfit += row.afterWasteProfit;
-      return acc;
-    },
-    { sales: 0, grossProfit: 0, wasteCost: 0, afterWasteProfit: 0 }
-  );
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[28rem] text-left text-sm">
-        <thead>
-          <tr className="text-xs uppercase tracking-wider text-slate-500">
-            <th className="py-2 pr-3 font-bold">Dept</th>
-            <th className="py-2 pr-3 font-bold text-right">Sales</th>
-            <th className="py-2 pr-3 font-bold text-right">Margin</th>
-            <th className="py-2 pr-3 font-bold text-right">Waste</th>
-            <th className="py-2 font-bold text-right">After waste</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.id} className="border-t border-slate-800">
-              <td className="py-3 pr-3 font-semibold text-slate-100">{row.label}</td>
-              <td className="py-3 pr-3 text-right font-mono font-bold tabular-nums text-slate-100">
-                {salesCell(unit, row.sales, row.salesSharePct, departmentSalesAvailable)}
-              </td>
-              <td className="py-3 pr-3 text-right font-mono font-bold tabular-nums text-slate-100">
-                {departmentSalesAvailable ? cellValue(unit, row.grossProfit, row.marginPct) : '—'}
-              </td>
-              <td className="py-3 pr-3 text-right font-mono font-bold tabular-nums text-slate-100">
-                {cellValue(unit, row.wasteCost, row.wastePct)}
-                <p className="pt-0.5 text-[11px] font-semibold text-slate-500">
-                  Discard {cellValue(unit, row.discardCost, wasteSubPct(row.sales, row.discardCost))} · Scrap{' '}
-                  {cellValue(unit, row.scrapCost, wasteSubPct(row.sales, row.scrapCost))}
-                </p>
-              </td>
-              <td className="py-3 text-right font-mono font-bold tabular-nums text-slate-100">
-                {cellValue(unit, row.afterWasteProfit, row.afterWasteMarginPct)}
-              </td>
-            </tr>
-          ))}
-          <tr className="border-t border-slate-700 font-bold text-slate-50">
-            <td className="py-3 pr-3">Store total</td>
-            <td className="py-3 pr-3 text-right font-mono tabular-nums">
-              {cellValue(unit, totals.sales, storeSales > 0 ? 100 : null)}
-            </td>
-            <td className="py-3 pr-3 text-right font-mono tabular-nums">
-              {cellValue(
-                unit,
-                totals.grossProfit,
-                totals.sales > 0 ? (totals.grossProfit / totals.sales) * 100 : null
-              )}
-            </td>
-            <td className="py-3 pr-3 text-right font-mono tabular-nums">
-              {cellValue(
-                unit,
-                totals.wasteCost,
-                totals.sales > 0 ? (totals.wasteCost / totals.sales) * 100 : null
-              )}
-            </td>
-            <td className="py-3 text-right font-mono tabular-nums">
-              {cellValue(
-                unit,
-                totals.afterWasteProfit,
-                totals.sales > 0 ? (totals.afterWasteProfit / totals.sales) * 100 : null
-              )}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
   );
 }

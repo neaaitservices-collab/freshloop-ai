@@ -612,7 +612,7 @@ export function InventoryMasterDetail({
               <CardHeader>
                 <CardTitle>Sub-inventory moves</CardTitle>
                 <CardDescription>
-                  Move stock between floor, prep, and production or record waste &amp; sales
+                  Move stock between floor, prep, and production or record waste
                 </CardDescription>
               </CardHeader>
               <CardBody>

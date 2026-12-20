@@ -548,13 +548,7 @@ export function SubInventoryTransferBar({
   };
 
   const postMove = (
-    action:
-      | 'rescue'
-      | 'sale'
-      | 'kitchen_waste'
-      | 'production_to_floor'
-      | 'production_waste'
-      | 'production_sale',
+    action: 'rescue' | 'kitchen_waste' | 'production_to_floor' | 'production_waste',
     quantity: number | undefined
   ) => {
     if (quantity == null || !(quantity > 0)) return;
@@ -640,14 +634,6 @@ export function SubInventoryTransferBar({
                 <button
                   type="button"
                   disabled={busy || !(floorQty != null && floorQty > 0)}
-                  onClick={() => postMove('sale', floorQtyRef.current)}
-                  className={`${secondaryBtn} min-w-[8.5rem] border-blue-800/60 bg-blue-950/40 text-blue-100 hover:bg-blue-900/50`}
-                >
-                  Record sale
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || !(floorQty != null && floorQty > 0)}
                   onClick={requestFloorWaste}
                   className={`${secondaryBtn} min-w-[8.5rem] border-slate-700 bg-slate-900/50 text-slate-400 hover:border-rose-900/50 hover:bg-rose-950/30 hover:text-rose-300`}
                 >
@@ -679,14 +665,6 @@ export function SubInventoryTransferBar({
               >
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
                 To production
-              </button>
-              <button
-                type="button"
-                disabled={busy || !(floorQty != null && floorQty > 0)}
-                onClick={() => postMove('sale', floorQtyRef.current)}
-                className={`${compact ? compactBtn : btnClass} bg-blue-900/40 text-blue-100`}
-              >
-                Record sale
               </button>
               <button
                 type="button"
@@ -773,14 +751,6 @@ export function SubInventoryTransferBar({
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
               Move to floor
-            </button>
-            <button
-              type="button"
-              disabled={busy || !(productionQty != null && productionQty > 0)}
-              onClick={() => postMove('production_sale', productionQtyRef.current)}
-              className={`${operations ? secondaryBtn : compact ? compactBtn : btnClass} min-w-[8.5rem] border-blue-800/60 bg-blue-950/40 text-blue-100 hover:bg-blue-900/50`}
-            >
-              Record POS sale
             </button>
             <button
               type="button"
