@@ -103,7 +103,7 @@ export function FloorTransferPage({
 
       {canViewSetBundlePromos(activeUser?.role) ? (
         <div className="mb-4">
-          <SetBundlesListPanel readOnly />
+          <SetBundlesListPanel readOnly collapsible defaultOpen={false} />
         </div>
       ) : null}
 
@@ -148,18 +148,23 @@ export function FloorTransferPage({
         </div>
       ) : (
         <>
-          <RetailFloorTransferPanel
-            levels={levels}
-            pullDays={windowDays}
-            staffId={activeUser?.id}
-            priorityOnly
-            query={query}
-            departmentFilter={departmentFilter}
-            layoutVariant="operations"
-            performMove={performMove}
-            onSuccess={handleSuccess}
-            onError={setErrorMessage}
-          />
+          <details open className="rounded-2xl border border-slate-800 bg-slate-950/60">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-slate-300">
+              Short-Dated Action Queue
+            </summary>
+            <RetailFloorTransferPanel
+              levels={levels}
+              pullDays={windowDays}
+              staffId={activeUser?.id}
+              priorityOnly
+              query={query}
+              departmentFilter={departmentFilter}
+              layoutVariant="operations"
+              performMove={performMove}
+              onSuccess={handleSuccess}
+              onError={setErrorMessage}
+            />
+          </details>
           <details open className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/60">
             <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-slate-300">
               All floor items
@@ -169,6 +174,7 @@ export function FloorTransferPage({
               pullDays={windowDays}
               staffId={activeUser?.id}
               priorityOnly={false}
+              excludePriority
               query={query}
               departmentFilter={departmentFilter}
               compact

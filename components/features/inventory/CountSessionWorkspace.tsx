@@ -76,6 +76,7 @@ export function CountSessionWorkspace({
   const [session, setSession] = useState<CountSessionSummary | null>(null);
   const [lines, setLines] = useState<CountLineStaffView[]>([]);
   const [products, setProducts] = useState<CountQueueProduct[]>([]);
+  const [productsLoaded, setProductsLoaded] = useState(false);
   const [skippedIds, setSkippedIds] = useState<Set<string>>(() => readSkippedIds(sessionId));
   const [queueIndex, setQueueIndex] = useState(0);
   const [jumpList, setJumpList] = useState<JumpList>(null);
@@ -136,16 +137,30 @@ export function CountSessionWorkspace({
 
     if (needProducts) {
       if (productsSettled.status === 'rejected') {
+        setProducts([]);
+        setProductsLoaded(false);
         throw productsSettled.reason;
       }
+      let productsResponse: Response;
       if (productsSettled.status === 'fulfilled') {
-        const productData = await readJson<{ products?: CountQueueProduct[] }>(
-          productsSettled.response
-        );
+        productsResponse = productsSettled.response;
+      } else {
+        productsResponse = await fetch(`/api/count-sessions/${sessionId}/products`, {
+          cache: 'no-store',
+        });
+      }
+      try {
+        const productData = await readJson<{ products?: CountQueueProduct[] }>(productsResponse);
         setProducts(productData.products ?? []);
+        setProductsLoaded(true);
+      } catch (err: unknown) {
+        setProducts([]);
+        setProductsLoaded(false);
+        throw err;
       }
     } else {
       setProducts([]);
+      setProductsLoaded(false);
     }
   }, [initialLocation, sessionId]);
 
@@ -362,7 +377,10 @@ export function CountSessionWorkspace({
   const currentItem = queueState.items[queueIndex];
   const allCounted = queueActive && queueState.counts.counted === queueState.counts.total;
   const deptEmpty =
-    session?.status === 'DRAFT' && Boolean(session.scopeDepartment) && products.length === 0;
+    session?.status === 'DRAFT' &&
+    Boolean(session.scopeDepartment) &&
+    productsLoaded &&
+    products.length === 0;
 
   const jumpRows = (kind: Exclude<JumpList, null>) =>
     queueState.items.filter((row) => row.status === kind);

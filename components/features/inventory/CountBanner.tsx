@@ -172,7 +172,7 @@ export function CountBanner() {
     <Link
       href={view.href}
       role="status"
-      className={`flex min-h-11 w-full items-center justify-center border-b px-4 text-center text-xs font-bold ${classes}`}
+      className={`sticky top-[3.5625rem] z-30 flex min-h-11 w-full items-center justify-center border-b px-4 text-center text-xs font-bold md:static ${classes}`}
     >
       {view.text}
     </Link>
