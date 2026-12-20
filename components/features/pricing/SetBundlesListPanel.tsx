@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Loader2, Package, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Package, Trash2 } from 'lucide-react';
 import { ScrollTable } from '@/components/ui/layout';
 import { formatCurrency, formatPercent } from '@/lib/domains/receiving/yieldPricing';
 import {
@@ -60,13 +60,20 @@ function ProfitPctCell({ promo }: { promo: FloorBundlePromoView }) {
 export type SetBundlesListPanelProps = {
   /** Floor staff: view promos for signage; no edit or margin tooling. */
   readOnly?: boolean;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 };
 
-export function SetBundlesListPanel({ readOnly = false }: SetBundlesListPanelProps) {
+export function SetBundlesListPanel({
+  readOnly = false,
+  collapsible = false,
+  defaultOpen = true,
+}: SetBundlesListPanelProps) {
   const [promos, setPromos] = useState<FloorBundlePromoView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [open, setOpen] = useState(defaultOpen);
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) {
@@ -82,16 +89,16 @@ export function SetBundlesListPanel({ readOnly = false }: SetBundlesListPanelPro
             json.message ??
             (res.status === 403
               ? readOnly
-                ? 'Could not load set bundles.'
+                ? 'Could not load active bundles.'
                 : BUNDLE_DEALS_ROLE_HINT
-              : 'Could not load set bundles.')
+              : 'Could not load active bundles.')
         );
         setPromos([]);
         return;
       }
       setPromos(json.promos ?? []);
     } catch {
-      setError('Could not load set bundles.');
+      setError('Could not load active bundles.');
     } finally {
       setLoading(false);
     }
@@ -130,20 +137,50 @@ export function SetBundlesListPanel({ readOnly = false }: SetBundlesListPanelPro
     }
   };
 
+  const titleBlock = (
+    <>
+      <Package className="h-4 w-4 shrink-0 text-amber-300" />
+      <div className="min-w-0 flex-1">
+        <h2 className="text-sm font-black text-white">Active bundles</h2>
+        <p className="text-[11px] text-slate-400">
+          {readOnly
+            ? 'Promos from owner / manager · use for shelf signage (not POS)'
+            : 'Owner & store manager · item · promo · profit % · signage only (not POS)'}
+        </p>
+      </div>
+      {collapsible && !loading && !error ? (
+        <span className="rounded-full border border-slate-700 bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold tabular-nums text-slate-300">
+          {promos.length}
+        </span>
+      ) : null}
+    </>
+  );
+
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
-        <div className="flex items-center gap-2">
-          <Package className="h-4 w-4 text-amber-300" />
-          <div>
-            <h2 className="text-sm font-black text-white">Set bundles</h2>
-            <p className="text-[11px] text-slate-400">
-              {readOnly
-                ? 'Promos from owner / manager · use for shelf signage (not POS)'
-                : 'Owner & store manager · item · promo · profit % · signage only (not POS)'}
-            </p>
-          </div>
-        </div>
+      <header
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5',
+          open || !collapsible ? 'border-b border-slate-800' : ''
+        )}
+      >
+        {collapsible ? (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="flex min-h-11 flex-1 items-center gap-2 text-left"
+          >
+            {open ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+            )}
+            {titleBlock}
+          </button>
+        ) : (
+          <div className="flex min-h-11 flex-1 items-center gap-2">{titleBlock}</div>
+        )}
         <button
           type="button"
           onClick={() => void load()}
@@ -153,11 +190,12 @@ export function SetBundlesListPanel({ readOnly = false }: SetBundlesListPanelPro
         </button>
       </header>
 
+      {open || !collapsible ? (
       <div className="p-4 sm:p-5">
         {loading ? (
           <p className="flex items-center gap-2 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading set bundles…
+            Loading active bundles…
           </p>
         ) : error ? (
           <p className="text-sm text-rose-200">{error}</p>
@@ -312,6 +350,7 @@ export function SetBundlesListPanel({ readOnly = false }: SetBundlesListPanelPro
           </>
         )}
       </div>
+      ) : null}
     </section>
   );
 }

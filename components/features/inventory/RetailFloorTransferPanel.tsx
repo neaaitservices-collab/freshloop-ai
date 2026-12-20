@@ -6,11 +6,8 @@ import {
   SubInventoryTransferList,
 } from '@/components/features/inventory/SubInventoryTransferList';
 import type { PerformInventoryMove } from '@/components/features/inventory/SubInventoryTransferBar';
-import {
-  effectivePullDays,
-  inShortDatedTransferQueue,
-  normalizePullSensitivityDays,
-} from '@/lib/domains/inventory/pullSensitivity';
+import { filterFloorQueueRows } from '@/lib/domains/inventory/floorQueueFilter';
+import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
 import { filterRetailFloorLevels } from '@/lib/domains/inventory/subInventoryView';
 import { useRole } from '@/components/auth/RoleProvider';
 import { canManageBundleDeals } from '@/lib/auth/staffCapabilities';
@@ -24,6 +21,8 @@ export interface RetailFloorTransferPanelProps {
   staffId?: string;
   /** When true, only short-dated / low / markdown items (floor action board). */
   priorityOnly?: boolean;
+  /** When true, omit short-dated queue rows (complement of priorityOnly). */
+  excludePriority?: boolean;
   department?: string;
   query?: string;
   compact?: boolean;
@@ -40,6 +39,7 @@ export function RetailFloorTransferPanel({
   pullDays,
   staffId,
   priorityOnly = false,
+  excludePriority = false,
   query = '',
   compact,
   layoutVariant = 'default',
@@ -65,20 +65,16 @@ export function RetailFloorTransferPanel({
           fieldMatchesNeedle(row.origin, needle)
       );
     }
-    if (priorityOnly) {
-      list = list.filter((row) =>
-        inShortDatedTransferQueue(
-          row.daysRemaining,
-          effectivePullDays(row.pullSensitivityDays, storeDays)
-        )
-      );
+    const queueMode = priorityOnly ? 'priority' : excludePriority ? 'nonPriority' : 'all';
+    if (queueMode !== 'all') {
+      list = filterFloorQueueRows(list, storeDays, queueMode);
     }
     return list.sort(
       (a, b) =>
         (priorityOnly ? a.daysRemaining - b.daysRemaining : 0) ||
         a.name.localeCompare(b.name)
     );
-  }, [levels, priorityOnly, storeDays, query, departmentFilter]);
+  }, [levels, priorityOnly, excludePriority, storeDays, query, departmentFilter]);
 
   return (
     <div
