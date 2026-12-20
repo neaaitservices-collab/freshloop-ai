@@ -438,6 +438,11 @@ export async function deleteCountSession(input: {
         countRequestId: session.countRequestId,
       });
     }
-    await tx.countSession.delete({ where: { id: session.id } });
+    const deleted = await tx.countSession.deleteMany({
+      where: { id: session.id, status: 'DRAFT' },
+    });
+    if (deleted.count !== 1) {
+      throw new InventoryLedgerError('Only draft counts can be deleted.', 'COUNT_STATUS', 409);
+    }
   });
 }
