@@ -90,6 +90,7 @@ export function CountSessionWorkspace({
   const qtyRef = useRef<HTMLInputElement>(null);
   const queueBootstrapped = useRef(false);
   const lastPrefilled = useRef<{ index: number; productId: string } | null>(null);
+  const productsNeededRef = useRef(true);
 
   const lineByProduct = useMemo(() => {
     const map = new Map<string, CountLineStaffView>();
@@ -109,16 +110,39 @@ export function CountSessionWorkspace({
   const postLocation = session?.scopeLocation ?? 'Main_Storage';
 
   const load = useCallback(async () => {
-    const response = await fetch(`/api/count-sessions/${sessionId}`, { cache: 'no-store' });
-    const data = await readJson<{ session: CountSessionSummary; lines: CountLineStaffView[] }>(response);
+    const sessionFetch = fetch(`/api/count-sessions/${sessionId}`, { cache: 'no-store' });
+    const productsFetch = productsNeededRef.current
+      ? fetch(`/api/count-sessions/${sessionId}/products`, { cache: 'no-store' })
+          .then(async (response) => ({ status: 'fulfilled' as const, response }))
+          .catch((reason: unknown) => ({ status: 'rejected' as const, reason }))
+      : Promise.resolve({ status: 'skipped' as const });
+
+    const [sessionResponse, productsSettled] = await Promise.all([
+      sessionFetch,
+      productsFetch,
+    ]);
+
+    const data = await readJson<{ session: CountSessionSummary; lines: CountLineStaffView[] }>(
+      sessionResponse
+    );
     setSession(data.session);
     setLines(data.lines);
     setLocation(data.session.scopeLocation ?? initialLocation ?? 'Main_Storage');
 
-    if (data.session.status === 'DRAFT' && data.session.scopeDepartment) {
-      const productRes = await fetch(`/api/count-sessions/${sessionId}/products`, { cache: 'no-store' });
-      const productData = await readJson<{ products?: CountQueueProduct[] }>(productRes);
-      setProducts(productData.products ?? []);
+    const needProducts =
+      data.session.status === 'DRAFT' && Boolean(data.session.scopeDepartment);
+    productsNeededRef.current = needProducts;
+
+    if (needProducts) {
+      if (productsSettled.status === 'rejected') {
+        throw productsSettled.reason;
+      }
+      if (productsSettled.status === 'fulfilled') {
+        const productData = await readJson<{ products?: CountQueueProduct[] }>(
+          productsSettled.response
+        );
+        setProducts(productData.products ?? []);
+      }
     } else {
       setProducts([]);
     }
@@ -341,6 +365,21 @@ export function CountSessionWorkspace({
 
   const jumpRows = (kind: Exclude<JumpList, null>) =>
     queueState.items.filter((row) => row.status === kind);
+
+  if (session === null && !error) {
+    return (
+      <div
+        className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 py-6"
+        role="status"
+        aria-busy="true"
+      >
+        <div className="h-5 w-24 animate-pulse rounded-xl bg-slate-800/80" />
+        <div className="h-8 w-48 animate-pulse rounded-xl bg-slate-800/80" />
+        <div className="h-32 w-full animate-pulse rounded-xl bg-slate-800/80" />
+        <div className="h-48 w-full animate-pulse rounded-xl bg-slate-800/80" />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 py-6">

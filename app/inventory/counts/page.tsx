@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
 import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
@@ -19,21 +20,95 @@ import {
 import type { Department } from '@prisma/client';
 import { isManager } from '@/lib/utils/roles';
 
+type StaffPickerUser = {
+  id: string;
+  name: string;
+  role: string;
+  deactivatedAt: string | null;
+};
+
+function AssignEmployeesChecklist({
+  staff,
+  selectedIds,
+  onChange,
+}: {
+  staff: StaffPickerUser[];
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  return (
+    <fieldset className="mt-3">
+      <legend className="text-xs font-bold text-slate-300">
+        Assign employees (optional — leave unchecked for manager-only)
+      </legend>
+      <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+        {staff.map((member) => (
+          <li key={member.id}>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-white">
+              <input
+                type="checkbox"
+                checked={selected.has(member.id)}
+                onChange={(event) => {
+                  const next = new Set(selectedIds);
+                  if (event.target.checked) next.add(member.id);
+                  else next.delete(member.id);
+                  onChange([...next]);
+                }}
+              />
+              <span className="truncate">
+                {member.name}{' '}
+                <span className="text-xs text-slate-500">({member.role.replace(/_/g, ' ')})</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+}
+
 export default function InventoryCountsPage() {
+  const router = useRouter();
   const { activeUser } = useRole();
   const manager = Boolean(activeUser && isManager(activeUser.role));
+  const floorStaff = activeUser?.role === 'FLOOR_STAFF';
   const canStartCount = Boolean(activeUser && canStartCountSession(activeUser.role));
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [requests, setRequests] = useState<CountRequestSummary[]>([]);
+  const [assignableStaff, setAssignableStaff] = useState<StaffPickerUser[]>([]);
   const [startChoice, setStartChoice] = useState<Department>(DEFAULT_COUNT_DEPARTMENT);
+  const [startAssignees, setStartAssignees] = useState<string[]>([]);
+  const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
+  const [editAssignees, setEditAssignees] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [savingTeamId, setSavingTeamId] = useState<string | null>(null);
+
+  const loadSessions = useCallback(() => {
+    return fetch('/api/count-sessions', { cache: 'no-store' })
+      .then(async (response) => {
+        const json = (await response.json()) as {
+          sessions?: CountSessionSummary[];
+          error?: string;
+        };
+        if (!response.ok) throw new Error(json.error || 'Could not load sessions.');
+        setSessions(json.sessions ?? []);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Could not load sessions.');
+      })
+      .finally(() => {
+        setSessionsLoaded(true);
+      });
+  }, []);
 
   const loadRequests = useCallback(() => {
-    if (!manager) return;
-    void fetch('/api/count-requests', { cache: 'no-store' })
+    if (!manager) return Promise.resolve();
+    return fetch('/api/count-requests', { cache: 'no-store' })
       .then(async (response) => {
         const json = (await response.json()) as { requests?: CountRequestSummary[] };
         if (response.ok) setRequests(json.requests ?? []);
@@ -41,37 +116,74 @@ export default function InventoryCountsPage() {
       .catch(() => undefined);
   }, [manager]);
 
-  useEffect(() => {
-    void fetch('/api/count-sessions', { cache: 'no-store' })
+  const loadStaff = useCallback(() => {
+    if (!manager) return Promise.resolve();
+    return fetch('/api/users', { cache: 'no-store' })
       .then(async (response) => {
-        const json = (await response.json()) as { sessions?: CountSessionSummary[]; error?: string };
-        if (!response.ok) throw new Error(json.error || 'Could not load sessions.');
-        setSessions(json.sessions ?? []);
+        const json = (await response.json()) as { users?: StaffPickerUser[] };
+        if (!response.ok) return;
+        const rows = (json.users ?? [])
+          .filter(
+            (row) =>
+              row.deactivatedAt == null &&
+              (row.role === 'RECEIVING_CLERK' || row.role === 'FLOOR_STAFF')
+          )
+          .sort((a, b) => a.name.localeCompare(b.name));
+        setAssignableStaff(rows);
       })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : 'Could not load sessions.');
-      });
-  }, []);
+      .catch(() => undefined);
+  }, [manager]);
 
   useEffect(() => {
-    loadRequests();
-  }, [loadRequests]);
+    void loadSessions();
+  }, [loadSessions]);
+
+  useEffect(() => {
+    if (!manager) return;
+    void Promise.all([loadRequests(), loadStaff()]);
+  }, [manager, loadRequests, loadStaff]);
 
   const startCount = async () => {
     setBusy(true);
     setError(null);
     try {
+      const payload = {
+        ...buildDepartmentStartPayload(startChoice),
+        ...(startAssignees.length > 0 ? { assignedStaffIds: startAssignees } : {}),
+      };
       const response = await fetch('/api/count-sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildDepartmentStartPayload(startChoice)),
+        body: JSON.stringify(payload),
       });
       const json = (await response.json()) as { session?: CountSessionSummary; error?: string };
       if (!response.ok || !json.session) throw new Error(json.error || 'Could not start count.');
-      window.location.href = `/inventory/counts/${json.session.id}`;
+      router.push(`/inventory/counts/${json.session.id}`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not start count.');
       setBusy(false);
+    }
+  };
+
+  const saveTeam = async (sessionId: string) => {
+    setSavingTeamId(sessionId);
+    setError(null);
+    try {
+      const response = await fetch(`/api/count-sessions/${sessionId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'assign', assignedStaffIds: editAssignees }),
+      });
+      const json = (await response.json()) as { session?: CountSessionSummary; error?: string };
+      if (!response.ok || !json.session) throw new Error(json.error || 'Could not update team.');
+      setSessions((current) =>
+        current.map((row) => (row.id === sessionId ? { ...row, ...json.session } : row))
+      );
+      setEditingTeamId(null);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not update team.');
+    } finally {
+      setSavingTeamId(null);
     }
   };
 
@@ -105,14 +217,31 @@ export default function InventoryCountsPage() {
     }
   };
 
+  const inventoryBackHref = floorStaff ? '/inventory/floor' : '/inventory';
+
+  if (!sessionsLoaded) {
+    return (
+      <div
+        className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 py-6"
+        role="status"
+        aria-busy="true"
+      >
+        <div className="h-5 w-28 animate-pulse rounded-xl bg-slate-800/80" />
+        <div className="h-8 w-40 animate-pulse rounded-xl bg-slate-800/80" />
+        <div className="h-24 w-full animate-pulse rounded-xl bg-slate-800/80" />
+        <div className="h-48 w-full animate-pulse rounded-xl bg-slate-800/80" />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 py-6">
-      <Link href="/inventory" className="text-sm font-semibold text-emerald-300">
+      <Link href={inventoryBackHref} className="text-sm font-semibold text-emerald-300">
         ← Inventory
       </Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-black text-white">Physical counts</h1>
-        <CountDueBadge />
+        <CountDueBadge reserveSlot={manager} />
       </div>
       {error ? <p className="text-sm text-rose-300">{error}</p> : null}
       {manager ? (
@@ -168,37 +297,96 @@ export default function InventoryCountsPage() {
               </option>
             ))}
           </select>
+          <AssignEmployeesChecklist
+            staff={assignableStaff}
+            selectedIds={startAssignees}
+            onChange={setStartAssignees}
+          />
           <Button type="button" className="mt-4 w-full" disabled={busy} onClick={() => void startCount()}>
             Start count session
           </Button>
         </section>
       ) : null}
+      {!manager && sessions.length === 0 ? (
+        <p className="text-sm text-slate-400">No counts assigned to you.</p>
+      ) : null}
       <ul className="divide-y divide-slate-800 rounded-2xl border border-slate-800">
-        {sessions.map((session) => (
-          <li key={session.id} className="flex items-stretch">
-            <Link
-              href={`/inventory/counts/${session.id}`}
-              className="flex min-h-11 min-w-0 flex-1 items-center justify-between px-4 py-3 text-sm hover:bg-slate-900/50"
-            >
-              <span className="font-semibold text-white">
-                {session.scopeLocation ? locationLabel(session.scopeLocation) : 'Department'}{' '}
-                · {session.lineCount} lines
-              </span>
-              <span className="text-xs text-slate-400">{session.status}</span>
-            </Link>
-            {manager && session.status === 'DRAFT' ? (
-              <button
-                type="button"
-                aria-label="Delete draft count"
-                disabled={deletingId === session.id}
-                onClick={() => void deleteSession(session)}
-                className="min-h-11 shrink-0 px-4 text-xs font-bold text-rose-300 hover:bg-rose-950/30 disabled:opacity-50"
-              >
-                {deletingId === session.id ? 'Deleting…' : 'Delete'}
-              </button>
-            ) : null}
-          </li>
-        ))}
+        {sessions.map((session) => {
+          const teamCount = session.assignedStaffIds?.length ?? 0;
+          const teamLabel =
+            teamCount === 0 ? 'Team: Manager only' : `Team: ${teamCount} assigned`;
+          return (
+            <li key={session.id} className="flex flex-col">
+              <div className="flex items-stretch">
+                <Link
+                  href={`/inventory/counts/${session.id}`}
+                  className="flex min-h-11 min-w-0 flex-1 flex-col justify-center px-4 py-3 text-sm hover:bg-slate-900/50"
+                >
+                  <span className="font-semibold text-white">
+                    {session.scopeLocation ? locationLabel(session.scopeLocation) : 'Department'}{' '}
+                    · {session.lineCount} lines
+                  </span>
+                  {manager && session.status === 'DRAFT' ? (
+                    <span className="mt-0.5 text-xs text-slate-500">{teamLabel}</span>
+                  ) : null}
+                  <span className="mt-0.5 text-xs text-slate-400">{session.status}</span>
+                </Link>
+                {manager && session.status === 'DRAFT' ? (
+                  <div className="flex shrink-0 flex-col justify-center gap-1 pr-2">
+                    <button
+                      type="button"
+                      className="min-h-11 px-2 text-xs font-bold text-emerald-300 hover:bg-slate-900/50"
+                      onClick={() => {
+                        setEditingTeamId((current) =>
+                          current === session.id ? null : session.id
+                        );
+                        setEditAssignees(session.assignedStaffIds ?? []);
+                      }}
+                    >
+                      Edit team
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Delete draft count"
+                      disabled={deletingId === session.id}
+                      onClick={() => void deleteSession(session)}
+                      className="min-h-11 px-2 text-xs font-bold text-rose-300 hover:bg-rose-950/30 disabled:opacity-50"
+                    >
+                      {deletingId === session.id ? 'Deleting…' : 'Delete'}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {manager && session.status === 'DRAFT' && editingTeamId === session.id ? (
+                <div className="border-t border-slate-800 px-4 py-3">
+                  <AssignEmployeesChecklist
+                    staff={assignableStaff}
+                    selectedIds={editAssignees}
+                    onChange={setEditAssignees}
+                  />
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      type="button"
+                      className="flex-1"
+                      disabled={savingTeamId === session.id}
+                      onClick={() => void saveTeam(session.id)}
+                    >
+                      {savingTeamId === session.id ? 'Saving…' : 'Save'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="flex-1"
+                      onClick={() => setEditingTeamId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
       {manager ? (
         <RequestFiscalCountModal

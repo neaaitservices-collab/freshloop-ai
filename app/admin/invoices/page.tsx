@@ -20,8 +20,10 @@ export default async function AdminInvoicesPage({
 }) {
   await guardFreshPage('/admin/invoices');
   const filters = readAdminInvoiceListInput(await searchParams);
-  const listed = await listAdminInvoices(filters);
-  const suppliers = await listSuppliers();
+  const [listed, suppliers] = await Promise.all([
+    listAdminInvoices(filters),
+    listSuppliers(),
+  ]);
 
   return (
     <PageMain className="pb-6 sm:pb-8">

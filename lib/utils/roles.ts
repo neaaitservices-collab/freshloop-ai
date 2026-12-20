@@ -111,7 +111,12 @@ export function canVisit(role: RoleName, pathname: string): boolean {
     );
   }
   if (role === 'FLOOR_STAFF') {
-    return path === '/inventory/floor' || path.startsWith('/inventory/floor/');
+    return (
+      path === '/inventory/floor' ||
+      path.startsWith('/inventory/floor/') ||
+      path === '/inventory/counts' ||
+      path.startsWith('/inventory/counts/')
+    );
   }
   if (role === 'DELI_CHEF') {
     return (

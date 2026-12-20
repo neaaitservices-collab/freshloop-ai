@@ -1,0 +1,1 @@
+ALTER TABLE "count_sessions" ADD COLUMN IF NOT EXISTS "assigned_staff_ids" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

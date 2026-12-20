@@ -22,6 +22,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     const line = await upsertCountLine({
       sessionId,
       actorId: actor.id,
+      actorRole: actor.role,
       productId: body.productId,
       location: body.location,
       quantity: body.quantity,

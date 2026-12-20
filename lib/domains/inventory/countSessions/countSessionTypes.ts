@@ -20,6 +20,8 @@ export type CountSessionSummary = {
   submittedAt: string | null;
   approvedAt: string | null;
   lineCount: number;
+  assignedStaffIds?: string[];
+  assignedToMe?: boolean;
 };
 
 export type CountLineView = {

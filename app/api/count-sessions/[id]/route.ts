@@ -9,9 +9,14 @@ import {
   getCountSessionDetail,
   submitCountSession,
 } from '@/lib/domains/inventory/countSessions/countSessions';
+import {
+  assertCountSessionAccessById,
+  assignCountSessionStaff,
+  summaryForViewer,
+} from '@/lib/domains/inventory/countSessions/countSessionAssignment';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
-import { countSessionIdSchema } from '@/lib/security/schemas/countSessions';
+import { countAssignStaffSchema, countSessionIdSchema } from '@/lib/security/schemas/countSessions';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +24,7 @@ export const dynamic = 'force-dynamic';
 const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('submit') }).strict(),
   z.object({ action: z.literal('approve') }).strict(),
+  countAssignStaffSchema,
 ]);
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -28,9 +34,20 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
     const actor = await requireOperationalStaff();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
+    if (!isManager(actor.role)) {
+      await assertCountSessionAccessById({
+        sessionId,
+        actorId: actor.id,
+        role: actor.role,
+      });
+    }
     const hideExpected = !isManager(actor.role);
     const detail = await getCountSessionDetail({ sessionId, hideExpected });
-    return NextResponse.json({ success: true, ...detail });
+    return NextResponse.json({
+      success: true,
+      session: summaryForViewer(detail.session, { actorId: actor.id, role: actor.role }),
+      lines: detail.lines,
+    });
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
@@ -41,11 +58,20 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   try {
     const actor = await requireManagerStaff();
-    const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
-    if (limited) return limited;
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
     const body = await parseJsonBody(req, actionSchema);
+    if (body.action === 'assign') {
+      const limited = assertMutationRateLimit(actor.id, 'count-session-assign', 30);
+      if (limited) return limited;
+      const session = await assignCountSessionStaff({
+        sessionId,
+        assignedStaffIds: body.assignedStaffIds,
+      });
+      return NextResponse.json({ success: true, session });
+    }
+    const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
+    if (limited) return limited;
     if (body.action === 'submit') {
       const session = await submitCountSession({ sessionId, actorId: actor.id });
       return NextResponse.json({ success: true, session });
