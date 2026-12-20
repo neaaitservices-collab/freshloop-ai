@@ -24,6 +24,23 @@ import {
 
 const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
 
+async function createStaff(input: {
+  stamp: string;
+  suffix: string;
+  role: 'RECEIVING_CLERK' | 'FLOOR_STAFF' | 'STORE_MANAGER' | 'DELI_CHEF';
+}) {
+  return prisma.user.create({
+    data: {
+      name: `Reopen ${input.suffix} ${input.stamp}`,
+      email: `reopen-${input.suffix}-${input.stamp}@freshloop.test`,
+      position: 'Staff',
+      role: input.role,
+      passwordHash: 'hash',
+      deactivatedAt: null,
+    },
+  });
+}
+
 function user(role: AuthSessionUser['role'], id: string): AuthSessionUser {
   return {
     id,
@@ -48,7 +65,7 @@ test('manager PATCH reopen on submitted count restores draft and keeps lines and
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const managerId = `reopen-mgr-${stamp}`;
-  const assigneeId = `reopen-clerk-${stamp}`;
+  const clerk = await createStaff({ stamp, suffix: 'clerk', role: 'RECEIVING_CLERK' });
   const product = await prisma.product.create({
     data: {
       name: `Reopen sku ${stamp}`,
@@ -72,13 +89,14 @@ test('manager PATCH reopen on submitted count restores draft and keeps lines and
     await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: managerId } }).catch(() => undefined);
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+    await prisma.user.delete({ where: { id: clerk.id } }).catch(() => undefined);
   });
 
   const session = await createCountSession({ actorId: managerId, scopeDepartment: 'GROCERY' });
   sessionId = session.id;
   await assignCountSessionStaff({
     sessionId: session.id,
-    assignedStaffIds: [assigneeId],
+    assignedStaffIds: [clerk.id],
   });
   const line = await upsertCountLine({
     sessionId: session.id,
@@ -114,7 +132,7 @@ test('manager PATCH reopen on submitted count restores draft and keeps lines and
   assert.equal(sessionPayload.status, 'DRAFT');
   assert.equal(sessionPayload.submittedBy, null);
   assert.equal(sessionPayload.submittedAt, null);
-  assert.deepEqual(sessionPayload.assignedStaffIds, [assigneeId]);
+  assert.deepEqual(sessionPayload.assignedStaffIds, [clerk.id]);
   assert.equal(sessionPayload.lineCount, 1);
 
   const row = await prisma.countSession.findUniqueOrThrow({
@@ -124,7 +142,7 @@ test('manager PATCH reopen on submitted count restores draft and keeps lines and
   assert.equal(row.status, 'DRAFT');
   assert.equal(row.submittedBy, null);
   assert.equal(row.submittedAt, null);
-  assert.deepEqual(row.assignedStaffIds, [assigneeId]);
+  assert.deepEqual(row.assignedStaffIds, [clerk.id]);
   assert.equal(row.lines.length, 1);
   assert.equal(row.lines[0]?.id, lineId);
 });
@@ -285,7 +303,7 @@ test('after reopen assigned staff can update a line and resubmit', { skip: !hasC
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}`;
   const managerId = `reopen-resubmit-mgr-${stamp}`;
-  const clerkId = `reopen-resubmit-clerk-${stamp}`;
+  const clerk = await createStaff({ stamp, suffix: 'resubmit-clerk', role: 'RECEIVING_CLERK' });
   const product = await prisma.product.create({
     data: {
       name: `Reopen resubmit ${stamp}`,
@@ -308,11 +326,12 @@ test('after reopen assigned staff can update a line and resubmit', { skip: !hasC
     await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
     await prisma.countSession.deleteMany({ where: { startedBy: managerId } }).catch(() => undefined);
     await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+    await prisma.user.delete({ where: { id: clerk.id } }).catch(() => undefined);
   });
 
   const session = await createCountSession({ actorId: managerId, scopeDepartment: 'GROCERY' });
   sessionId = session.id;
-  await assignCountSessionStaff({ sessionId: session.id, assignedStaffIds: [clerkId] });
+  await assignCountSessionStaff({ sessionId: session.id, assignedStaffIds: [clerk.id] });
   await upsertCountLine({
     sessionId: session.id,
     actorId: managerId,
@@ -327,7 +346,7 @@ test('after reopen assigned staff can update a line and resubmit', { skip: !hasC
 
   const updated = await upsertCountLine({
     sessionId: session.id,
-    actorId: clerkId,
+    actorId: clerk.id,
     productId: product.id,
     location: InventoryLocation.Main_Storage,
     quantity: 5,
@@ -335,8 +354,8 @@ test('after reopen assigned staff can update a line and resubmit', { skip: !hasC
   });
   assert.equal(updated.countedQty, 5);
 
-  const resubmitted = await submitCountSession({ sessionId: session.id, actorId: clerkId });
+  const resubmitted = await submitCountSession({ sessionId: session.id, actorId: clerk.id });
   assert.equal(resubmitted.status, 'SUBMITTED');
-  assert.equal(resubmitted.submittedBy, clerkId);
+  assert.equal(resubmitted.submittedBy, clerk.id);
   assert.ok(resubmitted.submittedAt);
 });
