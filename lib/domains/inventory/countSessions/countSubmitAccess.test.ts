@@ -61,7 +61,7 @@ test('canActorSubmitCountSession: managers always; clerks only when listed', () 
 test('count session PATCH route: submit for operational staff; assign/approve manager-only', () => {
   const source = readFileSync('app/api/count-sessions/[id]/route.ts', 'utf8');
   const patch = source.slice(source.indexOf('export async function PATCH'));
-  assert.match(patch, /requireOperationalStaff\(\)/);
+  assert.match(patch, /requireOperationalStaff(?:ForCountPatch)?\(\)/);
   assert.match(patch, /body\.action === 'submit'/);
   assert.match(patch, /assertCountSessionAccessById/);
   assert.match(patch, /summaryForViewer\(session/);
