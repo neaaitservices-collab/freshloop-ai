@@ -6,6 +6,12 @@ import {
   readInvoiceDepartment,
   type ParsedInvoiceIdentity,
 } from '@/lib/domains/receiving/invoiceOcrParse';
+import {
+  capSwapConfidence,
+  invoiceNotesGap,
+  looksLikeQtyPriceSwap,
+  qtyPriceSwapGap,
+} from '@/lib/domains/receiving/invoiceOcrReadChecks';
 
 export const INVOICE_OCR_JSON_ERROR =
   'The invoice text could not be parsed as structured JSON. Try a clearer photo of the line-item table.';
@@ -151,6 +157,8 @@ export interface InterpretedInvoiceLine {
   unitInvalid: boolean;
   lineTotalMismatch: boolean;
   lineTotalNote: string | null;
+  /** Quantity and unit cost columns may be swapped on the printed invoice. */
+  qtyPriceSwap?: boolean;
   postsStock: boolean;
   lineKind: 'stock' | 'charge' | 'zero';
   gaps: string[];
@@ -275,6 +283,19 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
     gaps.push(`Line ${lineNumber} total was not read. Unit cost ${unitCost.toFixed(2)} kept.`);
   }
 
+  let extractionConfidence = pick(record, 'extractionConfidence', 'extraction_confidence', 'confidence');
+  let qtyPriceSwap = false;
+  if (
+    !quantityUnreadable &&
+    !costUnreadable &&
+    !lineTotalMismatch &&
+    looksLikeQtyPriceSwap({ quantity, unitCost, unit })
+  ) {
+    qtyPriceSwap = true;
+    gaps.push(qtyPriceSwapGap(lineNumber, quantity, unitCost));
+    extractionConfidence = capSwapConfidence(extractionConfidence);
+  }
+
   const retailRaw = pick(record, 'caseRetailPrice', 'case_retail_price', 'retail_price');
   const retailParsed = retailRaw === undefined || retailRaw === null ? null : invoiceOcrMoneySchema.safeParse(retailRaw);
   const caseRetailPrice = retailParsed?.success && retailParsed.data > 0 ? retailParsed.data : null;
@@ -290,13 +311,14 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
     unitCost,
     totalCost,
     caseRetailPrice,
-    extractionConfidence: pick(record, 'extractionConfidence', 'extraction_confidence', 'confidence'),
+    extractionConfidence,
     departmentAssumed: departmentFields.departmentAssumed,
     quantityUnreadable,
     costUnreadable,
     unitInvalid: false,
     lineTotalMismatch,
     lineTotalNote,
+    ...(qtyPriceSwap ? { qtyPriceSwap: true } : {}),
     postsStock: true,
     lineKind: 'stock',
     gaps,
@@ -401,6 +423,8 @@ export function interpretInvoiceOcrModel(
   }
   if (subtotalGap) gaps.push(subtotalGap);
   for (const line of classified) gaps.push(...line.gaps);
+  const noteGap = invoiceNotesGap(record.notes);
+  if (noteGap) gaps.push(noteGap);
   const ambiguousGap = identity.gaps.find((gap) => /is ambiguous/i.test(gap)) ?? null;
   const invoiceDateNeedsConfirm = Boolean(identity.invoiceDate && ambiguousGap);
 

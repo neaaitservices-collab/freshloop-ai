@@ -1,8 +1,8 @@
 import sharp from 'sharp';
 
 /** Longest edge sent to Gemini for invoice photos. Matches the client prepare edge. */
-export const INVOICE_PHOTO_MAX_EDGE = 1500;
-export const INVOICE_PHOTO_JPEG_QUALITY = 72;
+export const INVOICE_PHOTO_MAX_EDGE = 2000;
+export const INVOICE_PHOTO_JPEG_QUALITY = 85;
 /** Decoded upload cap, checked before sharp runs. */
 export const INVOICE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 /** Reject decompression bombs. A 48MP phone photo still fits. */
@@ -192,7 +192,7 @@ export async function downscaleInvoicePhoto(
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .jpeg({ quality: INVOICE_PHOTO_JPEG_QUALITY })
+      .jpeg({ quality: INVOICE_PHOTO_JPEG_QUALITY, chromaSubsampling: '4:4:4' })
       .toBuffer();
     if (output.length === 0) {
       throw new Error('encoder returned an empty image');

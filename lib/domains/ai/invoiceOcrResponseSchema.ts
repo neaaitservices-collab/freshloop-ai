@@ -3,17 +3,32 @@
 const invoiceOcrLineItemSchema = {
   type: 'OBJECT',
   properties: {
-    name: { type: 'STRING' },
+    name: {
+      type: 'STRING',
+      description: 'Product name only; quantity and unitCost are separate fields on this row.',
+    },
     department: { type: 'STRING' },
-    shipped: { type: 'NUMBER' },
-    quantity: { type: 'NUMBER' },
+    shipped: {
+      type: 'NUMBER',
+      description: 'Received or shipped unit count when printed separately from quantity.',
+    },
+    quantity: {
+      type: 'NUMBER',
+      description: 'How many units shipped (a whole count unless sold by weight or volume).',
+    },
     unit: { type: 'STRING' },
     code: { type: 'STRING' },
     struckThrough: { type: 'BOOLEAN' },
     casePackSize: { type: 'NUMBER' },
     subUnit: { type: 'STRING' },
-    unitCost: { type: 'NUMBER' },
-    totalCost: { type: 'NUMBER' },
+    unitCost: {
+      type: 'NUMBER',
+      description: 'Price of one unit in currency; not the line total.',
+    },
+    totalCost: {
+      type: 'NUMBER',
+      description: 'Printed line amount; should equal quantity times unitCost.',
+    },
     caseRetailPrice: { type: 'NUMBER', nullable: true },
     extractionConfidence: { type: 'NUMBER' },
   },
@@ -21,6 +36,7 @@ const invoiceOcrLineItemSchema = {
 
 export const INVOICE_OCR_RESPONSE_SCHEMA = {
   type: 'OBJECT',
+  required: ['lineItems'],
   properties: {
     vendorName: { type: 'STRING' },
     invoiceNumber: { type: 'STRING' },
@@ -31,8 +47,13 @@ export const INVOICE_OCR_RESPONSE_SCHEMA = {
     hst: { type: 'NUMBER' },
     pst: { type: 'NUMBER' },
     gst: { type: 'NUMBER' },
+    notes: {
+      type: 'STRING',
+      description: 'Non-product handwritten or printed remark, copied as printed, at most 200 characters.',
+    },
     lineItems: {
       type: 'ARRAY',
+      description: 'Every product row on the page, printed or handwritten; payment marks are not rows.',
       items: invoiceOcrLineItemSchema,
     },
   },

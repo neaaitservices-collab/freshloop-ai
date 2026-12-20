@@ -8,9 +8,9 @@ import {
 } from '@/lib/domains/ai/invoiceScan';
 import { OCR_IMAGE_MAX_EDGE } from '@/lib/utils/prepareImageForOcr';
 
-test('invoice OCR max edge is 1500 on client and server', () => {
-  assert.equal(OCR_IMAGE_MAX_EDGE, 1500);
-  assert.equal(INVOICE_PHOTO_MAX_EDGE, 1500);
+test('invoice OCR max edge is 2000 on client and server', () => {
+  assert.equal(OCR_IMAGE_MAX_EDGE, 2000);
+  assert.equal(INVOICE_PHOTO_MAX_EDGE, 2000);
 });
 
 test('small upright JPEGs skip re-encode; rotated or oversized images are normalized', async () => {
