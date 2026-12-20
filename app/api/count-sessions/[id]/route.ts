@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
-import { isManager } from '@/lib/utils/roles';
+import { AuthError } from '@/lib/auth/session';
+import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { isManager, type RoleName } from '@/lib/utils/roles';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import {
   approveCountSession,
@@ -28,6 +30,35 @@ const actionSchema = z.discriminatedUnion('action', [
 ]);
 
 type RouteParams = { params: Promise<{ id: string }> };
+
+const OPERATIONAL_COUNT_PATCH_ROLES: RoleName[] = [
+  'ADMIN',
+  'STORE_MANAGER',
+  'RECEIVING_CLERK',
+  'FLOOR_STAFF',
+  'DELI_CHEF',
+];
+
+/** Honors `setOperationalStaffTestAuth`; else accepts `setManagerStaffTestAuth` for integration tests. */
+async function requireOperationalStaffForCountPatch(): Promise<AuthSessionUser> {
+  if (process.env.NODE_ENV !== 'production') {
+    const opHook = (
+      globalThis as { __freshloopOperationalStaffTestAuth?: () => Promise<AuthSessionUser> }
+    ).__freshloopOperationalStaffTestAuth;
+    if (typeof opHook === 'function') return opHook();
+    const mgrHook = (
+      globalThis as { __freshloopManagerStaffTestAuth?: () => Promise<AuthSessionUser> }
+    ).__freshloopManagerStaffTestAuth;
+    if (typeof mgrHook === 'function') {
+      const user = await mgrHook();
+      if (!(OPERATIONAL_COUNT_PATCH_ROLES as readonly string[]).includes(user.role)) {
+        throw new AuthError('Forbidden — your role cannot perform this action.', 403);
+      }
+      return user;
+    }
+  }
+  return requireOperationalStaff();
+}
 
 export async function GET(_req: NextRequest, { params }: RouteParams) {
   try {
@@ -57,12 +88,13 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
 
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireOperationalStaffForCountPatch();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
     const body = await parseJsonBody(req, actionSchema);
     if (body.action === 'assign') {
-      const limited = assertMutationRateLimit(actor.id, 'count-session-assign', 30);
+      const managerActor = await requireManagerStaff();
+      const limited = assertMutationRateLimit(managerActor.id, 'count-session-assign', 30);
       if (limited) return limited;
       const session = await assignCountSessionStaff({
         sessionId,
@@ -70,13 +102,26 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       });
       return NextResponse.json({ success: true, session });
     }
-    const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
-    if (limited) return limited;
     if (body.action === 'submit') {
+      if (!isManager(actor.role)) {
+        await assertCountSessionAccessById({
+          sessionId,
+          actorId: actor.id,
+          role: actor.role,
+        });
+      }
+      const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
+      if (limited) return limited;
       const session = await submitCountSession({ sessionId, actorId: actor.id });
-      return NextResponse.json({ success: true, session });
+      return NextResponse.json({
+        success: true,
+        session: summaryForViewer(session, { actorId: actor.id, role: actor.role }),
+      });
     }
-    const result = await approveCountSession({ sessionId, actorId: actor.id });
+    const managerActor = await requireManagerStaff();
+    const limited = assertMutationRateLimit(managerActor.id, 'count-session-submit', 30);
+    if (limited) return limited;
+    const result = await approveCountSession({ sessionId, actorId: managerActor.id });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     const authRes = authErrorResponse(error);
