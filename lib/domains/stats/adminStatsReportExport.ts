@@ -1,6 +1,7 @@
 import type { DepartmentProfitability } from '@/lib/domains/stats/adminStatsProfitability';
 import type { StoreProfitability } from '@/lib/domains/stats/adminStatsProfitability';
 import { formatStatsMoney, formatStatsPct } from '@/lib/domains/stats/adminStatsProfitability';
+import { torontoYmd } from '@/lib/domains/stats/storeTime';
 
 export const STATS_REPORT_FOOTNOTE =
   'Gross profit after shrink = Gross profit − Known waste + Net count variance. It excludes labour, rent, utilities and card fees, so it is not net profit. Rescued is a memo and is never added to profit. Scrap buckets are counted in Kitchen. Accounting review support only, not CPA/legal advice.';
@@ -50,7 +51,7 @@ function slugPeriod(periodLabel: string): string {
 function csvEscape(value: string): string {
   const needsQuote = /[",\r\n]/.test(value);
   let cell = value;
-  if (/^[=+\-@]/.test(cell)) cell = `'${cell}`;
+  if (/^[=+\-@\t\r\n]/.test(cell)) cell = `'${cell}`;
   if (needsQuote) return `"${cell.replace(/"/g, '""')}"`;
   return cell;
 }
@@ -61,9 +62,9 @@ function csvCell(value: string | number | null | undefined): string {
   return csvEscape(value);
 }
 
-function numCell(n: number | null): string {
+function numCell(n: number | null): string | number {
   if (n == null || !Number.isFinite(n)) return '';
-  return String(n);
+  return n;
 }
 
 export function buildStatsReportModel(input: {
@@ -160,6 +161,10 @@ export function buildStatsReportModel(input: {
   };
 }
 
+export function statsReportFileDate(now: Date): string {
+  return torontoYmd(now);
+}
+
 export function statsReportFileName(periodLabel: string, isoDate: string): string {
   const slug = slugPeriod(periodLabel);
   return `freshloop-stats-${slug}-${isoDate}.csv`;
@@ -167,7 +172,7 @@ export function statsReportFileName(periodLabel: string, isoDate: string): strin
 
 export function buildStatsReportCsv(model: StatsReportModel): string {
   const lines: string[] = [];
-  const crlf = (row: string[]) => row.map(csvCell).join(',');
+  const crlf = (row: (string | number)[]) => row.map(csvCell).join(',');
   lines.push(crlf(['Report', 'FreshLoop stats']));
   lines.push(crlf(['Store', model.storeName]));
   lines.push(crlf(['Period', model.periodLabel]));

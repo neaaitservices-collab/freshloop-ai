@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -207,7 +208,7 @@ test('the transfer bar starts at 1, keeps All, and hides waste confirm until req
   assert.match(html, />All</);
   assert.match(html, /Floor waste/);
   assert.match(html, /To production/);
-  assert.match(html, /Record sale/);
+  assert.equal(html.includes('Record sale'), false);
   assert.equal(html.includes('Confirm waste'), false);
   assert.equal(/\bkitchen\b/i.test(html), false);
 
@@ -218,7 +219,10 @@ test('the transfer bar starts at 1, keeps All, and hides waste confirm until req
   assert.equal((source.match(/onClick=\{requestFloorWaste\}/g) ?? []).length, 2);
   assert.equal((source.match(/run\('waste'/g) ?? []).length, 1);
   assert.match(source, /postMove\('rescue'/);
-  assert.match(source, /postMove\('sale'/);
+  assert.equal(source.includes("postMove('sale'"), false);
+  assert.equal(source.includes("postMove('production_sale'"), false);
+  assert.equal(source.includes('Record sale'), false);
+  assert.equal(source.includes('Record POS sale'), false);
   assert.match(source, /postMove\('kitchen_waste'/);
   assert.match(source, /runInFlight/);
   assert.match(source, /Cost unknown/);
@@ -280,4 +284,90 @@ test('floor and prep lists section romaine by department and keep blank rows in 
   );
   assert.equal(production.includes('data-department-section'), false);
   assert.match(production, /Tap to transfer/);
+});
+
+test('retail floor operations layout has no manual Record sale', () => {
+  const SessionShell = RoleProvider as ComponentType<{ session: null; children?: ReactNode }>;
+  const html = renderToStaticMarkup(
+    createElement(
+      SessionShell,
+      { session: null },
+      createElement(SubInventoryTransferBar, {
+        row: pasta,
+        variant: 'floor',
+        layoutVariant: 'operations',
+        defaultQty: 1,
+      })
+    )
+  );
+  assert.match(html, /To production/);
+  assert.match(html, /Floor waste/);
+  assert.equal(html.includes('Record sale'), false);
+});
+
+test('production stock layouts have no manual sale button', () => {
+  const SessionShell = RoleProvider as ComponentType<{ session: null; children?: ReactNode }>;
+  for (const layoutVariant of ['operations', 'default'] as const) {
+    const html = renderToStaticMarkup(
+      createElement(
+        SessionShell,
+        { session: null },
+        createElement(SubInventoryTransferBar, {
+          row: { ...pasta, onHand: 0, productionQty: 5 },
+          variant: 'production',
+          layoutVariant,
+        })
+      )
+    );
+    assert.match(html, /Move to floor/);
+    assert.match(html, /Log waste/);
+    assert.equal(html.includes('Record POS sale'), false);
+    assert.equal(html.includes('Record sale'), false);
+  }
+  const both = renderToStaticMarkup(
+    createElement(
+      SessionShell,
+      { session: null },
+      createElement(SubInventoryTransferBar, {
+        row: { ...pasta, productionQty: 5, kitchenPrepQty: 2 },
+        variant: 'both',
+        layoutVariant: 'operations',
+      })
+    )
+  );
+  assert.match(both, /To production/);
+  assert.match(both, /Floor waste/);
+  assert.match(both, /Move to floor/);
+  assert.match(both, /Production waste/);
+  assert.equal(both.includes('Record POS sale'), false);
+  assert.equal(both.includes('Record sale'), false);
+});
+
+test('no UI file renders a manual sale button or copy', () => {
+  const forbidden = [
+    'Record sale',
+    'Record POS sale',
+    "postMove('sale'",
+    "postMove('production_sale'",
+    'record direct POS sale',
+    'record waste & sales',
+  ];
+  for (const dir of ['components', 'app']) {
+    for (const file of readdirSync(dir, { recursive: true })) {
+      if (typeof file !== 'string' || !file.endsWith('.tsx')) continue;
+      const full = path.join(dir, file);
+      const text = readFileSync(full, 'utf8');
+      for (const needle of forbidden) {
+        assert.equal(text.includes(needle), false, `${full} must not include ${needle}`);
+      }
+    }
+  }
+  assert.match(
+    readFileSync('components/features/inventory/ProductionOutputTransferPanel.tsx', 'utf8'),
+    /Finished recipe output — move to retail floor or log waste\./
+  );
+  assert.match(
+    readFileSync('components/features/inventory/InventoryMasterDetail.tsx', 'utf8'),
+    /Move stock between floor, prep, and production or record waste/
+  );
 });

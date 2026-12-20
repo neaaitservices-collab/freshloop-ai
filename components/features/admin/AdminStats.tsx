@@ -1,6 +1,7 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { WasteSalesGoalCard } from '@/components/features/admin/WasteSemaphoreCard';
 import { MarginHeadlineCard } from '@/components/features/admin/MarginHeadlineCard';
@@ -132,6 +133,60 @@ function countVarianceNetLabel(net: number): string {
   return net > 0 ? `+${magnitude}` : `−${magnitude}`;
 }
 
+function HighlightRow({
+  label,
+  detail,
+  value,
+}: {
+  label: string;
+  detail: string;
+  value: ReactNode;
+}) {
+  return (
+    <div className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-3">
+      <div className="min-w-0">
+        <p className="text-[13px] font-bold text-emerald-100">{label}</p>
+        <p className="text-xs font-semibold text-emerald-200/70">{detail}</p>
+      </div>
+      <div className="shrink-0 text-right text-xl font-black text-emerald-200">{value}</div>
+    </div>
+  );
+}
+
+function BreakdownToggle({
+  open,
+  onToggle,
+  controlsId,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  controlsId: string;
+}) {
+  return (
+    <div className="mt-3 border-t border-slate-800 pt-3">
+      <button
+        type="button"
+        className="flex min-h-11 w-full items-start gap-2 text-left"
+        aria-expanded={open}
+        aria-controls={controlsId}
+        onClick={onToggle}
+      >
+        {open ? (
+          <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+        ) : (
+          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+        )}
+        <span className="min-w-0">
+          <span className="block text-sm font-black text-slate-50">Breakdown</span>
+          <span className="block text-xs font-semibold text-slate-500">
+            Inventory · Discard/Scrap · Count · Rescued
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export function StatsScorecardRows({
   rescued,
   inventoryValue,
@@ -144,6 +199,7 @@ export function StatsScorecardRows({
   countGainDollars = null,
   unit = 'usd',
   profitability = null,
+  defaultBreakdownOpen = false,
 }: {
   rescued: number | null;
   /** Live on-hand dollars. Not the date-range rescued or sales figure. */
@@ -158,7 +214,10 @@ export function StatsScorecardRows({
   countGainDollars?: number | null;
   unit?: StatsUnit;
   profitability?: StoreProfitability | null;
+  defaultBreakdownOpen?: boolean;
 }) {
+  const [breakdownOpen, setBreakdownOpen] = useState(defaultBreakdownOpen);
+  const breakdownId = useId();
   const countVariancePending = periodPending;
   const countVarianceUnavailable = countLossDollars == null || countGainDollars == null;
   const countVarianceNet = countVarianceUnavailable
@@ -250,20 +309,44 @@ export function StatsScorecardRows({
       ? countDetailUsd
       : `Loss ${formatStatsPct(pctOfSales(sales ?? 0, countLossDollars ?? 0))} · Gain ${formatStatsPct(pctOfSales(sales ?? 0, countGainDollars ?? 0))} · counts approved in range`;
 
+  const wasteCountParts: string[] = [];
+  if (p.knownWasteCost != null) {
+    wasteCountParts.push(`Waste ${formatStatsMoney(p.knownWasteCost)}`);
+  }
+  if (p.netCountLoss != null) {
+    wasteCountParts.push(`Count loss ${formatStatsMoney(p.netCountLoss)}`);
+  }
+  const wasteCountDetail =
+    wasteCountParts.length === 0
+      ? '—'
+      : wasteCountParts.length === 2
+        ? `${wasteCountParts[0]} + ${wasteCountParts[1]}`
+        : wasteCountParts[0];
+
+  const shrinkDetail =
+    unit === 'usd' ? wasteCountDetail : `${wasteCountDetail} · ${p.shrinkBasisLabel}`;
+
+  const grossMarginPct = pctOfSales(sales ?? 0, p.grossProfit ?? 0);
+  const grossProfitDetail =
+    p.costCoveragePct != null && p.costCoveragePct < 99.5
+      ? `Margin covers ${formatStatsPct(p.costCoveragePct)} of sales (items with a cost)`
+      : unit === 'usd'
+        ? `${formatStatsPct(grossMarginPct)} margin · before shrink`
+        : `${formatStatsMoney(p.grossProfit)} · before shrink`;
+
+  const salesDetail = unit === 'pct' ? 'Base for all % figures' : 'Net sales in range';
+
   return (
     <div>
       <Row
-        label="Gross profit after shrink"
-        detail={
-          p.adjustedGrossMarginPct != null
-            ? `Adjusted margin ${formatStatsPct(p.adjustedGrossMarginPct)}`
-            : 'Gross profit − known waste + net count variance'
-        }
-        value={valueFor(p.grossProfitAfterShrink, p.adjustedGrossMarginPct)}
+        label="Sales"
+        detail={salesDetail}
+        value={periodPending ? <Pulse /> : sales == null ? ledgerMoneyLabel(sales) : formatScoreMoney(sales, 2)}
       />
+      <Row label="Gross profit" detail={grossProfitDetail} value={valueFor(p.grossProfit, grossMarginPct)} />
       <Row
         label="Total shrink"
-        detail={p.shrinkBasisLabel}
+        detail={shrinkDetail}
         value={
           periodPending ? (
             <Pulse />
@@ -279,90 +362,92 @@ export function StatsScorecardRows({
           )
         }
       />
-      <Row
-        label="Inventory value"
-        detail={unit === 'pct' ? 'Not a % metric' : 'On hand now'}
-        value={
-          inventoryValue == null ? <Pulse /> : unit === 'pct' ? '—' : formatScoreMoney(inventoryValue, 2)
-        }
+      <HighlightRow
+        label="Gross profit after shrink"
+        detail="Excl. Rescued · excl. rent/labour"
+        value={valueFor(p.grossProfitAfterShrink, p.adjustedGrossMarginPct)}
       />
-      <Row
-        label="Sales"
-        detail="Subtracted from main inventory"
-        value={periodPending ? <Pulse /> : sales == null ? ledgerMoneyLabel(sales) : formatScoreMoney(sales, 2)}
+      <BreakdownToggle
+        open={breakdownOpen}
+        onToggle={() => setBreakdownOpen((v) => !v)}
+        controlsId={breakdownId}
       />
-      <Row
-        label="Gross profit"
-        detail={
-          p.costCoveragePct != null && p.costCoveragePct < 99.5
-            ? `Margin covers ${formatStatsPct(p.costCoveragePct)} of sales (items with a cost)`
-            : 'Before shrink'
-        }
-        value={valueFor(p.grossProfit, pctOfSales(sales ?? 0, p.grossProfit ?? 0))}
-      />
-      <Row
-        label="Known waste"
-        detail={knownWasteDetail}
-        value={valueFor(p.knownWasteCost, pctOfSales(sales ?? 0, p.knownWasteCost ?? 0))}
-      />
-      <Row
-        label="Count variance (net)"
-        detail={countDetail}
-        value={
-          countVariancePending ? (
-            <Pulse />
-          ) : countVarianceUnavailable || countVarianceNet == null ? (
-            '—'
-          ) : unit === 'usd' ? (
-            countVarianceNetLabel(countVarianceNet)
-          ) : (
-            formatStatsPct(pctOfSales(sales ?? 0, countVarianceNet))
-          )
-        }
-      />
-      <Row
-        label="Unexplained loss (last count)"
-        detail="Memo · already inside count variance · not added to shrink"
-        value={
-          unexplainedLossLastCount === undefined ? (
-            <Pulse />
-          ) : unit === 'usd' ? (
-            unexplainedLossLastCount === null ? (
-              '—'
+      {breakdownOpen ? (
+        <div id={breakdownId}>
+          <Row
+            label="Inventory value"
+            detail={unit === 'pct' ? 'Not a % metric' : 'On hand now'}
+            value={
+              inventoryValue == null ? <Pulse /> : unit === 'pct' ? '—' : formatScoreMoney(inventoryValue, 2)
+            }
+          />
+          <Row
+            label="Known waste"
+            detail={knownWasteDetail}
+            value={valueFor(p.knownWasteCost, pctOfSales(sales ?? 0, p.knownWasteCost ?? 0))}
+          />
+          <Row
+            label="Count variance (net)"
+            detail={countDetail}
+            value={
+              countVariancePending ? (
+                <Pulse />
+              ) : countVarianceUnavailable || countVarianceNet == null ? (
+                '—'
+              ) : unit === 'usd' ? (
+                countVarianceNetLabel(countVarianceNet)
+              ) : (
+                formatStatsPct(pctOfSales(sales ?? 0, countVarianceNet))
+              )
+            }
+          />
+          <Row
+            label="Unexplained loss (last count)"
+            detail="Memo · already inside count variance · not added to shrink"
+            value={
+              unexplainedLossLastCount === undefined ? (
+                <Pulse />
+              ) : unit === 'usd' ? (
+                unexplainedLossLastCount === null ? (
+                  '—'
+                ) : (
+                  formatScoreMoney(unexplainedLossLastCount, 2)
+                )
+              ) : (
+                formatStatsPct(pctOfSales(sales ?? 0, unexplainedLossLastCount ?? 0))
+              )
+            }
+          />
+          <Row
+            label="Waste % of stock handled"
+            detail={
+              totalWasteValue != null
+                ? `${formatScoreMoney(totalWasteValue, 2)} waste ÷ on-hand + transfers at cost`
+                : 'Waste $ ÷ (on-hand at cost + transfers to production at cost)'
+            }
+            value={periodPending ? <Pulse /> : officialWastePctLabel(wastePctStockHandled)}
+          />
+          <div className="border-t border-slate-800 pb-2 pt-3">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued (memo · outside P&amp;L)</p>
+            <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
+              {periodPending || rescued == null ? (
+                <Pulse />
+              ) : unit === 'usd' ? (
+                formatScoreMoney(rescued, 0)
+              ) : (
+                formatStatsPct(p.recoveryRatePct)
+              )}
+            </p>
+            {periodPending || rescued == null ? null : unit === 'usd' ? (
+              <p className="pt-1 text-xs font-semibold text-slate-500">
+                Recovery rate {formatStatsPct(p.recoveryRatePct)}
+              </p>
             ) : (
-              formatScoreMoney(unexplainedLossLastCount, 2)
-            )
-          ) : (
-            formatStatsPct(pctOfSales(sales ?? 0, unexplainedLossLastCount ?? 0))
-          )
-        }
-      />
-      <Row
-        label="Waste % of stock handled"
-        detail={
-          totalWasteValue != null
-            ? `${formatScoreMoney(totalWasteValue, 2)} waste ÷ on-hand + transfers at cost`
-            : 'Waste $ ÷ (on-hand at cost + transfers to production at cost)'
-        }
-        value={periodPending ? <Pulse /> : officialWastePctLabel(wastePctStockHandled)}
-      />
-      <div className="border-t border-slate-800 pb-2 pt-3">
-        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued (memo · outside P&amp;L)</p>
-        <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
-          {periodPending || rescued == null ? (
-            <Pulse />
-          ) : unit === 'usd' ? (
-            formatScoreMoney(rescued, 0)
-          ) : (
-            formatStatsPct(p.recoveryRatePct)
-          )}
-        </p>
-        {periodPending || rescued == null ? null : (
-          <p className="pt-1 text-xs font-semibold text-slate-500">
-            Recovery rate {formatStatsPct(p.recoveryRatePct)}
-          </p>
-        )}
-      </div>
+              <p className="pt-1 text-xs font-semibold text-slate-500">Recovery rate · of waste + rescued</p>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -634,6 +719,7 @@ function AdminStatsLive({
         <header className="flex items-start justify-between gap-3 pb-1">
           <div>
             <h2 className="pt-1 text-base font-black text-slate-50">Stats</h2>
+            <p className="text-xs font-semibold text-slate-500">{periodLabel}</p>
             {showingSameChip ? (
               <p className="text-xs font-semibold text-slate-500" role="status">
                 Updating
@@ -668,6 +754,7 @@ function AdminStatsLive({
         unit={unit}
         onUnitChange={setUnit}
         departmentSalesAvailable={departmentSalesAvailable}
+        periodLabel={periodLabel}
       />
     </div>
   );

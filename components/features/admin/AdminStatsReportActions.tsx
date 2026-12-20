@@ -8,6 +8,7 @@ import {
   buildStatsReportCsv,
   buildStatsReportMail,
   STATS_REPORT_FOOTNOTE,
+  statsReportFileDate,
   statsReportFileName,
   type StatsReportModel,
 } from '@/lib/domains/stats/adminStatsReportExport';
@@ -86,8 +87,7 @@ export function AdminStatsReportActions({
     return [mail.headerLines.join('\n'), ...included, note].filter(Boolean).join('\n');
   }, [compose, mail]);
 
-  const isoDate = new Date().toISOString().slice(0, 10);
-  const csvName = statsReportFileName(model.periodLabel, isoDate);
+  const csvName = statsReportFileName(model.periodLabel, statsReportFileDate(new Date()));
 
   const downloadCsv = () => {
     const blob = new Blob(['\uFEFF', buildStatsReportCsv(model)], { type: 'text/csv;charset=utf-8' });

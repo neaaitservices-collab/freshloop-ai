@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { buildCountReportCompose } from '@/lib/domains/inventory/countSessions/countReportMail';
 import {
@@ -10,6 +11,7 @@ import {
   buildStatsReportCsv,
   buildStatsReportMail,
   buildStatsReportModel,
+  statsReportFileDate,
   statsReportFileName,
 } from '@/lib/domains/stats/adminStatsReportExport';
 
@@ -103,4 +105,33 @@ test('buildStatsReportMail and statsReportFileName', () => {
   });
   assert.equal(compose.ok, true);
   assert.equal(statsReportFileName('Apr 4, 2026!', '2026-04-04'), 'freshloop-stats-apr-4-2026-2026-04-04.csv');
+});
+
+test('statsReportFileDate uses America/Toronto calendar day', () => {
+  assert.equal(statsReportFileDate(new Date('2026-12-21T03:30:00.000Z')), '2026-12-20');
+  assert.equal(statsReportFileDate(new Date('2026-07-01T02:00:00.000Z')), '2026-06-30');
+  assert.equal(statsReportFileDate(new Date('2026-12-20T15:00:00.000Z')), '2026-12-20');
+  assert.equal(
+    statsReportFileName('Apr 4', '2026-12-20'),
+    'freshloop-stats-apr-4-2026-12-20.csv'
+  );
+  const actionsSource = readFileSync('components/features/admin/AdminStatsReportActions.tsx', 'utf8');
+  assert.equal(actionsSource.includes('toISOString().slice(0, 10)'), false);
+  assert.match(actionsSource, /statsReportFileDate\(new Date\(\)\)/);
+});
+
+test('buildStatsReportCsv guards leading tab and carriage return', () => {
+  const model = sampleModel();
+  model.storeRows.push(
+    { label: '\t=1', usd: 1, pct: null },
+    { label: '\r=2', usd: 2, pct: null },
+    { label: '-5 off', usd: 3, pct: null },
+    { label: 'Net', usd: -2, pct: null }
+  );
+  const csv = buildStatsReportCsv(model);
+  assert.match(csv, /'\t=1,1,/);
+  assert.ok(csv.includes('"' + "'\r=2" + '"'));
+  assert.match(csv, /'-5 off,3,/);
+  assert.match(csv, /Net,-2,/);
+  assert.equal(csv.includes("',-2"), false);
 });

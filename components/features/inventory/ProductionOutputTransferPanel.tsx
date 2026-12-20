@@ -71,7 +71,7 @@ export function ProductionOutputTransferPanel({
           <h3 className="text-xs font-black text-white sm:text-sm">Production stock</h3>
           {listDensity !== 'compact' ? (
             <p className="text-xs text-slate-400">
-              Finished recipe output — move to retail floor, record direct POS sale, or log waste.
+              Finished recipe output — move to retail floor or log waste.
             </p>
           ) : null}
         </div>
