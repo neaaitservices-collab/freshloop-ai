@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { namesMapFromRefs, resolveDepartmentName } from '@/lib/domains/catalog/departmentLabels';
 import { departmentBucket } from '@/lib/domains/executive/roiMath';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import { fromCents } from '@/lib/utils/money';
@@ -18,7 +19,8 @@ function num(value: unknown): number {
 }
 
 export function foldSalesMarginByDepartment(
-  groups: readonly SalesMarginGroup[]
+  groups: readonly SalesMarginGroup[],
+  names?: ReadonlyMap<string, string>
 ): Array<{ id: string; label: string; sales: number; marginSales: number; cogs: number }> {
   const byBucket = new Map<string, { label: string; salesCents: number; marginCents: number; cogsCents: number }>();
   for (const group of groups) {
@@ -28,8 +30,9 @@ export function foldSalesMarginByDepartment(
       notes: null,
       department: group.department ?? '',
     });
+    const liveLabel = resolveDepartmentName(group.department, names);
     const current = byBucket.get(bucket.id) ?? {
-      label: bucket.label,
+      label: liveLabel || bucket.label,
       salesCents: 0,
       marginCents: 0,
       cogsCents: 0,
@@ -53,7 +56,7 @@ export async function loadAdminSalesMarginByDepartment(
 ): Promise<Array<{ id: string; label: string; sales: number; marginSales: number; cogs: number }>> {
   const groups = await prisma.$queryRaw<SalesMarginGroup[]>(Prisma.sql`
     SELECT
-      p.department::text AS department,
+      COALESCE(ref.code, p.department::text) AS department,
       CASE WHEN t."From_Location"::text = 'Kitchen_Prep' THEN 1 ELSE 0 END AS kitchen,
       COALESCE(SUM(
         CASE
@@ -86,6 +89,7 @@ export async function loadAdminSalesMarginByDepartment(
       ), 0)::float8 AS cogs_cents
     FROM "Inventory_Transactions" t
     JOIN products p ON p.id = t."Product_ID"
+    LEFT JOIN department_refs ref ON ref.id = p.department_id
     LEFT JOIN LATERAL (
       SELECT l.unit_cost_at_time AS unit_cost
       FROM inventory_lots l
@@ -99,7 +103,8 @@ export async function loadAdminSalesMarginByDepartment(
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
-    GROUP BY p.department::text, 2
+    GROUP BY COALESCE(ref.code, p.department::text), 2
   `);
-  return foldSalesMarginByDepartment(groups);
+  const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });
+  return foldSalesMarginByDepartment(groups, namesMapFromRefs(refs));
 }

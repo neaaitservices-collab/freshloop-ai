@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
+import { namesMapFromRefs, resolveDepartmentName } from '@/lib/domains/catalog/departmentLabels';
 import { departmentBucket, orderedDepartmentTotals } from '@/lib/domains/executive/roiMath';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import {
@@ -27,7 +28,7 @@ function num(value: unknown): number {
 async function loadWasteDeptGroups(range: StoreInstantRange): Promise<WasteDeptGroup[]> {
   return prisma.$queryRaw<WasteDeptGroup[]>(Prisma.sql`
     SELECT
-      p.department::text AS department,
+      COALESCE(ref.code, p.department::text) AS department,
       CASE
         WHEN ${volumetricScrapSqlPredicate('t')} OR t."From_Location"::text = 'Kitchen_Prep' THEN 1
         ELSE 0
@@ -59,6 +60,7 @@ async function loadWasteDeptGroups(range: StoreInstantRange): Promise<WasteDeptG
       ), 0)::float8 AS fallback_buckets
     FROM "Inventory_Transactions" t
     JOIN products p ON p.id = t."Product_ID"
+    LEFT JOIN department_refs ref ON ref.id = p.department_id
     LEFT JOIN LATERAL (
       SELECT
         CASE
@@ -80,13 +82,14 @@ async function loadWasteDeptGroups(range: StoreInstantRange): Promise<WasteDeptG
     WHERE t."Transaction_Type" = 'Waste'
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
-    GROUP BY p.department::text, 2
+    GROUP BY COALESCE(ref.code, p.department::text), 2
   `);
 }
 
 export function foldWasteByDepartment(
   groups: readonly WasteDeptGroup[],
-  pricing: ScrapBucketInputs
+  pricing: ScrapBucketInputs,
+  names?: ReadonlyMap<string, string>
 ): Map<string, { label: string; cents: number }> {
   const byDept = new Map<string, { label: string; cents: number }>();
   for (const group of groups) {
@@ -102,7 +105,8 @@ export function foldWasteByDepartment(
             notes: null,
             department: group.department ?? '',
           });
-    const current = byDept.get(bucket.id) ?? { label: bucket.label, cents: 0 };
+    const liveLabel = resolveDepartmentName(group.department, names);
+    const current = byDept.get(bucket.id) ?? { label: liveLabel || bucket.label, cents: 0 };
     current.cents += groupCents;
     byDept.set(bucket.id, current);
   }
@@ -111,7 +115,8 @@ export function foldWasteByDepartment(
 
 export function foldWasteSplitByDepartment(
   groups: readonly WasteDeptGroup[],
-  pricing: ScrapBucketInputs
+  pricing: ScrapBucketInputs,
+  names?: ReadonlyMap<string, string>
 ): Map<string, { label: string; discardCents: number; scrapCents: number; cents: number }> {
   const byDept = new Map<string, { label: string; discardCents: number; scrapCents: number; cents: number }>();
   for (const group of groups) {
@@ -129,8 +134,9 @@ export function foldWasteSplitByDepartment(
             notes: null,
             department: group.department ?? '',
           });
+    const liveLabel = resolveDepartmentName(group.department, names);
     const current = byDept.get(bucket.id) ?? {
-      label: bucket.label,
+      label: liveLabel || bucket.label,
       discardCents: 0,
       scrapCents: 0,
       cents: 0,
@@ -150,8 +156,10 @@ export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange) 
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
+  const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });
+  const names = namesMapFromRefs(refs);
   const groups = await loadWasteDeptGroups(range);
-  const byDept = foldWasteSplitByDepartment(groups, pricing);
+  const byDept = foldWasteSplitByDepartment(groups, pricing, names);
   const totalsForOrder = new Map(
     [...byDept.entries()].map(([id, entry]) => [id, { label: entry.label, cents: entry.cents }])
   );
@@ -176,8 +184,10 @@ export async function loadAdminWasteByDepartment(range: StoreInstantRange) {
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
+  const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });
+  const names = namesMapFromRefs(refs);
   const groups = await loadWasteDeptGroups(range);
-  const byDept = foldWasteByDepartment(groups, pricing);
+  const byDept = foldWasteByDepartment(groups, pricing, names);
   return orderedDepartmentTotals(byDept).filter((row) => row.amount > 0);
 }
 
