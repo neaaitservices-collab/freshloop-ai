@@ -11,6 +11,7 @@ import {
   getCountSessionDetail,
   submitCountSession,
 } from '@/lib/domains/inventory/countSessions/countSessions';
+import { reopenCountSession } from '@/lib/domains/inventory/countSessions/countSessionReopen';
 import {
   assertCountSessionAccessById,
   assignCountSessionStaff,
@@ -26,6 +27,7 @@ export const dynamic = 'force-dynamic';
 const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('submit') }).strict(),
   z.object({ action: z.literal('approve') }).strict(),
+  z.object({ action: z.literal('reopen') }).strict(),
   countAssignStaffSchema,
 ]);
 
@@ -117,6 +119,13 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
         success: true,
         session: summaryForViewer(session, { actorId: actor.id, role: actor.role }),
       });
+    }
+    if (body.action === 'reopen') {
+      const managerActor = await requireManagerStaff();
+      const limited = assertMutationRateLimit(managerActor.id, 'count-session-reopen', 30);
+      if (limited) return limited;
+      const session = await reopenCountSession({ sessionId, actorId: managerActor.id });
+      return NextResponse.json({ success: true, session });
     }
     const managerActor = await requireManagerStaff();
     const limited = assertMutationRateLimit(managerActor.id, 'count-session-submit', 30);

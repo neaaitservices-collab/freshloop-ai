@@ -76,6 +76,25 @@ export function CountSessionReviewPanel({
     })();
   }, []);
 
+  const reopen = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/count-sessions/${sessionId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reopen' }),
+      });
+      await readJson(response);
+      await onSessionChange();
+      window.dispatchEvent(new Event('freshloop-inventory-updated'));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not send count back for recount.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const approve = async () => {
     setBusy(true);
     setError(null);
@@ -138,6 +157,9 @@ export function CountSessionReviewPanel({
         canApprove={status === 'SUBMITTED'}
         approveDisabled={busy || loading}
         onApprove={() => void approve()}
+        canReopen={status === 'SUBMITTED'}
+        reopenDisabled={busy || loading}
+        onReopen={() => void reopen()}
       >
         <CountReportKpiStrip summary={summary} />
         <CountReportLines lines={lines} summary={summary} scopeLocation={scopeLocation} />
