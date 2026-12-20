@@ -148,7 +148,6 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
         <li className="shrink-0">
           <Link
             href={ADMIN_SETTINGS_TAB_HREF}
-            prefetch={false}
             aria-current={pathname.startsWith(ADMIN_SETTINGS_TAB_HREF) ? 'page' : undefined}
             className={cn(
               'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 mr-2.5 py-2 text-[13px] font-bold',

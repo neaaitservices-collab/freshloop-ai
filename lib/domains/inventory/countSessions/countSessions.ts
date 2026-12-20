@@ -37,6 +37,11 @@ import {
   linkCountSessionToRequest,
   unlinkCountSessionFromRequest,
 } from '@/lib/domains/inventory/countSessions/countRequests';
+import {
+  assertCountSessionAccess,
+  validateAssignedStaffIds,
+} from '@/lib/domains/inventory/countSessions/countSessionAssignment';
+import { isManager, type RoleName } from '@/lib/utils/roles';
 
 const lineInclude = {
   product: { select: { id: true, name: true, barcode: true } },
@@ -56,6 +61,7 @@ function toSummary(row: {
   startedAt: Date;
   submittedAt: Date | null;
   approvedAt: Date | null;
+  assignedStaffIds?: string[];
   _count: { lines: number };
 }): CountSessionSummary {
   return {
@@ -71,6 +77,7 @@ function toSummary(row: {
     submittedAt: row.submittedAt?.toISOString() ?? null,
     approvedAt: row.approvedAt?.toISOString() ?? null,
     lineCount: row._count.lines,
+    assignedStaffIds: row.assignedStaffIds ?? [],
   };
 }
 
@@ -172,6 +179,7 @@ export async function createCountSession(input: {
   actorId: string;
   scopeLocation?: InventoryLocation | null;
   scopeDepartment?: Department | null;
+  assignedStaffIds?: readonly string[];
 }): Promise<CountSessionSummary> {
   if (!input.scopeLocation && !input.scopeDepartment) {
     throw new InventoryLedgerError(
@@ -181,6 +189,7 @@ export async function createCountSession(input: {
     );
   }
   if (input.scopeLocation) assertCountLocation(input.scopeLocation);
+  const assignedStaffIds = await validateAssignedStaffIds(input.assignedStaffIds);
   const storeId = await callerStoreId(prisma);
   const scopeDepartment = input.scopeDepartment ?? null;
   const match = await findLinkableCountRequest({ storeId, scopeDepartment });
@@ -199,6 +208,7 @@ export async function createCountSession(input: {
         scopeDepartment,
         status: 'DRAFT',
         startedBy: input.actorId,
+        assignedStaffIds,
       },
       include: { _count: { select: { lines: true } } },
     });
@@ -214,10 +224,20 @@ export async function createCountSession(input: {
   return toSummary(row);
 }
 
-export async function listCountSessions(limit = 40): Promise<CountSessionSummary[]> {
+export async function listCountSessions(
+  limit = 40,
+  viewer?: { actorId: string; role: RoleName }
+): Promise<CountSessionSummary[]> {
   const storeId = await callerStoreId(prisma);
+  const staffFilter =
+    viewer && !isManager(viewer.role)
+      ? {
+          status: 'DRAFT' as const,
+          assignedStaffIds: { has: viewer.actorId },
+        }
+      : {};
   const rows = await prisma.countSession.findMany({
-    where: { storeId },
+    where: { storeId, ...staffFilter },
     orderBy: { startedAt: 'desc' },
     take: limit,
     include: { _count: { select: { lines: true } } },
@@ -244,6 +264,7 @@ export async function getCountSessionDetail(input: {
 export async function upsertCountLine(input: {
   sessionId: string;
   actorId: string;
+  actorRole?: RoleName;
   productId: string;
   location: InventoryLocation;
   quantity: number;
@@ -252,6 +273,13 @@ export async function upsertCountLine(input: {
   barcode?: string | null;
 }): Promise<CountLineStaffView> {
   const session = await loadSessionOrThrow(input.sessionId);
+  if (input.actorRole) {
+    assertCountSessionAccess({
+      role: input.actorRole,
+      actorId: input.actorId,
+      assignedStaffIds: session.assignedStaffIds,
+    });
+  }
   if (session.status !== 'DRAFT') {
     throw new InventoryLedgerError(
       'This count is closed for data entry.',

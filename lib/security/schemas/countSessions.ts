@@ -18,10 +18,20 @@ const departmentSchema = z.enum([
   'BEER_ALCOHOL',
 ]);
 
+const assignedStaffIdSchema = z.string().trim().min(1).max(128);
+
+export const countAssignStaffSchema = z
+  .object({
+    action: z.literal('assign'),
+    assignedStaffIds: z.array(assignedStaffIdSchema).max(50),
+  })
+  .strict();
+
 export const countSessionCreateSchema = z
   .object({
     scopeLocation: inventoryLocationSchema.nullable().optional(),
     scopeDepartment: departmentSchema.nullable().optional(),
+    assignedStaffIds: z.array(assignedStaffIdSchema).max(50).optional(),
   })
   .strict()
   .refine((body) => body.scopeLocation || body.scopeDepartment, {

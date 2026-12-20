@@ -1242,6 +1242,7 @@ model CountSession {
   submittedAt      DateTime?          @map("submitted_at")
   approvedAt       DateTime?          @map("approved_at")
   cancelledAt      DateTime?          @map("cancelled_at")
+  assignedStaffIds String[]           @default([]) @map("assigned_staff_ids")
   createdAt        DateTime           @default(now()) @map("created_at")
   updatedAt        DateTime           @updatedAt @map("updated_at")
   lines            CountLine[]
