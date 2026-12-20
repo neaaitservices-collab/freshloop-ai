@@ -16,6 +16,7 @@ import {
   isMissingPriceChangeColumn,
 } from '@/lib/domains/suppliers/priceChangeThreshold';
 import { getCountReportEmail, saveCountReportEmail } from '@/lib/domains/stats/countReportEmail';
+import { getFefoExpiryGraceDays, saveFefoExpiryGraceDays } from '@/lib/domains/stats/fefoExpiryGraceDays';
 
 export type { PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
 export { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettingsDefaults';
@@ -91,12 +92,13 @@ const platformSettingsCache = new Map<
 const PLATFORM_SETTINGS_CACHE_MS = 30_000;
 
 async function loadPlatformSettings(): Promise<PlatformSettings> {
-  const [row, priceChangeThresholdPct, countReportEmail] = await Promise.all([
+  const [row, priceChangeThresholdPct, countReportEmail, fefoExpiryGraceDays] = await Promise.all([
     findLatestStoreSetting(),
     getPriceChangeThresholdPct(),
     getCountReportEmail(),
+    getFefoExpiryGraceDays(),
   ]);
-  if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct, countReportEmail };
+  if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct, countReportEmail, fefoExpiryGraceDays };
   return {
     storeName: row.storeName,
     targetWastePct: row.targetWastePct,
@@ -109,6 +111,7 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
     priceChangeThresholdPct,
     defaultParCases: row.defaultParCases ?? PLATFORM_DEFAULTS.defaultParCases,
     countReportEmail,
+    fefoExpiryGraceDays,
   };
 }
 
@@ -171,6 +174,10 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     await saveCountReportEmail(saved.id, settings.countReportEmail);
   }
 
+  if (settings.fefoExpiryGraceDays !== undefined) {
+    await saveFefoExpiryGraceDays(saved.id, settings.fefoExpiryGraceDays);
+  }
+
   invalidateInventoryCaches();
   invalidateStoreStats();
   return {
@@ -185,5 +192,6 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     priceChangeThresholdPct: await getPriceChangeThresholdPct(),
     defaultParCases: saved.defaultParCases,
     countReportEmail: await getCountReportEmail(),
+    fefoExpiryGraceDays: await getFefoExpiryGraceDays(),
   };
 }

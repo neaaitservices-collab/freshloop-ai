@@ -81,5 +81,12 @@ export const adminSettingsPatchBodySchema = z
         }
         return normalized.value;
       }),
+    fefoExpiryGraceDays: numericInput(
+      z
+        .number({ message: 'FEFO grace window must be a number.' })
+        .int('FEFO grace window must be a whole number of days.')
+        .min(0, 'FEFO grace window must be between 0 and 30 days.')
+        .max(30, 'FEFO grace window must be between 0 and 30 days.')
+    ).optional(),
   })
   .strict() satisfies z.ZodType<PlatformSettings, unknown>;

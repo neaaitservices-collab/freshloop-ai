@@ -435,6 +435,8 @@ model StoreSetting {
   lastMonthlyFullCountAt    DateTime? @map("last_monthly_full_count_at")
   /// Default recipient for the Physical Count report email. Null means the buyer types one.
   countReportEmail          String?  @map("count_report_email")
+  /// Days after receiving before a FEFO lot without an expiration date is flagged overdue (Admin-only setting).
+  fefoExpiryGraceDays       Int?     @map("fefo_expiry_grace_days")
   updatedAt                 DateTime @updatedAt
 
   @@index([updatedAt(sort: Desc)], map: "store_settings_updatedAt_idx")

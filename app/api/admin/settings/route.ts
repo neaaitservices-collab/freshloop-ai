@@ -3,9 +3,11 @@ import { getPlatformSettings, savePlatformSettings } from '@/lib/domains/stats/p
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { getFefoExpiryGraceDays } from '@/lib/domains/stats/fefoExpiryGraceDays';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { adminSettingsPatchBodySchema } from '@/lib/security/schemas/settings';
+import { isAdmin } from '@/lib/utils/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,7 +37,19 @@ export async function PATCH(req: NextRequest) {
     if (limited) return limited;
 
     const validated = await parseJsonBody(req, adminSettingsPatchBodySchema);
-    const settings = await savePlatformSettings(validated);
+    let settingsToSave = validated;
+    if (validated.fefoExpiryGraceDays !== undefined && !isAdmin(actor.role)) {
+      const currentGrace = await getFefoExpiryGraceDays();
+      if (validated.fefoExpiryGraceDays !== currentGrace) {
+        return NextResponse.json(
+          { success: false, error: 'Only an admin can change the FEFO expiration grace window.' },
+          { status: 403 }
+        );
+      }
+      const { fefoExpiryGraceDays: _fefoExpiryGraceDays, ...rest } = validated;
+      settingsToSave = rest;
+    }
+    const settings = await savePlatformSettings(settingsToSave);
     return NextResponse.json({ success: true, settings });
   } catch (error) {
     const authRes = authErrorResponse(error);

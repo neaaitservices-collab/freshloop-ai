@@ -13,6 +13,8 @@ export interface PlatformSettings {
   defaultParCases: number;
   /** Default Physical Count report recipient. Omitted until loaded or set. */
   countReportEmail?: string | null;
+  /** Days after receiving before an undated FEFO lot is overdue. Omitted until loaded or set. */
+  fefoExpiryGraceDays?: number;
 }
 
 export const PLATFORM_DEFAULTS: PlatformSettings = {

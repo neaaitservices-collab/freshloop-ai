@@ -14,13 +14,16 @@ import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
+import { isAdmin } from '@/lib/utils/roles';
 
 export const dynamic = 'force-dynamic';
 
 async function LiveSettings() {
-  await guardFreshPage('/admin/settings');
+  const user = await guardFreshPage('/admin/settings');
   const settings = await getPlatformSettings();
-  return <SettingsForm settings={settings} layout="page" />;
+  return (
+    <SettingsForm settings={settings} layout="page" canEditAdminOnly={isAdmin(user.role)} />
+  );
 }
 
 export default async function AdminStoreSettingsPage() {
