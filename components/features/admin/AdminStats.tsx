@@ -25,6 +25,19 @@ import {
   ledgerMoneyLabel,
   officialWastePctLabel,
 } from '@/lib/domains/stats/wasteKpi';
+import { AdminStatsByDepartment, StatsUnitToggle, type StatsUnit } from '@/components/features/admin/AdminStatsByDepartment';
+import { AdminStatsReportActions } from '@/components/features/admin/AdminStatsReportActions';
+import {
+  departmentProfitability,
+  formatStatsMoney,
+  formatStatsPct,
+  pctOfSales,
+  storeProfitability,
+  type StoreProfitability,
+} from '@/lib/domains/stats/adminStatsProfitability';
+import { buildStatsReportModel } from '@/lib/domains/stats/adminStatsReportExport';
+import { formatAdminRangeLabel, presetRange } from '@/lib/domains/stats/storeTime';
+import { countReportDateTimeLabel } from '@/lib/domains/inventory/countSessions/countReportText';
 import { cn } from '@/lib/utils/cn';
 import { formatCadDigits } from '@/lib/utils/money';
 
@@ -128,6 +141,8 @@ export function StatsScorecardRows({
   unexplainedLossLastCount = null,
   countLossDollars = null,
   countGainDollars = null,
+  unit = 'usd',
+  profitability = null,
 }: {
   rescued: number | null;
   /** Live on-hand dollars. Not the date-range rescued or sales figure. */
@@ -140,6 +155,8 @@ export function StatsScorecardRows({
   unexplainedLossLastCount?: number | null;
   countLossDollars?: number | null;
   countGainDollars?: number | null;
+  unit?: StatsUnit;
+  profitability?: StoreProfitability | null;
 }) {
   const countVariancePending = periodPending;
   const countVarianceUnavailable = countLossDollars == null || countGainDollars == null;
@@ -151,8 +168,15 @@ export function StatsScorecardRows({
   const countVarianceDetail = countVarianceUnavailable
     ? 'Counts approved in this range'
     : `Loss ${lossLabel} · Gain ${gainLabel} · counts approved in range`;
-  return (
-    <div>
+
+  const valueFor = (usd: number | null, pct: number | null, forceDash = false) => {
+    if (periodPending) return <Pulse />;
+    if (forceDash) return '—';
+    return unit === 'usd' ? formatStatsMoney(usd) : formatStatsPct(pct);
+  };
+
+  const classicRows = (
+    <>
       <Row
         label="Inventory value"
         detail="On hand now"
@@ -204,6 +228,140 @@ export function StatsScorecardRows({
           {periodPending || rescued == null ? <Pulse /> : formatScoreMoney(rescued, 0)}
         </p>
       </div>
+    </>
+  );
+
+  if (!profitability) return <div>{classicRows}</div>;
+
+  const p = profitability;
+  const knownWasteDetail =
+    p.discardCost != null && p.scrapCost != null
+      ? unit === 'usd'
+        ? `Product discard ${formatStatsMoney(p.discardCost)} · Scrap buckets ${formatStatsMoney(p.scrapCost)}`
+        : `Product discard ${formatStatsPct(pctOfSales(sales ?? 0, p.discardCost ?? 0))} · Scrap ${formatStatsPct(pctOfSales(sales ?? 0, p.scrapCost ?? 0))}`
+      : 'Discard and scrap at cost in range';
+
+  const countDetailUsd = countVarianceUnavailable
+    ? countVarianceDetail
+    : `Loss ${lossLabel} · Gain ${gainLabel} · counts approved in range`;
+  const countDetail =
+    unit === 'usd'
+      ? countDetailUsd
+      : `Loss ${formatStatsPct(pctOfSales(sales ?? 0, countLossDollars ?? 0))} · Gain ${formatStatsPct(pctOfSales(sales ?? 0, countGainDollars ?? 0))} · counts approved in range`;
+
+  return (
+    <div>
+      <Row
+        label="Gross profit after shrink"
+        detail={
+          p.adjustedGrossMarginPct != null
+            ? `Adjusted margin ${formatStatsPct(p.adjustedGrossMarginPct)}`
+            : 'Gross profit − known waste + net count variance'
+        }
+        value={valueFor(p.grossProfitAfterShrink, p.adjustedGrossMarginPct)}
+      />
+      <Row
+        label="Total shrink"
+        detail={p.shrinkBasisLabel}
+        value={
+          periodPending ? (
+            <Pulse />
+          ) : (
+            <span className="inline-flex flex-col items-end gap-1">
+              <span>{unit === 'usd' ? formatStatsMoney(p.totalShrinkCost) : formatStatsPct(p.shrinkPct)}</span>
+              {p.shrinkMode === 'pilot' ? (
+                <span className="rounded bg-amber-950 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
+                  PILOT
+                </span>
+              ) : null}
+            </span>
+          )
+        }
+      />
+      <Row
+        label="Inventory value"
+        detail={unit === 'pct' ? 'Not a % metric' : 'On hand now'}
+        value={
+          inventoryValue == null ? <Pulse /> : unit === 'pct' ? '—' : formatScoreMoney(inventoryValue, 2)
+        }
+      />
+      <Row
+        label="Sales"
+        detail="Subtracted from main inventory"
+        value={periodPending ? <Pulse /> : sales == null ? ledgerMoneyLabel(sales) : formatScoreMoney(sales, 2)}
+      />
+      <Row
+        label="Gross profit"
+        detail={
+          p.costCoveragePct != null && p.costCoveragePct < 99.5
+            ? `Margin covers ${formatStatsPct(p.costCoveragePct)} of sales (items with a cost)`
+            : 'Before shrink'
+        }
+        value={valueFor(p.grossProfit, pctOfSales(sales ?? 0, p.grossProfit ?? 0))}
+      />
+      <Row
+        label="Known waste"
+        detail={knownWasteDetail}
+        value={valueFor(p.knownWasteCost, pctOfSales(sales ?? 0, p.knownWasteCost ?? 0))}
+      />
+      <Row
+        label="Count variance (net)"
+        detail={countDetail}
+        value={
+          countVariancePending ? (
+            <Pulse />
+          ) : countVarianceUnavailable || countVarianceNet == null ? (
+            '—'
+          ) : unit === 'usd' ? (
+            countVarianceNetLabel(countVarianceNet)
+          ) : (
+            formatStatsPct(pctOfSales(sales ?? 0, countVarianceNet))
+          )
+        }
+      />
+      <Row
+        label="Unexplained loss (last count)"
+        detail="Memo · already inside count variance · not added to shrink"
+        value={
+          unexplainedLossLastCount === undefined ? (
+            <Pulse />
+          ) : unit === 'usd' ? (
+            unexplainedLossLastCount === null ? (
+              '—'
+            ) : (
+              formatScoreMoney(unexplainedLossLastCount, 2)
+            )
+          ) : (
+            formatStatsPct(pctOfSales(sales ?? 0, unexplainedLossLastCount ?? 0))
+          )
+        }
+      />
+      <Row
+        label="Waste % of stock handled"
+        detail={
+          totalWasteValue != null
+            ? `${formatScoreMoney(totalWasteValue, 2)} waste ÷ on-hand + transfers at cost`
+            : 'Waste $ ÷ (on-hand at cost + transfers to production at cost)'
+        }
+        value={periodPending ? <Pulse /> : officialWastePctLabel(wastePctStockHandled)}
+      />
+      <div className="border-t border-slate-800 pb-2 pt-3">
+        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued (memo · outside P&amp;L)</p>
+        <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
+          {periodPending || rescued == null ? (
+            <Pulse />
+          ) : unit === 'usd' ? (
+            formatScoreMoney(rescued, 0)
+          ) : (
+            formatStatsPct(p.recoveryRatePct)
+          )}
+        </p>
+        {periodPending || rescued == null ? null : (
+          <p className="pt-1 text-xs font-semibold text-slate-500">
+            Recovery rate {formatStatsPct(p.recoveryRatePct)}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
@@ -234,6 +392,11 @@ function AdminStatsLive({
   const [figures, setFigures] = useState<TaggedPeriodFigures | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unit, setUnit] = useState<StatsUnit>('usd');
+  const [storeMeta, setStoreMeta] = useState<{ storeName: string; countReportEmail: string | null }>({
+    storeName: 'Store',
+    countReportEmail: null,
+  });
   const requestRef = useRef(request);
   const selectedRef = useRef(preset);
   const figuresRef = useRef(figures);
@@ -311,6 +474,91 @@ function AdminStatsLive({
     };
   }, [loadPreset, loader]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/admin/settings', { cache: 'no-store' });
+        const json = (await res.json().catch(() => null)) as {
+          settings?: { storeName?: string; countReportEmail?: string | null };
+        } | null;
+        if (cancelled) return;
+        setStoreMeta({
+          storeName: json?.settings?.storeName?.trim() || 'Store',
+          countReportEmail: json?.settings?.countReportEmail ?? null,
+        });
+      } catch {
+        /* tolerate failure */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const periodBounds = useMemo(() => {
+    if (typeof request === 'string') return presetRange(request, new Date());
+    return { from: request.from, to: request.to };
+  }, [request]);
+  const periodLabel = formatAdminRangeLabel(periodBounds.from, periodBounds.to);
+
+  const knownWasteCost = useMemo(() => {
+    const rows = visibleFigures?.wasteByDepartment;
+    if (!rows) return null;
+    return Number(rows.reduce((sum, row) => sum + row.dollars, 0).toFixed(2));
+  }, [visibleFigures?.wasteByDepartment]);
+
+  const stockHandled =
+    onHand != null && visibleFigures
+      ? onHand + (visibleFigures.productionTransfersAtCost ?? 0)
+      : null;
+
+  const profitability = useMemo(
+    () =>
+      storeProfitability({
+        sales: visibleFigures?.sales ?? null,
+        departments: visibleFigures?.statsByDepartment,
+        knownWasteCost,
+        countLossDollars: visibleFigures?.countLossDollars ?? null,
+        countGainDollars: visibleFigures?.countGainDollars ?? null,
+        stockHandled,
+        rescuedTotal: visibleFigures?.rescuedValue ?? null,
+      }),
+    [visibleFigures, knownWasteCost, stockHandled]
+  );
+
+  const departmentRows = useMemo(() => {
+    if (!visibleFigures) return null;
+    const storeSales = visibleFigures.sales ?? 0;
+    if (visibleFigures.statsByDepartment) {
+      return visibleFigures.statsByDepartment
+        .filter(
+          (row) =>
+            row.sales !== 0 ||
+            row.discardDollars !== 0 ||
+            row.scrapDollars !== 0 ||
+            row.marginSales !== 0
+        )
+        .map((row) => departmentProfitability(row, storeSales));
+    }
+    return visibleFigures.wasteByDepartment.map((row) =>
+      departmentProfitability(
+        {
+          id: row.id,
+          label: row.label,
+          sales: 0,
+          marginSales: 0,
+          cogs: 0,
+          discardDollars: row.dollars,
+          scrapDollars: 0,
+        },
+        storeSales
+      )
+    );
+  }, [visibleFigures]);
+
+  const departmentSalesAvailable = visibleFigures?.statsByDepartment != null;
+
   const targetWastePct = wasteKpi?.targetWastePct ?? stats?.targetWastePct ?? 2.5;
   const wasteDollars = wasteKpi?.totalWasteValue ?? stats?.totalWasteValue ?? null;
   const wastePctStockHandled =
@@ -325,6 +573,35 @@ function AdminStatsLive({
   const periodPending = visibleFigures == null;
   const wastePctPending = wastePctPendingForRange(preset, wasteRangeId);
   const wastePct = scorecardWastePct(wasteKpi, stats?.wastePct);
+
+  const reportModel = useMemo(() => {
+    if (periodPending || !visibleFigures) return null;
+    return buildStatsReportModel({
+      storeName: storeMeta.storeName,
+      periodLabel,
+      printedAtLabel: countReportDateTimeLabel(new Date().toISOString()),
+      profitability,
+      departments: departmentRows ?? [],
+      inventoryValue: onHand,
+      wastePctStockHandled:
+        wasteDollars == null
+          ? null
+          : computeWastePctOfStockHandled(wasteDollars, onHand ?? 0, visibleFigures.productionTransfersAtCost ?? 0),
+      unexplainedLoss: stats?.unexplainedLossLastCount ?? null,
+      rescued: visibleFigures.rescuedValue,
+      sales: visibleFigures.sales,
+    });
+  }, [
+    periodPending,
+    visibleFigures,
+    storeMeta.storeName,
+    periodLabel,
+    profitability,
+    departmentRows,
+    onHand,
+    wasteDollars,
+    stats?.unexplainedLossLastCount,
+  ]);
 
   return (
     <div className="space-y-4" aria-busy={showingSameChip || undefined}>
@@ -362,7 +639,11 @@ function AdminStatsLive({
               </p>
             ) : null}
           </div>
+          <StatsUnitToggle unit={unit} onChange={setUnit} />
         </header>
+        {reportModel ? (
+          <AdminStatsReportActions model={reportModel} defaultEmail={storeMeta.countReportEmail} />
+        ) : null}
         <div className={cn(showingSameChip && 'opacity-80')}>
           <StatsScorecardRows
             periodPending={periodPending}
@@ -374,21 +655,19 @@ function AdminStatsLive({
             unexplainedLossLastCount={stats ? stats.unexplainedLossLastCount : undefined}
             countLossDollars={visibleFigures?.countLossDollars ?? null}
             countGainDollars={visibleFigures?.countGainDollars ?? null}
+            unit={unit}
+            profitability={periodPending ? null : profitability}
           />
         </div>
       </DashboardCard>
-      <details className="group rounded-2xl border border-slate-800/90 bg-slate-900/80">
-        <summary className="min-h-11 cursor-pointer list-none px-4 py-3 text-base font-black text-slate-50 marker:content-none">
-          Waste by department
-        </summary>
-        <div className="border-t border-slate-800 px-4 pb-4 pt-1">
-          <p className="text-xs font-semibold text-slate-500">Discard and scrap at cost. Scrap folds into Kitchen.</p>
-          <WasteByDepartmentTable
-            rows={visibleFigures?.wasteByDepartment ?? null}
-            pending={periodPending}
-          />
-        </div>
-      </details>
+      <AdminStatsByDepartment
+        rows={departmentRows}
+        storeSales={visibleFigures?.sales ?? 0}
+        pending={periodPending}
+        unit={unit}
+        onUnitChange={setUnit}
+        departmentSalesAvailable={departmentSalesAvailable}
+      />
     </div>
   );
 }
