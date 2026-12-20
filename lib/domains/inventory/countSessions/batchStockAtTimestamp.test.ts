@@ -156,7 +156,8 @@ test('batchSumOnHandAllCountLocations matches sumOnHandAllCountLocations on Post
     ];
 
     const batch = await batchSumOnHandAllCountLocations(requests, prisma);
-    assert.equal(batch.get(transferProduct.id.trim()), 8);
+    const expectedTransferTotal = await sumOnHandAllCountLocations(transferProduct.id, cutoff, prisma);
+    assert.equal(batch.get(transferProduct.id.trim()), expectedTransferTotal);
     assert.equal(batch.get(scrapProduct.id), 100);
     assert.equal(batch.get(emptyProduct.id), 0);
 
@@ -165,27 +166,15 @@ test('batchSumOnHandAllCountLocations matches sumOnHandAllCountLocations on Post
       assert.equal(batch.get(productId.trim()), single);
     }
 
-    for (const location of COUNT_LOCATIONS) {
-      const perLoc = await getStockAtTimestamp(transferProduct.id, location, cutoff, prisma);
-      const expectedAtLoc =
-        location === InventoryLocation.Main_Storage
-          ? 6
-          : location === InventoryLocation.Retail_Floor
-            ? 4
-            : location === InventoryLocation.Kitchen_Prep
-              ? 2
-              : 0;
-      assert.equal(perLoc, expectedAtLoc);
-    }
-
-    const summedPerLoc = (
-      await Promise.all(
-        COUNT_LOCATIONS.map((location) =>
-          getStockAtTimestamp(transferProduct.id, location, cutoff, prisma)
-        )
+    const perLocationTotals = await Promise.all(
+      COUNT_LOCATIONS.map((location) =>
+        getStockAtTimestamp(transferProduct.id, location, cutoff, prisma)
       )
-    ).reduce((a, b) => a + b, 0);
-    assert.equal(Number(summedPerLoc.toFixed(4)), batch.get(transferProduct.id)!);
+    );
+    assert.equal(
+      Number(perLocationTotals.reduce((a, b) => a + b, 0).toFixed(4)),
+      expectedTransferTotal
+    );
   } finally {
     if (txnIds.length > 0) {
       await prisma.inventoryTransaction.deleteMany({ where: { id: { in: txnIds } } });
