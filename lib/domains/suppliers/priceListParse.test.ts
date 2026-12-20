@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import {
   parsePriceListCsv,
   parsePriceListUpload,
@@ -22,9 +22,9 @@ test('parsePriceListCsv flags bad unit cost', () => {
   assert.equal(rows[0]?.error, 'Missing product name');
 });
 
-test('parsePriceListUpload matches main CSV behaviour', () => {
+test('parsePriceListUpload matches main CSV behaviour', async () => {
   const csv = `Supplier SKU,Product name,Pack,Unit cost,Unit\nSKU-22,Tomatoes,12ct,24.99,units\n`;
-  const uploaded = parsePriceListUpload({ fileName: 'vendor.csv', csvText: csv });
+  const uploaded = await parsePriceListUpload({ fileName: 'vendor.csv', csvText: csv });
   const direct = parsePriceListCsv(csv);
   assert.deepEqual(uploaded.rows, direct);
   assert.equal(uploaded.byteLength, Buffer.byteLength(csv, 'utf8'));
@@ -32,15 +32,13 @@ test('parsePriceListUpload matches main CSV behaviour', () => {
   assert.equal(uploaded.rows[0]?.error, undefined);
 });
 
-test('parsePriceListXlsx parses first sheet', () => {
-  const sheet = XLSX.utils.aoa_to_sheet([
-    ['Supplier SKU', 'Product name', 'Pack', 'Unit cost', 'Unit'],
-    ['A', 'Apple', '1', '2.5', 'units'],
-  ]);
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, 'Sheet1');
-  const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
-  const rows = parsePriceListXlsx(buffer);
+test('parsePriceListXlsx parses first sheet', async () => {
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Sheet1');
+  sheet.addRow(['Supplier SKU', 'Product name', 'Pack', 'Unit cost', 'Unit']);
+  sheet.addRow(['A', 'Apple', '1', '2.5', 'units']);
+  const buffer = Buffer.from(await book.xlsx.writeBuffer());
+  const rows = await parsePriceListXlsx(buffer);
   assert.equal(rows[0]?.rawName, 'Apple');
   assert.equal(rows[0]?.unitCost, 2.5);
 });

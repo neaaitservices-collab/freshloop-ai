@@ -19,6 +19,7 @@ const nextConfig: NextConfig = {
     "@prisma/client/runtime/library",
     "prisma",
     "pdfjs-dist",
+    "exceljs",
   ],
   outputFileTracingIncludes: {
     // Turbopack matches the app file path. `[id]` is a glob character class,
@@ -39,7 +40,7 @@ const nextConfig: NextConfig = {
           "default-src 'self'",
           "script-src 'self' 'unsafe-inline'",
           "style-src 'self' 'unsafe-inline'",
-          "img-src 'self' data: blob:",
+          "img-src 'self' data: blob: https://*.supabase.co",
           "font-src 'self' data:",
           "media-src 'self' blob:",
           "connect-src 'self'",

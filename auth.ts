@@ -3,7 +3,7 @@ import Credentials from 'next-auth/providers/credentials';
 import type { JWT } from 'next-auth/jwt';
 import { authConfig } from '@/auth.config';
 import { prisma } from '@/lib/domains/inventory/ledger';
-import { verifyPassword } from '@/lib/auth/password';
+import { verifyPasswordConstantTime } from '@/lib/auth/password';
 import { loadStaffAuthRow } from '@/lib/auth/loadStaffAuth';
 import { getStaffHourlyRate } from '@/lib/auth/staffHourlyRate';
 import { sessionClaimsFromLookup, staffRowIfPasswordAccepted } from '@/lib/auth/staffSnapshot';
@@ -118,14 +118,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             deactivatedAt: true,
           },
         });
-        if (!user?.passwordHash) return null;
-
         const loginLimit = { limit: 10, windowMs: 15 * 60_000 };
         const loginKey = `login-fail:${email}`;
         if (isOverRateLimit(loginKey, loginLimit)) return null;
 
-        const valid = await verifyPassword(password, user.passwordHash);
-        if (!valid) {
+        const valid = await verifyPasswordConstantTime(password, user?.passwordHash);
+        if (!user?.passwordHash || !valid) {
           checkRateLimit(loginKey, loginLimit);
           return null;
         }

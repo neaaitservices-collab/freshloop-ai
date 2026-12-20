@@ -9,21 +9,11 @@ import {
   squareWebhookEventType,
   squareWebhookMerchantId,
 } from '@/lib/domains/pos/square/webhookEvents';
+import { assertHotPathRateLimit, clientIpKey } from '@/lib/security/rateLimit';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
-
-function resolveSquareNotificationUrl(req: NextRequest): string {
-  const fromEnv = process.env.SQUARE_WEBHOOK_NOTIFICATION_URL?.trim();
-  if (fromEnv) return fromEnv;
-  const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
-  if (host) {
-    const proto = req.headers.get('x-forwarded-proto') ?? 'https';
-    return `${proto}://${host}/api/webhooks/pos/square`;
-  }
-  return `${req.nextUrl.origin}/api/webhooks/pos/square`;
-}
 
 async function scheduleSquareWebhookSync(input: {
   merchantId: string;
@@ -54,8 +44,12 @@ async function scheduleSquareWebhookSync(input: {
 }
 
 export async function POST(req: NextRequest) {
+  const limited = assertHotPathRateLimit(clientIpKey(req), 'posWebhook');
+  if (limited) return limited;
+
   const signatureKey = process.env.SQUARE_WEBHOOK_SIGNATURE_KEY?.trim();
-  if (!signatureKey) {
+  const notificationUrl = process.env.SQUARE_WEBHOOK_NOTIFICATION_URL?.trim();
+  if (!signatureKey || !notificationUrl) {
     return NextResponse.json(
       { success: false, error: 'Square webhook is not configured.' },
       { status: 503 }
@@ -63,7 +57,6 @@ export async function POST(req: NextRequest) {
   }
 
   const rawBody = await req.text();
-  const notificationUrl = resolveSquareNotificationUrl(req);
   const signatureHeader = req.headers.get('x-square-hmacsha256-signature');
   const valid = verifySquareWebhookSignature({
     rawBody,
