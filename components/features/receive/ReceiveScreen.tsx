@@ -46,7 +46,7 @@ import {
 } from '@/lib/domains/receiving/invoiceDatePicker';
 import type { SupplierRecord } from '@/lib/domains/suppliers/suppliers';
 import {
-  receivingDepartment,
+  receivingDepartmentCode,
   type ReceivingDepartment,
 } from '@/lib/domains/inventory/receivingDepartment';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
@@ -72,8 +72,12 @@ export function ReceiveScreen({
   const [discarding, setDiscarding] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>(() => initialSuppliers ?? []);
   const [selectedSupplierId, setSelectedSupplierId] = useState('');
-  const [screenDepartment, setScreenDepartment] = useState<ReceivingDepartment | ''>('');
+  const [screenDepartment, setScreenDepartment] = useState('');
   const departmentOptions = useDepartmentOptions();
+  const knownDepartmentCodes = React.useMemo(
+    () => new Set(departmentOptions.map((row) => row.code)),
+    [departmentOptions]
+  );
   const [supplierLoadError, setSupplierLoadError] = useState<string | null>(null);
   const [identityNonce, setIdentityNonce] = useState(0);
   const [identityHold, setIdentityHold] = useState<IdentityHoldState | null>(null);
@@ -405,7 +409,9 @@ export function ReceiveScreen({
               <select
                 className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-sm text-slate-100"
                 value={screenDepartment}
-                onChange={(event) => setScreenDepartment(receivingDepartment(event.target.value) ?? '')}
+                onChange={(event) =>
+                  setScreenDepartment(receivingDepartmentCode(event.target.value, knownDepartmentCodes) ?? '')
+                }
               >
                 <option value="">Choose on each unclear line</option>
                 {departmentOptions.map((dept) => (

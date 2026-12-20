@@ -79,7 +79,7 @@ export interface OcrDraftResolution {
     index: number;
     line_name?: string;
     quantity?: number;
-    department?: Department;
+    department?: string;
     product_id?: string;
     remember?: boolean;
     unlink?: boolean;

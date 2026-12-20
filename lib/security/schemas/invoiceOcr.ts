@@ -1,5 +1,5 @@
-import { Department } from '@prisma/client';
 import { z } from 'zod';
+import { departmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 import { INVOICE_PDF_MAX_PAGES } from '@/lib/domains/ai/invoiceScan';
 import { numericInput } from '@/lib/security/numericInput';
 
@@ -22,7 +22,7 @@ export const invoiceOcrResolutionsSchema = z
             index: z.number().int().nonnegative().max(500),
             line_name: z.string().trim().min(1).max(256).optional(),
             quantity: z.number().finite().positive().max(1_000_000).optional(),
-            department: z.nativeEnum(Department).optional(),
+            department: departmentCodeSchema.optional(),
             unit_cost: z.number().finite().nonnegative().max(1_000_000).optional(),
             case_pack_size: z.number().finite().positive().max(1_000_000).optional(),
             product_id: z.preprocess(blankToUndefined, z.string().min(1).max(128).optional()),

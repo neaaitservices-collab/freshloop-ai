@@ -51,7 +51,11 @@ import {
   serializeVolumetricScrapNotes,
 } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
-import { departmentIdColumns, stockRowDepartmentCode } from '@/lib/domains/catalog/departmentRef';
+import { departmentIdColumns, resolveItemDepartment } from '@/lib/domains/catalog/departmentRef';
+import {
+  loadDepartmentWriteRefs,
+  planDepartmentWrite,
+} from '@/lib/domains/inventory/departmentWrite';
 import {
   loadDepartmentCodeMap,
   loadDepartmentRefState,
@@ -66,8 +70,9 @@ import {
   type ProductDepartmentKey,
 } from '@/lib/domains/inventory/lots';
 import {
+  activeReceivingDepartmentCodes,
   receivingDepartmentRequiredMessage,
-  resolveReceivingDepartment,
+  resolveReceivingDepartmentCode,
 } from '@/lib/domains/inventory/receivingDepartment';
 import {
   normalizePullSensitivityDays,
@@ -297,7 +302,7 @@ export async function findOrCreatePurchaseProduct(
   input: {
     itemName: string;
     productId?: string;
-    department?: Department;
+    department?: string;
     supplier?: string | null;
     casePackSize?: number;
     receivePackSize?: number;
@@ -356,13 +361,14 @@ export async function findOrCreatePurchaseProduct(
   });
   const unitCost = input.unitCost && input.unitCost > 0 ? Number(input.unitCost.toFixed(4)) : null;
   const storeDefaultPar = await loadStoreStockDefaults().then((d) => d.defaultParCases);
-  if (!input.department) return null;
-  const departmentIds = await loadDepartmentCodeMap(client);
+  if (!input.department?.trim()) return null;
+  const refs = await loadDepartmentWriteRefs(client);
+  const plan = planDepartmentWrite(input.department, refs);
   const created = await client.product.create({
     data: {
       name,
-      department: input.department,
-      ...departmentIdColumns(input.department, departmentIds),
+      department: plan.department,
+      departmentId: plan.departmentId,
       unitType: unitTypeFor(input.retailUnit ?? 'units'),
       casePackSize: packFields.casePackSize,
       receivePackSize: packFields.receivePackSize,
@@ -701,13 +707,10 @@ export async function updateProductCatalogMeta(input: {
     data.name = nextName;
   }
   if (input.department) {
-    const allowed = new Set(Object.values(Department));
-    if (!allowed.has(input.department as Department)) {
-      throw new Error('Invalid department.');
-    }
-    data.department = input.department as Department;
-    const departmentIds = await loadDepartmentCodeMap();
-    Object.assign(data, departmentIdColumns(data.department, departmentIds));
+    const refs = await loadDepartmentWriteRefs(prisma);
+    const plan = planDepartmentWrite(input.department, refs);
+    data.department = plan.department;
+    data.departmentId = plan.departmentId;
   }
   if (input.supplier !== undefined) {
     const next = input.supplier.trim();
@@ -849,6 +852,7 @@ interface StockLevelRow {
   supplier: string | null;
   department: string;
   departmentId?: string | null;
+  departmentRefName?: string;
   origin: string | null;
   unitType: string;
   casePackSize: number | null;
@@ -956,7 +960,9 @@ function stockLevelFromRow(
       : null,
     shelfLifeSetAt: row.shelfLifeSetAt ? new Date(row.shelfLifeSetAt).toISOString() : null,
     rotationModeSetAt: row.rotationModeSetAt ? new Date(row.rotationModeSetAt).toISOString() : null,
-    departmentName: departmentDefaults ? departmentLabel(row.department) : null,
+    departmentName: departmentDefaults
+      ? (row.departmentRefName ?? departmentLabel(row.department))
+      : null,
     departmentDefaultRotationMode: departmentDefaults?.defaultRotationMode ?? null,
     departmentDefaultShelfLifeDays: departmentDefaults?.defaultShelfLifeDays ?? null,
     departmentDefaultPullDays: departmentDefaults?.defaultPullDays ?? null,
@@ -1080,14 +1086,19 @@ function withDepartmentRef(
   row: StockLevelRow,
   state: Awaited<ReturnType<typeof loadDepartmentRefState>>
 ): StockLevelRow {
+  const refsById = new Map(
+    (!state.ready ? [] : (state.rows ?? [])).map((ref) => [ref.id, ref])
+  );
+  const resolved = resolveItemDepartment({
+    departmentId: row.departmentId,
+    enumCode: row.department,
+    refsById,
+    unavailable: !state.ready,
+  });
   return {
     ...row,
-    department: stockRowDepartmentCode({
-      department: row.department,
-      departmentId: row.departmentId,
-      rows: state.rows,
-      unavailable: !state.ready,
-    }),
+    department: resolved.code,
+    departmentRefName: state.ready ? resolved.name : undefined,
   };
 }
 
@@ -2212,14 +2223,6 @@ export async function postReceipt(input: {
   const idempotencyKey = deliveryId ? `recv:${deliveryId}` : '';
   const referenceId = idempotencyKey || `RCV-${Date.now()}`;
   const payloadHash = input.delivery?.payloadHash ?? '';
-  const resolvedDepartment = resolveReceivingDepartment({
-    itemName: input.itemName,
-    explicitDepartment: input.department,
-    departmentAssumed: input.departmentAssumed,
-    supplier: input.supplier,
-    category: input.category,
-    screenDepartment: input.screenDepartment,
-  });
   let posted:
     | { product: { id: string; name: string }; created: { id: string } }
     | { replay: { catalogProductId: string | null; productName: string; unitsAdded: number; transactionId: string | null } };
@@ -2238,6 +2241,19 @@ export async function postReceipt(input: {
         };
       }
     }
+    const deptRefs = await loadDepartmentWriteRefs(tx);
+    const knownDepartmentCodes = activeReceivingDepartmentCodes(deptRefs);
+    const resolvedDepartment = resolveReceivingDepartmentCode(
+      {
+        itemName: input.itemName,
+        explicitDepartment: input.department,
+        departmentAssumed: input.departmentAssumed,
+        supplier: input.supplier,
+        category: input.category,
+        screenDepartment: input.screenDepartment,
+      },
+      knownDepartmentCodes
+    );
     const ensured = await findOrCreatePurchaseProduct(
       {
         itemName: input.itemName,

@@ -1,4 +1,4 @@
-import { Department, UnitType } from '@prisma/client';
+import { UnitType } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import type { PosAdapter, PosCatalogItem } from '@/lib/domains/pos/adapter';
 import {
@@ -11,8 +11,10 @@ import { planPosCatalogItemSync } from '@/lib/domains/pos/catalogSync';
 import { POS_NAME_SUGGEST_THRESHOLD, rankCatalogNameSuggestions } from '@/lib/domains/pos/nameSuggest';
 import { createSquareAdapter } from '@/lib/domains/pos/square/adapter';
 import { mapSquareCategoryToDepartment } from '@/lib/domains/pos/squareCategoryDepartment';
-import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
-import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
+import {
+  loadDepartmentWriteRefs,
+  planDepartmentWrite,
+} from '@/lib/domains/inventory/departmentWrite';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
 import { POS_INITIAL_SYNC_WINDOW_MS } from '@/lib/domains/pos/syncWindow';
@@ -39,7 +41,7 @@ export type PosCatalogBulkCreateResult = {
   skippedNoName: number;
   departmentFromCategory: number;
   departmentFallback: number;
-  fallbackDepartment: Department;
+  fallbackDepartment: string;
   barcodeConflicts: BulkCreateBarcodeConflict[];
   activeProductsBefore: number;
   remaining?: number;
@@ -74,7 +76,7 @@ export type BulkCreateEligibility =
       name: string;
       barcode: string | null;
       retailPrice: number | null;
-      department: Department;
+      department: string;
       departmentFromCategory: boolean;
       barcodeConflict: boolean;
     };
@@ -168,7 +170,7 @@ function barcodeOwner(
 export function evaluatePosCatalogBulkCreateItem(input: {
   item: PosCatalogItem;
   mode: PosCatalogBulkCreateMode;
-  fallbackDepartment: Department;
+  fallbackDepartment: string;
   matchByExternal: Map<string, PosMatchRow>;
   productsById: Map<string, CatalogProductRow>;
   barcodeIndex: Map<string, string>;
@@ -221,7 +223,7 @@ export function evaluatePosCatalogBulkCreateItem(input: {
     plan.barcode === null &&
     Boolean(posBarcode && barcodeOwner(posBarcode, input.barcodeReservedIndex));
   const mapped = mapSquareCategoryToDepartment(input.item.categoryName);
-  const department = mapped ?? input.fallbackDepartment;
+  const department = mapped ? String(mapped) : input.fallbackDepartment;
 
   const retailPrice =
     plan.retailPrice != null && plan.retailPrice > 0 ? plan.retailPrice : null;
@@ -241,12 +243,12 @@ export async function bulkCreatePosCatalogForStore(input: {
   storeId: string;
   staffId: string;
   mode: PosCatalogBulkCreateMode;
-  fallbackDepartment?: Department;
+  fallbackDepartment?: string;
   dryRun?: boolean;
   adapterOverride?: PosAdapter;
 }): Promise<PosCatalogBulkCreateResult> {
   const dryRun = input.dryRun === true;
-  const fallbackDepartment = input.fallbackDepartment ?? Department.UNCATEGORIZED;
+  const fallbackDepartment = input.fallbackDepartment ?? 'UNCATEGORIZED';
   const { connectionId, adapter } = await resolveSquareCatalogAdapter(
     input.storeId,
     input.adapterOverride
@@ -376,7 +378,7 @@ export async function bulkCreatePosCatalogForStore(input: {
     };
   }
 
-  const departmentIds = await loadDepartmentCodeMap();
+  const departmentRefs = await loadDepartmentWriteRefs(prisma);
   let created = 0;
   const itemErrors: { externalItemId: string; message: string }[] = [];
 
@@ -386,14 +388,15 @@ export async function bulkCreatePosCatalogForStore(input: {
 
     try {
       await prisma.$transaction(async (tx) => {
+        const deptPlan = planDepartmentWrite(row.evaluation.department, departmentRefs);
         const product = await tx.product.create({
           data: {
             name: row.evaluation.name,
             barcode: row.evaluation.barcode,
             retailPrice: row.evaluation.retailPrice,
             regularRetailPrice: row.evaluation.retailPrice,
-            department: row.evaluation.department,
-            ...departmentIdColumns(row.evaluation.department, departmentIds),
+            department: deptPlan.department,
+            departmentId: deptPlan.departmentId,
             unitType: UnitType.UNIT,
             catalogActive: true,
             parCases: storeDefaultPar,
@@ -463,14 +466,16 @@ export async function bulkCreatePosCatalogForStore(input: {
       ) {
         try {
           await prisma.$transaction(async (tx) => {
+            const retryRefs = await loadDepartmentWriteRefs(tx);
+            const retryDept = planDepartmentWrite(row.evaluation.department, retryRefs);
             const product = await tx.product.create({
               data: {
                 name: row.evaluation.name,
                 barcode: null,
                 retailPrice: row.evaluation.retailPrice,
                 regularRetailPrice: row.evaluation.retailPrice,
-                department: row.evaluation.department,
-                ...departmentIdColumns(row.evaluation.department, departmentIds),
+                department: retryDept.department,
+                departmentId: retryDept.departmentId,
                 unitType: UnitType.UNIT,
                 catalogActive: true,
                 parCases: storeDefaultPar,

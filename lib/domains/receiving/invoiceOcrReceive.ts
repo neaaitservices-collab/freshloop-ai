@@ -1,8 +1,9 @@
-import { Department, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { receivingDepartment } from '@/lib/domains/inventory/receivingDepartment';
+import { receivingDepartment, receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepartment';
+import { departmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 import {
   applyOcrDraftResolutions,
   draftPostingBlockers,
@@ -18,6 +19,7 @@ import { draftLinePostingCatalog } from '@/lib/domains/receiving/draftLineReceiv
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import {
   assertReceivingDepartmentsChosen,
+  loadKnownReceivingDepartmentCodes,
   validateReceivingLogPostInput,
   ZERO_DOLLAR_REVIEW_REASON,
   type ReceivingLogPostInput,
@@ -46,7 +48,7 @@ const receiveResolutionsSchema = z
             index: z.number().int().nonnegative().max(500),
             line_name: z.string().trim().min(1).max(256).optional(),
             quantity: z.number().finite().positive().max(1_000_000).optional(),
-            department: z.nativeEnum(Department).optional(),
+            department: departmentCodeSchema.optional(),
             unit_cost: z.number().finite().nonnegative().max(1_000_000).optional(),
             case_pack_size: z.number().finite().positive().max(1_000_000).optional(),
             packSize: z.number().finite().positive().max(1_000_000).optional(),
@@ -318,14 +320,20 @@ function readClientLine(raw: unknown): ClientReceiveLine | null {
   };
 }
 
-function gapResolutions(payload: OcrDraftPayload, items: Array<{ index: number; department?: string }>): OcrDraftResolution {
+function gapResolutions(
+  payload: OcrDraftPayload,
+  items: Array<{ index: number; department?: string }>,
+  knownDepartmentCodes?: ReadonlySet<string>
+): OcrDraftResolution {
   const lines: NonNullable<OcrDraftResolution['lines']> = [];
   for (const item of items) {
     const line = payload.lines[item.index];
-    const department = receivingDepartment(item.department);
+    const department = receivingDepartmentCode(item.department, knownDepartmentCodes);
     if (!line || !department) continue;
+    const enumDepartment = receivingDepartment(department);
+    if (!enumDepartment) continue;
     if (line.department_assumed || !line.department) {
-      lines.push({ index: item.index, department });
+      lines.push({ index: item.index, department: enumDepartment });
     }
   }
   return lines.length > 0 ? { lines } : {};
@@ -546,6 +554,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
   if (!stored) {
     return failure(409, 'The saved invoice scan could not be read. Scan the invoice again.', 'OCR_DRAFT_UNREADABLE');
   }
+  const knownDepartmentCodes = await loadKnownReceivingDepartmentCodes();
   const blocked = draftReceiveBlock({
     consumedAt: draft.consumedAt,
     expiresAt: draft.expiresAt,
@@ -575,7 +584,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
       index: edit.index,
       line_name: edit.line_name,
       quantity: edit.quantity,
-      department: edit.department,
+      department: edit.department ? receivingDepartment(edit.department) ?? undefined : undefined,
       unit_cost: edit.unit_cost,
       case_pack_size: edit.case_pack_size,
       product_id: edit.product_id,
@@ -618,7 +627,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
     manualReviewOverride: body.manualReviewOverride === true,
   };
   const resolvedBase = applyOcrDraftResolutions(
-    applyOcrDraftResolutions(stored, gapResolutions(stored, indexed), actor),
+    applyOcrDraftResolutions(stored, gapResolutions(stored, indexed, knownDepartmentCodes), actor),
     draftResolutions,
     actor
   );
@@ -686,7 +695,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
       ...(client.category ? { category: client.category } : {}),
       ...(client.screenDepartment ? { screenDepartment: client.screenDepartment } : {}),
       externalLogId: client.externalLogId,
-    });
+    }, knownDepartmentCodes);
     if (!validated.ok) return failure(400, validated.error, 'OCR_LINE_INVALID');
     entries.push({ line: validated.input, draftLineIndex: client.index });
   }

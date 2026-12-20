@@ -31,7 +31,7 @@ import { readReceivingPrefs, writeReceivingPrefs } from '@/lib/domains/receiving
 import type { ReceivingDispositionRow } from '@/lib/domains/receiving/receivingDisposition';
 import { interpretReceivingBatchResponse } from '@/lib/domains/receiving/receivingBatchResult';
 import {
-  receivingDepartment,
+  receivingDepartmentCode,
   receivingDepartmentRequiredMessage,
   receivingLineNeedsDepartmentPick,
   type ReceivingDepartment,
@@ -494,8 +494,12 @@ export function YieldPricingDashboard({
   const canResolveVendorCredit = canManageStaff(activeUser?.role);
   const seeded = initialLogs !== undefined;
   const [logs, setLogs] = useState<ReceivingLog[]>(initialLogs ?? []);
-  const [lineDepartment, setLineDepartment] = useState<Record<string, ReceivingDepartment>>({});
+  const [lineDepartment, setLineDepartment] = useState<Record<string, string>>({});
   const departmentOptions = useDepartmentOptions();
+  const knownDepartmentCodes = React.useMemo(
+    () => new Set(departmentOptions.map((row) => row.code)),
+    [departmentOptions]
+  );
   const [warning, setWarning] = useState<string | null>(initialWarning);
   const [loading, setLoading] = useState(!seeded);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -636,7 +640,7 @@ export function YieldPricingDashboard({
       supplier: supplierName,
       category: log.category,
       screenDepartment,
-    });
+    }, knownDepartmentCodes);
 
   const withDepartmentPick = (log: ReceivingLog): ReceivingLog => {
     const picked = lineDepartment[log.id];
@@ -1421,7 +1425,7 @@ export function YieldPricingDashboard({
                   className="mt-1 min-h-11 w-full rounded-xl border border-slate-600 bg-slate-950 px-3 py-3 text-sm text-slate-100"
                   value={lineDepartment[selected.id] ?? ''}
                   onChange={(event) => {
-                    const value = receivingDepartment(event.target.value);
+                    const value = receivingDepartmentCode(event.target.value, knownDepartmentCodes);
                     setLineDepartment((current) => {
                       const next = { ...current };
                       if (!value) delete next[selected.id];

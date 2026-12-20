@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { Department, InventoryLocation, Prisma, TransactionType, UnitType } from '@prisma/client';
-import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
-import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
+import {
+  activeReceivingDepartmentCodes,
+  resolveReceivingDepartmentCode,
+} from '@/lib/domains/inventory/receivingDepartment';
+import {
+  loadDepartmentWriteRefs,
+  planDepartmentWrite,
+  type DepartmentWriteRef,
+} from '@/lib/domains/inventory/departmentWrite';
 import { excludeVolumetricScrapFromStock, InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 import { DEFAULT_PAR_CASES, normalizeParCases } from '@/lib/domains/inventory/parLevel';
@@ -16,10 +23,7 @@ import {
   productYieldSnapshot,
   type ProductPackFields,
 } from '@/lib/domains/inventory/stock';
-import {
-  receivingDepartmentRequiredMessage,
-  resolveReceivingDepartment,
-} from '@/lib/domains/inventory/receivingDepartment';
+import { receivingDepartmentRequiredMessage } from '@/lib/domains/inventory/receivingDepartment';
 import {
   normalizeDeliveryUuid,
   DELIVERY_PAYLOAD_CONFLICT_ERROR,
@@ -291,9 +295,9 @@ export async function postInvoiceReceiptBatch(
 
   const skus = [...new Set(work.map((line) => skuOf(line.post)).filter((sku): sku is string => Boolean(sku)))];
   const supplierId = actor.supplierId?.trim() ?? '';
-  const [catalogRows, departmentIds, setting, codeLinks] = await Promise.all([
+  const [catalogRows, departmentRefs, setting, codeLinks] = await Promise.all([
     tx.product.findMany({ where: { isManufactured: false }, select: { id: true, name: true } }),
-    loadDepartmentCodeMap(tx),
+    loadDepartmentWriteRefs(tx),
     tx.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultParCases: true } }),
     supplierId && skus.length
       ? tx.supplierProductMatch
@@ -314,6 +318,7 @@ export async function postInvoiceReceiptBatch(
   }
   const parCases = normalizeParCases(setting?.defaultParCases ?? DEFAULT_PAR_CASES);
   const label = supplierLabel(actor.supplierName);
+  const knownDepartmentCodes = activeReceivingDepartmentCodes(departmentRefs);
   const creates = new Map<string, Prisma.ProductCreateManyInput>();
   const pending = new Map<string, CatalogProduct>();
   const assignment = new Map<number, { key: string; existingId: string | null }>();
@@ -324,7 +329,7 @@ export async function postInvoiceReceiptBatch(
         assignment.set(line.index, { key: `id:${preparedId}`, existingId: preparedId });
         continue;
       }
-      const department = departmentFor(line, actor.supplierName);
+      const department = departmentFor(line, actor.supplierName, knownDepartmentCodes, departmentRefs);
       const pendingName = `pending:name:${normalizeProductNameForMatch(line.post.itemName) || String(line.index)}`;
       if (pending.has(pendingName)) {
         assignment.set(line.index, { key: pendingName, existingId: null });
@@ -336,7 +341,7 @@ export async function postInvoiceReceiptBatch(
         id,
         name: line.post.itemName.trim(),
         barcode: null,
-        department,
+        department: planDepartmentWrite(department, departmentRefs).department,
         shelfLifeDays: 7,
         casePackSize: pack.casePackSize,
         receivePackSize: pack.receivePackSize,
@@ -344,7 +349,7 @@ export async function postInvoiceReceiptBatch(
         yieldMultiplier: 1,
       });
       assignment.set(line.index, { key: pendingName, existingId: null });
-      creates.set(pendingName, economicsOf(line, label, parCases, department, departmentIds, id));
+      creates.set(pendingName, economicsOf(line, label, parCases, department, departmentRefs, id));
       continue;
     }
     const explicit = line.post.productId?.trim() || '';
@@ -373,7 +378,7 @@ export async function postInvoiceReceiptBatch(
       assignment.set(line.index, { key: pendingName, existingId: null });
       continue;
     }
-    const department = departmentFor(line, actor.supplierName);
+    const department = departmentFor(line, actor.supplierName, knownDepartmentCodes, departmentRefs);
     const key = pendingSku || pendingName;
     const id = randomUUID();
     const pack = line.pack;
@@ -381,7 +386,7 @@ export async function postInvoiceReceiptBatch(
       id,
       name: line.post.itemName.trim(),
       barcode: null,
-      department,
+      department: planDepartmentWrite(department, departmentRefs).department,
       shelfLifeDays: 7,
       casePackSize: pack.casePackSize,
       receivePackSize: pack.receivePackSize,
@@ -389,7 +394,7 @@ export async function postInvoiceReceiptBatch(
       yieldMultiplier: 1,
     });
     assignment.set(line.index, { key, existingId: null });
-    creates.set(key, economicsOf(line, label, parCases, department, departmentIds, id));
+    creates.set(key, economicsOf(line, label, parCases, department, departmentRefs, id));
   }
 
   if (creates.size > 0) {
@@ -637,21 +642,29 @@ function normalizeProduct(row: {
   };
 }
 
-function departmentFor(line: PreparedLine, supplierName: string | null): Department {
-  const department = resolveReceivingDepartment({
-    itemName: line.post.itemName,
-    explicitDepartment: line.post.department,
-    departmentAssumed: line.post.departmentAssumed,
-    supplier: supplierName,
-    category: line.post.category,
-    screenDepartment: line.post.screenDepartment,
-  });
-  if (!department) {
+function departmentFor(
+  line: PreparedLine,
+  supplierName: string | null,
+  knownDepartmentCodes: ReadonlySet<string>,
+  _departmentRefs: ReadonlyMap<string, DepartmentWriteRef>
+): string {
+  const code = resolveReceivingDepartmentCode(
+    {
+      itemName: line.post.itemName,
+      explicitDepartment: line.post.department,
+      departmentAssumed: line.post.departmentAssumed,
+      supplier: supplierName,
+      category: line.post.category,
+      screenDepartment: line.post.screenDepartment,
+    },
+    knownDepartmentCodes
+  );
+  if (!code) {
     throw new InventoryLedgerError(receivingDepartmentRequiredMessage(line.post.itemName), 'DEPARTMENT_REQUIRED', 400, {
       committed: false,
     });
   }
-  return department;
+  return code;
 }
 
 function isUniqueConflict(error: unknown): boolean {
@@ -682,15 +695,16 @@ function economicsOf(
   line: PreparedLine,
   label: string,
   parCases: number,
-  department: Department,
-  departmentIds: Map<string, string> | null,
+  departmentCode: string,
+  departmentRefs: ReadonlyMap<string, DepartmentWriteRef>,
   id: string
 ): Prisma.ProductCreateManyInput {
+  const plan = planDepartmentWrite(departmentCode, departmentRefs);
   return {
     id,
     name: line.post.itemName.trim(),
-    department,
-    ...departmentIdColumns(department, departmentIds),
+    department: plan.department,
+    departmentId: plan.departmentId,
     unitType: unitTypeFor(line.post.retailUnit),
     casePackSize: line.pack.casePackSize,
     receivePackSize: line.pack.receivePackSize,

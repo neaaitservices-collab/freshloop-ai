@@ -1,5 +1,5 @@
-import { Department } from '@prisma/client';
 import { z } from 'zod';
+import { departmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 
 export const posItemMatchBodySchema = z.object({
   matchId: z.string().min(1),
@@ -18,7 +18,7 @@ export const posSalesSyncFromBodySchema = z.object({
 export const posCatalogBulkCreateBodySchema = z
   .object({
     mode: z.enum(['import_all', 'create_unmatched']),
-    fallbackDepartment: z.nativeEnum(Department).optional(),
+    fallbackDepartment: departmentCodeSchema.optional(),
     dryRun: z.boolean().optional(),
   })
   .strict();
