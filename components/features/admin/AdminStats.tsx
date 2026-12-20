@@ -25,6 +25,7 @@ import {
   ledgerMoneyLabel,
   officialWastePctLabel,
 } from '@/lib/domains/stats/wasteKpi';
+/** Former <details> “Waste by department” section; collapsible dept stats live in AdminStatsByDepartment. */
 import { AdminStatsByDepartment, StatsUnitToggle, type StatsUnit } from '@/components/features/admin/AdminStatsByDepartment';
 import { AdminStatsReportActions } from '@/components/features/admin/AdminStatsReportActions';
 import {
