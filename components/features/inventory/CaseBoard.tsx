@@ -23,7 +23,6 @@ import type { PullSensitivityDays } from "@/lib/domains/inventory/pullSensitivit
 import type { StockLevel } from "@/lib/domains/inventory/stock";
 import { fieldMatchesNeedle } from "@/lib/utils/searchNeedle";
 import { AdminInventoryWorkspace } from "@/components/features/inventory/AdminInventoryWorkspace";
-import { CountDueBadge } from "@/components/features/inventory/CountDueBadge";
 import { z } from "zod";
 import { numericInput } from "@/lib/security/numericInput";
 
@@ -283,9 +282,6 @@ export function CaseBoard({
             title="What is in stock"
             description="Pick a case from the list. Yield, floor price, and the receipt stay on screen. Saving does not receive more product."
           />
-          <div className="mt-3">
-            <CountDueBadge />
-          </div>
         </>
       ) : showReceipt ? null : (
         <div>

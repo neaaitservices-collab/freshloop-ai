@@ -211,18 +211,6 @@ export function CountReportActions({
               >
                 Open mail app
               </a>
-              <a
-                href={compose.ok ? compose.gmailUrl : undefined}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-bold ${
-                  compose.ok
-                    ? 'border-slate-600 bg-slate-800 text-white'
-                    : 'pointer-events-none border-slate-700 text-slate-500'
-                }`}
-              >
-                Open Gmail
-              </a>
             </div>
           </div>
         ) : null}

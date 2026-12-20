@@ -1,7 +1,9 @@
 import type { InventoryLocation, Prisma, PrismaClient } from '@prisma/client';
+import { batchSumOnHandAllCountLocations } from '@/lib/domains/inventory/countSessions/batchStockAtTimestamp';
 import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountLineView } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { getStockAtTimestamp } from '@/lib/domains/inventory/countSessions/stockAtTimestamp';
+import { excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
 import {
   buildCountReviewLines,
   type CountReviewLine,
@@ -14,11 +16,23 @@ export async function sumOnHandAllCountLocations(
   at: Date,
   client: Db
 ): Promise<number> {
-  let sum = 0;
-  for (const location of COUNT_LOCATIONS) {
-    sum += await getStockAtTimestamp(productId, location, at, client);
-  }
-  return Number(sum.toFixed(4));
+  const aggregation = await client.inventoryTransaction.aggregate({
+    where: {
+      AND: [
+        excludeVolumetricScrapFromStock(),
+        {
+          productId: productId.trim(),
+          timestamp: { lte: at },
+          OR: [
+            { toLocation: { in: COUNT_LOCATIONS }, qtyChange: { gt: 0 } },
+            { fromLocation: { in: COUNT_LOCATIONS }, qtyChange: { lt: 0 } },
+          ],
+        },
+      ],
+    },
+    _sum: { qtyChange: true },
+  });
+  return Number((aggregation._sum.qtyChange ?? 0).toFixed(4));
 }
 
 export async function onHandByCountLocation(
@@ -138,11 +152,15 @@ export async function buildAllLocationsCountReviewLines(
   client: Db
 ): Promise<CountReviewLine[]> {
   const groups = groupCountLinesByProduct(lines);
+  const requests = groups
+    .filter((group) => !group.anyPendingVendorCredit)
+    .map((group) => ({ productId: group.productId, at: group.countedAt }));
+  const expectedByProduct = await batchSumOnHandAllCountLocations(requests, client);
   const merged: CountLineView[] = [];
   for (const group of groups) {
     const expectedQtyAtCount = group.anyPendingVendorCredit
       ? null
-      : await sumOnHandAllCountLocations(group.productId, group.countedAt, client);
+      : (expectedByProduct.get(group.productId.trim()) ?? 0);
     merged.push({
       ...group.primaryLine,
       countedQty: group.countedTotal,
