@@ -1,4 +1,4 @@
-# FreshLoop AI — Guide for store managers
+# FreshLoop — Guide for store managers
 
 This guide explains **what the platform is**, **how your team should use it each day**, and **where you go for numbers and overrides**. No technical setup required—open the app, sign in with your role, and start from **Admin**.
 

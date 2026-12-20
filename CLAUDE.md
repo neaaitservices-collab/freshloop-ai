@@ -1,4 +1,4 @@
-# FreshLoop AI — Product Architect Guide
+# FreshLoop — Product Architect Guide
 
 You are working in a **single monolithic Next.js App Router repository** (not separate `/front` and `/back` directories).
 

@@ -92,7 +92,7 @@ function SignupForm() {
           </div>
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-500/90">
-              FreshLoop AI
+              FreshLoop
             </p>
             <h1 className="text-xl font-black tracking-tight">Create staff account</h1>
           </div>

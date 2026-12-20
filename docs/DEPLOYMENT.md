@@ -1,4 +1,4 @@
-# FreshLoop AI — Production deployment (Vercel + Supabase)
+# FreshLoop — Production deployment (Vercel + Supabase)
 
 End-to-end checklist. After completing these steps, the repo is **Vercel-ready**.
 

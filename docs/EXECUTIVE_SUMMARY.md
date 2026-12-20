@@ -1,4 +1,4 @@
-# FreshLoop AI — Executive summary (one page)
+# FreshLoop — Executive summary (one page)
 
 ## Problem
 
@@ -6,7 +6,7 @@ Independent fresh grocers lose margin twice: **shrink** (product that never sell
 
 ## Solution
 
-**FreshLoop AI** is a store operations platform that ties **receiving → floor inventory → kitchen rescue → reordering** to a single **inventory ledger**. Every receive, transfer, rescue, sale, and waste event is recorded with location, cost, and staff context so managers see **units at risk**, **revenue impact**, and **what worked** (markdown vs. cook vs. discard).
+**FreshLoop** is a store operations platform that ties **receiving → floor inventory → kitchen rescue → reordering** to a single **inventory ledger**. Every receive, transfer, rescue, sale, and waste event is recorded with location, cost, and staff context so managers see **units at risk**, **revenue impact**, and **what worked** (markdown vs. cook vs. discard).
 
 ## Who it serves
 
