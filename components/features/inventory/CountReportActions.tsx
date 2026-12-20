@@ -41,6 +41,9 @@ export function CountReportActions({
   canApprove,
   approveDisabled,
   onApprove,
+  canReopen,
+  reopenDisabled,
+  onReopen,
   children,
 }: {
   status: CountSessionStatus;
@@ -55,6 +58,9 @@ export function CountReportActions({
   canApprove: boolean;
   approveDisabled: boolean;
   onApprove: () => void;
+  canReopen?: boolean;
+  reopenDisabled?: boolean;
+  onReopen?: () => void;
   children: React.ReactNode;
 }) {
   void summary;
@@ -147,6 +153,17 @@ export function CountReportActions({
             >
               Email report
             </Button>
+            {canReopen && onReopen ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-11 w-full sm:w-auto"
+                disabled={reopenDisabled}
+                onClick={onReopen}
+              >
+                Send back for recount
+              </Button>
+            ) : null}
             {canApprove ? (
               <Button
                 type="button"

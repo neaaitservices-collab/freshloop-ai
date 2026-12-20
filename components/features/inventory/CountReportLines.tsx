@@ -74,7 +74,7 @@ function LineCard({ line, scopeLocation }: { line: CountReviewLine; scopeLocatio
         </span>
         {line.needsRecount ? (
           <span className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-200 print:text-amber-900">
-            Recount
+            Needs recount
           </span>
         ) : null}
       </div>
@@ -117,7 +117,7 @@ function LinesTable({
               <span className="break-words">{line.productName}</span>
               {line.needsRecount ? (
                 <span className="ml-2 rounded-full border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-200">
-                  Recount
+                  Needs recount
                 </span>
               ) : null}
             </td>
