@@ -41,6 +41,7 @@ import {
   validateYieldInputs,
 } from '@/lib/domains/receiving/units';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import { torontoYmd } from '@/lib/domains/stats/storeTime';
 import {
   SUB_INVENTORY_STOCK_EPS,
   filterLevelsWithAnyStock,
@@ -1919,7 +1920,7 @@ export async function setInventoryLotExpiration(input: {
     input.expirationDate === null || input.expirationDate === ''
       ? null
       : new Date(input.expirationDate);
-  if (next && Number.isFinite(next.getTime()) && next.getTime() < lot.receivedAt.getTime()) {
+  if (next && Number.isFinite(next.getTime()) && torontoYmd(next) < torontoYmd(lot.receivedAt)) {
     throw new Error('Expiration date cannot be before the received date.');
   }
   await prisma.inventoryLot.update({
@@ -2299,10 +2300,13 @@ export async function postReceipt(input: {
           ? { targetMargin: input.targetMargin }
           : {}),
       },
-      select: { id: true, name: true, shelfLifeDays: true },
+      select: { id: true, name: true, shelfLifeDays: true, rotationMode: true },
     });
     const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
-    const expirationDate = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
+    const expirationDate =
+      product.rotationMode === 'EXPIRATION_DATE'
+        ? null
+        : new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
     const receiptSnapshot = productYieldSnapshot({
       receivePackSize: input.packSize,
       splitFactor: input.splitFactor,
@@ -2447,7 +2451,10 @@ export async function postProductReceipt(
   const actor = input.staffId.trim() || 'staff-receiver-01';
   const toLocation = input.toLocation ?? InventoryLocation.Retail_Floor;
 
-  const expirationDate = new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
+  const expirationDate =
+    product.rotationMode === 'EXPIRATION_DATE'
+      ? null
+      : new Date(Date.now() + shelfDays * 24 * 60 * 60 * 1000);
   const referenceId = input.referenceId?.trim() || `RCV-PROD-${Date.now()}`;
 
   const packFields = normalizeProductPackFields({

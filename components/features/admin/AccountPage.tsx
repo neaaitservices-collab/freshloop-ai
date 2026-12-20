@@ -11,9 +11,12 @@ const FIELD =
 export function SettingsForm({
   settings,
   layout = 'embedded',
+  canEditAdminOnly = false,
 }: {
   settings: PlatformSettings | null;
   layout?: 'embedded' | 'page';
+  /** Admin may edit the FEFO expiration grace window. Store managers see it read-only. */
+  canEditAdminOnly?: boolean;
 }) {
   const [draft, setDraft] = useState<PlatformSettings | null>(settings);
   const [saving, setSaving] = useState(false);
@@ -34,11 +37,13 @@ export function SettingsForm({
     setSaving(true);
     setMessage(null);
     setError(null);
+    const { fefoExpiryGraceDays: _fefoExpiryGraceDays, ...managerDraft } = draft;
+    const payload = canEditAdminOnly ? draft : managerDraft;
     try {
       const response = await fetch('/api/admin/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(payload),
       });
       const json = await response.json();
       if (!response.ok || !json.success) {
@@ -248,6 +253,32 @@ export function SettingsForm({
                 </span>
               </label>
             </div>
+          </fieldset>
+
+          <fieldset className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
+            <legend className="px-1 text-xs font-black uppercase tracking-wider text-slate-500">
+              FEFO expiration entry
+            </legend>
+            <label className="mt-2 block text-xs font-bold text-slate-400">
+              Days after receiving to set expiry
+              <span className="ml-2 inline-flex rounded-full bg-amber-950 px-2 py-0.5 align-middle text-[10px] font-black tracking-wide text-amber-200">
+                ADMIN ONLY
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                step={1}
+                inputMode="numeric"
+                value={draft.fefoExpiryGraceDays ?? 2}
+                disabled={!canEditAdminOnly}
+                onChange={(event) => update({ fefoExpiryGraceDays: Number(event.target.value) })}
+                className={`${FIELD} disabled:cursor-not-allowed disabled:bg-slate-900 disabled:text-slate-500`}
+              />
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                Admin only. Store managers can still set or edit overdue lots in Item Settings.
+              </span>
+            </label>
           </fieldset>
 
           <fieldset className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">

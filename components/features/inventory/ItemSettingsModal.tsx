@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { ExpirationDateField } from '@/components/features/inventory/ExpirationDateField';
 import { PricingYieldCard } from '@/components/ui/PricingYieldCard';
 import type { StockLevel, StockOverrideAudit } from '@/lib/domains/inventory/stock';
 import { shopperShelfCases, shopperShelfUnits } from '@/lib/domains/inventory/shelfStockMath';
@@ -58,7 +59,8 @@ import {
   type RotationMode,
 } from '@/lib/domains/inventory/rotationMode';
 import { cn } from '@/lib/utils/cn';
-import { computeShelfLifeDaysLeft } from '@/lib/domains/inventory/shelfLifeRemaining';
+import { fefoLotGraceStatus } from '@/lib/domains/inventory/expirationDatePicker';
+import { torontoYmd } from '@/lib/domains/stats/storeTime';
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
 
@@ -203,6 +205,7 @@ export function ItemSettingsModal({
   const [openLots, setOpenLots] = useState<
     { id: string; receivedAt: string; qtyRemaining: number; expirationDate: string | null }[]
   >([]);
+  const [fefoGraceDays, setFefoGraceDays] = useState(2);
   const [mergeQuery, setMergeQuery] = useState('');
   const [mergeHits, setMergeHits] = useState<{ id: string; name: string }[]>([]);
   const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
@@ -402,6 +405,45 @@ export function ItemSettingsModal({
     }, 0);
     return () => window.clearTimeout(t);
   }, [open, row?.productId, applyPresetUnitPrice]);
+
+  useEffect(() => {
+    if (!open || !row || rotationMode !== 'EXPIRATION_DATE') return;
+    const productId = row.productId;
+    let cancelled = false;
+    void fetch(`/api/inventory/lots?productId=${encodeURIComponent(productId)}`, {
+      cache: 'no-store',
+    })
+      .then((res) => res.json())
+      .then((json: { lots?: typeof openLots }) => {
+        if (!cancelled) setOpenLots(json.lots ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setOpenLots([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, row, rotationMode]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void fetch('/api/admin/settings', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { settings?: { fefoExpiryGraceDays?: number } } | null) => {
+        if (cancelled) return;
+        const value = json?.settings?.fefoExpiryGraceDays;
+        setFefoGraceDays(
+          typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 30 ? value : 2
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setFefoGraceDays(2);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const unitsResolvedFor = useRef<string | null>(null);
   useEffect(() => {
@@ -901,71 +943,93 @@ export function ItemSettingsModal({
                     </div>
                   ) : (
                     <div className="mt-4 space-y-3">
+                      {/* Dated lots skip the per-SKU flag N days before the expiry date. */}
                       <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
                         Open lots (expiration)
                       </p>
-                      {openLots.map((lot) => (
-                        <div key={lot.id} className="rounded-xl border border-slate-800 p-3">
-                          <p className="text-xs text-slate-400">
-                            Received {new Date(lot.receivedAt).toLocaleDateString()} ·{' '}
-                            {formatUnits(lot.qtyRemaining)} left
-                          </p>
-                          <input
-                            type="date"
-                            className={cn(INPUT, 'mt-2')}
-                            min={lot.receivedAt.slice(0, 10)}
-                            value={lot.expirationDate?.slice(0, 10) ?? ''}
-                            onChange={(e) => {
-                              const value = e.target.value;
-                              if (!row?.productId) return;
-                              void fetch('/api/inventory/lots', {
-                                method: 'PATCH',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  productId: row.productId,
-                                  lotId: lot.id,
-                                  expirationDate: value ? `${value}T12:00:00.000Z` : null,
-                                }),
-                              }).then(() => {
-                                setOpenLots((prev) =>
-                                  prev.map((entry) =>
-                                    entry.id === lot.id
-                                      ? {
-                                          ...entry,
-                                          expirationDate: value ? `${value}T12:00:00.000Z` : null,
-                                        }
-                                      : entry
-                                  )
-                                );
-                              });
-                            }}
-                          />
-                          {lot.expirationDate ? (
-                            <p className="mt-1 text-xs text-slate-500">
-                              {(() => {
-                                const left = computeShelfLifeDaysLeft(
-                                  {
-                                    rotationMode: 'EXPIRATION_DATE',
-                                    shelfLifeDays: row?.shelfLifeDays ?? 7,
-                                    shelfLifeSetAt: row?.shelfLifeSetAt ?? new Date(),
-                                    oldestOpenLotReceivedAt: lot.receivedAt,
-                                    earliestOpenLotExpiration: lot.expirationDate,
-                                    onHand: lot.qtyRemaining,
-                                  },
-                                  new Date()
-                                );
-                                return left === null ? '' : `${left}d left`;
-                              })()}
-                            </p>
-                          ) : null}
-                        </div>
-                      ))}
+                      {openLots.map((lot) => {
+                        const status = fefoLotGraceStatus({
+                          receivedAt: lot.receivedAt,
+                          expirationDate: lot.expirationDate,
+                          graceDays: fefoGraceDays,
+                        });
+                        const expiryYmd = lot.expirationDate
+                          ? torontoYmd(new Date(lot.expirationDate))
+                          : '';
+                        const overdue = status.kind === 'overdue';
+                        return (
+                          <div
+                            key={lot.id}
+                            className={cn(
+                              'rounded-xl border p-3',
+                              overdue ? 'border-amber-500/70 bg-amber-950/15' : 'border-slate-800'
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs text-slate-400">
+                                Received {new Date(lot.receivedAt).toLocaleDateString()} ·{' '}
+                                {formatUnits(lot.qtyRemaining)} left
+                              </p>
+                              {status.kind === 'set' ? (
+                                <span
+                                  className={cn(
+                                    'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                                    status.daysLeft <= 0
+                                      ? 'bg-amber-950 text-amber-200'
+                                      : 'bg-emerald-950 text-emerald-300'
+                                  )}
+                                >
+                                  {status.daysLeft}d left
+                                </span>
+                              ) : null}
+                              {status.kind === 'within_grace' ? (
+                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                                  {status.daysRemaining === 0
+                                    ? 'Due today'
+                                    : `Set within ${status.daysRemaining}d`}
+                                </span>
+                              ) : null}
+                              {status.kind === 'overdue' ? (
+                                <span className="rounded-full bg-amber-950 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                  Overdue — set expiry
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-2">
+                              <ExpirationDateField
+                                value={expiryYmd}
+                                minYmd={torontoYmd(new Date(lot.receivedAt))}
+                                overdue={overdue}
+                                onChange={(ymd) => {
+                                  if (!row?.productId) return;
+                                  const expirationDate = ymd ? `${ymd}T12:00:00.000Z` : null;
+                                  void fetch('/api/inventory/lots', {
+                                    method: 'PATCH',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      productId: row.productId,
+                                      lotId: lot.id,
+                                      expirationDate,
+                                    }),
+                                  }).then((res) => {
+                                    if (!res.ok) return;
+                                    setOpenLots((prev) =>
+                                      prev.map((entry) =>
+                                        entry.id === lot.id ? { ...entry, expirationDate } : entry
+                                      )
+                                    );
+                                  });
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
                       {openLots.length === 0 ? (
-                        <p className="text-xs text-slate-500">No open lots with stock.</p>
+                        <p className="text-xs text-slate-500">
+                          No open lots with stock yet — set the expiration date after receiving this item.
+                        </p>
                       ) : null}
-                      {renderFlagBeforeRow(
-                        'Flag this SKU for rescue when shelf life is within N days before the expiry date.'
-                      )}
                     </div>
                   )}
                 </div>
