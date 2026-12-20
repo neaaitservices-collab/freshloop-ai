@@ -1,9 +1,13 @@
+import { CountSessionStatus, InventoryLocation, Prisma } from '@prisma/client';
 import {
-  CountSessionStatus,
-  Department,
-  InventoryLocation,
-  Prisma,
-} from '@prisma/client';
+  effectiveScopeDepartment,
+  planCountScopeWrite,
+  productMatchesDepartment,
+} from '@/lib/domains/inventory/countSessions/countDepartmentScope';
+import {
+  assertCountableDepartmentCode,
+  loadCountDepartmentRefs,
+} from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import {
@@ -53,7 +57,8 @@ function toSummary(row: {
   id: string;
   storeId: string;
   scopeLocation: InventoryLocation | null;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
+  scopeDepartmentCode?: string | null;
   status: CountSessionStatus;
   startedBy: string;
   submittedBy: string | null;
@@ -68,7 +73,7 @@ function toSummary(row: {
     id: row.id,
     storeId: row.storeId,
     scopeLocation: row.scopeLocation,
-    scopeDepartment: row.scopeDepartment,
+    scopeDepartment: effectiveScopeDepartment(row),
     status: row.status,
     startedBy: row.startedBy,
     submittedBy: row.submittedBy,
@@ -126,12 +131,13 @@ async function loadSessionOrThrow(sessionId: string) {
 
 async function productMatchesScope(
   productId: string,
-  scopeDepartment: Department | null
+  scopeDepartment: string | null
 ): Promise<{
   id: string;
   name: string;
   barcode: string | null;
-  department: Department;
+  department: string;
+  departmentId: string | null;
   yieldMeasureUnit: string | null;
   packMeasureUnit: string | null;
   unitType: string;
@@ -143,6 +149,7 @@ async function productMatchesScope(
       name: true,
       barcode: true,
       department: true,
+      departmentId: true,
       yieldMeasureUnit: true,
       packMeasureUnit: true,
       unitType: true,
@@ -151,12 +158,15 @@ async function productMatchesScope(
   if (!product) {
     throw new InventoryLedgerError('Product not found.', 'PRODUCT_NOT_FOUND', 404);
   }
-  if (scopeDepartment && product.department !== scopeDepartment) {
-    throw new InventoryLedgerError(
-      'That product is outside the count department scope.',
-      'COUNT_SCOPE_MISMATCH',
-      400
-    );
+  if (scopeDepartment) {
+    const refs = await loadCountDepartmentRefs(prisma);
+    if (!productMatchesDepartment(product, scopeDepartment, refs)) {
+      throw new InventoryLedgerError(
+        'That product is outside the count department scope.',
+        'COUNT_SCOPE_MISMATCH',
+        400
+      );
+    }
   }
   return product;
 }
@@ -178,7 +188,7 @@ async function resolveExpectedQty(input: {
 export async function createCountSession(input: {
   actorId: string;
   scopeLocation?: InventoryLocation | null;
-  scopeDepartment?: Department | null;
+  scopeDepartment?: string | null;
   assignedStaffIds?: readonly string[];
 }): Promise<CountSessionSummary> {
   if (!input.scopeLocation && !input.scopeDepartment) {
@@ -192,7 +202,7 @@ export async function createCountSession(input: {
   const assignedStaffIds = await validateAssignedStaffIds(input.assignedStaffIds);
   const storeId = await callerStoreId(prisma);
   const scopeDepartment = input.scopeDepartment ?? null;
-  const match = await findLinkableCountRequest({ storeId, scopeDepartment });
+  const match = await findLinkableCountRequest({ storeId, scopeDepartment: scopeDepartment });
   const linkTarget = match
     ? await prisma.countRequest.findUnique({
         where: { id: match.id },
@@ -201,11 +211,16 @@ export async function createCountSession(input: {
     : null;
 
   const row = await prisma.$transaction(async (tx) => {
+    const refs = scopeDepartment
+      ? await assertCountableDepartmentCode(tx, scopeDepartment)
+      : await loadCountDepartmentRefs(tx);
+    const scopeWrite = planCountScopeWrite(scopeDepartment, refs);
     const created = await tx.countSession.create({
       data: {
         storeId,
         scopeLocation: input.scopeLocation ?? null,
-        scopeDepartment,
+        scopeDepartment: scopeWrite.scopeDepartment,
+        scopeDepartmentCode: scopeWrite.scopeDepartmentCode,
         status: 'DRAFT',
         startedBy: input.actorId,
         assignedStaffIds,
@@ -296,7 +311,10 @@ export async function upsertCountLine(input: {
     );
   }
 
-  const product = await productMatchesScope(input.productId, session.scopeDepartment);
+  const product = await productMatchesScope(
+    input.productId,
+    effectiveScopeDepartment(session)
+  );
   if (input.barcode?.trim() && product.barcode && product.barcode !== input.barcode.trim()) {
     throw new InventoryLedgerError('Barcode does not match this product.', 'BARCODE_MISMATCH', 409);
   }

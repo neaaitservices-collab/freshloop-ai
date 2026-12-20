@@ -18,6 +18,7 @@ import { YIELD_MEASURE_UNITS } from '@/lib/domains/receiving/units';
 import { canSubmitCountSession } from '@/lib/domains/inventory/countSessions/countSubmitAccess';
 import { isManager, type RoleName } from '@/lib/utils/roles';
 import { CountSessionReviewPanel } from '@/components/features/inventory/CountSessionReviewPanel';
+import { useDepartmentNames } from '@/hooks/use-department-options';
 
 const UNITS = [...YIELD_MEASURE_UNITS];
 
@@ -47,14 +48,6 @@ function writeSkippedIds(sessionId: string, ids: Set<string>): void {
   window.sessionStorage.setItem(skippedStorageKey(sessionId), JSON.stringify([...ids]));
 }
 
-function departmentLabel(value: string | null | undefined): string | null {
-  if (!value) return null;
-  return value
-    .split('_')
-    .map((part) => part.charAt(0) + part.slice(1).toLowerCase())
-    .join(' ');
-}
-
 async function readJson<T>(response: Response): Promise<T> {
   const json = (await response.json()) as T & { error?: string; success?: boolean };
   if (!response.ok || json.success === false) {
@@ -73,6 +66,14 @@ export function CountSessionWorkspace({
   initialLocation?: string | null;
 }) {
   const manager = isManager(role);
+  const departmentNames = useDepartmentNames();
+  const scopeDepartmentLabel = useCallback(
+    (code: string | null | undefined) => {
+      if (!code) return null;
+      return departmentNames.get(code) ?? code;
+    },
+    [departmentNames]
+  );
   const [session, setSession] = useState<CountSessionSummary | null>(null);
   const [lines, setLines] = useState<CountLineStaffView[]>([]);
   const [products, setProducts] = useState<CountQueueProduct[]>([]);
@@ -261,7 +262,7 @@ export function CountSessionWorkspace({
     if (!session) return '';
     const scope = [
       session.scopeLocation ? locationLabel(session.scopeLocation) : null,
-      session.scopeDepartment ? departmentLabel(session.scopeDepartment) : null,
+      session.scopeDepartment ? scopeDepartmentLabel(session.scopeDepartment) : null,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -416,7 +417,7 @@ export function CountSessionWorkspace({
         <h1 className="text-xl font-black text-white">Physical count</h1>
         <p className="text-sm text-slate-400">
           {queueActive
-            ? `${departmentLabel(session?.scopeDepartment) ?? 'Department'} · ${queueState.counts.counted} of ${queueState.counts.total} counted`
+            ? `${scopeDepartmentLabel(session?.scopeDepartment) ?? 'Department'} · ${queueState.counts.counted} of ${queueState.counts.total} counted`
             : lineCountLabel}
         </p>
       </div>
@@ -583,7 +584,7 @@ export function CountSessionWorkspace({
 
           {deptEmpty ? (
             <p className="text-sm text-slate-400">
-              No active products in {departmentLabel(session.scopeDepartment)} — use search.
+              No active products in {scopeDepartmentLabel(session.scopeDepartment)} — use search.
             </p>
           ) : null}
 

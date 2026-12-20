@@ -1,6 +1,8 @@
 import { prisma } from '@/lib/db/prisma';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
-import type { Department, InventoryLocation } from '@prisma/client';
+import { namesMapFromRefs } from '@/lib/domains/catalog/departmentLabels';
+import { loadDepartmentRefState } from '@/lib/domains/catalog/departmentRefStore';
+import type { InventoryLocation } from '@prisma/client';
 import { addCalendarDays, torontoToday, torontoYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
@@ -35,7 +37,7 @@ export function isCycleCountDue(
 
 export function isFullCountSession(input: {
   scopeLocation: InventoryLocation | null;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
 }): boolean {
   return input.scopeLocation == null && input.scopeDepartment == null;
 }
@@ -59,10 +61,16 @@ export async function loadCycleCountDue(now = new Date()): Promise<CycleCountDue
     isCycleCountDue(setting?.lastMonthlyFullCountAt, MONTHLY_FULL_COUNT_CALENDAR_DAYS, today);
 
   const storeId = await callerStoreId(prisma);
-  const fiscalRows = await listDueFiscalCountRequests(storeId, today);
+  const [fiscalRows, departmentState] = await Promise.all([
+    listDueFiscalCountRequests(storeId, today),
+    loadDepartmentRefState(),
+  ]);
+  const fiscalNames = departmentState.ready
+    ? namesMapFromRefs(departmentState.rows)
+    : undefined;
   const fiscalLabels = fiscalRows
     .filter((row) => fiscalCountRequestDue(row.dueDateYmd, today, row.status))
-    .map((row) => formatFiscalCountDueLabel(row.scope, row.departments));
+    .map((row) => formatFiscalCountDueLabel(row.scope, row.departments, fiscalNames));
   const fiscalDue = fiscalLabels.length > 0;
 
   if (!weeklyDue && !monthlyDue && !fiscalDue) {
@@ -94,7 +102,7 @@ export async function touchCycleCountTimestampsOnApprove(
   input: {
     approvedAt: Date;
     scopeLocation: InventoryLocation | null;
-    scopeDepartment: Department | null;
+    scopeDepartment: string | null;
   }
 ): Promise<void> {
   const data: { lastWeeklyCycleCountAt: Date; lastMonthlyFullCountAt?: Date } = {

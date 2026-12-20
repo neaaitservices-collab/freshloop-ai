@@ -1,4 +1,5 @@
-import type { CountRequestScope, CountRequestStatus, Department } from '@prisma/client';
+import { formatDepartmentList } from '@/lib/domains/catalog/departmentLabels';
+import type { CountRequestScope, CountRequestStatus } from '@prisma/client';
 
 export function fiscalCountRequestDue(
   dueDateYmd: string,
@@ -9,9 +10,16 @@ export function fiscalCountRequestDue(
   return todayYmd >= dueDateYmd;
 }
 
-export function formatFiscalCountDueLabel(scope: CountRequestScope, departments: Department[]): string {
+export function formatFiscalCountDueLabel(
+  scope: CountRequestScope,
+  departments: readonly string[],
+  names?: ReadonlyMap<string, string>
+): string {
   if (scope === 'STORE') return 'fiscal count — whole store';
-  const list = [...departments].sort().join(', ');
+  const sorted = [...departments].sort();
+  const list = names
+    ? formatDepartmentList(sorted, names)
+    : sorted.join(', ');
   return `fiscal count — ${list}`;
 }
 

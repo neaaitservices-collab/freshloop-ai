@@ -5,6 +5,16 @@ import {
   InventoryLocation,
   type Prisma,
 } from '@prisma/client';
+import { resolveItemDepartment } from '@/lib/domains/catalog/departmentRef';
+import {
+  effectiveRequestDepartments,
+  effectiveScopeDepartment,
+  planCountRequestDepartmentsWrite,
+} from '@/lib/domains/inventory/countSessions/countDepartmentScope';
+import {
+  assertCountableDepartmentCodes,
+  loadCountDepartmentRefs,
+} from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -21,7 +31,7 @@ export type CountRequestSummary = {
   storeId: string;
   dueDate: string;
   scope: CountRequestScope;
-  departments: Department[];
+  departments: string[];
   note: string | null;
   status: CountRequestStatus;
   createdBy: string;
@@ -45,7 +55,8 @@ function toSummary(row: {
   storeId: string;
   dueDate: Date;
   scope: CountRequestScope;
-  departments: Department[];
+  departments: string[];
+  departmentCodes?: string[];
   note: string | null;
   status: CountRequestStatus;
   createdBy: string;
@@ -57,7 +68,7 @@ function toSummary(row: {
     storeId: row.storeId,
     dueDate: dueDateYmdFromDb(row.dueDate),
     scope: row.scope,
-    departments: row.departments,
+    departments: effectiveRequestDepartments(row),
     note: row.note,
     status: row.status,
     createdBy: row.createdBy,
@@ -70,35 +81,46 @@ export async function createCountRequest(input: {
   actorId: string;
   dueDate: string;
   scope: CountRequestScope;
-  departments?: Department[];
+  departments?: string[];
   note?: string | null;
 }): Promise<CountRequestSummary> {
-  const departments =
-    input.scope === 'DEPARTMENTS' ? [...(input.departments ?? [])] : ([] as Department[]);
+  const departmentInput =
+    input.scope === 'DEPARTMENTS' ? [...(input.departments ?? [])] : ([] as string[]);
   if (input.scope === 'DEPARTMENTS') {
-    if (departments.length < 1) {
+    if (departmentInput.length < 1) {
       throw new InventoryLedgerError(
         'departments must include at least one department.',
         'COUNT_REQUEST_SCOPE',
         400
       );
     }
-    const unique = new Set(departments);
-    if (unique.size !== departments.length) {
+    const unique = new Set(departmentInput);
+    if (unique.size !== departmentInput.length) {
       throw new InventoryLedgerError('departments must not contain duplicates.', 'COUNT_REQUEST_SCOPE', 400);
     }
   }
   const storeId = await callerStoreId(prisma);
-  const row = await prisma.countRequest.create({
-    data: {
-      storeId,
-      dueDate: parseDueDateYmd(input.dueDate),
-      scope: input.scope,
-      departments,
-      note: input.note?.trim() ? input.note.trim() : null,
-      status: 'OPEN',
-      createdBy: input.actorId,
-    },
+  const row = await prisma.$transaction(async (tx) => {
+    const refs =
+      input.scope === 'DEPARTMENTS'
+        ? await assertCountableDepartmentCodes(tx, departmentInput)
+        : await loadCountDepartmentRefs(tx);
+    const write =
+      input.scope === 'DEPARTMENTS'
+        ? planCountRequestDepartmentsWrite(departmentInput, refs)
+        : { departments: [] as const, departmentCodes: [] as string[] };
+    return tx.countRequest.create({
+      data: {
+        storeId,
+        dueDate: parseDueDateYmd(input.dueDate),
+        scope: input.scope,
+        departments: [...write.departments],
+        departmentCodes: write.departmentCodes,
+        note: input.note?.trim() ? input.note.trim() : null,
+        status: 'OPEN',
+        createdBy: input.actorId,
+      },
+    });
   });
   return toSummary(row);
 }
@@ -123,7 +145,7 @@ export async function listDueFiscalCountRequests(
   Array<{
     id: string;
     scope: CountRequestScope;
-    departments: Department[];
+    departments: string[];
     dueDateYmd: string;
     status: CountRequestStatus;
   }>
@@ -139,6 +161,7 @@ export async function listDueFiscalCountRequests(
       id: true,
       scope: true,
       departments: true,
+      departmentCodes: true,
       dueDate: true,
       status: true,
     },
@@ -146,7 +169,7 @@ export async function listDueFiscalCountRequests(
   return rows.map((row) => ({
     id: row.id,
     scope: row.scope,
-    departments: row.departments,
+    departments: effectiveRequestDepartments(row),
     dueDateYmd: dueDateYmdFromDb(row.dueDate),
     status: row.status,
   }));
@@ -184,27 +207,31 @@ export async function cancelCountRequest(input: {
 }
 
 export type CountSessionScopeSnapshot = {
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
+  scopeDepartmentCode?: string | null;
   scopeLocation: InventoryLocation | null;
 };
 
 /** Department-wide = `scope_department` set and `scope_location` null (single-location sessions do not count). */
 export function departmentWideCoverageDepartment(session: CountSessionScopeSnapshot): Department | null {
-  if (session.scopeDepartment && session.scopeLocation == null) {
-    return session.scopeDepartment;
-  }
-  return null;
+  const code = effectiveScopeDepartment(session);
+  if (!code || session.scopeLocation != null) return null;
+  return (Object.values(Department) as string[]).includes(code) ? (code as Department) : null;
 }
 
 export function storeDepartmentsCoverageMet(
-  requiredDepartments: Department[],
+  requiredDepartments: string[],
   approvedSessions: CountSessionScopeSnapshot[]
 ): boolean {
   if (requiredDepartments.length === 0) return false;
-  const covered = new Set<Department>();
+  const covered = new Set<string>();
   for (const session of approvedSessions) {
-    const department = departmentWideCoverageDepartment(session);
-    if (department) covered.add(department);
+    const builtIn = departmentWideCoverageDepartment(session);
+    if (builtIn) covered.add(builtIn);
+    else {
+      const code = effectiveScopeDepartment(session);
+      if (code && session.scopeLocation == null) covered.add(code);
+    }
   }
   return requiredDepartments.every((department) => covered.has(department));
 }
@@ -213,14 +240,17 @@ export function storeDepartmentsCoverageMet(
 async function departmentHasApprovedSession(
   tx: Prisma.TransactionClient,
   requestId: string,
-  department: Department
+  department: string
 ): Promise<boolean> {
   const hit = await tx.countSession.findFirst({
     where: {
       countRequestId: requestId,
-      scopeDepartment: department,
       scopeLocation: null,
       status: 'APPROVED',
+      OR: [
+        { scopeDepartmentCode: department },
+        { scopeDepartmentCode: null, scopeDepartment: department as Department },
+      ],
     },
     select: { id: true },
   });
@@ -230,15 +260,25 @@ async function departmentHasApprovedSession(
 async function departmentsWithActiveItems(
   tx: Prisma.TransactionClient,
   _storeId: string
-): Promise<Department[]> {
+): Promise<string[]> {
   void _storeId;
+  const refs = await loadCountDepartmentRefs(tx);
+  const refsById = new Map([...refs.entries()].map(([, ref]) => [ref.id, ref]));
   const rows = await tx.product.findMany({
     where: { catalogActive: true, mergedIntoId: null },
-    distinct: ['department'],
-    select: { department: true },
-    orderBy: { department: 'asc' },
+    select: { department: true, departmentId: true },
   });
-  return rows.map((row) => row.department);
+  const codes = new Set<string>();
+  for (const row of rows) {
+    const resolved = resolveItemDepartment({
+      departmentId: row.departmentId,
+      enumCode: row.department,
+      refsById,
+      unavailable: false,
+    });
+    codes.add(resolved.code);
+  }
+  return [...codes].sort();
 }
 
 async function storeScopeDepartmentsFullyCovered(
@@ -249,14 +289,14 @@ async function storeScopeDepartmentsFullyCovered(
   const required = await departmentsWithActiveItems(tx, storeId);
   const approvedSessions = await tx.countSession.findMany({
     where: { countRequestId: requestId, status: 'APPROVED' },
-    select: { scopeDepartment: true, scopeLocation: true },
+    select: { scopeDepartment: true, scopeDepartmentCode: true, scopeLocation: true },
   });
   return storeDepartmentsCoverageMet(required, approvedSessions);
 }
 
 export async function findLinkableCountRequest(input: {
   storeId: string;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
   todayYmd?: string;
 }): Promise<{ id: string } | null> {
   const todayYmd = input.todayYmd ?? torontoToday();
@@ -271,9 +311,11 @@ export async function findLinkableCountRequest(input: {
       id: true,
       scope: true,
       departments: true,
+      departmentCodes: true,
     },
   });
   for (const candidate of candidates) {
+    const requestDepartments = effectiveRequestDepartments(candidate);
     if (candidate.scope === 'STORE') {
       const storeId = input.storeId;
       const fullyCovered = await storeScopeDepartmentsFullyCovered(prisma, candidate.id, storeId);
@@ -289,7 +331,7 @@ export async function findLinkableCountRequest(input: {
       return { id: candidate.id };
     }
     if (!input.scopeDepartment) continue;
-    if (!candidate.departments.includes(input.scopeDepartment)) continue;
+    if (!requestDepartments.includes(input.scopeDepartment)) continue;
     const approved = await departmentHasApprovedSession(prisma, candidate.id, input.scopeDepartment);
     if (!approved) return { id: candidate.id };
   }
@@ -355,7 +397,14 @@ export async function touchCountRequestOnApprove(
   if (!input.countRequestId) return;
   const request = await tx.countRequest.findUnique({
     where: { id: input.countRequestId },
-    select: { id: true, scope: true, departments: true, status: true, storeId: true },
+    select: {
+      id: true,
+      scope: true,
+      departments: true,
+      departmentCodes: true,
+      status: true,
+      storeId: true,
+    },
   });
   if (!request || request.status === 'COMPLETED' || request.status === 'CANCELLED') return;
   if (request.status !== 'OPEN' && request.status !== 'STARTED') return;
@@ -372,7 +421,7 @@ export async function touchCountRequestOnApprove(
   }
 
   let allApproved = true;
-  for (const department of request.departments) {
+  for (const department of effectiveRequestDepartments(request)) {
     const ok = await departmentHasApprovedSession(tx, request.id, department);
     if (!ok) {
       allApproved = false;

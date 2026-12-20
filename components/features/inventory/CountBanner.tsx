@@ -7,6 +7,7 @@ import { useRole } from '@/components/auth/RoleProvider';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { AssignedDraftSession } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
 import { isManager, type RoleName } from '@/lib/utils/roles';
+import { useDepartmentNames } from '@/hooks/use-department-options';
 
 const REFRESH_MS = 60_000;
 
@@ -17,17 +18,9 @@ type BannerState = {
 
 const EMPTY_STATE: BannerState = { sessions: [], cycleDueLabel: null };
 
-function departmentLabel(value: string | null | undefined): string | null {
-  if (!value) return null;
-  return value
-    .split('_')
-    .map((part) => part.charAt(0) + part.slice(1).toLowerCase())
-    .join(' ');
-}
-
-function sessionScopeLabel(session: AssignedDraftSession): string {
+function sessionScopeLabel(session: AssignedDraftSession, names: ReadonlyMap<string, string>): string {
   if (session.scopeDepartment) {
-    return departmentLabel(session.scopeDepartment) ?? 'Department';
+    return names.get(session.scopeDepartment) ?? session.scopeDepartment;
   }
   if (session.scopeLocation) {
     return locationLabel(session.scopeLocation);
@@ -43,7 +36,8 @@ function roleSeesBanner(role: RoleName | undefined): boolean {
 
 function bannerForState(
   role: RoleName,
-  state: BannerState
+  state: BannerState,
+  names: ReadonlyMap<string, string>
 ): { href: string; text: string; tone: 'emerald' | 'amber' } | null {
   const manager = isManager(role);
 
@@ -54,7 +48,7 @@ function bannerForState(
       const row = assigned[0]!;
       return {
         href: `/inventory/counts/${row.id}`,
-        text: `Blind count assigned — ${sessionScopeLabel(row)}`,
+        text: `Blind count assigned — ${sessionScopeLabel(row, names)}`,
         tone: 'emerald',
       };
     }
@@ -89,6 +83,7 @@ function bannerForState(
 export function CountBanner() {
   const pathname = usePathname();
   const { activeUser } = useRole();
+  const departmentNames = useDepartmentNames();
   const role = activeUser?.role;
   const [state, setState] = useState<BannerState>(EMPTY_STATE);
   const stateRef = useRef(state);
@@ -160,7 +155,7 @@ export function CountBanner() {
 
   if (hiddenOnCounts || !roleSeesBanner(role)) return null;
 
-  const view = role ? bannerForState(role, state) : null;
+  const view = role ? bannerForState(role, state, departmentNames) : null;
   if (!view) return null;
 
   const classes =
