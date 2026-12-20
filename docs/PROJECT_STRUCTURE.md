@@ -1,4 +1,4 @@
-# FreshLoop AI — project layout
+# FreshLoop — project layout
 
 Monolithic **Next.js App Router** app. URLs unchanged; code lives under feature folders.
 

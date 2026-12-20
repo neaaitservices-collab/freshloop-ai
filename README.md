@@ -1,7 +1,7 @@
-# FreshLoop AI 🍃
+# FreshLoop 🍃
 > **Yield Management & Recipe Rescue Platform for Independent Fresh Grocers**
 
-FreshLoop AI helps independent fresh grocers eliminate inventory shrinkage and maximize gross margins by cross-matching short-dated produce, dairy, bakery, and pantry stock into high-margin prepared deli foods.
+FreshLoop helps independent fresh grocers eliminate inventory shrinkage and maximize gross margins by cross-matching short-dated produce, dairy, bakery, and pantry stock into high-margin prepared deli foods.
 
 ---
 

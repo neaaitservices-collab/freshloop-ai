@@ -1,6 +1,6 @@
-# FreshLoop AI — Platform description
+# FreshLoop — Platform description
 
-FreshLoop AI is a waste-reduction system for an independent grocery store. Staff receive cases, price them for the shelf, pull short-dated product off the floor, cook rescued product in the kitchen, and discard what cannot be saved. Managers see the money: rescued value, waste against a target, inventory value, low stock, and the orders that restock the store.
+FreshLoop is a waste-reduction system for an independent grocery store. Staff receive cases, price them for the shelf, pull short-dated product off the floor, cook rescued product in the kitchen, and discard what cannot be saved. Managers see the money: rescued value, waste against a target, inventory value, low stock, and the orders that restock the store.
 
 The app is one Next.js site (App Router, React 19, Tailwind CSS v4). Data lives in Supabase PostgreSQL through Prisma. Stock is never a stored column. Every quantity is the sum of signed ledger rows. Gemini reads invoices, floor voice notes, and recipe requests, and it never writes the database until a person confirms the draft.
 
@@ -54,7 +54,7 @@ Recipe fusion statuses: `PROPOSED`, `IN_KITCHEN`, `COMPLETED`.
 
 ## Shell
 
-`app/layout.tsx` wraps the app in `RoleProvider`, sets the title “FreshLoop AI • Yield Management & Recipe Rescue”, and locks the viewport so the phone layout does not zoom.
+`app/layout.tsx` wraps the app in `RoleProvider`, sets the title “FreshLoop • Yield Management & Recipe Rescue”, and locks the viewport so the phone layout does not zoom.
 
 `components/shell/AppShell.tsx` is the frame: side navigation on a wide screen, a top bar and a bottom tab bar on a phone, the “Acting as” switcher, and the shared `VoiceLoggerModal` unless the page supplies its own voice handler.
 

@@ -609,7 +609,7 @@ export async function processInvoiceOcr(base64Image: string, mimeType: string = 
   }
 
   try {
-    const prompt = `You are an expert Grocery Vendor Invoice OCR system for FreshLoop AI.
+    const prompt = `You are an expert Grocery Vendor Invoice OCR system for FreshLoop.
 Analyze this invoice image and extract structured data in JSON format adhering strictly to this schema:
 {
   "vendorName": "string (e.g. Organic Produce Co, Golden State Dairy, Sunset Bakery Supplies)",

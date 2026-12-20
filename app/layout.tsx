@@ -19,10 +19,10 @@ const siteUrl = getPublicSiteUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: "FreshLoop AI • Yield Management & Recipe Rescue",
+  title: "FreshLoop • Yield Management & Recipe Rescue",
   description: "Cross-department yield management, invoice OCR, and recipe rescue for independent grocers.",
   openGraph: {
-    title: "FreshLoop AI • Yield Management & Recipe Rescue",
+    title: "FreshLoop • Yield Management & Recipe Rescue",
     description: "Cross-department yield management, invoice OCR, and recipe rescue for independent grocers.",
     url: siteUrl,
   },

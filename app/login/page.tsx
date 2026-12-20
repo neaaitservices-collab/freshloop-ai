@@ -54,7 +54,7 @@ function LoginForm() {
           </div>
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-500/90">
-              FreshLoop AI
+              FreshLoop
             </p>
             <h1 className="text-xl font-black tracking-tight">Staff sign in</h1>
             <p className="mt-0.5 text-[11px] text-slate-500">
