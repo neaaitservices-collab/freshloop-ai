@@ -109,6 +109,66 @@ export function foldWasteByDepartment(
   return byDept;
 }
 
+export function foldWasteSplitByDepartment(
+  groups: readonly WasteDeptGroup[],
+  pricing: ScrapBucketInputs
+): Map<string, { label: string; discardCents: number; scrapCents: number; cents: number }> {
+  const byDept = new Map<string, { label: string; discardCents: number; scrapCents: number; cents: number }>();
+  for (const group of groups) {
+    const bucketDollars = scrapTotalsForBucketCount(num(group.fallback_buckets), pricing).totalDollars;
+    const discardCents = num(group.discard_cents);
+    const scrapCents = num(group.scrap_cents) + toCents(bucketDollars);
+    const groupCents = discardCents + scrapCents;
+    if (!(groupCents > 0)) continue;
+    const bucket =
+      num(group.kitchen) > 0
+        ? { id: 'kitchen', label: 'Kitchen' }
+        : departmentBucket({
+            fromLocation: 'Retail_Floor',
+            referenceId: null,
+            notes: null,
+            department: group.department ?? '',
+          });
+    const current = byDept.get(bucket.id) ?? {
+      label: bucket.label,
+      discardCents: 0,
+      scrapCents: 0,
+      cents: 0,
+    };
+    current.discardCents += discardCents;
+    current.scrapCents += scrapCents;
+    current.cents += groupCents;
+    byDept.set(bucket.id, current);
+  }
+  return byDept;
+}
+
+export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange) {
+  const setting = await findLatestStoreSetting();
+  const pricing = scrapBucketInputsFromSettings({
+    scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
+    estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
+    defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
+  });
+  const groups = await loadWasteDeptGroups(range);
+  const byDept = foldWasteSplitByDepartment(groups, pricing);
+  const totalsForOrder = new Map(
+    [...byDept.entries()].map(([id, entry]) => [id, { label: entry.label, cents: entry.cents }])
+  );
+  return orderedDepartmentTotals(totalsForOrder)
+    .filter((row) => row.amount > 0)
+    .map((row) => {
+      const split = byDept.get(row.id);
+      return {
+        id: row.id,
+        label: row.label,
+        discardDollars: fromCents(split?.discardCents ?? 0),
+        scrapDollars: fromCents(split?.scrapCents ?? 0),
+        amount: row.amount,
+      };
+    });
+}
+
 export async function loadAdminWasteByDepartment(range: StoreInstantRange) {
   const setting = await findLatestStoreSetting();
   const pricing = scrapBucketInputsFromSettings({

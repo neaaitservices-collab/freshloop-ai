@@ -24,9 +24,12 @@ import {
 import { halfOpenWasteBounds } from '@/lib/domains/stats/wasteKpi';
 import {
   loadAdminWasteByDepartment,
+  loadAdminWasteSplitByDepartment,
   loadProductionTransfersAtCost,
 } from '@/lib/domains/stats/adminWasteByDepartment';
 import { loadAdminSalesMargin } from '@/lib/domains/stats/adminSalesMargin';
+import { loadAdminSalesMarginByDepartment } from '@/lib/domains/stats/adminSalesMarginByDepartment';
+import { mergeDepartmentStatsRows } from '@/lib/domains/stats/adminStatsProfitability';
 import {
   formatCardRangeLabel,
   formatRangeLabel,
@@ -435,21 +438,50 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  const [rescue, scrap, sales, productionTransfersAtCost, wasteByDepartment, margin, countVariance] =
-    await Promise.all([
-      loadPeriodRescueTotals(range),
-      loadPeriodScrapTotals(range, scrapInputs),
-      loadPeriodSales(range),
-      loadProductionTransfersAtCost(range),
-      loadAdminWasteByDepartment(range).then((rows) =>
-        rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
-      ),
-      loadAdminSalesMargin(range),
-      loadApprovedCountVarianceForRange(range).catch((error: unknown) => {
-        logServerError('store-stats.period-count-variance', error);
-        return null;
-      }),
-    ]);
+  const [
+    rescue,
+    scrap,
+    sales,
+    productionTransfersAtCost,
+    wasteByDepartment,
+    margin,
+    countVariance,
+    salesByDepartment,
+    wasteSplitByDepartment,
+  ] = await Promise.all([
+    loadPeriodRescueTotals(range),
+    loadPeriodScrapTotals(range, scrapInputs),
+    loadPeriodSales(range),
+    loadProductionTransfersAtCost(range),
+    loadAdminWasteByDepartment(range).then((rows) =>
+      rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
+    ),
+    loadAdminSalesMargin(range),
+    loadApprovedCountVarianceForRange(range).catch((error: unknown) => {
+      logServerError('store-stats.period-count-variance', error);
+      return null;
+    }),
+    loadAdminSalesMarginByDepartment(range).catch((error: unknown) => {
+      logServerError('store-stats.period-dept-sales', error);
+      return null;
+    }),
+    loadAdminWasteSplitByDepartment(range).catch((error: unknown) => {
+      logServerError('store-stats.period-dept-waste-split', error);
+      return null;
+    }),
+  ]);
+  const statsByDepartment =
+    salesByDepartment && wasteSplitByDepartment
+      ? mergeDepartmentStatsRows(
+          salesByDepartment,
+          wasteSplitByDepartment.map((row) => ({
+            id: row.id,
+            label: row.label,
+            discardDollars: row.discardDollars,
+            scrapDollars: row.scrapDollars,
+          }))
+        )
+      : null;
   return {
     rescuedValue: money(rescue.rescued),
     lostValue: money(rescue.lost),
@@ -462,6 +494,7 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     marginSales: margin.marginSales,
     countLossDollars: countVariance?.lossDollars ?? null,
     countGainDollars: countVariance?.gainDollars ?? null,
+    statsByDepartment,
   };
 }
 

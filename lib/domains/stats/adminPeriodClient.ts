@@ -138,6 +138,37 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
   ) {
     return null;
   }
+  let statsByDepartment: AdminPeriodFigures['statsByDepartment'];
+  if ('statsByDepartment' in row) {
+    if (row.statsByDepartment == null) {
+      statsByDepartment = null;
+    } else if (!Array.isArray(row.statsByDepartment)) {
+      return null;
+    } else {
+      const parsed = row.statsByDepartment
+        .map((entry) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const item = entry as Record<string, unknown>;
+          const id = typeof item.id === 'string' ? item.id : '';
+          const label = typeof item.label === 'string' ? item.label : '';
+          const rowSales = Number(item.sales);
+          const marginSalesRow = Number(item.marginSales);
+          const cogs = Number(item.cogs);
+          const discardDollars = Number(item.discardDollars);
+          const scrapDollars = Number(item.scrapDollars);
+          if (
+            !id ||
+            !label ||
+            ![rowSales, marginSalesRow, cogs, discardDollars, scrapDollars].every((n) => Number.isFinite(n))
+          ) {
+            return null;
+          }
+          return { id, label, sales: rowSales, marginSales: marginSalesRow, cogs, discardDollars, scrapDollars };
+        })
+        .filter((item): item is NonNullable<typeof item> => item != null);
+      statsByDepartment = parsed;
+    }
+  }
   return {
     rescuedValue,
     lostValue,
@@ -150,6 +181,7 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
     marginSales,
     countLossDollars,
     countGainDollars,
+    ...('statsByDepartment' in row ? { statsByDepartment } : {}),
   };
 }
 

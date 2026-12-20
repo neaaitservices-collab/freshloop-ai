@@ -35,6 +35,16 @@ export interface DepartmentWasteRow {
   dollars: number;
 }
 
+export interface DepartmentStatsRow {
+  id: string;
+  label: string;
+  sales: number;
+  marginSales: number;
+  cogs: number;
+  discardDollars: number;
+  scrapDollars: number;
+}
+
 export interface AdminPeriodFigures {
   rescuedValue: number;
   lostValue: number;
@@ -52,6 +62,8 @@ export interface AdminPeriodFigures {
   countLossDollars: number | null;
   /** Approved-count overage $ (COUNT_GAIN at unit cost) for sessions approved in this range. Null when the query failed. */
   countGainDollars: number | null;
+  /** Per-department sales, margin, and waste split. Undefined = older payload; null = loader failed. */
+  statsByDepartment?: DepartmentStatsRow[] | null;
 }
 
 export interface StoreStats {

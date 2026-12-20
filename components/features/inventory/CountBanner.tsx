@@ -165,8 +165,8 @@ export function CountBanner() {
 
   const classes =
     view.tone === 'emerald'
-      ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-100'
-      : 'border-amber-500/40 bg-amber-950/40 text-amber-100';
+      ? 'border-emerald-700 bg-emerald-950 text-emerald-100'
+      : 'border-amber-700 bg-amber-950 text-amber-100';
 
   return (
     <Link
