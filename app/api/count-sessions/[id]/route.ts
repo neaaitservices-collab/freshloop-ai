@@ -57,12 +57,13 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
 
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireOperationalStaff();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
     const body = await parseJsonBody(req, actionSchema);
     if (body.action === 'assign') {
-      const limited = assertMutationRateLimit(actor.id, 'count-session-assign', 30);
+      const managerActor = await requireManagerStaff();
+      const limited = assertMutationRateLimit(managerActor.id, 'count-session-assign', 30);
       if (limited) return limited;
       const session = await assignCountSessionStaff({
         sessionId,
@@ -70,13 +71,26 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       });
       return NextResponse.json({ success: true, session });
     }
-    const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
-    if (limited) return limited;
     if (body.action === 'submit') {
+      if (!isManager(actor.role)) {
+        await assertCountSessionAccessById({
+          sessionId,
+          actorId: actor.id,
+          role: actor.role,
+        });
+      }
+      const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
+      if (limited) return limited;
       const session = await submitCountSession({ sessionId, actorId: actor.id });
-      return NextResponse.json({ success: true, session });
+      return NextResponse.json({
+        success: true,
+        session: summaryForViewer(session, { actorId: actor.id, role: actor.role }),
+      });
     }
-    const result = await approveCountSession({ sessionId, actorId: actor.id });
+    const managerActor = await requireManagerStaff();
+    const limited = assertMutationRateLimit(managerActor.id, 'count-session-submit', 30);
+    if (limited) return limited;
+    const result = await approveCountSession({ sessionId, actorId: managerActor.id });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     const authRes = authErrorResponse(error);

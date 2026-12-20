@@ -15,6 +15,7 @@ import {
   queueIndexForProduct,
 } from '@/lib/domains/inventory/countSessions/countQueue';
 import { YIELD_MEASURE_UNITS } from '@/lib/domains/receiving/units';
+import { canSubmitCountSession } from '@/lib/domains/inventory/countSessions/countSubmitAccess';
 import { isManager, type RoleName } from '@/lib/utils/roles';
 import { CountSessionReviewPanel } from '@/components/features/inventory/CountSessionReviewPanel';
 
@@ -631,10 +632,16 @@ export function CountSessionWorkspace({
         </>
       ) : null}
 
-      {manager && session?.status === 'DRAFT' ? (
+      {canSubmitCountSession({ role, status: session?.status, assignedToMe: session?.assignedToMe }) ? (
         <Button type="button" variant="secondary" disabled={busy} onClick={() => void submitSession()}>
           Submit for review
         </Button>
+      ) : null}
+
+      {!manager && session?.status === 'SUBMITTED' ? (
+        <p className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-sm text-emerald-100">
+          Submitted for manager review.
+        </p>
       ) : null}
 
       {!(manager && session && session.status !== 'DRAFT') ? (
