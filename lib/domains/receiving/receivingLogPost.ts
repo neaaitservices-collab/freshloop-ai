@@ -39,11 +39,13 @@ import {
 } from '@/lib/domains/receiving/receiveUnitMath';
 import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import {
-  receivingDepartment,
+  activeReceivingDepartmentCodes,
+  receivingDepartmentCode,
   receivingDepartmentFieldErrors,
-  resolveReceivingDepartment,
+  resolveReceivingDepartmentCode,
   type ReceivingDepartmentFieldError,
 } from '@/lib/domains/inventory/receivingDepartment';
+import { loadDepartmentWriteRefs } from '@/lib/domains/inventory/departmentWrite';
 
 export const MAX_RECEIVING_BATCH_SIZE = 80;
 
@@ -306,14 +308,20 @@ export function receivingLineHttpStatus(
 
 function optionalDepartment(
   value: string | undefined,
-  label: string
+  label: string,
+  knownDepartmentCodes?: ReadonlySet<string>
 ): { ok: true; value?: string } | { ok: false; error: string } {
   const trimmed = value?.trim() ?? '';
   if (!trimmed) return { ok: true };
-  if (!receivingDepartment(trimmed)) {
+  if (!receivingDepartmentCode(trimmed, knownDepartmentCodes)) {
     return { ok: false, error: `${label} must be a store department.` };
   }
   return { ok: true, value: trimmed.toUpperCase() };
+}
+
+export async function loadKnownReceivingDepartmentCodes(): Promise<Set<string>> {
+  const refs = await loadDepartmentWriteRefs(prisma);
+  return activeReceivingDepartmentCodes(refs);
 }
 
 export function departmentRequiredBody(gaps: ReceivingDepartmentFieldError[]) {
@@ -334,16 +342,20 @@ export async function receivingDepartmentGaps(
     (line) => !sampleReceivingRejection(line) && !isNonPostingReceivingLine(line)
   );
   if (postable.length === 0) return [];
+  const knownDepartmentCodes = await loadKnownReceivingDepartmentCodes();
   const needsCatalog = postable.some(
     (line) =>
-      resolveReceivingDepartment({
-        itemName: line.itemName,
-        explicitDepartment: line.department,
-        departmentAssumed: line.departmentAssumed,
-        supplier: supplierName,
-        category: line.category,
-        screenDepartment: line.screenDepartment,
-      }) === null
+      resolveReceivingDepartmentCode(
+        {
+          itemName: line.itemName,
+          explicitDepartment: line.department,
+          departmentAssumed: line.departmentAssumed,
+          supplier: supplierName,
+          category: line.category,
+          screenDepartment: line.screenDepartment,
+        },
+        knownDepartmentCodes
+      ) === null
   );
   if (!needsCatalog) return [];
   const catalog = await prisma.product.findMany({
@@ -361,7 +373,8 @@ export async function receivingDepartmentGaps(
       screenDepartment: line.screenDepartment,
       externalLogId: line.externalLogId,
     })),
-    catalog
+    catalog,
+    knownDepartmentCodes
   );
 }
 
@@ -410,7 +423,8 @@ export function validateReceivingLogPostInput(
   body: Omit<Partial<ReceivingLogPostInput>, 'caseCost' | 'currentRetailPrice'> & {
     caseCost?: unknown;
     currentRetailPrice?: unknown;
-  }
+  },
+  knownDepartmentCodes?: ReadonlySet<string>
 ): {
   ok: true;
   input: ReceivingLogPostInput;
@@ -502,9 +516,9 @@ export function validateReceivingLogPostInput(
   }
   const deliveryId = normalizeDeliveryUuid(rawDeliveryId);
   if (!deliveryId) return { ok: false, error: DELIVERY_UUID_REQUIRED_ERROR };
-  const department = optionalDepartment(body.department, 'department');
+  const department = optionalDepartment(body.department, 'department', knownDepartmentCodes);
   if (!department.ok) return department;
-  const screenDepartment = optionalDepartment(body.screenDepartment, 'screenDepartment');
+  const screenDepartment = optionalDepartment(body.screenDepartment, 'screenDepartment', knownDepartmentCodes);
   if (!screenDepartment.ok) return screenDepartment;
   const category = body.category?.trim() || undefined;
 

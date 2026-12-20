@@ -1,9 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import type { Department } from '@prisma/client';
 import { Button } from '@/components/ui/Button';
-import { CATALOG_DEPARTMENTS, departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
+import { useDepartmentOptions } from '@/hooks/use-department-options';
 
 type BulkMode = 'import_all' | 'create_unmatched';
 
@@ -31,7 +30,8 @@ export function PosCatalogBulkImportActions({
   onDone,
 }: PosCatalogBulkImportActionsProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [fallbackDepartment, setFallbackDepartment] = useState<Department>('UNCATEGORIZED');
+  const departmentOptions = useDepartmentOptions();
+  const [fallbackDepartment, setFallbackDepartment] = useState('UNCATEGORIZED');
   const [dryRun, setDryRun] = useState<DryRunResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,7 +112,7 @@ export function PosCatalogBulkImportActions({
   }
 
   function onPickerChange(value: string) {
-    setFallbackDepartment(value as Department);
+    setFallbackDepartment(value);
     setDryRun(null);
   }
 
@@ -157,7 +157,8 @@ export function PosCatalogBulkImportActions({
           </p>
           <p className="text-sm text-slate-400">
             {dryRun.departmentFromCategory} items get their department from the Square category ·{' '}
-            {dryRun.departmentFallback} items will use the fallback department ({departmentLabel(fallbackDepartment)})
+            {dryRun.departmentFallback} items will use the fallback department (
+            {departmentOptions.find((row) => row.code === fallbackDepartment)?.name ?? fallbackDepartment})
           </p>
           {mode === 'create_unmatched' ? (
             <p className="text-sm text-slate-400">
@@ -172,9 +173,9 @@ export function PosCatalogBulkImportActions({
             value={fallbackDepartment}
             onChange={(e) => onPickerChange(e.target.value)}
           >
-            {CATALOG_DEPARTMENTS.map((code) => (
-              <option key={code} value={code}>
-                {departmentLabel(code)}
+            {departmentOptions.map((row) => (
+              <option key={row.code} value={row.code}>
+                {row.name}
               </option>
             ))}
           </select>

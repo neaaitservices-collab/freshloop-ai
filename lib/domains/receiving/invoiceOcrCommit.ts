@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { Department, InventoryLocation, Prisma } from '@prisma/client';
+import { InventoryLocation, Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
-import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
-import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
+import {
+  loadDepartmentWriteRefs,
+  planDepartmentWrite,
+} from '@/lib/domains/inventory/departmentWrite';
+import {
+  activeReceivingDepartmentCodes,
+  receivingDepartmentCode,
+} from '@/lib/domains/inventory/receivingDepartment';
 import { InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import {
@@ -129,7 +135,7 @@ export interface OcrCommitLine {
   unit_cost: number;
   to_location?: InventoryLocation;
   line_name?: string;
-  department?: Department;
+  department?: string;
   case_pack_size?: number;
   extraction_confidence?: number;
   match_confidence?: number;
@@ -259,7 +265,7 @@ export interface OcrDraftLine {
   quantity_kind?: OcrQuantityKind;
   unit_cost: number;
   line_name?: string;
-  department?: Department;
+  department?: string;
   case_pack_size?: number;
   /** Set when a resolution changes the scanned pack or uses a split other than 1. */
   split_factor?: number;
@@ -479,7 +485,7 @@ function newCatalogPack(line: OcrCommitLine): number {
   return line.case_pack_size && line.case_pack_size > 0 ? line.case_pack_size : 1;
 }
 
-function departmentForConfirmedNewItem(line: OcrCommitLine, supplierName: string): Department | null {
+function departmentForConfirmedNewItem(line: OcrCommitLine, supplierName: string): string | null {
   const name = commitLineItemName(line);
   if (line.department_assumed === true || !line.department) {
     return inferLineDepartment(name, supplierName);
@@ -697,21 +703,11 @@ export async function bulkCreateConfirmedNewItems(
   );
 }
 
-const DEPARTMENT_CODES = new Set<string>([
-  'PRODUCE',
-  'DAIRY',
-  'BAKERY',
-  'PANTRY',
-  'DELI_KITCHEN',
-  'GROCERY',
-  'BEER_ALCOHOL',
-]);
-
 interface StoredDraftLine {
   quantity?: number;
   unit_cost?: number;
   line_name?: string;
-  department?: Department;
+  department?: string;
   unit?: string;
   case_pack_size?: number;
   line_total_mismatch?: boolean;
@@ -726,9 +722,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function departmentCode(value: unknown): Department | undefined {
-  if (typeof value !== 'string' || !DEPARTMENT_CODES.has(value)) return undefined;
-  return value as Department;
+function departmentCode(
+  value: unknown,
+  knownDepartmentCodes?: ReadonlySet<string>
+): string | undefined {
+  const code = receivingDepartmentCode(value, knownDepartmentCodes);
+  return code ?? undefined;
 }
 
 function optionalNumber(value: unknown): number | undefined {
@@ -740,7 +739,10 @@ function optionalText(value: unknown): string | undefined {
 }
 
 /** Lines saved on the scan. Confirm reads these, not the browser copy of the price. */
-export function readStoredDraftLines(payload: unknown): StoredDraftLine[] {
+export function readStoredDraftLines(
+  payload: unknown,
+  knownDepartmentCodes?: ReadonlySet<string>
+): StoredDraftLine[] {
   if (!isRecord(payload) || !Array.isArray(payload.lines)) return [];
   return payload.lines.map((entry) => {
     if (!isRecord(entry)) return {};
@@ -748,7 +750,7 @@ export function readStoredDraftLines(payload: unknown): StoredDraftLine[] {
       quantity: optionalNumber(entry.quantity),
       unit_cost: optionalNumber(entry.unit_cost),
       line_name: optionalText(entry.line_name),
-      department: departmentCode(entry.department),
+      department: departmentCode(entry.department, knownDepartmentCodes),
       unit: optionalText(entry.unit),
       case_pack_size: optionalNumber(entry.case_pack_size),
       line_total_mismatch: entry.line_total_mismatch === true,
@@ -944,6 +946,8 @@ export async function commitInvoiceOcrReceipts(input: {
     managerPriceOverride: input.managerPriceOverride,
     priceOverrideAuditNote: priceOverrideNote,
   });
+  const receivingDepartmentRefs = await loadDepartmentWriteRefs(prisma);
+  const knownDepartmentCodes = activeReceivingDepartmentCodes(receivingDepartmentRefs);
   const existingProductIds = [
     ...new Set(
       confirmedItems
@@ -1035,7 +1039,7 @@ export async function commitInvoiceOcrReceipts(input: {
               { committed: false }
             );
           }
-          storedLines = readStoredDraftLines(held?.payload);
+          storedLines = readStoredDraftLines(held?.payload, knownDepartmentCodes);
           assertStoredDraftPrices(storedLines);
           await assertManagerNotStocked(
             input.staffId,
@@ -1158,7 +1162,7 @@ export async function commitInvoiceOcrReceipts(input: {
         });
 
         if (createdHeader && invoiceId) {
-          const departmentIds = await loadDepartmentCodeMap(tx);
+          const departmentRefs = await loadDepartmentWriteRefs(tx);
           const lineRows = [];
           for (const [index, item] of confirmedItems.entries()) {
             const draftLine = storedLines[index];
@@ -1166,12 +1170,14 @@ export async function commitInvoiceOcrReceipts(input: {
             if (isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })) continue;
             if (lineSkipsStockPost(lineFacts) || isMarkedNotStocked(lineFacts)) {
               const amounts = signedInvoiceAmounts(item, draftLine);
-              const lineDepartment = draftLine?.department || item.department || 'PRODUCE';
+              const lineDepartment =
+                draftLine?.department || item.department || 'PRODUCE';
+              const lineDeptPlan = planDepartmentWrite(lineDepartment, departmentRefs);
               lineRows.push({
                 invoiceId,
                 name: draftLine?.line_name || item.line_name || `Line ${index + 1}`,
-                department: lineDepartment,
-                ...departmentIdColumns(lineDepartment, departmentIds),
+                department: lineDeptPlan.department,
+                departmentId: lineDeptPlan.departmentId,
                 quantity: amounts.quantity,
                 unit: draftLine?.unit || 'units',
                 unitCost: amounts.unitCost,
@@ -1197,11 +1203,12 @@ export async function commitInvoiceOcrReceipts(input: {
             }
             const { units, unitCost } = resolveInvoiceReceipt(item, slot.casePackSize);
             const quantity = units > 0 ? units : item.quantity;
+            const lineDeptPlan = planDepartmentWrite(lineDepartment, departmentRefs);
             lineRows.push({
               invoiceId,
               name: item.line_name ?? slot.productName ?? 'Invoice line',
-              department: lineDepartment,
-              ...departmentIdColumns(lineDepartment, departmentIds),
+              department: lineDeptPlan.department,
+              departmentId: lineDeptPlan.departmentId,
               quantity,
               unit: 'units',
               unitCost,

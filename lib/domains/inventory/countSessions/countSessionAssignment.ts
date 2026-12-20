@@ -1,4 +1,5 @@
-import type { Department, InventoryLocation } from '@prisma/client';
+import type { InventoryLocation } from '@prisma/client';
+import { effectiveScopeDepartment } from '@/lib/domains/inventory/countSessions/countDepartmentScope';
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -139,7 +140,7 @@ export async function assignCountSessionStaff(input: {
     id: row.id,
     storeId: row.storeId,
     scopeLocation: row.scopeLocation,
-    scopeDepartment: row.scopeDepartment,
+    scopeDepartment: effectiveScopeDepartment(row),
     status: row.status,
     startedBy: row.startedBy,
     submittedBy: row.submittedBy,
@@ -154,7 +155,7 @@ export async function assignCountSessionStaff(input: {
 
 export type AssignedDraftSession = {
   id: string;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
   scopeLocation: InventoryLocation | null;
   startedAt: string;
   lineCount: number;
@@ -180,6 +181,7 @@ export async function listAssignedDraftSessions(input: {
     select: {
       id: true,
       scopeDepartment: true,
+      scopeDepartmentCode: true,
       scopeLocation: true,
       startedAt: true,
       _count: { select: { lines: true } },
@@ -188,7 +190,7 @@ export async function listAssignedDraftSessions(input: {
 
   return rows.map((row) => ({
     id: row.id,
-    scopeDepartment: row.scopeDepartment,
+    scopeDepartment: effectiveScopeDepartment(row),
     scopeLocation: row.scopeLocation,
     startedAt: row.startedAt.toISOString(),
     lineCount: row._count.lines,

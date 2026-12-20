@@ -20,8 +20,12 @@ export interface SubInventorySection<T> {
  * Rows keep the order they arrived in.
  */
 export function groupSubInventoryByDepartment<T extends { department?: string | null }>(
-  rows: readonly T[]
+  rows: readonly T[],
+  options?: { names?: ReadonlyMap<string, string>; order?: readonly string[] }
 ): SubInventorySection<T>[] {
+  const labelFor = (code: string) =>
+    options?.names?.get(code) ?? departmentLabel(code);
+  const order = options?.order ?? [...CATALOG_DEPARTMENTS];
   const buckets = new Map<string, T[]>();
   for (const row of rows) {
     const key = sectionKey(row.department);
@@ -31,20 +35,21 @@ export function groupSubInventoryByDepartment<T extends { department?: string | 
   }
 
   const sections: SubInventorySection<T>[] = [];
-  for (const code of CATALOG_DEPARTMENTS) {
+  const inOrder = new Set(order);
+  for (const code of order) {
     const group = buckets.get(code);
     if (!group || group.length === 0) continue;
-    sections.push({ key: code, label: departmentLabel(code), rows: group });
+    sections.push({ key: code, label: labelFor(code), rows: group });
   }
 
   const unknown = [...buckets.keys()].filter(
-    (key) => key !== SUB_INVENTORY_OTHER_SECTION && !isCatalogDepartment(key)
+    (key) => key !== SUB_INVENTORY_OTHER_SECTION && !inOrder.has(key) && !isCatalogDepartment(key)
   );
-  unknown.sort((a, b) => departmentLabel(a).localeCompare(departmentLabel(b)) || a.localeCompare(b));
+  unknown.sort((a, b) => labelFor(a).localeCompare(labelFor(b)) || a.localeCompare(b));
   for (const key of unknown) {
     const group = buckets.get(key);
     if (!group || group.length === 0) continue;
-    sections.push({ key, label: departmentLabel(key), rows: group });
+    sections.push({ key, label: labelFor(key), rows: group });
   }
 
   const other = buckets.get(SUB_INVENTORY_OTHER_SECTION);

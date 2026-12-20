@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils/cn';
 import { isBuiltInDepartmentCode } from '@/lib/domains/catalog/departmentDeleteRules';
 import { partitionDepartmentsByActive } from '@/lib/domains/ui/collapsibleGroups';
 import { DepartmentAddModal } from '@/components/features/admin/DepartmentAddModal';
+import { invalidateDepartmentOptions } from '@/hooks/use-department-options';
 
 const FIELD =
   'mt-1.5 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-500/50';
@@ -94,6 +95,7 @@ export function DepartmentAdminTable({
         return next.sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code));
       });
       setEditor(null);
+      invalidateDepartmentOptions();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Department could not be saved.');
     } finally {
@@ -120,6 +122,7 @@ export function DepartmentAdminTable({
       }
       const saved = json.department;
       setDepartments((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+      invalidateDepartmentOptions();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Department could not be saved.');
     } finally {
@@ -156,6 +159,7 @@ export function DepartmentAdminTable({
       }
       setDepartments((current) => current.filter((item) => item.id !== row.id));
       setConfirmDeleteId(null);
+      invalidateDepartmentOptions();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Department could not be deleted.');
     } finally {
@@ -412,6 +416,7 @@ export function DepartmentAdminTable({
             const next = [...current, department];
             return next.sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code));
           });
+          invalidateDepartmentOptions();
         }}
       />
 

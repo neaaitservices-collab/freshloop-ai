@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
+import { isBuiltInDepartmentCode } from '@/lib/domains/catalog/departmentDeleteRules';
 import { computeRecipeBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import {
   inferDepartmentFromRecipeCategory,
@@ -109,7 +110,7 @@ export function ManualRecipeCreatorModal({
   onRecipeCreated,
   onRecipeUpdated,
 }: ManualRecipeCreatorModalProps) {
-  const departmentOptions = useDepartmentOptions();
+  const departmentOptions = useDepartmentOptions().filter((row) => isBuiltInDepartmentCode(row.code));
   const [recipeName, setRecipeName] = useState('');
   const [category, setCategory] = useState('Salad / Panzanella');
   const [department, setDepartment] = useState('DELI_KITCHEN');

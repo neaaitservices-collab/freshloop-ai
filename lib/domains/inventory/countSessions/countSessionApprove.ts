@@ -10,6 +10,7 @@ import {
 } from '@/lib/domains/inventory/stock';
 import { countLineVarianceUnits } from '@/lib/domains/inventory/countSessions/countVariance';
 import { buildCountReviewLines } from '@/lib/domains/inventory/countSessions/countVariance';
+import { effectiveScopeDepartment } from '@/lib/domains/inventory/countSessions/countDepartmentScope';
 import { touchCycleCountTimestampsOnApprove } from '@/lib/domains/inventory/countSessions/cycleCountDue';
 import { touchCountRequestOnApprove } from '@/lib/domains/inventory/countSessions/countRequests';
 import { postDepartmentWideCountVariances } from '@/lib/domains/inventory/countSessions/countAllLocationsPosting';
@@ -279,7 +280,7 @@ export async function approveCountSession(input: {
     await touchCycleCountTimestampsOnApprove(tx, {
       approvedAt,
       scopeLocation: session.scopeLocation,
-      scopeDepartment: session.scopeDepartment,
+      scopeDepartment: effectiveScopeDepartment(session),
     });
     await touchCountRequestOnApprove(tx, {
       sessionId: session.id,

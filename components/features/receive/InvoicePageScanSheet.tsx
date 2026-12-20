@@ -54,10 +54,8 @@ import {
 } from '@/lib/domains/receiving/invoiceMatchChoice';
 import { ReceiveLineProductMatch } from '@/components/features/receive/ReceiveLineProductMatch';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
-import {
-  RECEIVING_DEPARTMENTS,
-  receivingDepartment,
-} from '@/lib/domains/inventory/receivingDepartment';
+import { receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepartment';
+import { useDepartmentOptions } from '@/hooks/use-department-options';
 import {
   applyNewSupplierPreset,
   suggestNewSupplier,
@@ -169,6 +167,11 @@ export function InvoicePageScanSheet({
   const titleId = useId();
   const { activeUser } = useRole();
   const manager = Boolean(activeUser && isManager(activeUser.role));
+  const departmentOptions = useDepartmentOptions();
+  const knownDepartmentCodes = React.useMemo(
+    () => new Set(departmentOptions.map((row) => row.code)),
+    [departmentOptions]
+  );
   const cameraRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLInputElement>(null);
@@ -682,7 +685,7 @@ export function InvoicePageScanSheet({
         Object.fromEntries(Object.entries(lineEdits).map(([index, choice]) => [index, choice])),
         Boolean(supplierId)
       );
-      const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits);
+      const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits, knownDepartmentCodes);
       const mergedLines = mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions);
       const resolutions =
         dateResolution || mergedLines.length > 0
@@ -1796,13 +1799,17 @@ function presetToReview(line: ReviewLine, preset: NewSupplierPresetLine): Review
   };
 }
 
-function newSupplierLineResolutions(lines: ReviewLine[], edits: Record<number, InvoiceMatchChoice>) {
+function newSupplierLineResolutions(
+  lines: ReviewLine[],
+  edits: Record<number, InvoiceMatchChoice>,
+  knownDepartmentCodes: ReadonlySet<string>
+) {
   return lines.flatMap((line, index) => {
     const choice = edits[index];
     if (choice?.notStocked === true) return [];
     if (isNonStockCreditLine(factsForLine(line, choice))) return [];
     if (choice?.createNew !== true) return [];
-    const department = receivingDepartment(line.department);
+    const department = receivingDepartmentCode(line.department, knownDepartmentCodes);
     return [
       {
         index,
@@ -1835,6 +1842,11 @@ function NewSupplierLineFields({
   line: ReviewLine;
   onChange: (next: ReviewLine) => void;
 }) {
+  const departmentOptions = useDepartmentOptions();
+  const knownDepartmentCodes = React.useMemo(
+    () => new Set(departmentOptions.map((row) => row.code)),
+    [departmentOptions]
+  );
   return (
     <div className="mt-2 grid grid-cols-2 gap-2">
       <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -1874,7 +1886,7 @@ function NewSupplierLineFields({
         <select
           value={line.departmentAssumed ? '' : (line.department ?? '')}
           onChange={(event) => {
-            const department = receivingDepartment(event.target.value);
+            const department = receivingDepartmentCode(event.target.value, knownDepartmentCodes);
             onChange({
               ...line,
               department: department ?? undefined,
@@ -1884,9 +1896,9 @@ function NewSupplierLineFields({
           className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
         >
           <option value="">Pick department</option>
-          {RECEIVING_DEPARTMENTS.map((code) => (
-            <option key={code} value={code}>
-              {departmentLabel(code)}
+          {departmentOptions.map((row) => (
+            <option key={row.code} value={row.code}>
+              {row.name}
             </option>
           ))}
         </select>

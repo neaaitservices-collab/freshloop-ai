@@ -137,18 +137,22 @@ export function receivingDepartmentFieldErrors(
     screenDepartment?: string | null;
     externalLogId?: string;
   }>,
-  catalog: { id: string; name: string }[] = []
+  catalog: { id: string; name: string }[] = [],
+  knownDepartmentCodes?: ReadonlySet<string>
 ): ReceivingDepartmentFieldError[] {
   const errors: ReceivingDepartmentFieldError[] = [];
   for (const line of lines) {
-    const resolved = resolveReceivingDepartment({
-      itemName: line.itemName,
-      explicitDepartment: line.explicitDepartment,
-      departmentAssumed: line.departmentAssumed,
-      supplier: line.supplier,
-      category: line.category,
-      screenDepartment: line.screenDepartment,
-    });
+    const resolved = resolveReceivingDepartmentCode(
+      {
+        itemName: line.itemName,
+        explicitDepartment: line.explicitDepartment,
+        departmentAssumed: line.departmentAssumed,
+        supplier: line.supplier,
+        category: line.category,
+        screenDepartment: line.screenDepartment,
+      },
+      knownDepartmentCodes
+    );
     if (resolved) continue;
     const productId = line.productId?.trim();
     if (productId && catalog.some((row) => row.id === productId)) continue;
@@ -164,24 +168,79 @@ export function receivingDepartmentFieldErrors(
 }
 
 /** Client check before save. An existing catalog id is already classified. */
-export function receivingLineNeedsDepartmentPick(input: {
-  itemName: string;
-  productId?: string | null;
-  explicitDepartment?: string | null;
-  departmentAssumed?: boolean;
-  supplier?: string | null;
-  category?: string | null;
-  screenDepartment?: string | null;
-}): boolean {
+export function receivingLineNeedsDepartmentPick(
+  input: {
+    itemName: string;
+    productId?: string | null;
+    explicitDepartment?: string | null;
+    departmentAssumed?: boolean;
+    supplier?: string | null;
+    category?: string | null;
+    screenDepartment?: string | null;
+  },
+  knownDepartmentCodes?: ReadonlySet<string>
+): boolean {
   if (input.productId?.trim()) return false;
   return (
-    resolveReceivingDepartment({
-      itemName: input.itemName,
-      explicitDepartment: input.explicitDepartment,
-      departmentAssumed: input.departmentAssumed,
-      supplier: input.supplier,
-      category: input.category,
-      screenDepartment: input.screenDepartment,
-    }) === null
+    resolveReceivingDepartmentCode(
+      {
+        itemName: input.itemName,
+        explicitDepartment: input.explicitDepartment,
+        departmentAssumed: input.departmentAssumed,
+        supplier: input.supplier,
+        category: input.category,
+        screenDepartment: input.screenDepartment,
+      },
+      knownDepartmentCodes
+    ) === null
   );
+}
+
+/** Active catalogue code from the picker or an explicit line value. */
+export function receivingDepartmentCode(
+  value: unknown,
+  knownDepartmentCodes?: ReadonlySet<string>
+): string | null {
+  if (typeof value !== 'string') return null;
+  const upper = value.trim().toUpperCase();
+  if (!upper) return null;
+  if (knownDepartmentCodes) {
+    return knownDepartmentCodes.has(upper) ? upper : null;
+  }
+  return receivingDepartment(value);
+}
+
+export function resolveReceivingDepartmentCode(
+  input: {
+    itemName: string;
+    explicitDepartment?: string | null;
+    departmentAssumed?: boolean;
+    supplier?: string | null;
+    category?: string | null;
+    screenDepartment?: string | null;
+  },
+  knownDepartmentCodes?: ReadonlySet<string>
+): string | null {
+  if (input.departmentAssumed !== true) {
+    const explicit = receivingDepartmentCode(input.explicitDepartment, knownDepartmentCodes);
+    if (explicit) return explicit;
+  }
+  const fromBeerName = fromText(input.itemName, RULES.filter((rule) => rule.department === 'BEER_ALCOHOL'));
+  if (fromBeerName) return fromBeerName;
+  const fromSupplier =
+    fromText(input.supplier, SUPPLIER_CATEGORY_RULES) ?? fromText(input.category, SUPPLIER_CATEGORY_RULES);
+  if (fromSupplier) return fromSupplier;
+  const fromName = fromText(input.itemName, SUPPLIER_CATEGORY_RULES);
+  if (fromName) return fromName;
+  return receivingDepartmentCode(input.screenDepartment, knownDepartmentCodes);
+}
+
+export function activeReceivingDepartmentCodes(
+  refs: ReadonlyMap<string, { active: boolean }>
+): Set<string> {
+  const codes = new Set<string>();
+  for (const [code, ref] of refs) {
+    if (ref.active) codes.add(code);
+  }
+  return codes;
 }

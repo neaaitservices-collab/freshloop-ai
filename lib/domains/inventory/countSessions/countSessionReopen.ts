@@ -1,8 +1,5 @@
-import {
-  CountSessionStatus,
-  Department,
-  InventoryLocation,
-} from '@prisma/client';
+import { CountSessionStatus, InventoryLocation } from '@prisma/client';
+import { effectiveScopeDepartment } from '@/lib/domains/inventory/countSessions/countDepartmentScope';
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -12,7 +9,8 @@ function toSummary(row: {
   id: string;
   storeId: string;
   scopeLocation: InventoryLocation | null;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
+  scopeDepartmentCode?: string | null;
   status: CountSessionStatus;
   startedBy: string;
   submittedBy: string | null;
@@ -27,7 +25,7 @@ function toSummary(row: {
     id: row.id,
     storeId: row.storeId,
     scopeLocation: row.scopeLocation,
-    scopeDepartment: row.scopeDepartment,
+    scopeDepartment: effectiveScopeDepartment(row),
     status: row.status,
     startedBy: row.startedBy,
     submittedBy: row.submittedBy,

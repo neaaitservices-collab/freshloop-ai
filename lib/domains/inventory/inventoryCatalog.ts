@@ -100,7 +100,7 @@ export function canonicalDepartmentCode(raw: string | null | undefined): string 
 }
 
 export function categoryForRow(row: StockLevel): string {
-  return departmentLabel(row.department);
+  return row.departmentName?.trim() || departmentLabel(row.department);
 }
 
 export function uniqueFilterOptions(levels: StockLevel[]) {
@@ -186,7 +186,7 @@ export function groupInventoryRows(
       key,
       label:
         groupBy === 'department'
-          ? departmentLabel(key)
+          ? (groupRows[0]?.departmentName?.trim() || departmentLabel(key))
           : groupBy === 'supplier'
             ? key
             : 'All items',

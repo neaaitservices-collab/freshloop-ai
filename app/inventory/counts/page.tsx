@@ -13,11 +13,11 @@ import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/
 import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
 import {
   buildDepartmentStartPayload,
-  COUNT_DEPARTMENT_OPTIONS,
-  DEFAULT_COUNT_DEPARTMENT,
+  countPickerDepartments,
+  defaultCountDepartment,
   parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
-import type { Department } from '@prisma/client';
+import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { isManager } from '@/lib/utils/roles';
 
 type StaffPickerUser = {
@@ -78,7 +78,15 @@ export default function InventoryCountsPage() {
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [requests, setRequests] = useState<CountRequestSummary[]>([]);
   const [assignableStaff, setAssignableStaff] = useState<StaffPickerUser[]>([]);
-  const [startChoice, setStartChoice] = useState<Department>(DEFAULT_COUNT_DEPARTMENT);
+  const departmentOptions = useDepartmentOptions();
+  const countDepartments = useMemo(() => countPickerDepartments(departmentOptions), [departmentOptions]);
+  const [startChoice, setStartChoice] = useState<string>(
+    () => defaultCountDepartment(countPickerDepartments([])) ?? 'PRODUCE'
+  );
+  useEffect(() => {
+    const first = defaultCountDepartment(countDepartments);
+    if (first) setStartChoice((current) => countDepartments.some((row) => row.code === current) ? current : first);
+  }, [countDepartments]);
   const [startAssignees, setStartAssignees] = useState<string[]>([]);
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [editAssignees, setEditAssignees] = useState<string[]>([]);
@@ -291,8 +299,8 @@ export default function InventoryCountsPage() {
             }
             className="mt-2 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
           >
-            {COUNT_DEPARTMENT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
+            {countDepartments.map((opt) => (
+              <option key={opt.code} value={opt.code}>
                 {opt.label}
               </option>
             ))}

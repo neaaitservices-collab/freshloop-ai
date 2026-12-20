@@ -846,7 +846,9 @@ export async function executeManufacturingBatch(
           isManufactured: true,
           catalogActive: true,
           department: outputDepartment,
-          ...departmentIdColumns(outputDepartment, departmentIds),
+          ...(dbRecipe.outputProduct.departmentId == null
+            ? departmentIdColumns(outputDepartment, departmentIds)
+            : {}),
           // A zero unit cost would make the 35% and 40% floors (cost / 0.65 and cost / 0.60) $0.
           ...(postedUnitOutputCost > 0 ? { standardCost: postedUnitOutputCost } : {}),
           ...(syncedRetailPrice !== undefined

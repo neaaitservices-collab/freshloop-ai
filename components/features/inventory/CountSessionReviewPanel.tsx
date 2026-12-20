@@ -8,7 +8,7 @@ import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
 import { summarizeCountReview } from '@/lib/domains/inventory/countSessions/countReportSummary';
-import { formatCountDepartmentLabel } from '@/lib/domains/inventory/countSessions/countReportText';
+import { useDepartmentNames } from '@/hooks/use-department-options';
 import type { CountSessionStatus } from '@prisma/client';
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -117,17 +117,22 @@ export function CountSessionReviewPanel({
 
   const summary = useMemo(() => summarizeCountReview(lines), [lines]);
 
-  const departmentLabel = formatCountDepartmentLabel(sessionMeta?.scopeDepartment ?? null);
+  const departmentNames = useDepartmentNames();
+  const departmentLabel = sessionMeta?.scopeDepartment
+    ? departmentNames.get(sessionMeta.scopeDepartment) ?? sessionMeta.scopeDepartment
+    : null;
   const scopeLabel = useMemo(() => {
     if (!sessionMeta) return null;
     const scope = [
       sessionMeta.scopeLocation ? locationLabel(sessionMeta.scopeLocation) : null,
-      sessionMeta.scopeDepartment ? formatCountDepartmentLabel(sessionMeta.scopeDepartment) : null,
+      sessionMeta.scopeDepartment
+        ? departmentNames.get(sessionMeta.scopeDepartment) ?? sessionMeta.scopeDepartment
+        : null,
     ]
       .filter(Boolean)
       .join(' · ');
     return scope || 'Store count';
-  }, [sessionMeta]);
+  }, [departmentNames, sessionMeta]);
 
   const panelStatus = sessionMeta?.status ?? status;
 

@@ -8,15 +8,7 @@ const inventoryLocationSchema = z.enum([
   'Deli_Grab_N_Go',
 ]);
 
-const departmentSchema = z.enum([
-  'PRODUCE',
-  'DAIRY',
-  'BAKERY',
-  'PANTRY',
-  'DELI_KITCHEN',
-  'GROCERY',
-  'BEER_ALCOHOL',
-]);
+import { countDepartmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 
 const assignedStaffIdSchema = z.string().trim().min(1).max(128);
 
@@ -30,7 +22,7 @@ export const countAssignStaffSchema = z
 export const countSessionCreateSchema = z
   .object({
     scopeLocation: inventoryLocationSchema.nullable().optional(),
-    scopeDepartment: departmentSchema.nullable().optional(),
+    scopeDepartment: countDepartmentCodeSchema.nullable().optional(),
     assignedStaffIds: z.array(assignedStaffIdSchema).max(50).optional(),
   })
   .strict()

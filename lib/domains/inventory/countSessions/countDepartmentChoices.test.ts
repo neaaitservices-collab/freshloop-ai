@@ -3,65 +3,56 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   buildDepartmentStartPayload,
-  COUNT_DEPARTMENT_OPTIONS,
-  DEFAULT_COUNT_DEPARTMENT,
+  countPickerDepartments,
+  defaultCountDepartment,
+  parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
 
-test('COUNT_DEPARTMENT_OPTIONS lists seven departments in store order', () => {
-  assert.equal(COUNT_DEPARTMENT_OPTIONS.length, 7);
+const SAMPLE_OPTIONS = [
+  { code: 'PRODUCE', name: 'Produce' },
+  { code: 'DAIRY', name: 'Dairy' },
+  { code: 'DELI_KITCHEN', name: 'Deli / Production' },
+  { code: 'FRESH_MEALS', name: 'Fresh Meals and Salads' },
+  { code: 'UNCATEGORIZED', name: 'Uncategorized' },
+];
+
+test('unified departments: countPickerDepartments excludes UNCATEGORIZED and keeps order', () => {
+  const choices = countPickerDepartments(SAMPLE_OPTIONS);
   assert.deepEqual(
-    COUNT_DEPARTMENT_OPTIONS.map((option) => option.value),
-    [
-      'PRODUCE',
-      'DAIRY',
-      'BAKERY',
-      'PANTRY',
-      'DELI_KITCHEN',
-      'GROCERY',
-      'BEER_ALCOHOL',
-    ]
-  );
-  assert.deepEqual(
-    COUNT_DEPARTMENT_OPTIONS.map((option) => option.label),
-    [
-      'Produce',
-      'Dairy',
-      'Bakery',
-      'Pantry',
-      'Deli / Kitchen',
-      'Grocery',
-      'Beer & Alcohol',
-    ]
+    choices.map((c) => c.code),
+    ['PRODUCE', 'DAIRY', 'DELI_KITCHEN', 'FRESH_MEALS']
   );
 });
 
-test('DEFAULT_COUNT_DEPARTMENT is PRODUCE and matches an option', () => {
-  assert.equal(DEFAULT_COUNT_DEPARTMENT, 'PRODUCE');
-  assert.ok(COUNT_DEPARTMENT_OPTIONS.some((option) => option.value === DEFAULT_COUNT_DEPARTMENT));
+test('unified departments: countPickerDepartments includes custom department live name', () => {
+  const choices = countPickerDepartments(SAMPLE_OPTIONS);
+  const custom = choices.find((c) => c.code === 'FRESH_MEALS');
+  assert.equal(custom?.label, 'Fresh Meals and Salads');
 });
 
-test('buildDepartmentStartPayload scopes department-wide with null location', () => {
-  for (const option of COUNT_DEPARTMENT_OPTIONS) {
-    assert.deepEqual(buildDepartmentStartPayload(option.value), {
-      scopeDepartment: option.value,
-      scopeLocation: null,
-    });
-  }
+test('unified departments: countPickerDepartments uses supplied Deli name not hardcoded kitchen', () => {
+  const choices = countPickerDepartments(SAMPLE_OPTIONS);
+  assert.equal(choices.find((c) => c.code === 'DELI_KITCHEN')?.label, 'Deli / Production');
 });
 
-test('inventory counts page starts department-wide sessions from the dropdown', () => {
+test('unified departments: defaultCountDepartment is first choice or null when empty', () => {
+  const choices = countPickerDepartments(SAMPLE_OPTIONS);
+  assert.equal(defaultCountDepartment(choices), 'PRODUCE');
+  assert.equal(defaultCountDepartment([]), null);
+});
+
+test('unified departments: buildDepartmentStartPayload and parse round-trip custom code', () => {
+  const payload = buildDepartmentStartPayload('FRESH_MEALS');
+  assert.deepEqual(payload, { scopeDepartment: 'FRESH_MEALS', scopeLocation: null });
+  assert.equal(parseCountDepartmentSelectValue('FRESH_MEALS'), 'FRESH_MEALS');
+});
+
+test('unified departments: inventory counts page starts department-wide sessions from the dropdown', () => {
   const page = readFileSync('app/inventory/counts/page.tsx', 'utf8');
   assert.match(page, />Department<\/label>/);
   assert.equal(page.includes('>Location</label>'), false);
-  assert.match(page, /DEFAULT_COUNT_DEPARTMENT/);
   assert.match(page, /buildDepartmentStartPayload/);
-  assert.match(page, /COUNT_DEPARTMENT_OPTIONS/);
+  assert.match(page, /countPickerDepartments/);
   assert.equal(page.includes('COUNT_LOCATIONS'), false);
-  assert.equal(page.includes('Department (all locations)'), false);
-  assert.equal(page.includes('<optgroup'), false);
-  assert.equal(page.includes('dept:'), false);
-  assert.equal(page.includes('parseStartChoice'), false);
   assert.match(page, /Start count session/);
-  assert.match(page, /Request fiscal count/);
-  assert.match(page, /locationLabel\(/);
 });

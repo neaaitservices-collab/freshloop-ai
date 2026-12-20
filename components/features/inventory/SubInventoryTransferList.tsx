@@ -27,6 +27,7 @@ import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/recei
 import { useRole } from '@/components/auth/RoleProvider';
 import { canManageBundleDeals, canViewSetBundlePromos } from '@/lib/auth/staffCapabilities';
 import { cn } from '@/lib/utils/cn';
+import { useDepartmentNames, useDepartmentOptions } from '@/hooks/use-department-options';
 
 /** Default transfer quantity is 1. The full balance stays an explicit All choice. */
 export function suggestedPullQty(row: StockLevel): number {
@@ -71,6 +72,12 @@ export function SubInventoryTransferList({
   onError: (message: string) => void;
 }) {
   const { activeUser } = useRole();
+  const departmentNames = useDepartmentNames();
+  const departmentOptions = useDepartmentOptions();
+  const departmentOrder = React.useMemo(
+    () => departmentOptions.map((row) => row.code),
+    [departmentOptions]
+  );
   const showBundleTools = canManageBundleDeals(activeUser?.role);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [modalProductId, setModalProductId] = useState<string | null>(null);
@@ -159,7 +166,10 @@ export function SubInventoryTransferList({
 
   const grouped: SubInventorySection<StockLevel>[] | null =
     location === 'retail_floor' || location === 'kitchen_prep'
-      ? groupSubInventoryByDepartment(rows)
+      ? groupSubInventoryByDepartment(rows, {
+          names: departmentNames,
+          order: departmentOrder,
+        })
       : null;
   /** Collapse department sections only on Production floor & prep (operations layout). */
   const collapsibleDepartmentSections = operations && grouped != null && !actionQueue;

@@ -1,15 +1,7 @@
 import { z } from 'zod';
 import { isValidYmd, torontoToday } from '@/lib/domains/stats/storeTime';
 
-const departmentSchema = z.enum([
-  'PRODUCE',
-  'DAIRY',
-  'BAKERY',
-  'PANTRY',
-  'DELI_KITCHEN',
-  'GROCERY',
-  'BEER_ALCOHOL',
-]);
+import { countDepartmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 
 export const countRequestCreateSchema = z
   .object({
@@ -20,7 +12,7 @@ export const countRequestCreateSchema = z
       .refine((value) => isValidYmd(value), 'dueDate is not a valid calendar day.')
       .refine((value) => value >= torontoToday(), 'dueDate cannot be before today in Toronto.'),
     scope: z.enum(['STORE', 'DEPARTMENTS']),
-    departments: z.array(departmentSchema).optional(),
+    departments: z.array(countDepartmentCodeSchema).optional(),
     note: z.union([z.string().trim().max(500), z.null()]).optional(),
   })
   .strict()

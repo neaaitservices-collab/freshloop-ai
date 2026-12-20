@@ -1,4 +1,4 @@
-import type { CountSessionStatus, Department, InventoryLocation } from '@prisma/client';
+import type { CountSessionStatus, InventoryLocation } from '@prisma/client';
 
 export const COUNT_LOCATIONS: InventoryLocation[] = [
   'Main_Storage',
@@ -11,7 +11,7 @@ export type CountSessionSummary = {
   id: string;
   storeId: string;
   scopeLocation: InventoryLocation | null;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
   status: CountSessionStatus;
   startedBy: string;
   submittedBy: string | null;

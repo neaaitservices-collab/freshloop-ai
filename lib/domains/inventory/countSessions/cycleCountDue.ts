@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db/prisma';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
-import type { Department, InventoryLocation } from '@prisma/client';
+import type { InventoryLocation } from '@prisma/client';
 import { addCalendarDays, torontoToday, torontoYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
@@ -35,7 +35,7 @@ export function isCycleCountDue(
 
 export function isFullCountSession(input: {
   scopeLocation: InventoryLocation | null;
-  scopeDepartment: Department | null;
+  scopeDepartment: string | null;
 }): boolean {
   return input.scopeLocation == null && input.scopeDepartment == null;
 }
@@ -94,7 +94,7 @@ export async function touchCycleCountTimestampsOnApprove(
   input: {
     approvedAt: Date;
     scopeLocation: InventoryLocation | null;
-    scopeDepartment: Department | null;
+    scopeDepartment: string | null;
   }
 ): Promise<void> {
   const data: { lastWeeklyCycleCountAt: Date; lastMonthlyFullCountAt?: Date } = {

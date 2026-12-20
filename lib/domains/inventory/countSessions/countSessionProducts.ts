@@ -1,28 +1,33 @@
-import type { Department } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import {
+  effectiveScopeDepartment,
+  productDepartmentWhere,
+} from '@/lib/domains/inventory/countSessions/countDepartmentScope';
+import { loadCountDepartmentRefs } from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
 import type { CountQueueProduct } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { productSellableBaseUnit } from '@/lib/domains/inventory/countSessions/countUnitConversion';
 
-async function loadSessionDepartment(sessionId: string): Promise<Department | null> {
+async function loadSessionScopeCode(sessionId: string): Promise<string | null> {
   const session = await prisma.countSession.findUnique({
     where: { id: sessionId },
-    select: { scopeDepartment: true },
+    select: { scopeDepartment: true, scopeDepartmentCode: true },
   });
   if (!session) {
     throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
   }
-  return session.scopeDepartment;
+  return effectiveScopeDepartment(session);
 }
 
 /** Active catalog products in the session department only (blind count — no stock/cost). */
 export async function listCountSessionProducts(sessionId: string): Promise<CountQueueProduct[]> {
-  const scopeDepartment = await loadSessionDepartment(sessionId);
+  const scopeDepartment = await loadSessionScopeCode(sessionId);
   if (!scopeDepartment) return [];
 
+  const refs = await loadCountDepartmentRefs(prisma);
   const rows = await prisma.product.findMany({
     where: {
-      department: scopeDepartment,
+      ...productDepartmentWhere(scopeDepartment, refs),
       catalogActive: true,
       mergedIntoId: null,
       isManufactured: false,
