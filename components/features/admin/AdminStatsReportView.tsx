@@ -3,8 +3,10 @@ import {
   statsReportPrintPnlRows,
   type StatsReportModel,
 } from '@/lib/domains/stats/adminStatsReportExport';
-import { formatStatsMoney, formatStatsPct } from '@/lib/domains/stats/adminStatsProfitability';
+import { AdminStatsNetSalesBreakdown } from '@/components/features/admin/AdminStatsNetSalesBreakdown';
 import type { StatsUnit } from '@/components/features/admin/AdminStatsByDepartment';
+import { formatStatsMoney, formatStatsPct } from '@/lib/domains/stats/adminStatsProfitability';
+import type { NetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdown';
 
 function valueClass(row: ReturnType<typeof statsReportPrintPnlRows>[number]): string {
   if (row.key === 'grossProfit') return 'text-emerald-300';
@@ -22,7 +24,15 @@ function formatRowValue(
   return formatStatsPct(row.pct);
 }
 
-export function AdminStatsReportView({ model, unit }: { model: StatsReportModel; unit: StatsUnit }) {
+export function AdminStatsReportView({
+  model,
+  unit,
+  netSalesBreakdown,
+}: {
+  model: StatsReportModel;
+  unit: StatsUnit;
+  netSalesBreakdown?: NetSalesBreakdown | null;
+}) {
   const pnlRows = statsReportPrintPnlRows(model);
   const balanceItems = statsReportBalanceMemoItems(model);
 
@@ -49,6 +59,21 @@ export function AdminStatsReportView({ model, unit }: { model: StatsReportModel;
                 {formatRowValue(row, unit)}
               </p>
             </div>
+          );
+        }
+
+        if (row.key === 'netSales' && netSalesBreakdown) {
+          return (
+            <AdminStatsNetSalesBreakdown
+              key={row.key}
+              label={row.label}
+              subLine={row.subLine}
+              valueLabel={formatRowValue(row, unit)}
+              valueClassName={valueClass(row)}
+              netSalesUsd={row.usd}
+              breakdown={netSalesBreakdown}
+              unit={unit}
+            />
           );
         }
 

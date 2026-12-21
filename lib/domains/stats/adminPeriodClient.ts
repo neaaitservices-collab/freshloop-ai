@@ -1,4 +1,5 @@
 import type { AdminPeriodFigures } from '@/lib/domains/stats/storeStatsTypes';
+import { readNetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdown';
 import {
   isValidYmd,
   presetRange,
@@ -182,6 +183,7 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
     countLossDollars,
     countGainDollars,
     ...('statsByDepartment' in row ? { statsByDepartment } : {}),
+    ...('netSalesBreakdown' in row ? { netSalesBreakdown: readNetSalesBreakdown(row.netSalesBreakdown) } : {}),
   };
 }
 

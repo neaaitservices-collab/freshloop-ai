@@ -1,3 +1,5 @@
+import type { NetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdown';
+
 export interface RescueSlice {
   name: string;
   units: number;
@@ -64,6 +66,8 @@ export interface AdminPeriodFigures {
   countGainDollars: number | null;
   /** Per-department sales, margin, and waste split. Undefined = older payload; null = loader failed. */
   statsByDepartment?: DepartmentStatsRow[] | null;
+  /** Net sales split by department and item for the same range. Undefined = older payload; null = loader failed. */
+  netSalesBreakdown?: NetSalesBreakdown | null;
 }
 
 export interface StoreStats {

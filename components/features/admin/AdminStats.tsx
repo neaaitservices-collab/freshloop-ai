@@ -755,7 +755,11 @@ function AdminStatsLive({
             ) : null}
             <div className={cn(showingSameChip && 'opacity-80')}>
               {reportModel ? (
-                <AdminStatsReportView model={reportModel} unit={unit} />
+                <AdminStatsReportView
+                  model={reportModel}
+                  unit={unit}
+                  netSalesBreakdown={visibleFigures?.netSalesBreakdown}
+                />
               ) : (
                 <StatsScorecardRows
                   periodPending={periodPending}
