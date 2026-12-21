@@ -10,6 +10,7 @@ import { OcrSupplierCreateButton } from '@/components/features/receive/OcrSuppli
 import { SupplierSelect } from '@/components/features/suppliers/SupplierSelect';
 import { Button } from '@/components/ui/Button';
 import type { RestoredInvoiceScan } from '@/lib/domains/receiving/openInvoiceScan';
+import { isDiscardedDraftResult } from '@/lib/domains/receiving/pendingInvoiceQueue';
 import { INVOICE_DATE_WARNING } from '@/lib/domains/receiving/invoiceDatePicker';
 import { formatInvoiceDeliveryDay } from '@/lib/domains/receiving/invoiceDatePicker';
 import {
@@ -154,6 +155,8 @@ export function InvoicePageScanSheet({
   onDiscarded,
   onReceived,
   onSupplierCreated,
+  onSaveForLater,
+  onScanAnother,
 }: {
   open: boolean;
   onClose: () => void;
@@ -162,6 +165,8 @@ export function InvoicePageScanSheet({
   onDiscarded?: (draftId: string) => void;
   onReceived?: (vendorName: string) => void;
   onSupplierCreated?: (supplier: SupplierRecord) => void;
+  onSaveForLater?: (draftId: string) => void;
+  onScanAnother?: (draftId: string) => void;
 }) {
   const router = useRouter();
   const titleId = useId();
@@ -382,7 +387,10 @@ export function InvoicePageScanSheet({
     let stopped = false;
     const tick = async () => {
       try {
-        const response = await fetch('/api/receiving-invoices/open-draft', { cache: 'no-store' });
+        const response = await fetch(
+          `/api/receiving-invoices/pending-drafts?draftId=${encodeURIComponent(view.draftId)}`,
+          { cache: 'no-store' }
+        );
         const json = (await response.json()) as { success?: boolean; draft?: RestoredInvoiceScan | null };
         if (stopped || !response.ok || !json.draft?.pageScan) return;
         if (json.draft.draftId !== view.draftId) return;
@@ -644,7 +652,7 @@ export function InvoicePageScanSheet({
     }
     setWorking(true);
     try {
-      const response = await fetch('/api/receiving-invoices/open-draft', {
+      const response = await fetch('/api/receiving-invoices/pending-drafts', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ draftId }),
@@ -717,6 +725,11 @@ export function InvoicePageScanSheet({
           ? { manualReviewOverride: true, priceOverrideAuditNote: priceOverride.priceOverrideAuditNote }
           : {}),
       });
+      if (isDiscardedDraftResult(json.result)) {
+        throw new Error(
+          'This invoice was discarded from the queue. Scan it again if it still needs to be received.'
+        );
+      }
       if (json.committed !== true && json.success !== true) {
         throw new Error(typeof json.error === 'string' ? json.error : 'The invoice was not received.');
       }
@@ -1546,6 +1559,30 @@ export function InvoicePageScanSheet({
                 on each line before confirming.
               </p>
             ) : null
+          ) : null}
+          {(step === 'review' || step === 'scanning') &&
+          view?.draftId &&
+          (onSaveForLater || onScanAnother) ? (
+            <div className="mb-2 flex gap-2">
+              {onSaveForLater ? (
+                <Button
+                  variant="secondary"
+                  className="min-h-11 flex-1"
+                  onClick={() => onSaveForLater(view.draftId)}
+                >
+                  Save for later
+                </Button>
+              ) : null}
+              {onScanAnother ? (
+                <Button
+                  variant="secondary"
+                  className="min-h-11 flex-1"
+                  onClick={() => onScanAnother(view.draftId)}
+                >
+                  Save & scan another
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           <div className="flex gap-2">
             {step === 'choose' ? (

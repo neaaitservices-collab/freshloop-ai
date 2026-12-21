@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { YieldPricingDashboard } from '@/components/features/receive/YieldPricingDashboard';
@@ -50,6 +50,12 @@ import {
   type ReceivingDepartment,
 } from '@/lib/domains/inventory/receivingDepartment';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
+import { PendingInvoiceQueue } from '@/components/features/receive/PendingInvoiceQueue';
+import {
+  pendingDiscardMessage,
+  readPendingQueueResponse,
+  type PendingInvoiceQueueItem,
+} from '@/lib/domains/receiving/pendingInvoiceQueue';
 
 export function ReceiveScreen({
   initial,
@@ -61,10 +67,19 @@ export function ReceiveScreen({
   initialSuppliers?: SupplierRecord[];
 }) {
   const pageScanActive = Boolean(openScan?.pageScan);
+  const scanInProgress = pageScanActive && openScan?.pageScan?.scanStatus === 'scanning';
   const restoredLogs = openScan && !pageScanActive ? restoredScanLogs(openScan) : [];
   const openScanDraftId = openScan?.draftId?.trim() ?? '';
-  const [invoiceOpen, setInvoiceOpen] = useState(pageScanActive);
-  const [liveScan, setLiveScan] = useState<RestoredInvoiceScan | null>(openScan ?? null);
+  const [invoiceOpen, setInvoiceOpen] = useState(scanInProgress);
+  const [liveScan, setLiveScan] = useState<RestoredInvoiceScan | null>(
+    scanInProgress ? openScan ?? null : null
+  );
+  const [pending, setPending] = useState<PendingInvoiceQueueItem[]>([]);
+  const [pendingError, setPendingError] = useState<string | null>(null);
+  const [openingDraftId, setOpeningDraftId] = useState<string | null>(null);
+  const [discardingDraftId, setDiscardingDraftId] = useState<string | null>(null);
+  const [sheetKey, setSheetKey] = useState(0);
+  const freshStartNeeded = useRef(false);
   const [scannedLogs, setScannedLogs] = useState<ReceivingLog[]>(restoredLogs);
   const [scanNote, setScanNote] = useState<string | null>(
     restoredLogs.length ? SUPPLIER_REQUIRED_ERROR : null
@@ -84,6 +99,102 @@ export function ReceiveScreen({
   const [identityPhase, setIdentityPhase] = useState<InvoiceIdentityPhase>('idle');
   const [scanVendorName, setScanVendorName] = useState(restoredLogs.length ? openScan?.vendorName?.trim() ?? '' : '');
   const [dateDraft, setDateDraft] = useState('');
+
+  const refreshPending = useCallback(() => {
+    void fetch('/api/receiving-invoices/pending-drafts', { cache: 'no-store' })
+      .then(async (response) => {
+        const json = (await response.json()) as { success?: boolean; pending?: unknown };
+        if (!response.ok || !json.success) return;
+        setPending(readPendingQueueResponse(json));
+        setPendingError(null);
+      })
+      .catch(() => {
+        // Keep the previous list on failure.
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshPending();
+    const onInventory = () => refreshPending();
+    window.addEventListener('freshloop-inventory-updated', onInventory);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshPending();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshPending();
+    }, 30_000);
+    return () => {
+      window.removeEventListener('freshloop-inventory-updated', onInventory);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+    };
+  }, [refreshPending]);
+
+  const openPending = useCallback(
+    async (item: PendingInvoiceQueueItem) => {
+      setOpeningDraftId(item.draftId);
+      setPendingError(null);
+      try {
+        const response = await fetch(
+          `/api/receiving-invoices/pending-drafts?draftId=${encodeURIComponent(item.draftId)}`,
+          { cache: 'no-store' }
+        );
+        const json = (await response.json()) as {
+          success?: boolean;
+          draft?: RestoredInvoiceScan | null;
+        };
+        if (!response.ok || !json.success || !json.draft) {
+          setPendingError('That invoice was already received or discarded.');
+          refreshPending();
+          return;
+        }
+        setLiveScan(json.draft);
+        setSheetKey((key) => key + 1);
+        freshStartNeeded.current = true;
+        setInvoiceOpen(true);
+      } catch {
+        setPendingError('That invoice could not be opened. Try again.');
+      } finally {
+        setOpeningDraftId(null);
+      }
+    },
+    [refreshPending]
+  );
+
+  const discardPending = useCallback(
+    async (item: PendingInvoiceQueueItem) => {
+      setDiscardingDraftId(item.draftId);
+      setPendingError(null);
+      try {
+        const response = await fetch('/api/receiving-invoices/pending-drafts', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draftId: item.draftId }),
+        });
+        const json = (await response.json()) as { success?: boolean; error?: string };
+        if (response.ok && json.success) {
+          refreshPending();
+          if (liveScan?.draftId === item.draftId) setLiveScan(null);
+          return;
+        }
+        if (response.status === 404 || response.status === 409) {
+          setPendingError(pendingDiscardMessage(response.status));
+          refreshPending();
+          if (liveScan?.draftId === item.draftId) setLiveScan(null);
+          return;
+        }
+        setPendingError(
+          typeof json.error === 'string' ? json.error : pendingDiscardMessage(response.status)
+        );
+      } catch {
+        setPendingError(pendingDiscardMessage(500));
+      } finally {
+        setDiscardingDraftId(null);
+      }
+    },
+    [liveScan, refreshPending]
+  );
 
   const loadSuppliers = useCallback(() => {
     setSupplierLoadError(null);
@@ -373,11 +484,30 @@ export function ReceiveScreen({
           title="Price the delivery"
           description="Pick a line from the carousel, set yield and floor price, then save one item or the whole invoice."
           action={
-            <Button variant="success" className="w-full sm:w-auto py-3" onClick={() => setInvoiceOpen(true)}>
+            <Button
+              variant="success"
+              className="w-full sm:w-auto py-3"
+              onClick={() => {
+                if (freshStartNeeded.current) {
+                  freshStartNeeded.current = false;
+                  setLiveScan(null);
+                  setSheetKey((key) => key + 1);
+                }
+                setInvoiceOpen(true);
+              }}
+            >
               <FileText className="h-4 w-4" />
               Scan invoice
             </Button>
           }
+        />
+        <PendingInvoiceQueue
+          items={pending}
+          openingDraftId={openingDraftId}
+          discardingDraftId={discardingDraftId}
+          error={pendingError}
+          onOpen={(item) => void openPending(item)}
+          onDiscard={(item) => void discardPending(item)}
         />
         <Card className="mt-4 border-slate-800 bg-slate-900/40">
           <CardBody className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -488,14 +618,35 @@ export function ReceiveScreen({
         </div>
       </PageMain>
       <LazyInvoicePageScanSheet
+        key={sheetKey}
         open={invoiceOpen}
-        onClose={() => setInvoiceOpen(false)}
+        onClose={() => {
+          if (liveScan) freshStartNeeded.current = true;
+          setInvoiceOpen(false);
+        }}
         suppliers={suppliers}
         resume={liveScan}
-        onDiscarded={() => setLiveScan(null)}
+        onDiscarded={() => {
+          setLiveScan(null);
+          void refreshPending();
+        }}
         onReceived={(vendorName) => {
           setLiveScan(null);
           setScanNote(vendorName ? `${vendorName} was received.` : 'Invoice received.');
+          void refreshPending();
+        }}
+        onSaveForLater={() => {
+          freshStartNeeded.current = true;
+          setInvoiceOpen(false);
+          void refreshPending();
+          setScanNote('Invoice saved for later. Find it under Pending invoices.');
+        }}
+        onScanAnother={() => {
+          freshStartNeeded.current = false;
+          setLiveScan(null);
+          setSheetKey((key) => key + 1);
+          setInvoiceOpen(true);
+          void refreshPending();
         }}
         onSupplierCreated={rememberSupplier}
       />

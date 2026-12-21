@@ -8,6 +8,7 @@ import {
   type OcrDraftPayload,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { draftPostingBlockers } from '@/lib/domains/receiving/invoiceOcrDraft';
+import { PENDING_INVOICE_TTL_MS } from '@/lib/domains/receiving/pendingInvoiceQueue';
 import { selectInvoiceHeaderTotal } from '@/lib/domains/receiving/invoiceHeaderTotal';
 import {
   beginPageReread,
@@ -130,6 +131,15 @@ async function persist(id: string, payload: OcrDraftPayload): Promise<void> {
 async function loadOwned(staffId: string, draftId: string) {
   const row = await prisma.invoiceOcrDraft.findFirst({
     where: { id: draftId, staffId },
+    select: { id: true, payload: true, consumedAt: true, expiresAt: true },
+  });
+  return row;
+}
+
+/** Queue drafts are shared by every receiving staff member. */
+async function loadShared(draftId: string) {
+  const row = await prisma.invoiceOcrDraft.findFirst({
+    where: { id: draftId },
     select: { id: true, payload: true, consumedAt: true, expiresAt: true },
   });
   return row;
@@ -413,7 +423,7 @@ async function continueScan(runner: InvoicePageScanRunner, now: Date): Promise<S
     lines = draftLinesOf(existing.payload);
   } else {
     scan = initialPageScan(body.clientScanId, body.pageCount, iso(now));
-    const created = await saveInvoiceOcrDraft(runner.staffId, scanPayload(scan, []));
+    const created = await saveInvoiceOcrDraft(runner.staffId, scanPayload(scan, []), PENDING_INVOICE_TTL_MS);
     draftId = created.id;
   }
 
@@ -428,7 +438,7 @@ async function retryScan(runner: InvoicePageScanRunner, now: Date): Promise<Scan
   const body = invoicePageRetryBodySchema.parse(runner.body);
   const tooBig = imageTooLarge(body.page);
   if (tooBig) return { status: 413, body: { success: false, error: tooBig } };
-  const row = await loadOwned(runner.staffId, body.draftId);
+  const row = await loadShared(body.draftId);
   if (!row) return { status: 404, body: { success: false, error: 'Invoice scan was not found. Scan the invoice again.' } };
   if (row.consumedAt) return { status: 409, body: { success: false, error: 'This scan was already received.' } };
   if (row.expiresAt.getTime() < now.getTime()) {
@@ -470,7 +480,7 @@ async function retryScan(runner: InvoicePageScanRunner, now: Date): Promise<Scan
 
 async function undoScan(runner: InvoicePageScanRunner, now: Date): Promise<ScanResponse> {
   const body = invoicePageUndoBodySchema.parse(runner.body);
-  const row = await loadOwned(runner.staffId, body.draftId);
+  const row = await loadShared(body.draftId);
   if (!row) return { status: 404, body: { success: false, error: 'Invoice scan was not found. Scan the invoice again.' } };
   if (row.consumedAt) return { status: 409, body: { success: false, error: 'This scan was already received.' } };
   if (row.expiresAt.getTime() < now.getTime()) {
