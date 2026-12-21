@@ -29,6 +29,7 @@ import {
 } from '@/lib/domains/stats/adminWasteByDepartment';
 import { loadAdminSalesMargin } from '@/lib/domains/stats/adminSalesMargin';
 import { loadAdminSalesMarginByDepartment } from '@/lib/domains/stats/adminSalesMarginByDepartment';
+import { loadNetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdownLoader';
 import { mergeDepartmentStatsRows } from '@/lib/domains/stats/adminStatsProfitability';
 import {
   formatCardRangeLabel,
@@ -448,6 +449,7 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     countVariance,
     salesByDepartment,
     wasteSplitByDepartment,
+    netSalesBreakdown,
   ] = await Promise.all([
     loadPeriodRescueTotals(range),
     loadPeriodScrapTotals(range, scrapInputs),
@@ -467,6 +469,10 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     }),
     loadAdminWasteSplitByDepartment(range).catch((error: unknown) => {
       logServerError('store-stats.period-dept-waste-split', error);
+      return null;
+    }),
+    loadNetSalesBreakdown(range).catch((error: unknown) => {
+      logServerError('store-stats.period-net-sales-breakdown', error);
       return null;
     }),
   ]);
@@ -495,6 +501,7 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     countLossDollars: countVariance?.lossDollars ?? null,
     countGainDollars: countVariance?.gainDollars ?? null,
     statsByDepartment,
+    netSalesBreakdown,
   };
 }
 
