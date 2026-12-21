@@ -1556,6 +1556,8 @@ async function applyAdminShelfLocationDelta(
   );
 
   if (delta > 0) {
+    await lockProductInventory(tx, input.productId, input.location);
+    const priorOnHand = await getCurrentStock(input.productId, input.location, tx);
     const created = await tx.inventoryTransaction.create({
       data: {
         productId: input.productId,
@@ -1574,9 +1576,11 @@ async function applyAdminShelfLocationDelta(
       productId: input.productId,
       location: input.location,
       qty: delta,
+      priorOnHand,
       unitCostAtTime: input.unitCost,
       receiveReferenceId: input.referenceId,
       receiveTransactionId: created.id,
+      skipLock: true,
     });
     return;
   }
@@ -2333,6 +2337,12 @@ export async function postReceipt(input: {
     const receiptNotes = overrideNote
       ? `Received ${input.casesReceived} cases of ${input.itemName} Manager price override: ${overrideNote}`
       : `Received ${input.casesReceived} cases of ${input.itemName}`;
+    await lockProductInventory(tx, product.id, InventoryLocation.Retail_Floor);
+    const priorOnHand = await getCurrentStock(
+      product.id,
+      InventoryLocation.Retail_Floor,
+      tx
+    );
     const created = await tx.inventoryTransaction.create({
       data: {
         productId: product.id,
@@ -2352,10 +2362,12 @@ export async function postReceipt(input: {
       productId: product.id,
       location: InventoryLocation.Retail_Floor,
       qty: lineUnits,
+      priorOnHand,
       unitCostAtTime: Number(lineUnitCost.toFixed(4)),
       expirationDate,
       receiveReferenceId: referenceId,
       receiveTransactionId: created.id,
+      skipLock: true,
     });
     if (deliveryId && payloadHash) {
       await tx.receivingDelivery.create({
@@ -2498,6 +2510,8 @@ export async function postProductReceipt(
           : {}),
       },
     });
+    await lockProductInventory(tx, productId, toLocation);
+    const priorOnHand = await getCurrentStock(productId, toLocation, tx);
     const row = await tx.inventoryTransaction.create({
       data: {
         productId,
@@ -2517,10 +2531,12 @@ export async function postProductReceipt(
       productId,
       location: toLocation,
       qty: unitsAdded,
+      priorOnHand,
       unitCostAtTime: unitCost,
       expirationDate,
       receiveReferenceId: referenceId,
       receiveTransactionId: row.id,
+      skipLock: true,
     });
     const onHand = await getCurrentStock(productId, toLocation, tx);
     return {

@@ -15,6 +15,10 @@ import {
   formatLotShortfallMessage,
   type LocationOnHand,
 } from '@/lib/domains/inventory/lotShortfallMessage';
+import {
+  planTransferLotReconciliation,
+  reconcileArrivingLotQty,
+} from '@/lib/domains/inventory/negativeStockReconcile';
 
 export type LotTx = Prisma.TransactionClient;
 
@@ -202,6 +206,7 @@ export async function createLotOnReceive(
     receiveReferenceId?: string | null;
     receiveTransactionId?: string | null;
     skipLock?: boolean;
+    priorOnHand?: number;
   }
 ) {
   const qty = Number(Math.abs(input.qty).toFixed(4));
@@ -211,11 +216,15 @@ export async function createLotOnReceive(
   if (!input.skipLock) {
     await lockProductInventory(tx, input.productId, input.location);
   }
+  const qtyRemaining =
+    typeof input.priorOnHand === 'number'
+      ? reconcileArrivingLotQty({ qtyArriving: qty, priorOnHand: input.priorOnHand }).qtyRemaining
+      : qty;
   return tx.inventoryLot.create({
     data: {
       productId: input.productId,
       location: input.location,
-      qtyRemaining: qty,
+      qtyRemaining,
       unitCostAtTime: Number(input.unitCostAtTime.toFixed(4)),
       expirationDate: input.expirationDate ?? null,
       ...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
@@ -595,11 +604,15 @@ export async function transferLotsFifo(
     unitCost: input.unitCost,
   });
 
-  for (const alloc of allocations) {
+  await lockProductInventory(tx, input.productId, input.toLocation);
+  const priorToOnHand = await readLocationOnHand(tx, input.productId, input.toLocation);
+  const planned = planTransferLotReconciliation({ allocations, priorToOnHand });
+  for (const alloc of planned) {
     await createLotOnReceive(tx, {
       productId: input.productId,
       location: input.toLocation,
       qty: alloc.qty,
+      priorOnHand: alloc.absorbed > 0 ? -alloc.absorbed : 0,
       unitCostAtTime: alloc.unitCost,
       expirationDate: alloc.expirationDate,
       receiveReferenceId: input.receiveReferenceId ?? `XFER-${alloc.lotId.slice(0, 8)}`,

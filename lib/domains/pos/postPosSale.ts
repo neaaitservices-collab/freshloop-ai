@@ -127,6 +127,7 @@ async function postOnePosLine(
     provider: 'SQUARE';
     staffId: string;
     sale: PosSale;
+    allowNegativeStock?: boolean;
   }
 ): Promise<LineOutcome> {
   const { sale } = input;
@@ -239,6 +240,7 @@ async function postOnePosLine(
       soldAt: sale.soldAt,
       referenceId: ledgerKey,
       idempotencyKey: ledgerKey,
+      allowNegativeStock: input.allowNegativeStock,
       db: tx,
     });
     if (recorded.idempotent) return 'duplicate';
@@ -266,6 +268,7 @@ export async function postPosSales(input: {
   storeId: string;
   staffId: string;
   sales: PosSale[];
+  allowNegativeStock?: boolean;
   db?: PrismaClient;
 }): Promise<PostPosSalesResult> {
   const client = input.db ?? prisma;
@@ -283,6 +286,7 @@ export async function postPosSales(input: {
         provider: input.provider,
         staffId: input.staffId,
         sale,
+        allowNegativeStock: input.allowNegativeStock,
       });
       if (outcome === 'duplicate') alreadyPosted += 1;
       else if (outcome === 'refund') refunds += 1;

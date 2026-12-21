@@ -145,6 +145,7 @@ export async function syncSquareConnectionForStore(input: {
     storeId: input.storeId,
     staffId: input.staffId,
     sales: hydrated,
+    allowNegativeStock: true,
   });
 
   const advanceCursor = input.advanceCursor !== false;
