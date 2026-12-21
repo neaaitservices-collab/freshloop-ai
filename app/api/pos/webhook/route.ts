@@ -89,6 +89,7 @@ export async function POST(req: NextRequest) {
               location: line.location === InventoryLocation.Deli_Grab_N_Go ? 'deli' : 'floor',
               unitPriceOverride: line.unitPrice ?? undefined,
               referenceId: externalRef,
+              allowNegativeStock: true,
               db,
             })
           );

@@ -4,7 +4,11 @@ import { prisma } from '@/lib/db/prisma';
 import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
-import { InventoryLedgerError, getMovingAverageCostMap } from '@/lib/domains/inventory/ledger';
+import {
+  InventoryLedgerError,
+  getCurrentStock,
+  getMovingAverageCostMap,
+} from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import {
   ledgerQtyCasesFields,
@@ -800,6 +804,12 @@ export async function executeManufacturingBatch(
         splitFactor: outputPack.splitFactor,
         packUnit: dbRecipe.outputProduct.yieldUnit?.abbreviation ?? 'each',
       });
+      await lockProductInventory(tx, recipeForBatch.outputProductId, LOC_DELI);
+      const priorDeliOnHand = await getCurrentStock(
+        recipeForBatch.outputProductId,
+        LOC_DELI,
+        tx
+      );
       const outputRow = await tx.inventoryTransaction.create({
         data: {
           productId: recipeForBatch.outputProductId,
@@ -827,10 +837,12 @@ export async function executeManufacturingBatch(
         productId: recipeForBatch.outputProductId,
         location: LOC_DELI,
         qty: outputSellableQty,
+        priorOnHand: priorDeliOnHand,
         unitCostAtTime: postedUnitOutputCost,
         expirationDate,
         receiveReferenceId: batchReferenceId,
         receiveTransactionId: outputRow.id,
+        skipLock: true,
       });
       const departmentIds = await loadDepartmentCodeMap(tx);
       const suggestedPrices = suggestRecipeRetailPrices(postedUnitOutputCost);

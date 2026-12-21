@@ -10,6 +10,7 @@ import {
   type DepartmentWriteRef,
 } from '@/lib/domains/inventory/departmentWrite';
 import { excludeVolumetricScrapFromStock, InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import { planBatchReceiptLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 import { DEFAULT_PAR_CASES, normalizeParCases } from '@/lib/domains/inventory/parLevel';
 import {
@@ -479,6 +480,35 @@ export async function postInvoiceReceiptBatch(
       notes: `Received ${line.post.casesReceived} cases of ${line.post.itemName}`,
     };
   });
+  const priorFloorSums = await tx.inventoryTransaction.groupBy({
+    by: ['productId'],
+    where: {
+      AND: [
+        excludeVolumetricScrapFromStock(),
+        {
+          productId: { in: productIds },
+          OR: [
+            { toLocation: InventoryLocation.Retail_Floor, qtyChange: { gt: 0 } },
+            { fromLocation: InventoryLocation.Retail_Floor, qtyChange: { lt: 0 } },
+          ],
+        },
+      ],
+    },
+    _sum: { qtyChange: true },
+  });
+  const priorFloorOnHand = new Map(
+    priorFloorSums.map((row) => [
+      row.productId,
+      Number((row._sum.qtyChange ?? 0).toFixed(4)),
+    ])
+  );
+  const plannedLots = planBatchReceiptLotReconciliation(
+    work.map((line) => ({
+      productId: productFor(line.index).id,
+      qtyArriving: line.unitsAdded,
+    })),
+    priorFloorOnHand
+  );
   const transactions = await orConfirmAgain(
     () =>
       tx.inventoryTransaction.createManyAndReturn({
@@ -492,7 +522,7 @@ export async function postInvoiceReceiptBatch(
   );
 
   await tx.inventoryLot.createMany({
-    data: work.map((line) => {
+    data: work.map((line, idx) => {
       const product = productFor(line.index);
       const referenceId = `recv:${line.deliveryId}`;
       const transactionId = transactionByRef.get(referenceId);
@@ -506,11 +536,19 @@ export async function postInvoiceReceiptBatch(
         packUnit: line.post.retailUnit,
       });
       const casesReceived = Number(line.post.casesReceived.toFixed(6));
+      const planned = plannedLots[idx];
+      const lotQtyRemaining = planned ? planned.qtyRemaining : line.unitsAdded;
+      const lotCases =
+        lotQtyRemaining === line.unitsAdded
+          ? casesReceived
+          : line.unitsAdded > 0
+            ? Number((casesReceived * (lotQtyRemaining / line.unitsAdded)).toFixed(6))
+            : 0;
       return {
         productId: product.id,
         location: InventoryLocation.Retail_Floor,
-        qtyRemaining: line.unitsAdded,
-        ...ledgerQtyCasesFields(casesReceived, snapshot),
+        qtyRemaining: lotQtyRemaining,
+        ...ledgerQtyCasesFields(lotCases, snapshot),
         unitCostAtTime: Number(line.unitCost.toFixed(4)),
         expirationDate: new Date(now + shelfDays * 24 * 60 * 60 * 1000),
         receiveReferenceId: referenceId,

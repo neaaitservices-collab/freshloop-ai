@@ -1,8 +1,13 @@
 import { InventoryLocation, TransactionType } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import { InventoryLedgerError, getCurrentStock } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { createLotOnReceive, consumeLotsFifo, type LotTx } from '@/lib/domains/inventory/lots';
+import {
+  createLotOnReceive,
+  consumeLotsFifo,
+  lockProductInventory,
+  type LotTx,
+} from '@/lib/domains/inventory/lots';
 import {
   ledgerQtyCasesFields,
   normalizeProductPackFields,
@@ -107,6 +112,8 @@ export async function postCountGainPair(
   const packUnit = product.yieldMeasureUnit ?? product.packMeasureUnit ?? 'units';
   const gainRef = `${input.referenceId}-gain`;
   const lossSide = signedCaseDeltaFromSellableQty(-input.qty, pack, packUnit);
+  await lockProductInventory(tx, input.productId, input.location);
+  const priorOnHand = await getCurrentStock(input.productId, input.location, tx);
   const created = await tx.inventoryTransaction.create({
     data: {
       productId: input.productId,
@@ -125,9 +132,11 @@ export async function postCountGainPair(
     productId: input.productId,
     location: input.location,
     qty: input.qty,
+    priorOnHand,
     unitCostAtTime: input.unitCost,
     receiveReferenceId: gainRef,
     receiveTransactionId: created.id,
+    skipLock: true,
   });
   await tx.inventoryTransaction.create({
     data: {

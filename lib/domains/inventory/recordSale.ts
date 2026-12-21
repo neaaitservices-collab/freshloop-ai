@@ -2,6 +2,7 @@ import { InventoryLocation, Prisma, TransactionType } from '@prisma/client';
 import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { consumeLotsFifo, lockProductInventory } from '@/lib/domains/inventory/lots';
+import { planNegativeSaleLotConsumption } from '@/lib/domains/inventory/negativeStockReconcile';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import { priceImportedLine, priceProductSale } from '@/lib/domains/inventory/saleRevenue';
 import { claimProductSaleReplay } from '@/lib/domains/inventory/saleIdempotency';
@@ -50,6 +51,8 @@ export async function recordProductSale(input: {
   idempotencyKey?: string;
   /** Join a caller-owned transaction (POS webhook batch). Caller invalidates caches after commit. */
   db?: Prisma.TransactionClient;
+  /** Allow POS sales to drive ledger on-hand negative when stock has not been received yet. */
+  allowNegativeStock?: boolean;
 }): Promise<RecordSaleResult> {
   const qty = Number(input.quantity);
   if (!Number.isFinite(qty) || qty <= 0) {
@@ -108,16 +111,25 @@ export async function recordProductSale(input: {
     }
     await lockProductInventory(db, product.id);
     const available = await getCurrentStock(product.id, location, db);
-    if (available + 0.0001 < qty) {
+    const salePlan = planNegativeSaleLotConsumption({
+      available,
+      qty,
+      allowNegativeStock: input.allowNegativeStock === true,
+    });
+    if (!salePlan.canProceed) {
       throw new Error(
         `Insufficient stock at ${location.replace(/_/g, ' ')}: need ${qty}, have ${available}.`
       );
     }
-    await consumeLotsFifo(db, {
-      productId: product.id,
-      location,
-      qty,
-    });
+    if (salePlan.lotQtyToConsume > 0.0001) {
+      await consumeLotsFifo(db, {
+        productId: product.id,
+        location,
+        qty: salePlan.lotQtyToConsume,
+        allowShort: input.allowNegativeStock === true,
+        skipLock: true,
+      });
+    }
     return db.inventoryTransaction.create({
       data: {
         productId: product.id,
