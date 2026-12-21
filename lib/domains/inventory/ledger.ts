@@ -14,7 +14,13 @@ import {
   SaleReplayUnavailableError,
 } from '@/lib/domains/inventory/saleIdempotency';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
-import { consumeLotsFifo, createLotOnReceive, LotAllocationError } from '@/lib/domains/inventory/lots';
+import {
+  consumeLotsFifo,
+  createLotOnReceive,
+  lockProductInventory,
+  LotAllocationError,
+} from '@/lib/domains/inventory/lots';
+import { planTransferLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import {
   computeWastePct,
   kpiLookbackRange,
@@ -1032,7 +1038,18 @@ export async function transferOnHandForCatalogMerge(
     unitCost,
   });
 
-  for (const alloc of allocations) {
+  await lockProductInventory(tx, input.primaryProductId, input.location);
+  const priorPrimaryOnHand = await getCurrentStock(
+    input.primaryProductId,
+    input.location,
+    tx
+  );
+  const planned = planTransferLotReconciliation({
+    allocations,
+    priorToOnHand: priorPrimaryOnHand,
+  });
+
+  for (const alloc of planned) {
     const sliceQty = alloc.qty;
     const expirationDate =
       alloc.expirationDate ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -1058,10 +1075,12 @@ export async function transferOnHandForCatalogMerge(
       productId: input.primaryProductId,
       location: input.location,
       qty: sliceQty,
+      priorOnHand: alloc.absorbed > 0 ? -alloc.absorbed : 0,
       unitCostAtTime: unitCost,
       expirationDate,
       receiveReferenceId: input.referenceId,
       receiveTransactionId: outTx.id,
+      skipLock: true,
     });
 
     await tx.inventoryTransaction.create({

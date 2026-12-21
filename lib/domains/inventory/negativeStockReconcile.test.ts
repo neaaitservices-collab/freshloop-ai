@@ -180,3 +180,36 @@ test('POS paths pass allowNegativeStock; manual sales and CSV import do not', ()
   assert.equal(salesRoute.includes('allowNegativeStock'), false);
   assert.equal(csv.includes('allowNegativeStock'), false);
 });
+
+test('remaining createLotOnReceive callers wire priorOnHand under lock', () => {
+  const countApprove = fs.readFileSync(
+    path.join(root, 'lib/domains/inventory/countSessions/countSessionApprove.ts'),
+    'utf8'
+  );
+  const gainFn = countApprove.slice(
+    countApprove.indexOf('export async function postCountGainPair'),
+    countApprove.indexOf('export async function approveCountSession')
+  );
+  assert.match(gainFn, /lockProductInventory/);
+  assert.match(gainFn, /getCurrentStock/);
+  assert.match(gainFn, /priorOnHand/);
+  assert.ok(gainFn.indexOf('priorOnHand') < gainFn.indexOf('createLotOnReceive'));
+
+  const executeBatch = fs.readFileSync(
+    path.join(root, 'lib/domains/manufacturing/executeBatch.ts'),
+    'utf8'
+  );
+  assert.match(executeBatch, /lockProductInventory\(tx, recipeForBatch\.outputProductId, LOC_DELI\)/);
+  assert.match(executeBatch, /priorDeliOnHand/);
+  assert.match(executeBatch, /priorOnHand: priorDeliOnHand/);
+
+  const ledger = fs.readFileSync(path.join(root, 'lib/domains/inventory/ledger.ts'), 'utf8');
+  const mergeFn = ledger.slice(
+    ledger.indexOf('export async function transferOnHandForCatalogMerge'),
+    ledger.indexOf('export async function relinkMergedCatalogProductMetadata')
+  );
+  assert.match(mergeFn, /planTransferLotReconciliation/);
+  assert.match(mergeFn, /lockProductInventory\(tx, input\.primaryProductId/);
+  assert.match(mergeFn, /getCurrentStock/);
+  assert.match(mergeFn, /priorOnHand: alloc\.absorbed > 0 \? -alloc\.absorbed : 0/);
+});
