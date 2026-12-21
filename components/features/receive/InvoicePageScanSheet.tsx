@@ -63,6 +63,7 @@ import {
   type NewSupplierMatchCheck,
   type NewSupplierPresetLine,
 } from '@/lib/domains/receiving/newSupplierLines';
+import { newSupplierOnNote, planAfterSupplierCreated, showNewSupplierToggle } from '@/lib/domains/receiving/oneStepNewSupplier';
 import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
 import {
   isInvoiceLevelBlocker,
@@ -285,11 +286,12 @@ export function InvoicePageScanSheet({
   const applyPresetToView = (
     current: ScanView,
     checks: ReadonlyArray<NewSupplierMatchCheck | boolean>,
-    baselineLines?: ReviewLine[]
+    baselineLines?: ReviewLine[],
+    supplierName?: string
   ) => {
     const source = baselineLines ?? current.lines;
     const preset = applyNewSupplierPreset(
-      source.map((line) => reviewToPreset(line, supplierNameForPreset())),
+      source.map((line) => reviewToPreset(line, supplierName ?? supplierNameForPreset())),
       checks,
       true
     );
@@ -310,7 +312,7 @@ export function InvoicePageScanSheet({
     });
   };
 
-  const setNewSupplierMode = (enabled: boolean) => {
+  const setNewSupplierMode = (enabled: boolean, supplierName?: string) => {
     if (!view) {
       setNewSupplier(enabled);
       return;
@@ -320,7 +322,8 @@ export function InvoicePageScanSheet({
       applyPresetToView(
         view,
         view.lines.map((_, index) => matchCheck[index] ?? 'pending'),
-        view.lines
+        view.lines,
+        supplierName
       );
     } else if (supplierBaseline) {
       rememberView({ ...view, lines: supplierBaseline.lines });
@@ -768,6 +771,9 @@ export function InvoicePageScanSheet({
       }
       setSupplierId(json.supplier.id);
       onSupplierCreated?.(json.supplier);
+      if (planAfterSupplierCreated({ newSupplier }).enablePreset) {
+        setNewSupplierMode(true, json.supplier.name);
+      }
     } catch {
       setError('Could not add that supplier. Check the connection and try again.');
     } finally {
@@ -1146,14 +1152,19 @@ export function InvoicePageScanSheet({
                 </div>
               ) : null}
               <SupplierSelect suppliers={suppliers} value={supplierId} onChange={setSupplierId} label="Supplier" />
-              <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-slate-100">
-                <input
-                  type="checkbox"
-                  checked={newSupplier}
-                  onChange={(event) => setNewSupplierMode(event.target.checked)}
-                />
-                New supplier
-              </label>
+              {showNewSupplierToggle({ supplierId, newSupplier }) ? (
+                <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-slate-100">
+                  <input
+                    type="checkbox"
+                    checked={newSupplier}
+                    onChange={(event) => setNewSupplierMode(event.target.checked)}
+                  />
+                  New supplier
+                </label>
+              ) : null}
+              {newSupplierOnNote({ newSupplier }) ? (
+                <p className="text-xs font-semibold text-emerald-200">{newSupplierOnNote({ newSupplier })}</p>
+              ) : null}
               {suggestNewSupplier({
                 vendorName: view.vendorName,
                 supplierKnown: Boolean(supplierId),
