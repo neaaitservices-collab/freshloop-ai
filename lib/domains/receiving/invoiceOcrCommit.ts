@@ -357,12 +357,16 @@ export function assertDraftLinesCommittable(
   );
 }
 
-export async function saveInvoiceOcrDraft(staffId: string, payload: OcrDraftPayload) {
+export async function saveInvoiceOcrDraft(
+  staffId: string,
+  payload: OcrDraftPayload,
+  ttlMs: number = OCR_DRAFT_TTL_MS
+) {
   return prisma.invoiceOcrDraft.create({
     data: {
       staffId,
       payload: payload as unknown as Prisma.InputJsonValue,
-      expiresAt: new Date(Date.now() + OCR_DRAFT_TTL_MS),
+      expiresAt: new Date(Date.now() + ttlMs),
     },
     select: { id: true },
   });
