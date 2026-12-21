@@ -388,7 +388,7 @@ test('count request due date round-trips and due logic uses stored calendar day'
 
   await ensureStoreRow();
   const staffId = `date-roundtrip-${Date.now()}`;
-  const dueYmd = '2026-12-20';
+  const dueYmd = torontoToday();
   assert.ok(dueYmd >= torontoToday());
 
   setManagerStaffTestAuth(async () => user('STORE_MANAGER', staffId));
