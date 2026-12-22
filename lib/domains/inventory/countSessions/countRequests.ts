@@ -608,6 +608,9 @@ export async function linkCountSessionToRequest(
   tx: LotTx,
   input: { sessionId: string; requestId: string; scope: CountRequestScope }
 ): Promise<void> {
+  await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM count_requests WHERE id = ${input.requestId} FOR UPDATE
+  `;
   const request = await tx.countRequest.findUnique({
     where: { id: input.requestId },
     select: { status: true, countSessionId: true, scope: true, storeId: true },
