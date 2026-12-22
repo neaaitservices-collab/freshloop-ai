@@ -1,3 +1,5 @@
+export const COUNT_WHOLE_STORE_VALUE = '__WHOLE_STORE__';
+
 export type CountDepartmentChoice = { code: string; label: string };
 
 export function countPickerDepartments(

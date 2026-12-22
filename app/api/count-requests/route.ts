@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
       dueDate: body.dueDate,
       scope: body.scope,
       departments: body.scope === 'DEPARTMENTS' ? body.departments : undefined,
+      assignedStaffIds: body.assignedStaffIds,
       note: body.note ?? null,
     });
     return NextResponse.json({ success: true, request: requestRow });

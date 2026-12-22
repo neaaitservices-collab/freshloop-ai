@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   countHistoryDateLabel,
   countHistoryScopeLabel,
+  countRequestDueDateLabel,
+  countRequestScopeLabel,
 } from '@/lib/domains/inventory/countSessions/countHistoryLabel';
 
 test('countHistoryScopeLabel prefers location, then department, then fallback', () => {
@@ -24,6 +26,28 @@ test('countHistoryScopeLabel prefers location, then department, then fallback', 
     'Fresh Produce Aisle'
   );
   assert.equal(countHistoryScopeLabel({ scopeLocation: null, scopeDepartment: null }), 'Department');
+});
+
+test('countRequestDueDateLabel formats Toronto calendar day without year', () => {
+  assert.equal(countRequestDueDateLabel('2026-12-22'), 'Dec 22');
+  assert.equal(countRequestDueDateLabel('2026-01-05'), 'Jan 5');
+});
+
+test('countRequestScopeLabel resolves whole store, single department, and lists', () => {
+  assert.equal(countRequestScopeLabel({ scope: 'STORE', departments: [] }), 'Whole store');
+  assert.equal(
+    countRequestScopeLabel({ scope: 'DEPARTMENTS', departments: ['DAIRY'] }),
+    'Dairy'
+  );
+  const names = new Map([['BEER_ALCOHOL', 'Beer & Alcohol']]);
+  assert.equal(
+    countRequestScopeLabel({ scope: 'DEPARTMENTS', departments: ['BEER_ALCOHOL'] }, names),
+    'Beer & Alcohol'
+  );
+  assert.equal(
+    countRequestScopeLabel({ scope: 'DEPARTMENTS', departments: ['PRODUCE', 'DAIRY'] }),
+    'Produce, Dairy'
+  );
 });
 
 test('countHistoryDateLabel picks status-appropriate timestamp and formats Toronto time', () => {

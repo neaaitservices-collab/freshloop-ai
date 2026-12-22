@@ -3,6 +3,8 @@ import { isValidYmd, torontoToday } from '@/lib/domains/stats/storeTime';
 
 import { countDepartmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 
+const assignedStaffIdSchema = z.string().trim().min(1).max(128);
+
 export const countRequestCreateSchema = z
   .object({
     dueDate: z
@@ -13,6 +15,7 @@ export const countRequestCreateSchema = z
       .refine((value) => value >= torontoToday(), 'dueDate cannot be before today in Toronto.'),
     scope: z.enum(['STORE', 'DEPARTMENTS']),
     departments: z.array(countDepartmentCodeSchema).optional(),
+    assignedStaffIds: z.array(assignedStaffIdSchema).max(50).optional(),
     note: z.union([z.string().trim().max(500), z.null()]).optional(),
   })
   .strict()
@@ -38,3 +41,9 @@ export const countRequestCreateSchema = z
   });
 
 export const countRequestIdParamSchema = z.string().trim().min(1).max(128);
+
+export const countRequestStartSchema = z
+  .object({
+    scopeDepartment: countDepartmentCodeSchema.optional(),
+  })
+  .strict();

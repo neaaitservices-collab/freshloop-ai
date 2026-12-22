@@ -1,6 +1,10 @@
-import { resolveDepartmentName } from '@/lib/domains/catalog/departmentLabels';
+import type { CountRequestScope } from '@prisma/client';
+import {
+  formatDepartmentList,
+  resolveDepartmentName,
+} from '@/lib/domains/catalog/departmentLabels';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
-import { formatTorontoDateTime } from '@/lib/domains/stats/storeTime';
+import { formatCardRangeLabel, formatTorontoDateTime } from '@/lib/domains/stats/storeTime';
 
 export function countHistoryScopeLabel(
   session: { scopeLocation: string | null; scopeDepartment: string | null },
@@ -11,6 +15,20 @@ export function countHistoryScopeLabel(
     return resolveDepartmentName(session.scopeDepartment, names);
   }
   return 'Department';
+}
+
+export function countRequestDueDateLabel(dueDateYmd: string): string {
+  return formatCardRangeLabel(dueDateYmd, dueDateYmd);
+}
+
+export function countRequestScopeLabel(
+  request: { scope: CountRequestScope; departments: string[] },
+  names?: ReadonlyMap<string, string>
+): string {
+  if (request.scope === 'STORE') return 'Whole store';
+  const departments = request.departments;
+  if (departments.length === 1) return resolveDepartmentName(departments[0]!, names);
+  return formatDepartmentList(departments, names);
 }
 
 export function countHistoryDateLabel(session: {
