@@ -34,10 +34,10 @@ test('an unclear receiving line blocks the whole save until a department is pick
   }
   setReceivingStaffTestAuth(async () => ({
     id: 'staff-voice',
-    name: 'Clerk',
-    email: 'clerk@example.com',
-    role: 'RECEIVING_CLERK',
-    position: 'Receiver',
+    name: 'Manager',
+    email: 'manager@example.com',
+    role: 'STORE_MANAGER',
+    position: 'Staff',
     hourlyRate: null,
   }));
   const stamp = `dept-${Date.now()}`;
@@ -67,6 +67,32 @@ test('an unclear receiving line blocks the whole save until a department is pick
       await prisma.product.deleteMany({ where: { id: { in: productIds } } });
     }
   });
+
+  setReceivingStaffTestAuth(async () => ({
+    id: 'staff-voice',
+    name: 'Clerk',
+    email: 'clerk@example.com',
+    role: 'RECEIVING_CLERK',
+    position: 'Receiver',
+    hourlyRate: null,
+  }));
+  const clerkBlocked = await POST(
+    new NextRequest('http://localhost/api/receiving-logs/batch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ items: [line(milk, milkId), line(gadget, gadgetId)] }),
+    })
+  );
+  assert.equal(clerkBlocked.status, 403);
+  assert.equal(await prisma.product.count({ where: { name: { in: [milk, gadget] } } }), 0);
+  setReceivingStaffTestAuth(async () => ({
+    id: 'staff-voice',
+    name: 'Manager',
+    email: 'manager@example.com',
+    role: 'STORE_MANAGER',
+    position: 'Staff',
+    hourlyRate: null,
+  }));
 
   const blocked = await POST(
     new NextRequest('http://localhost/api/receiving-logs/batch', {

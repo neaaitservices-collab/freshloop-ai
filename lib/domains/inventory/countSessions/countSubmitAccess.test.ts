@@ -68,12 +68,12 @@ test('count session PATCH route: submit for operational staff; assign/approve ma
   assert.match(patch, /body\.action === 'assign'/);
   assert.match(patch, /body\.action === 'submit'/);
   const assignBlock = patch.slice(patch.indexOf("body.action === 'assign'"));
-  assert.match(assignBlock, /requireManagerStaff\(\)/);
+  assert.match(assignBlock, /requireInventoryManagerStaff\(\)/);
   const afterSubmit = patch.slice(patch.indexOf("body.action === 'submit'"));
-  const approveSection = afterSubmit.slice(afterSubmit.indexOf('requireManagerStaff'));
+  const approveSection = afterSubmit.slice(afterSubmit.indexOf('requireInventoryManagerStaff'));
   assert.match(approveSection, /approveCountSession/);
   const deleteFn = source.slice(source.indexOf('export async function DELETE'));
-  assert.match(deleteFn, /requireManagerStaff\(\)/);
+  assert.match(deleteFn, /requireInventoryManagerStaff\(\)/);
 });
 
 test('CountSessionWorkspace: submit visibility and staff confirmation banner', () => {
