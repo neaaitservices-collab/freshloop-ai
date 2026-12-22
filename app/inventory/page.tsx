@@ -6,7 +6,7 @@ import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
 import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettings';
 import { getPlatformSettingsRsc, getStockLevelsRsc } from '@/lib/domains/serverDataCache';
-import { isManager } from '@/lib/utils/roles';
+import { canManageInventory } from '@/lib/utils/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,14 +35,14 @@ export default async function InventoryPage() {
       <FreshSessionSync user={user} />
       <Suspense
         fallback={
-          isManager(user.role) ? (
+          canManageInventory(user.role) ? (
             <CaseBoard levels={null} showReceipt storePullDays={skeletonPullDays} />
           ) : (
             <InventoryRoute levels={null} storePullDays={skeletonPullDays} />
           )
         }
       >
-        <LiveInventory settingsPromise={settingsPromise} isManagerRole={isManager(user.role)} />
+        <LiveInventory settingsPromise={settingsPromise} isManagerRole={canManageInventory(user.role)} />
       </Suspense>
     </>
   );

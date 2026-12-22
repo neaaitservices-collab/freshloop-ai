@@ -18,7 +18,7 @@ import {
   parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
-import { isManager } from '@/lib/utils/roles';
+import { canManageInventory } from '@/lib/utils/roles';
 
 type StaffPickerUser = {
   id: string;
@@ -71,7 +71,7 @@ function AssignEmployeesChecklist({
 export default function InventoryCountsPage() {
   const router = useRouter();
   const { activeUser } = useRole();
-  const manager = Boolean(activeUser && isManager(activeUser.role));
+  const manager = Boolean(activeUser && canManageInventory(activeUser.role));
   const floorStaff = activeUser?.role === 'FLOOR_STAFF';
   const canStartCount = Boolean(activeUser && canStartCountSession(activeUser.role));
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);

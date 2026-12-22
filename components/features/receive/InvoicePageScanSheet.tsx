@@ -81,7 +81,7 @@ import {
   type OcrPageImage,
 } from '@/lib/utils/prepareImageForOcr';
 import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
-import { isManager } from '@/lib/utils/roles';
+import { canPostReceiving } from '@/lib/utils/roles';
 
 type Step = 'choose' | 'pages' | 'scanning' | 'review';
 
@@ -172,7 +172,8 @@ export function InvoicePageScanSheet({
   const router = useRouter();
   const titleId = useId();
   const { activeUser } = useRole();
-  const manager = Boolean(activeUser && isManager(activeUser.role));
+  const canPost = Boolean(activeUser && canPostReceiving(activeUser.role));
+  const manager = canPost;
   const departmentOptions = useDepartmentOptions();
   const knownDepartmentCodes = React.useMemo(
     () => new Set(departmentOptions.map((row) => row.code)),
@@ -1595,6 +1596,11 @@ export function InvoicePageScanSheet({
               ) : null}
             </div>
           ) : null}
+          {step === 'review' && !canPost ? (
+            <p className="mb-2 text-xs text-slate-300">
+              Queued for Inventory manager — stock posts after review.
+            </p>
+          ) : null}
           <div className="flex gap-2">
             {step === 'choose' ? (
               <Button variant="secondary" className="w-full" onClick={onClose}>
@@ -1629,16 +1635,26 @@ export function InvoicePageScanSheet({
                       : `Continue scan · ${continuable.length} ${continuable.length === 1 ? 'page' : 'pages'}`}
                   </Button>
                 ) : null}
-                <Button variant="secondary" className={continuable.length > 0 ? '' : 'w-full'} disabled={working} onClick={() => void discardScan()}>
-                  Discard scan
-                </Button>
+                {canPost ? (
+                  <Button
+                    variant="secondary"
+                    className={continuable.length > 0 ? '' : 'w-full'}
+                    disabled={working}
+                    onClick={() => void discardScan()}
+                  >
+                    Discard scan
+                  </Button>
+                ) : null}
               </>
             ) : null}
             {step === 'review' ? (
               <>
-                <Button variant="secondary" className="min-h-11" disabled={working} onClick={() => void discardScan()}>
-                  Discard scan
-                </Button>
+                {canPost ? (
+                  <Button variant="secondary" className="min-h-11" disabled={working} onClick={() => void discardScan()}>
+                    Discard scan
+                  </Button>
+                ) : null}
+                {canPost ? (
                 <Button
                   className="flex-1 min-h-11 bg-emerald-400 text-slate-950 hover:bg-emerald-300"
                   disabled={!supplierId || working || hardBlock || view?.status !== 'ready' || confirmBlocked}
@@ -1656,6 +1672,7 @@ export function InvoicePageScanSheet({
                   {working ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                   Confirm invoice
                 </Button>
+                ) : null}
               </>
             ) : null}
           </div>

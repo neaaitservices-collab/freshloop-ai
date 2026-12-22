@@ -20,9 +20,14 @@ export const STAFF_POSITIONS: readonly StaffPosition[] = [
     access: 'Run the store: staff, orders, operations, receive, inventory, production, and voice.',
   },
   {
+    label: 'Inventory',
+    role: 'INVENTORY_MANAGER',
+    access: 'Post invoices, manage inventory, approve counts, and place orders.',
+  },
+  {
     label: 'Back door',
     role: 'RECEIVING_CLERK',
-    access: 'Receive deliveries and update stock.',
+    access: 'Scan deliveries into the pending queue and view stock.',
   },
   {
     label: 'Produce floor',
@@ -42,7 +47,11 @@ export function positionByLabel(label: string): StaffPosition | undefined {
 }
 
 export function positionForRole(role: RoleName): StaffPosition {
-  return STAFF_POSITIONS.find((position) => position.role === role) ?? STAFF_POSITIONS[3];
+  return (
+    STAFF_POSITIONS.find((position) => position.role === role) ??
+    STAFF_POSITIONS.find((position) => position.role === 'FLOOR_STAFF') ??
+    STAFF_POSITIONS[0]
+  );
 }
 
 /** Catalog position for a person, including older free-text titles that still have a role. */

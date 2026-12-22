@@ -896,10 +896,10 @@ test('posting with resolutions.invoiceDate clears the ambiguous-date block', asy
 test('POST /api/receiving-logs/batch rejects a browser invoice copy with no draft', async (t) => {
   setReceivingStaffTestAuth(async () => ({
     id: 'clerk-1',
-    name: 'Clerk',
-    email: 'clerk@example.com',
-    role: 'RECEIVING_CLERK',
-    position: 'Receiver',
+    name: 'Manager',
+    email: 'manager@example.com',
+    role: 'STORE_MANAGER',
+    position: 'Staff',
     hourlyRate: null,
   }));
   t.after(() => setReceivingStaffTestAuth(null));
@@ -919,4 +919,24 @@ test('POST /api/receiving-logs/batch rejects a browser invoice copy with no draf
   assert.equal(body.success, false);
   assert.equal(body.code, 'OCR_DRAFT_REQUIRED');
   assert.match(body.error ?? '', /browser copy/i);
+  setReceivingStaffTestAuth(async () => ({
+    id: 'clerk-1',
+    name: 'Clerk',
+    email: 'clerk@example.com',
+    role: 'RECEIVING_CLERK',
+    position: 'Receiver',
+    hourlyRate: null,
+  }));
+  const clerkResponse = await postReceivingBatch(
+    new NextRequest('http://localhost:3000/api/receiving-logs/batch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        invoiceOcr: true,
+        supplierId: 'sup-1',
+        items: [browserCopy({ casesReceived: 99, caseCost: 0.01 })],
+      }),
+    })
+  );
+  assert.equal(clerkResponse.status, 403);
 });

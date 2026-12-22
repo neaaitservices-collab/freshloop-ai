@@ -17,7 +17,7 @@ test('a zero-quantity line does not reject the rest of the receiving batch', asy
     id: 'recv-zero',
     name: 'Clerk',
     email: 'clerk@example.com',
-    role: 'RECEIVING_CLERK',
+    role: 'INVENTORY_MANAGER',
     position: 'Receiver',
     hourlyRate: null,
   }));

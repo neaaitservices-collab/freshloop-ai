@@ -14,7 +14,8 @@ import {
 } from '@/lib/domains/receiving/receivingLogPost';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireReceivingStaff } from '@/lib/auth/guardRoute';
+import { requireReceivingPostStaff } from '@/lib/auth/guardRoute';
+import { canPostReceiving } from '@/lib/utils/roles';
 import {
   isInvoiceOcrReceiveRequest,
   receiveAcceptedInvoiceOcr,
@@ -33,7 +34,7 @@ const receivingBatchRequestSchema = z
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireReceivingStaff();
+    const actor = await requireReceivingPostStaff();
     const limited = assertHotPathRateLimit(actor.id, 'receivingPost');
     if (limited) return limited;
 
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
     if (isInvoiceOcrReceiveRequest(body)) {
       const outcome = await receiveAcceptedInvoiceOcr({
         actorId: actor.id,
-        actorIsManager: actor.role === 'ADMIN' || actor.role === 'STORE_MANAGER',
+        actorIsManager: canPostReceiving(actor.role),
         body: body as Record<string, unknown>,
       });
       if (!outcome.ok) {

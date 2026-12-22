@@ -94,7 +94,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(anonymous.status, 401);
 
-  const asRole = (role: 'RECEIVING_CLERK' | 'STORE_MANAGER') => {
+  const asRole = (role: 'RECEIVING_CLERK' | 'STORE_MANAGER' | 'INVENTORY_MANAGER') => {
     setReceivingStaffTestAuth(async () => ({
       id: clerk.id,
       name: clerk.name,
@@ -119,6 +119,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   assert.equal(first.status, 200);
   const firstLine = (first.body.lines as { deliveryId: string }[])[0]?.deliveryId;
   assert.ok(firstLine);
+  asRole('INVENTORY_MANAGER');
   const posted = await readJsonResponse(
     await postReceivingLog(
       request('/api/receiving-logs', {
@@ -138,6 +139,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(posted.status, 200);
   assert.equal(await getCurrentStock(apples.id, InventoryLocation.Retail_Floor), 2);
+  asRole('RECEIVING_CLERK');
 
   const yearApart = await readJsonResponse(
     await identifyInvoice(
@@ -228,6 +230,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(pair.status, 200);
   const pairLines = pair.body.lines as { deliveryId: string }[];
+  asRole('INVENTORY_MANAGER');
   for (const [index, name] of [`Apple ${stamp}`, `Pear ${stamp}`].entries()) {
     const row = await readJsonResponse(
       await postReceivingLog(
@@ -248,6 +251,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
     );
     assert.equal(row.status, 200);
   }
+  asRole('RECEIVING_CLERK');
   const withExtra = await readJsonResponse(
     await identifyInvoice(
       request('/api/receiving-invoices/identity', {
@@ -285,6 +289,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   assert.equal(addedLines[0]?.deliveryId, pairLines[0]?.deliveryId);
   assert.equal(addedLines[1]?.deliveryId, pairLines[1]?.deliveryId);
   assert.notEqual(addedLines[2]?.deliveryId, pairLines[0]?.deliveryId);
+  asRole('INVENTORY_MANAGER');
   const extraPost = await readJsonResponse(
     await postReceivingLog(
       request('/api/receiving-logs', {
@@ -304,6 +309,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(extraPost.status, 200);
   const appleAfterExtra = await getCurrentStock(apples.id, InventoryLocation.Retail_Floor);
+  asRole('INVENTORY_MANAGER');
   const extraReplay = await readJsonResponse(
     await postReceivingLog(
       request('/api/receiving-logs', {
@@ -477,6 +483,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(adopted.status, 200);
   const adoptedId = (adopted.body.lines as { deliveryId: string }[])[0]?.deliveryId;
+  asRole('INVENTORY_MANAGER');
   const adoptedPost = await readJsonResponse(
     await postReceivingLog(
       request('/api/receiving-logs', {
@@ -542,6 +549,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(addedLegacyLine.status, 200);
   const extraLegacyId = (addedLegacyLine.body.lines as { deliveryId: string }[])[1]?.deliveryId;
+  asRole('INVENTORY_MANAGER');
   const extraLegacyPost = await readJsonResponse(
     await postReceivingLog(
       request('/api/receiving-logs', {
@@ -628,6 +636,7 @@ test('receiving identity routes block unsafe replays and keep partial commits at
   );
   assert.equal(splitIdentity.status, 200);
   const splitLines = splitIdentity.body.lines as { deliveryId: string }[];
+  asRole('INVENTORY_MANAGER');
   const seededPear = await readJsonResponse(
     await postReceivingLog(
       request('/api/receiving-logs', {

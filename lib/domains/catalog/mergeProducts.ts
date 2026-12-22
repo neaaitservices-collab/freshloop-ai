@@ -19,7 +19,7 @@ export class MergeProductsError extends Error {
   }
 }
 
-const MERGE_ROLES = new Set<Role>(['ADMIN', 'STORE_MANAGER']);
+const MERGE_ROLES = new Set<Role>(['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']);
 
 function assertMergeRole(role: Role): void {
   if (!MERGE_ROLES.has(role)) {

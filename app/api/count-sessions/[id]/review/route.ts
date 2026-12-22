@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { getCountSessionReview } from '@/lib/domains/inventory/countSessions/countSessions';
 import { countSessionIdSchema } from '@/lib/security/schemas/countSessions';
@@ -11,7 +11,7 @@ type RouteParams = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: RouteParams) {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
     const review = await getCountSessionReview(sessionId);

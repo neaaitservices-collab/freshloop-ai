@@ -43,8 +43,8 @@ describe('purchase order open log', { concurrency: 1 }, () => {
     const emailAt = route.indexOf('singleSupplierEmail(input.to)');
     const submitAt = route.indexOf('await submitPurchaseOrder');
     assert.ok(emailAt !== -1 && submitAt !== -1 && emailAt < submitAt);
-    assert.match(route, /requireManagerStaff/);
-    assert.ok(route.indexOf('requireManagerStaff') < route.indexOf('recordPurchaseOrderOpen'));
+    assert.match(route, /requireInventoryManagerStaff/);
+    assert.ok(route.indexOf('requireInventoryManagerStaff') < route.indexOf('recordPurchaseOrderOpen'));
 
     try {
       setManagerStaffTestAuth(async () => ({ ...manager(), role: 'FLOOR_STAFF' }));

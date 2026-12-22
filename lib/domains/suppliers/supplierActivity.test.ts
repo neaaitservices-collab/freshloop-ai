@@ -391,7 +391,7 @@ test('manual add, receive, and void follow the role rules and never delete', asy
     assert.equal(saved.source, 'MANUAL');
     assert.equal(activities.find((row) => row.id === saved.id)?.actorId, `user-${role}`);
 
-    if (role === 'RECEIVING_CLERK') {
+    if (role === 'RECEIVING_CLERK' || role === 'INVENTORY_MANAGER') {
       assert.equal(credit.status, 403, role);
       assert.equal(activities.length, countBeforeCredit);
       assert.equal(received.status, 403, role);

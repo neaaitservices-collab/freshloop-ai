@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listPendingVendorCredits, resolveVendorCredit } from '@/lib/domains/receiving/receivingDisposition';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { receivingDispositionIdSchema } from '@/lib/security/schemas/receivingDisposition';
@@ -13,7 +13,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'receiving-dispositions-resolve', 40);
     if (limited) return limited;
 

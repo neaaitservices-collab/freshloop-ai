@@ -24,6 +24,7 @@ function user(role: StaffAuthRow['role']) {
 const MANAGERS: Record<RoleName, boolean> = {
   ADMIN: true,
   STORE_MANAGER: true,
+  INVENTORY_MANAGER: false,
   RECEIVING_CLERK: false,
   FLOOR_STAFF: false,
   DELI_CHEF: false,
@@ -32,6 +33,7 @@ const MANAGERS: Record<RoleName, boolean> = {
 const ALL_ROLES: Record<RoleName, boolean> = {
   ADMIN: true,
   STORE_MANAGER: true,
+  INVENTORY_MANAGER: true,
   RECEIVING_CLERK: true,
   FLOOR_STAFF: true,
   DELI_CHEF: true,
@@ -52,11 +54,19 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/admin/departments': MANAGERS,
   '/admin/sales-import': MANAGERS,
   '/admin/executive': MANAGERS,
-  '/orders': MANAGERS,
+  '/orders': {
+    ADMIN: true,
+    STORE_MANAGER: true,
+    INVENTORY_MANAGER: true,
+    RECEIVING_CLERK: false,
+    FLOOR_STAFF: false,
+    DELI_CHEF: false,
+  },
   '/operations': MANAGERS,
   '/receive': {
     ADMIN: true,
     STORE_MANAGER: true,
+    INVENTORY_MANAGER: true,
     RECEIVING_CLERK: true,
     FLOOR_STAFF: false,
     DELI_CHEF: false,
@@ -64,13 +74,23 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/inventory': {
     ADMIN: true,
     STORE_MANAGER: true,
+    INVENTORY_MANAGER: true,
     RECEIVING_CLERK: true,
     FLOOR_STAFF: false,
+    DELI_CHEF: false,
+  },
+  '/inventory/counts': {
+    ADMIN: true,
+    STORE_MANAGER: true,
+    INVENTORY_MANAGER: true,
+    RECEIVING_CLERK: true,
+    FLOOR_STAFF: true,
     DELI_CHEF: false,
   },
   '/inventory/floor': {
     ADMIN: true,
     STORE_MANAGER: true,
+    INVENTORY_MANAGER: true,
     RECEIVING_CLERK: true,
     FLOOR_STAFF: true,
     DELI_CHEF: false,
@@ -78,6 +98,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/production': {
     ADMIN: true,
     STORE_MANAGER: true,
+    INVENTORY_MANAGER: false,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
@@ -85,6 +106,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/kitchen': {
     ADMIN: true,
     STORE_MANAGER: true,
+    INVENTORY_MANAGER: false,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
@@ -115,7 +137,7 @@ test('/admin/settings rejects non-managers', () => {
     action: 'redirect',
     location: '/login?callbackUrl=%2Fadmin%2Fsettings',
   });
-  for (const role of ['RECEIVING_CLERK', 'FLOOR_STAFF', 'DELI_CHEF'] as const) {
+  for (const role of ['INVENTORY_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF', 'DELI_CHEF'] as const) {
     const session = user(role);
     assert.ok(session);
     assert.equal(canVisit(role, '/admin/settings'), false, role);
@@ -166,6 +188,12 @@ test('every nav link a role is shown passes canVisit for that role', () => {
   );
   assert.equal(receiving.some((item) => item.href === '/admin/suppliers'), false);
 
+  const inventoryManager = navItemsForRole('INVENTORY_MANAGER');
+  assert.deepEqual(
+    inventoryManager.flatMap((item) => (item.href ? [item.href] : [])),
+    ['/receive', '/inventory', '/orders', '/profile']
+  );
+
   const deli = navItemsForRole('DELI_CHEF');
   assert.deepEqual(
     deli.flatMap((item) => (item.href ? [item.href] : [])),
@@ -207,7 +235,7 @@ test('DELI_CHEF cannot open inventory pages and is sent to production', () => {
   }
   assert.deepEqual(decideFreshNavigation('/production', deli), { action: 'allow' });
   assert.deepEqual(decideFreshNavigation('/profile', deli), { action: 'allow' });
-  for (const role of ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK'] as const) {
+  for (const role of ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK'] as const) {
     const session = user(role);
     assert.ok(session);
     assert.deepEqual(decideFreshNavigation('/inventory', session), { action: 'allow' }, role);

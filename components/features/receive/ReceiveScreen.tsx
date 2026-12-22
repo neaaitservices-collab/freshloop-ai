@@ -56,6 +56,8 @@ import {
   readPendingQueueResponse,
   type PendingInvoiceQueueItem,
 } from '@/lib/domains/receiving/pendingInvoiceQueue';
+import { useRole } from '@/components/auth/RoleProvider';
+import { canPostReceiving } from '@/lib/utils/roles';
 
 export function ReceiveScreen({
   initial,
@@ -66,6 +68,8 @@ export function ReceiveScreen({
   openScan?: RestoredInvoiceScan | null;
   initialSuppliers?: SupplierRecord[];
 }) {
+  const { activeUser } = useRole();
+  const canPost = Boolean(activeUser && canPostReceiving(activeUser.role));
   const pageScanActive = Boolean(openScan?.pageScan);
   const scanInProgress = pageScanActive && openScan?.pageScan?.scanStatus === 'scanning';
   const restoredLogs = openScan && !pageScanActive ? restoredScanLogs(openScan) : [];
@@ -508,6 +512,7 @@ export function ReceiveScreen({
           error={pendingError}
           onOpen={(item) => void openPending(item)}
           onDiscard={(item) => void discardPending(item)}
+          canDiscard={canPost}
         />
         <Card className="mt-4 border-slate-800 bg-slate-900/40">
           <CardBody className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -582,7 +587,7 @@ export function ReceiveScreen({
               ) : dateChosen ? (
                 <InvoiceDateField value={dateDraft} onChange={applyDeliveryDay} />
               ) : null}
-              {openDraftId ? (
+              {openDraftId && canPost ? (
                 <Button variant="secondary" className="py-2 text-xs" disabled={discarding} onClick={() => void discardScan()}>
                   {discarding ? 'Discarding scan…' : 'Discard scan'}
                 </Button>

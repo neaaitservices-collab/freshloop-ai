@@ -65,7 +65,7 @@ export const ACTIVITY_FILTER_LABELS: Record<ActivityFilter, string> = {
   alerts: 'Alerts',
 };
 
-const VIEW_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK'];
+const VIEW_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK'];
 const CLERK_TYPES: ActivityType[] = ['SHORT_SHIP', 'QUALITY_REJECT', 'LATE_DELIVERY', 'NOTE'];
 const MANAGER_TYPES: ActivityType[] = ['CREDIT', ...CLERK_TYPES];
 
@@ -75,7 +75,7 @@ export function canViewSupplierActivity(role: RoleName): boolean {
 
 export function manualActivityTypesForRole(role: RoleName): ActivityType[] {
   if (role === 'ADMIN' || role === 'STORE_MANAGER') return [...MANAGER_TYPES];
-  if (role === 'RECEIVING_CLERK') return [...CLERK_TYPES];
+  if (role === 'RECEIVING_CLERK' || role === 'INVENTORY_MANAGER') return [...CLERK_TYPES];
   return [];
 }
 

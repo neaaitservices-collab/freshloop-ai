@@ -3,6 +3,7 @@ import { homePathForRole } from '@/lib/utils/roleRouting';
 export const ROLES = [
   'ADMIN',
   'STORE_MANAGER',
+  'INVENTORY_MANAGER',
   'RECEIVING_CLERK',
   'FLOOR_STAFF',
   'DELI_CHEF',
@@ -19,6 +20,7 @@ export const LEAST_PRIVILEGED_ROLE: RoleName = 'FLOOR_STAFF';
 export const ROLE_LABELS: Record<RoleName, string> = {
   ADMIN: 'Admin',
   STORE_MANAGER: 'Store manager',
+  INVENTORY_MANAGER: 'Inventory manager',
   RECEIVING_CLERK: 'Receiving',
   FLOOR_STAFF: 'Floor',
   DELI_CHEF: 'Production',
@@ -41,6 +43,20 @@ export function isRoleName(value: string): value is RoleName {
 
 const MANAGER_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER'];
 
+export const INVENTORY_MANAGER_ROLES: readonly RoleName[] = [
+  'ADMIN',
+  'STORE_MANAGER',
+  'INVENTORY_MANAGER',
+];
+
+export function canManageInventory(role: RoleName): boolean {
+  return INVENTORY_MANAGER_ROLES.includes(role);
+}
+
+export function canPostReceiving(role: RoleName): boolean {
+  return INVENTORY_MANAGER_ROLES.includes(role);
+}
+
 export function isManager(role: RoleName): boolean {
   return MANAGER_ROLES.includes(role);
 }
@@ -51,8 +67,9 @@ export function isAdmin(role: RoleName): boolean {
 
 /** Higher means more authority. Floor roles share one rank. */
 const ROLE_RANK: Record<RoleName, number> = {
-  ADMIN: 2,
-  STORE_MANAGER: 1,
+  ADMIN: 3,
+  STORE_MANAGER: 2,
+  INVENTORY_MANAGER: 1,
   RECEIVING_CLERK: 0,
   FLOOR_STAFF: 0,
   DELI_CHEF: 0,
@@ -88,7 +105,7 @@ export function canVisit(role: RoleName, pathname: string): boolean {
   }
 
   if (isManager(role)) return true;
-  if (path === '/orders' || path.startsWith('/orders/')) return false;
+  if (path === '/orders' || path.startsWith('/orders/')) return canManageInventory(role);
   if (path === '/operations' || path.startsWith('/operations/')) return false;
 
   if (
@@ -102,6 +119,16 @@ export function canVisit(role: RoleName, pathname: string): boolean {
     return true;
   }
 
+  if (role === 'INVENTORY_MANAGER') {
+    return (
+      path === '/receive' ||
+      path.startsWith('/receive/') ||
+      path === '/inventory' ||
+      path.startsWith('/inventory/') ||
+      path === '/orders' ||
+      path.startsWith('/orders/')
+    );
+  }
   if (role === 'RECEIVING_CLERK') {
     return (
       path === '/receive' ||

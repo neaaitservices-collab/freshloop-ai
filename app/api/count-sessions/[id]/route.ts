@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { AuthError } from '@/lib/auth/session';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import {
   approveCountSession,
@@ -36,6 +36,7 @@ type RouteParams = { params: Promise<{ id: string }> };
 const OPERATIONAL_COUNT_PATCH_ROLES: RoleName[] = [
   'ADMIN',
   'STORE_MANAGER',
+  'INVENTORY_MANAGER',
   'RECEIVING_CLERK',
   'FLOOR_STAFF',
   'DELI_CHEF',
@@ -67,14 +68,14 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
     const actor = await requireOperationalStaff();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
-    if (!isManager(actor.role)) {
+    if (!canManageInventory(actor.role)) {
       await assertCountSessionAccessById({
         sessionId,
         actorId: actor.id,
         role: actor.role,
       });
     }
-    const hideExpected = !isManager(actor.role);
+    const hideExpected = !canManageInventory(actor.role);
     const detail = await getCountSessionDetail({ sessionId, hideExpected });
     return NextResponse.json({
       success: true,
@@ -95,7 +96,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     const sessionId = countSessionIdSchema.parse(id);
     const body = await parseJsonBody(req, actionSchema);
     if (body.action === 'assign') {
-      const managerActor = await requireManagerStaff();
+      const managerActor = await requireInventoryManagerStaff();
       const limited = assertMutationRateLimit(managerActor.id, 'count-session-assign', 30);
       if (limited) return limited;
       const session = await assignCountSessionStaff({
@@ -105,7 +106,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ success: true, session });
     }
     if (body.action === 'submit') {
-      if (!isManager(actor.role)) {
+      if (!canManageInventory(actor.role)) {
         await assertCountSessionAccessById({
           sessionId,
           actorId: actor.id,
@@ -121,13 +122,13 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       });
     }
     if (body.action === 'reopen') {
-      const managerActor = await requireManagerStaff();
+      const managerActor = await requireInventoryManagerStaff();
       const limited = assertMutationRateLimit(managerActor.id, 'count-session-reopen', 30);
       if (limited) return limited;
       const session = await reopenCountSession({ sessionId, actorId: managerActor.id });
       return NextResponse.json({ success: true, session });
     }
-    const managerActor = await requireManagerStaff();
+    const managerActor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(managerActor.id, 'count-session-submit', 30);
     if (limited) return limited;
     const result = await approveCountSession({ sessionId, actorId: managerActor.id });
@@ -141,7 +142,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
 export async function DELETE(_req: NextRequest, { params }: RouteParams) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'count-session-delete', 20);
     if (limited) return limited;
     const { id } = await params;

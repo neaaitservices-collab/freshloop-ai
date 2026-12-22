@@ -318,7 +318,7 @@ test('non-managers receive 403 on approve PATCH and review GET', { skip: !hasCiD
   }
 
   for (const role of ROLES) {
-    if (role === 'ADMIN' || role === 'STORE_MANAGER') continue;
+    if (role === 'ADMIN' || role === 'STORE_MANAGER' || role === 'INVENTORY_MANAGER') continue;
     if (clerkRoles.includes(role)) continue;
     setManagerStaffTestAuth(async () => user(role, `${role}-extra-${stamp}`));
     const patchRes = await readJsonResponse(

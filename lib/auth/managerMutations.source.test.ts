@@ -24,21 +24,21 @@ function markdownBranch(source: string): string {
   return source.slice(start, start + 280);
 }
 
-test('stock markdown calls the manager role guard before the price change', () => {
+test('stock markdown calls the inventory manager role guard before the price change', () => {
   for (const source of [move, levels]) {
     const branch = markdownBranch(source);
-    assert.match(branch, /await requireManagerStaff\(\)/);
-    const guardAt = branch.indexOf('requireManagerStaff');
+    assert.match(branch, /await requireInventoryManagerStaff\(\)/);
+    const guardAt = branch.indexOf('requireInventoryManagerStaff');
     const applyAt = branch.indexOf('applyRetailMarkdown');
     assert.ok(guardAt > 0 && guardAt < applyAt);
   }
 });
 
-test('vendor credit resolve is manager-only and the button stays disabled otherwise', () => {
-  assert.match(credit, /requireManagerStaff\(\)/);
+test('vendor credit resolve is inventory-manager-only and the button stays disabled otherwise', () => {
+  assert.match(credit, /requireInventoryManagerStaff\(\)/);
   assert.equal(credit.includes('requireReceivingStaff'), false);
   assert.match(panel, /disabled=\{!canResolve/);
   assert.match(panel, /Store manager only/);
   assert.match(dashboard, /canResolve=\{canResolveVendorCredit\}/);
-  assert.match(dashboard, /canManageStaff\(activeUser\?\.role\)/);
+  assert.match(dashboard, /canManageInventory\(activeUser\.role\)/);
 });

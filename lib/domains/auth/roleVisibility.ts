@@ -1,11 +1,11 @@
-import { isAdmin, isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, isAdmin, type RoleName } from '@/lib/utils/roles';
 
 /**
  * UI visibility for POST /api/count-sessions.
- * That route calls requireManagerStaff, which allows the same roles as isManager.
+ * That route calls requireInventoryManagerStaff for the same roles as canManageInventory.
  */
 export function canStartCountSession(role: RoleName): boolean {
-  return isManager(role);
+  return canManageInventory(role);
 }
 
 /**

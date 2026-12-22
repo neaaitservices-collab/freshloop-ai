@@ -18,7 +18,7 @@ import { InvoiceItemsCarousel } from '@/components/features/receive/InvoiceItems
 import { ReceivingPricingYieldCard } from '@/components/features/receive/ReceivingPricingYieldCard';
 import { PackReceiptCard } from '@/components/features/receive/PackReceiptCard';
 import { useRole } from '@/components/auth/RoleProvider';
-import { canManageStaff } from '@/lib/auth/staffCapabilities';
+import { canManageInventory, canPostReceiving } from '@/lib/utils/roles';
 import { PendingVendorCreditsPanel } from '@/components/features/receive/PendingVendorCreditsPanel';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
@@ -491,7 +491,8 @@ export function YieldPricingDashboard({
   onConfirmIdentity?: (action: InvoiceHoldAction['action'], legacyKey?: string) => void;
 }) {
   const { activeUser } = useRole();
-  const canResolveVendorCredit = canManageStaff(activeUser?.role);
+  const canPost = Boolean(activeUser && canPostReceiving(activeUser.role));
+  const canResolveVendorCredit = Boolean(activeUser && canManageInventory(activeUser.role));
   const seeded = initialLogs !== undefined;
   const [logs, setLogs] = useState<ReceivingLog[]>(initialLogs ?? []);
   const [lineDepartment, setLineDepartment] = useState<Record<string, string>>({});
@@ -1488,11 +1489,13 @@ export function YieldPricingDashboard({
             stockOnHand={stockOnHand}
             stockMatched={stockMatched}
             alreadyInInventory={postedIds.has(selected.id)}
-            readOnly={selected.canPost === false && !selected.invoiceNumber}
+            readOnly={!canPost || (selected.canPost === false && !selected.invoiceNumber)}
             dispositionBusy={dispositionBusy}
             saveAllLabel={bulkLogs.length > 1 ? saveAllLabel : null}
             saveAllProgress={saveAllProgress}
-            saveAllDisabled={bulkLogs.some(lineNeedsPick) || bulkLogs.some(lineCatalogBlocked)}
+            saveAllDisabled={
+              !canPost || bulkLogs.some(lineNeedsPick) || bulkLogs.some(lineCatalogBlocked)
+            }
             departmentBlocked={lineNeedsPick(selected)}
             catalogBlocked={lineCatalogBlocked(selected)}
             onSave={() => void handleSave()}

@@ -132,10 +132,8 @@ test('a manager override commits a price-jump draft with matching totals', { ski
       })
     )
   );
-  assert.equal(blocked.status, 409);
-  assert.match(String(blocked.body.error ?? ''), /cost_guardrail/);
-  const blockedReasons = blocked.body.blockers;
-  assert.equal(Array.isArray(blockedReasons) && blockedReasons.some((row) => /cost_guardrail/.test(String(row))), true);
+  assert.equal(blocked.status, 403);
+  assert.match(String(blocked.body.error ?? ''), /inventory manager/i);
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 0);
   const stillOpen = await prisma.invoiceOcrDraft.findUnique({
     where: { id: draft.id },
@@ -154,8 +152,8 @@ test('a manager override commits a price-jump draft with matching totals', { ski
       })
     )
   );
-  assert.equal(clerkOverride.status, 409);
-  assert.match(String(clerkOverride.body.error ?? ''), /cost_guardrail/);
+  assert.equal(clerkOverride.status, 403);
+  assert.match(String(clerkOverride.body.error ?? ''), /inventory manager/i);
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 0);
 
   asRole('STORE_MANAGER');
@@ -306,8 +304,8 @@ test('a case-cost jump from 5 to 6 needs a manager note', { skip: !canRunDbInteg
       })
     )
   );
-  assert.equal(clerk.status, 409);
-  assert.equal(clerk.body.code, 'PRICE_CHANGE_GUARD');
+  assert.equal(clerk.status, 403);
+  assert.match(String(clerk.body.error ?? ''), /inventory manager/i);
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 0);
 
   asRole('STORE_MANAGER');

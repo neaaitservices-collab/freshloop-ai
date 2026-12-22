@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { loadUnexplainedLossReport, lossReportRange } from '@/lib/domains/inventory/countSessions/lossReport';
 import { torontoRange } from '@/lib/domains/stats/storeTime';
@@ -16,7 +16,7 @@ const querySchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const parsed = querySchema.parse({
       range: req.nextUrl.searchParams.get('range') ?? '30d',
       from: req.nextUrl.searchParams.get('from') ?? undefined,
