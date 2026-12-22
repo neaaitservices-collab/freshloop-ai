@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { departmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 import { INVOICE_PDF_MAX_PAGES } from '@/lib/domains/ai/invoiceScan';
+import { INVOICE_OCR_MAX_BASE64_CHARS_PER_PAGE } from '@/lib/security/invoiceOcrBudget';
 import { numericInput } from '@/lib/security/numericInput';
 
 /** A blank product id is omitted. It is never stored as an empty match. */
@@ -80,7 +81,7 @@ export type InvoiceOcrCommitBody = z.infer<typeof invoiceOcrCommitBodySchema>;
 const invoicePageImageSchema = z
   .object({
     index: numericInput(z.number().int().min(1).max(INVOICE_PDF_MAX_PAGES)),
-    imageBase64: z.string().trim().min(1),
+    imageBase64: z.string().trim().min(1).max(INVOICE_OCR_MAX_BASE64_CHARS_PER_PAGE),
     mimeType: z.string().trim().min(1).max(128).optional(),
   })
   .strict();

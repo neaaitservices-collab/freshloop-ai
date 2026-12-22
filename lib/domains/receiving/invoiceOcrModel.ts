@@ -12,6 +12,7 @@ import {
   looksLikeQtyPriceSwap,
   qtyPriceSwapGap,
 } from '@/lib/domains/receiving/invoiceOcrReadChecks';
+import { INVOICE_OCR_BOUNDS } from '@/lib/domains/receiving/invoiceOcrSafety';
 
 export const INVOICE_OCR_JSON_ERROR =
   'The invoice text could not be parsed as structured JSON. Try a clearer photo of the line-item table.';
@@ -99,11 +100,25 @@ function invoiceNumberSchema<T extends z.ZodTypeAny>(check: T) {
   return z.preprocess(coerceInvoiceNumber, check);
 }
 
-export const invoiceOcrMoneySchema = invoiceNumberSchema(z.number().finite().nonnegative());
-export const invoiceOcrQuantitySchema = invoiceNumberSchema(z.number().finite().positive());
+export const invoiceOcrMoneySchema = invoiceNumberSchema(
+  z.number().finite().nonnegative().max(INVOICE_OCR_BOUNDS.maxMoney)
+);
+export const invoiceOcrQuantitySchema = invoiceNumberSchema(
+  z.number().finite().positive().max(INVOICE_OCR_BOUNDS.maxQuantity)
+);
 /** Shipped counts may be zero. Received quantity uses shipped. */
-export const invoiceOcrCountSchema = invoiceNumberSchema(z.number().finite().nonnegative());
-const invoiceOcrCasePackSchema = invoiceNumberSchema(z.number().finite().positive());
+export const invoiceOcrCountSchema = invoiceNumberSchema(
+  z.number().finite().nonnegative().max(INVOICE_OCR_BOUNDS.maxQuantity)
+);
+const invoiceOcrCasePackSchema = invoiceNumberSchema(
+  z.number().finite().positive().max(INVOICE_OCR_BOUNDS.maxCasePackSize)
+);
+export const invoiceOcrUnitCostSchema = invoiceNumberSchema(
+  z.number().finite().nonnegative().max(INVOICE_OCR_BOUNDS.maxUnitCost)
+);
+export const invoiceOcrLineTotalSchema = invoiceNumberSchema(
+  z.number().finite().nonnegative().max(INVOICE_OCR_BOUNDS.maxLineTotal)
+);
 export const invoiceOcrDepartmentSchema = z.enum(enumTuple(CATALOG_DEPARTMENTS));
 
 /**
@@ -131,8 +146,8 @@ export const invoiceOcrModelSchema = z.object({
         unit: z.string().trim().min(1).max(INVOICE_OCR_TEXT_LIMITS.unit),
         code: z.string().trim().max(32).optional(),
         struckThrough: z.boolean().optional(),
-        unitCost: invoiceOcrMoneySchema,
-        totalCost: invoiceOcrMoneySchema,
+        unitCost: invoiceOcrUnitCostSchema,
+        totalCost: invoiceOcrLineTotalSchema,
       })
     )
     .min(1),
@@ -245,7 +260,7 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
   }
 
   const costRaw = pick(record, 'unitCost', 'unit_cost');
-  const costParsed = invoiceOcrMoneySchema.safeParse(costRaw);
+  const costParsed = invoiceOcrUnitCostSchema.safeParse(costRaw);
   const costUnreadable = !costParsed.success;
   const unitCost = costParsed.success ? costParsed.data : 0;
   if (costUnreadable) gaps.push(`Line ${lineNumber} unit cost was not read.`);
@@ -253,8 +268,20 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
   const packRaw = pick(record, 'casePackSize', 'case_pack_size');
   const packParsed = packRaw === undefined ? null : invoiceOcrCasePackSchema.safeParse(packRaw);
   let casePackSize = 1;
+  let packOverLimit = false;
   if (packParsed?.success) casePackSize = packParsed.data;
   else if (packRaw !== undefined) gaps.push(`Line ${lineNumber} case pack was not read.`);
+  if (packRaw !== undefined) {
+    const coerced = coerceInvoiceNumber(packRaw);
+    if (
+      typeof coerced === 'number' &&
+      Number.isFinite(coerced) &&
+      coerced > INVOICE_OCR_BOUNDS.maxCasePackSize
+    ) {
+      packOverLimit = true;
+      gaps.push(`Line ${lineNumber} case pack was over the 5000 limit and needs review.`);
+    }
+  }
 
   const subField = cappedString(pick(record, 'subUnit', 'sub_unit'), INVOICE_OCR_TEXT_LIMITS.subUnit);
   const subUnit = subField.missing ? 'units' : subField.text;
@@ -266,7 +293,7 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
   let lineTotalMismatch = false;
   let lineTotalNote: string | null = null;
   if (!quantityUnreadable && !costUnreadable && totalRaw !== undefined) {
-    const printed = invoiceOcrMoneySchema.safeParse(totalRaw);
+    const printed = invoiceOcrLineTotalSchema.safeParse(totalRaw);
     if (!printed.success) {
       lineTotalMismatch = true;
       lineTotalNote = `Line ${lineNumber} unit cost ${unitCost.toFixed(2)} kept. The printed line total was not a number.`;
@@ -315,7 +342,7 @@ function readLine(raw: unknown, lineNumber: number): InterpretedInvoiceLine {
     departmentAssumed: departmentFields.departmentAssumed,
     quantityUnreadable,
     costUnreadable,
-    unitInvalid: false,
+    unitInvalid: packOverLimit,
     lineTotalMismatch,
     lineTotalNote,
     ...(qtyPriceSwap ? { qtyPriceSwap: true } : {}),

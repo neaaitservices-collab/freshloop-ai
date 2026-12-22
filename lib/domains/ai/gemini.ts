@@ -62,6 +62,7 @@ type GeminiSdkClient = {
   getGenerativeModel: (opts: {
     model: string;
     generationConfig: Record<string, unknown>;
+    systemInstruction?: string;
   }) => {
     generateContent: (
       parts: GeminiContentPart[],
@@ -110,6 +111,8 @@ export type GenerateContentOptions = {
   attemptTimeoutMs?: number;
   /** Absolute time after which the model ladder must not start another attempt. */
   deadlineAtMs?: number;
+  /** Locked rules sent as Gemini's native systemInstruction. Untrusted images and text stay in the user turn. */
+  systemInstruction?: string;
 };
 
 const MODEL_LIST_TTL_MS = 30 * 60 * 1000;
@@ -121,7 +124,8 @@ async function discoverGenerativeModels(apiKey: string): Promise<string[]> {
   }
   try {
     const listResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+      { headers: { 'x-goog-api-key': apiKey } }
     );
     if (!listResponse.ok) return [];
     const listed = await listResponse.json();
@@ -228,22 +232,24 @@ async function tryGeminiRestGenerateContent(
   genConfig: Record<string, unknown>,
   remember: (model: string, detail: string) => void,
   signal?: AbortSignal,
-  deadlineAtMs?: number
+  deadlineAtMs?: number,
+  systemInstruction?: string
 ): Promise<{ text: string | null; rateLimited: boolean; finishReason: string | null }> {
   const parts: GeminiContentPart[] = [{ text: promptText }];
   for (const inlinePart of inlineParts) {
     parts.push({ inlineData: inlinePart });
   }
   const payload = JSON.stringify({
-    contents: [{ parts }],
+    ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
+    contents: [{ role: 'user', parts }],
     generationConfig: genConfig,
   });
 
   const attempts: Array<{ label: string; url: string; headers: Record<string, string> }> = [
     {
       label: 'key',
-      url: `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      headers: { 'Content-Type': 'application/json' },
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     },
   ];
   if (apiKey.startsWith('AQ.')) {
@@ -352,7 +358,8 @@ function tryGeminiSdkGenerateContent(
   inlineParts: GeminiInlineImage[],
   genConfig: Record<string, unknown>,
   remember: (model: string, detail: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  systemInstruction?: string
 ): Promise<string | null> {
   const sdk = getGenAIClient(apiKey);
   if (!sdk) return Promise.resolve(null);
@@ -361,6 +368,7 @@ function tryGeminiSdkGenerateContent(
       const model = sdk.client.getGenerativeModel({
         model: modelName,
         generationConfig: genConfig,
+        ...(systemInstruction ? { systemInstruction } : {}),
       });
       const parts: GeminiContentPart[] = [{ text: promptText }];
       for (const inlinePart of inlineParts) {
@@ -390,11 +398,17 @@ export async function generateContentWithFallback(
   const failures: string[] = [];
 
   const remember = (modelName: string, detail: string) => {
-    const safe = detail.replace(apiKey, '[key]').slice(0, 240);
+    const safe = detail
+      .split(apiKey)
+      .join('[key]')
+      .split(encodeURIComponent(apiKey))
+      .join('[key]')
+      .slice(0, 240);
     failures.push(`${modelName}: ${safe}`);
   };
 
   const genConfig = buildGenerationConfig(options);
+  const systemInstruction = options?.systemInstruction?.trim() || undefined;
   const images = geminiInlineImages(inlinePart);
   const preferRest = Boolean(options?.preferRestApi && images.length > 0);
 
@@ -445,7 +459,8 @@ export async function generateContentWithFallback(
             genConfig,
             remember,
             signal,
-            options?.deadlineAtMs
+            options?.deadlineAtMs,
+            systemInstruction
           )
         );
         stop = rest.stop;
@@ -461,7 +476,8 @@ export async function generateContentWithFallback(
               images,
               genConfig,
               remember,
-              signal
+              signal,
+              systemInstruction
             )
           );
           text = sdk.value ?? null;
@@ -476,7 +492,8 @@ export async function generateContentWithFallback(
             images,
             genConfig,
             remember,
-            signal
+            signal,
+            systemInstruction
           )
         );
         text = sdk.value ?? null;
@@ -491,7 +508,8 @@ export async function generateContentWithFallback(
               genConfig,
               remember,
               signal,
-              options?.deadlineAtMs
+              options?.deadlineAtMs,
+              systemInstruction
             )
           );
           text = rest.value?.text ?? null;
