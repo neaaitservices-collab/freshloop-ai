@@ -73,7 +73,7 @@ test('shared queue includes every staff and ownedByViewer only for the viewer', 
   assert.equal(queue.find((item) => item.draftId === 'd2')?.ownedByViewer, true);
 });
 
-test('filters consumed, expired, legacy, and null restore without throwing', () => {
+test('filters consumed, legacy, sample, and null restore without throwing, and keeps expired rows', () => {
   const restore = (r: PendingQueueRow) => {
     if (r.id === 'bad-restore') return null;
     if (r.id === 'no-page') return restored({ pageScan: undefined });
@@ -103,7 +103,24 @@ test('filters consumed, expired, legacy, and null restore without throwing', () 
     }),
   ];
   const queue = buildPendingInvoiceQueue(rows, { viewerId: 's1', now, restore });
-  assert.deepEqual(queue.map((item) => item.draftId), ['open']);
+  assert.deepEqual(queue.map((item) => item.draftId), ['expired', 'open']);
+});
+
+test('buildPendingInvoiceQueue keeps rows whose expiresAt is far in the past', () => {
+  const restore = (r: PendingQueueRow) => restored({ draftId: r.id });
+  const staleExpires = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
+  const queue = buildPendingInvoiceQueue(
+    [
+      row({
+        id: 'stale',
+        staffId: 's1',
+        createdAt: new Date('2026-12-01T09:00:00.000Z'),
+        expiresAt: staleExpires,
+      }),
+    ],
+    { viewerId: 's1', now, restore }
+  );
+  assert.deepEqual(queue.map((item) => item.draftId), ['stale']);
 });
 
 test('sorts by createdAt desc with draftId tie-break asc', () => {

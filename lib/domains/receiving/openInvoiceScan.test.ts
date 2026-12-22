@@ -93,22 +93,22 @@ test('a refresh keeps the newest open scan and its draft line indexes', () => {
     createdAt: new Date('2026-11-11T11:50:00.000Z'),
   });
   const picked = pickOpenInvoiceScan([consumed, expired, older, otherClerk, newer], 'clerk-1', now);
-  assert.equal(picked?.id, 'draft-new');
+  assert.equal(picked?.id, 'draft-expired');
 
   const invoice = invoiceResultFromStoredDraft(picked!);
   assert.ok(invoice);
-  assert.equal(invoice?.draftId, 'draft-new');
+  assert.equal(invoice?.draftId, 'draft-expired');
   assert.equal(invoice?.lineItems.length, 2);
   assert.equal(invoice?.lineItems[1]?.name, 'Unread line 2');
   const logs = receivingLogsFromInvoice(invoice!);
   assert.equal(logs.length, 2);
-  assert.equal(logs[0]?.draftId, 'draft-new');
+  assert.equal(logs[0]?.draftId, 'draft-expired');
   assert.equal(logs[0]?.draftLineIndex, 0);
   assert.equal(logs[1]?.draftLineIndex, 1);
   assert.equal(logs[1]?.casesReceived, 0);
   assert.deepEqual(invoiceScanPostFields(logs[0]!), {
     invoiceOcr: true,
-    draftId: 'draft-new',
+    draftId: 'draft-expired',
     acceptDraft: true,
     draftLineIndex: 0,
   });

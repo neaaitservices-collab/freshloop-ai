@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/Button';
 import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
 import { RequestFiscalCountModal } from '@/components/features/inventory/RequestFiscalCountModal';
 import { canStartCountSession } from '@/lib/domains/auth/roleVisibility';
-import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
 import {
@@ -17,7 +16,11 @@ import {
   defaultCountDepartment,
   parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
-import { useDepartmentOptions } from '@/hooks/use-department-options';
+import { useDepartmentNames, useDepartmentOptions } from '@/hooks/use-department-options';
+import {
+  countHistoryDateLabel,
+  countHistoryScopeLabel,
+} from '@/lib/domains/inventory/countSessions/countHistoryLabel';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { canManageInventory } from '@/lib/utils/roles';
 
@@ -80,6 +83,7 @@ export default function InventoryCountsPage() {
   const [requests, setRequests] = useState<CountRequestSummary[]>([]);
   const [assignableStaff, setAssignableStaff] = useState<StaffPickerUser[]>([]);
   const departmentOptions = useDepartmentOptions();
+  const departmentNames = useDepartmentNames();
   const countDepartments = useMemo(() => countPickerDepartments(departmentOptions), [departmentOptions]);
   const [startChoice, setStartChoice] = useState<string>(
     () => defaultCountDepartment(countPickerDepartments([])) ?? 'PRODUCE'
@@ -331,6 +335,7 @@ export default function InventoryCountsPage() {
           const teamCount = session.assignedStaffIds?.length ?? 0;
           const teamLabel =
             teamCount === 0 ? 'Team: Manager only' : `Team: ${teamCount} assigned`;
+          const historyDate = countHistoryDateLabel(session);
           return (
             <li key={session.id} className="flex flex-col">
               <div className="flex items-stretch">
@@ -339,13 +344,15 @@ export default function InventoryCountsPage() {
                   className="flex min-h-11 min-w-0 flex-1 flex-col justify-center px-4 py-3 text-sm hover:bg-slate-900/50"
                 >
                   <span className="font-semibold text-white">
-                    {session.scopeLocation ? locationLabel(session.scopeLocation) : 'Department'}{' '}
-                    · {session.lineCount} lines
+                    {countHistoryScopeLabel(session, departmentNames)} · {session.lineCount} lines
                   </span>
                   {manager && session.status === 'DRAFT' ? (
                     <span className="mt-0.5 text-xs text-slate-500">{teamLabel}</span>
                   ) : null}
-                  <span className="mt-0.5 text-xs text-slate-400">{session.status}</span>
+                  <span className="mt-0.5 text-xs text-slate-400">
+                    {session.status}
+                    {historyDate ? ` · ${historyDate}` : ''}
+                  </span>
                 </Link>
                 {manager && session.status === 'DRAFT' ? (
                   <div className="flex shrink-0 flex-col justify-center gap-1 pr-2">

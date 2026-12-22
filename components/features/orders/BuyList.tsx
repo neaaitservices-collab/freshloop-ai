@@ -1179,9 +1179,9 @@ export function BuyList({
               <span>
                 {loading
                   ? 'Reading the ledger…'
-                  : `${stockAlerts.belowPar} below par · ${forecastBannerCount} suggested by forecast · ${stockAlerts.outOfStock} out of stock${
-                      orderCost > 0
-                        ? ` — ${formatCurrency(orderCost)} open across ${activeOrders.length} supplier${activeOrders.length === 1 ? '' : 's'}.`
+                  : `${phoneSummary.belowPar} below par · ${forecastBannerCount} suggested by forecast · ${stockAlerts.outOfStock} out of stock${
+                      phoneSummary.total > 0
+                        ? ` — ${formatCurrency(phoneSummary.total)} open across ${phoneSummary.suppliers} supplier${phoneSummary.suppliers === 1 ? '' : 's'}.`
                         : ''
                     }`}
               </span>

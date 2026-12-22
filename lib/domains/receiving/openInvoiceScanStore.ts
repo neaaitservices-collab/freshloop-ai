@@ -13,7 +13,7 @@ export async function loadOpenInvoiceScan(
 ): Promise<RestoredInvoiceScan | null> {
   try {
     const rows = await prisma.invoiceOcrDraft.findMany({
-      where: { staffId, consumedAt: null, expiresAt: { gt: now } },
+      where: { staffId, consumedAt: null },
       orderBy: { createdAt: 'desc' },
       take: 1,
       select: {
