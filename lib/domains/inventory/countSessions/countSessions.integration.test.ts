@@ -145,31 +145,45 @@ test('createCountSession does not reuse department draft for location-scoped cou
   const staffId = `loc-guard-${stamp}`;
 
   t.after(async () => {
+    const open = await prisma.countRequest.findMany({
+      where: { storeId, createdBy: staffId, status: { in: ['OPEN', 'STARTED'] } },
+      select: { id: true },
+    });
+    const requestIds = open.map((row) => row.id);
+    if (requestIds.length > 0) {
+      await prisma.countSession
+        .updateMany({
+          where: { countRequestId: { in: requestIds } },
+          data: { countRequestId: null },
+        })
+        .catch(() => undefined);
+    }
     await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
     await prisma.countRequest.deleteMany({ where: { storeId, createdBy: staffId } }).catch(() => undefined);
   });
 
+  const department = 'PANTRY';
   const request = await createCountRequest({
     actorId: staffId,
     dueDate: torontoToday(),
     scope: 'DEPARTMENTS',
-    departments: ['GROCERY'],
+    departments: [department],
   });
   const fromRequest = await startCountFromRequest({ actorId: staffId, requestId: request.id });
-  assert.equal(fromRequest.scopeDepartment, 'GROCERY');
+  assert.equal(fromRequest.scopeDepartment, department);
   assert.equal(fromRequest.scopeLocation, null);
 
   const locationScoped = await createCountSession({
     actorId: staffId,
     scopeLocation: InventoryLocation.Main_Storage,
-    scopeDepartment: 'GROCERY',
+    scopeDepartment: department,
   });
   assert.notEqual(locationScoped.id, fromRequest.id);
   assert.equal(locationScoped.scopeLocation, InventoryLocation.Main_Storage);
 
   const deptWide = await createCountSession({
     actorId: staffId,
-    scopeDepartment: 'GROCERY',
+    scopeDepartment: department,
   });
   assert.equal(deptWide.id, fromRequest.id);
 });

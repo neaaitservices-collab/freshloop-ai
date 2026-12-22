@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   countRequestRowPrimaryAction,
   countRequestShowCancel,
-} from '@/app/inventory/counts/page';
+} from '@/lib/domains/inventory/countSessions/countRequestRowActions';
 
 test('countRequestRowPrimaryAction shows Start for OPEN or STARTED without a linked draft', () => {
   assert.equal(

@@ -16,6 +16,10 @@ import {
   defaultCountDepartment,
   parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
+import {
+  countRequestRowPrimaryAction,
+  countRequestShowCancel,
+} from '@/lib/domains/inventory/countSessions/countRequestRowActions';
 import { useDepartmentNames, useDepartmentOptions } from '@/hooks/use-department-options';
 import {
   countHistoryDateLabel,
@@ -73,25 +77,6 @@ function AssignEmployeesChecklist({
       </ul>
     </fieldset>
   );
-}
-
-export type CountRequestRowAction = 'start' | 'resume';
-
-/** Pure row CTA: Resume only when a linked draft exists; Start for OPEN/STARTED without one. */
-export function countRequestRowPrimaryAction(request: {
-  status: CountRequestSummary['status'];
-  linkedDraftSessionId: string | null;
-}): CountRequestRowAction | null {
-  if (request.linkedDraftSessionId) return 'resume';
-  if (request.status === 'OPEN' || request.status === 'STARTED') return 'start';
-  return null;
-}
-
-export function countRequestShowCancel(request: {
-  status: CountRequestSummary['status'];
-  linkedDraftSessionId: string | null;
-}): boolean {
-  return request.status === 'OPEN' && !request.linkedDraftSessionId;
 }
 
 function assigneeSummary(
