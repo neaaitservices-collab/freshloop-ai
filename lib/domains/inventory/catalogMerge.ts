@@ -114,15 +114,20 @@ export function findDuplicateCatalogGroups(
   const purchasable = products.filter((p) => p.id && p.name.trim());
   const parent = new Map<string, string>();
   const idSet = new Set(purchasable.map((p) => p.id));
-  const dismissed = new Set<string>();
+  const dismissedKeys = new Set<string>();
   for (const [a, b] of dismissedPairs) {
     const key = duplicatePairKey(a, b);
-    if (key) dismissed.add(key);
+    if (key) dismissedKeys.add(key);
   }
+  const membersByRoot = new Map<string, string[]>();
 
   function pairIsDismissed(a: string, b: string): boolean {
     const key = duplicatePairKey(a, b);
-    return Boolean(key && dismissed.has(key));
+    return Boolean(key && dismissedKeys.has(key));
+  }
+
+  function clusterMembers(root: string): string[] {
+    return membersByRoot.get(root) ?? [root];
   }
 
   function find(id: string): string {
@@ -137,7 +142,18 @@ export function findDuplicateCatalogGroups(
     if (!idSet.has(a) || !idSet.has(b)) return;
     const ra = find(a);
     const rb = find(b);
-    if (ra !== rb) parent.set(rb, ra);
+    if (ra === rb) return;
+    const listA = clusterMembers(ra);
+    const listB = clusterMembers(rb);
+    for (const x of listA) {
+      for (const y of listB) {
+        const key = duplicatePairKey(x, y);
+        if (key && dismissedKeys.has(key)) return;
+      }
+    }
+    parent.set(rb, ra);
+    membersByRoot.set(ra, [...new Set([...listA, ...listB])]);
+    membersByRoot.delete(rb);
   }
 
   for (let i = 0; i < purchasable.length; i++) {

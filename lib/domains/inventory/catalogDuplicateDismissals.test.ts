@@ -53,25 +53,30 @@ test('dismissed pairs block high-scoring normalized name matches', () => {
   assert.equal(findDuplicateCatalogGroups(products, 85, [], [['a2', 'a1']]).length, 0);
 });
 
-test('three-member group: all pairs dismissed removes group; one pair keeps transitive group', () => {
+test('dismissed pair blocks transitive merge: A and B never share a group when only C links to both', () => {
   const products = [
     { id: 'p1', name: 'SKU ONE', department: 'PRODUCE', onHand: 0 },
     { id: 'p2', name: 'SKU TWO', department: 'PRODUCE', onHand: 0 },
     { id: 'p3', name: 'SKU THREE', department: 'PRODUCE', onHand: 0 },
   ];
-  const extraPairs: Array<[string, string]> = [
-    ['p1', 'p2'],
+  const hubPairs: Array<[string, string]> = [
     ['p1', 'p3'],
+    ['p2', 'p3'],
   ];
+  assert.equal(findDuplicateCatalogGroups(products, 85, hubPairs).length, 1);
+  assert.equal(findDuplicateCatalogGroups(products, 85, hubPairs, [['p1', 'p3']]).length, 1);
+  const withAbDismissed = findDuplicateCatalogGroups(products, 85, hubPairs, [['p1', 'p2']]);
+  assert.equal(withAbDismissed.length, 1);
+  const hubGroupIds = new Set(withAbDismissed[0]!.members.map((m) => m.id));
+  assert.ok(hubGroupIds.has('p3'));
+  assert.equal(Number(hubGroupIds.has('p1')) + Number(hubGroupIds.has('p2')), 1);
+  assert.ok(!(hubGroupIds.has('p1') && hubGroupIds.has('p2')));
   const allDismissed: Array<[string, string]> = [
     ['p1', 'p2'],
     ['p1', 'p3'],
     ['p2', 'p3'],
   ];
-  assert.equal(findDuplicateCatalogGroups(products, 85, extraPairs).length, 1);
-  assert.equal(findDuplicateCatalogGroups(products, 85, extraPairs, allDismissed).length, 0);
-  assert.equal(findDuplicateCatalogGroups(products, 85, extraPairs, [['p2', 'p3']]).length, 1);
-  assert.equal(findDuplicateCatalogGroups(products, 85, extraPairs, [['p2', 'p3']])[0]?.members.length, 3);
+  assert.equal(findDuplicateCatalogGroups(products, 85, hubPairs, allDismissed).length, 0);
 });
 
 test('unrelated groups are unaffected by dismissals elsewhere', () => {
