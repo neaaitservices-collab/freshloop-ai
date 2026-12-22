@@ -1217,9 +1217,10 @@ model CountRequest {
   departments    Department[]
   departmentCodes String[]          @default([]) @map("department_codes")
   note           String?
-  status         CountRequestStatus   @default(OPEN)
-  createdBy      String               @map("created_by")
-  countSessionId String?              @unique @map("count_session_id")
+  status            CountRequestStatus   @default(OPEN)
+  assignedStaffIds  String[]             @default([]) @map("assigned_staff_ids")
+  createdBy         String               @map("created_by")
+  countSessionId    String?              @unique @map("count_session_id")
   createdAt      DateTime             @default(now()) @map("created_at")
   updatedAt      DateTime             @updatedAt @map("updated_at")
   linkedSessions CountSession[]

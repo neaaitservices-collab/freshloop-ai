@@ -1,6 +1,7 @@
 import {
   CountRequestScope,
   CountRequestStatus,
+  CountSessionStatus,
   Department,
   InventoryLocation,
   type Prisma,
@@ -10,8 +11,10 @@ import {
   effectiveRequestDepartments,
   effectiveScopeDepartment,
   planCountRequestDepartmentsWrite,
+  planCountScopeWrite,
 } from '@/lib/domains/inventory/countSessions/countDepartmentScope';
 import {
+  assertCountableDepartmentCode,
   assertCountableDepartmentCodes,
   loadCountDepartmentRefs,
 } from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
@@ -20,6 +23,8 @@ import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { torontoToday, isValidYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
+import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import { validateAssignedStaffIds } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
 
 /** Calendar day for `@db.Date` values (UTC midnight), not Toronto zoned conversion. */
 export function dueDateYmdFromDb(value: Date): string {
@@ -36,8 +41,75 @@ export type CountRequestSummary = {
   status: CountRequestStatus;
   createdBy: string;
   countSessionId: string | null;
+  assignedStaffIds: string[];
+  linkedDraftSessionId: string | null;
   createdAt: string;
 };
+
+const ACTIVE_DRAFT_STATUSES: CountSessionStatus[] = ['DRAFT', 'SUBMITTED'];
+
+function sessionScopeDepartmentCode(session: {
+  scopeDepartment: Department | null;
+  scopeDepartmentCode?: string | null;
+}): string | null {
+  return effectiveScopeDepartment(session);
+}
+
+function pickLinkedDraftSessionId(input: {
+  request: { id: string; scope: CountRequestScope; departments: string[] };
+  drafts: Array<{
+    id: string;
+    countRequestId: string | null;
+    scopeDepartment: Department | null;
+    scopeDepartmentCode: string | null;
+    startedAt: Date;
+  }>;
+}): string | null {
+  const linked = input.drafts.filter((row) => row.countRequestId === input.request.id);
+  if (linked.length === 0) return null;
+  if (input.request.scope === 'DEPARTMENTS') {
+    const target = input.request.departments.length === 1 ? input.request.departments[0] : null;
+    if (target) {
+      const match = linked.find((row) => sessionScopeDepartmentCode(row) === target);
+      if (match) return match.id;
+    }
+  }
+  linked.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+  return linked[0]?.id ?? null;
+}
+
+function countSessionToSummary(row: {
+  id: string;
+  storeId: string;
+  scopeLocation: InventoryLocation | null;
+  scopeDepartment: Department | null;
+  scopeDepartmentCode?: string | null;
+  status: CountSessionStatus;
+  startedBy: string;
+  submittedBy: string | null;
+  approvedBy: string | null;
+  startedAt: Date;
+  submittedAt: Date | null;
+  approvedAt: Date | null;
+  assignedStaffIds?: string[];
+  _count: { lines: number };
+}): CountSessionSummary {
+  return {
+    id: row.id,
+    storeId: row.storeId,
+    scopeLocation: row.scopeLocation,
+    scopeDepartment: effectiveScopeDepartment(row),
+    status: row.status,
+    startedBy: row.startedBy,
+    submittedBy: row.submittedBy,
+    approvedBy: row.approvedBy,
+    startedAt: row.startedAt.toISOString(),
+    submittedAt: row.submittedAt?.toISOString() ?? null,
+    approvedAt: row.approvedAt?.toISOString() ?? null,
+    lineCount: row._count.lines,
+    assignedStaffIds: row.assignedStaffIds ?? [],
+  };
+}
 
 function parseDueDateYmd(value: string): Date {
   if (!isValidYmd(value)) {
@@ -61,6 +133,8 @@ function toSummary(row: {
   status: CountRequestStatus;
   createdBy: string;
   countSessionId: string | null;
+  assignedStaffIds?: string[];
+  linkedDraftSessionId?: string | null;
   createdAt: Date;
 }): CountRequestSummary {
   return {
@@ -73,6 +147,8 @@ function toSummary(row: {
     status: row.status,
     createdBy: row.createdBy,
     countSessionId: row.countSessionId,
+    assignedStaffIds: row.assignedStaffIds ?? [],
+    linkedDraftSessionId: row.linkedDraftSessionId ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -82,6 +158,7 @@ export async function createCountRequest(input: {
   dueDate: string;
   scope: CountRequestScope;
   departments?: string[];
+  assignedStaffIds?: readonly string[];
   note?: string | null;
 }): Promise<CountRequestSummary> {
   const departmentInput =
@@ -99,6 +176,7 @@ export async function createCountRequest(input: {
       throw new InventoryLedgerError('departments must not contain duplicates.', 'COUNT_REQUEST_SCOPE', 400);
     }
   }
+  const assignedStaffIds = await validateAssignedStaffIds(input.assignedStaffIds);
   const storeId = await callerStoreId(prisma);
   const row = await prisma.$transaction(async (tx) => {
     const refs =
@@ -118,6 +196,7 @@ export async function createCountRequest(input: {
         departmentCodes: write.departmentCodes,
         note: input.note?.trim() ? input.note.trim() : null,
         status: 'OPEN',
+        assignedStaffIds,
         createdBy: input.actorId,
       },
     });
@@ -135,7 +214,189 @@ export async function listCountRequests(limit = 40): Promise<CountRequestSummary
     orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
     take: limit,
   });
-  return rows.map(toSummary);
+  if (rows.length === 0) return [];
+  const requestIds = rows.map((row) => row.id);
+  const drafts = await prisma.countSession.findMany({
+    where: {
+      countRequestId: { in: requestIds },
+      status: { in: ACTIVE_DRAFT_STATUSES },
+    },
+    select: {
+      id: true,
+      countRequestId: true,
+      scopeDepartment: true,
+      scopeDepartmentCode: true,
+      startedAt: true,
+    },
+  });
+  return rows.map((row) =>
+    toSummary({
+      ...row,
+      linkedDraftSessionId: pickLinkedDraftSessionId({
+        request: {
+          id: row.id,
+          scope: row.scope,
+          departments: effectiveRequestDepartments(row),
+        },
+        drafts,
+      }),
+    })
+  );
+}
+
+function linkedDraftSessionWhere(input: {
+  requestId: string;
+  scopeDepartment: string | null;
+}): Prisma.CountSessionWhereInput {
+  const where: Prisma.CountSessionWhereInput = {
+    countRequestId: input.requestId,
+    status: { in: ACTIVE_DRAFT_STATUSES },
+    scopeLocation: null,
+  };
+  if (input.scopeDepartment) {
+    const isBuiltIn = (Object.values(Department) as string[]).includes(input.scopeDepartment);
+    where.OR = [
+      { scopeDepartmentCode: input.scopeDepartment },
+      ...(isBuiltIn
+        ? [{ scopeDepartmentCode: null, scopeDepartment: input.scopeDepartment as Department }]
+        : []),
+    ];
+  }
+  return where;
+}
+
+type CountSessionLookupClient = Pick<Prisma.TransactionClient, 'countSession'>;
+
+async function findLinkedDraftSessionForRequestOnClient(
+  client: CountSessionLookupClient,
+  input: { requestId: string; scopeDepartment: string | null }
+): Promise<CountSessionSummary | null> {
+  const row = await client.countSession.findFirst({
+    where: linkedDraftSessionWhere(input),
+    orderBy: { startedAt: 'desc' },
+    include: { _count: { select: { lines: true } } },
+  });
+  return row ? countSessionToSummary(row) : null;
+}
+
+export async function findLinkedDraftSessionForRequest(input: {
+  requestId: string;
+  scopeDepartment: string | null;
+}): Promise<CountSessionSummary | null> {
+  return findLinkedDraftSessionForRequestOnClient(prisma, input);
+}
+
+function resolveStartScopeDepartment(
+  request: { scope: CountRequestScope; departments: string[] },
+  scopeDepartmentInput?: string | null
+): string {
+  const requestDepartments = effectiveRequestDepartments(request);
+  if (request.scope === 'STORE') {
+    const picked = scopeDepartmentInput?.trim() ? scopeDepartmentInput.trim() : null;
+    if (!picked) {
+      throw new InventoryLedgerError(
+        'Choose a department to count for this whole-store request.',
+        'COUNT_REQUEST_SCOPE',
+        400
+      );
+    }
+    return picked;
+  }
+  if (requestDepartments.length !== 1) {
+    throw new InventoryLedgerError(
+      'Department count requests must target exactly one department.',
+      'COUNT_REQUEST_SCOPE',
+      409
+    );
+  }
+  const code = requestDepartments[0];
+  if (!code) {
+    throw new InventoryLedgerError(
+      'Department count requests must target exactly one department.',
+      'COUNT_REQUEST_SCOPE',
+      409
+    );
+  }
+  return code;
+}
+
+function assertCountRequestStartable(
+  request: { dueDate: Date; status: CountRequestStatus },
+  todayYmd: string
+): void {
+  if (request.status !== 'OPEN' && request.status !== 'STARTED') {
+    throw new InventoryLedgerError('Count request is not open.', 'COUNT_REQUEST_STATUS', 409);
+  }
+  const dueYmd = dueDateYmdFromDb(request.dueDate);
+  if (dueYmd > todayYmd) {
+    throw new InventoryLedgerError(
+      `Count cannot start before the due date (${dueYmd}).`,
+      'COUNT_REQUEST_DATE',
+      409
+    );
+  }
+}
+
+export async function startCountFromRequest(input: {
+  actorId: string;
+  requestId: string;
+  scopeDepartment?: string | null;
+}): Promise<CountSessionSummary> {
+  const storeId = await callerStoreId(prisma);
+  const todayYmd = torontoToday();
+  const peek = await prisma.countRequest.findFirst({
+    where: { id: input.requestId, storeId },
+  });
+  if (!peek) {
+    throw new InventoryLedgerError('Count request not found.', 'COUNT_REQUEST_NOT_FOUND', 404);
+  }
+  resolveStartScopeDepartment(peek, input.scopeDepartment);
+
+  return prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM count_requests WHERE id = ${input.requestId} AND store_id = ${storeId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new InventoryLedgerError('Count request not found.', 'COUNT_REQUEST_NOT_FOUND', 404);
+    }
+    const request = await tx.countRequest.findFirstOrThrow({
+      where: { id: input.requestId, storeId },
+    });
+    assertCountRequestStartable(request, todayYmd);
+    const scopeDepartment = resolveStartScopeDepartment(request, input.scopeDepartment);
+
+    const existing = await findLinkedDraftSessionForRequestOnClient(tx, {
+      requestId: request.id,
+      scopeDepartment,
+    });
+    if (existing) return existing;
+
+    const assignedStaffIds =
+      request.assignedStaffIds.length > 0
+        ? await validateAssignedStaffIds(request.assignedStaffIds)
+        : [];
+
+    const refs = await assertCountableDepartmentCode(tx, scopeDepartment);
+    const scopeWrite = planCountScopeWrite(scopeDepartment, refs);
+    const created = await tx.countSession.create({
+      data: {
+        storeId,
+        scopeLocation: null,
+        scopeDepartment: scopeWrite.scopeDepartment,
+        scopeDepartmentCode: scopeWrite.scopeDepartmentCode,
+        status: 'DRAFT',
+        startedBy: input.actorId,
+        assignedStaffIds,
+      },
+      include: { _count: { select: { lines: true } } },
+    });
+    await linkCountSessionToRequest(tx, {
+      sessionId: created.id,
+      requestId: request.id,
+      scope: request.scope,
+    });
+    return countSessionToSummary(created);
+  });
 }
 
 export async function listDueFiscalCountRequests(
@@ -347,6 +608,9 @@ export async function linkCountSessionToRequest(
   tx: LotTx,
   input: { sessionId: string; requestId: string; scope: CountRequestScope }
 ): Promise<void> {
+  await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM count_requests WHERE id = ${input.requestId} FOR UPDATE
+  `;
   const request = await tx.countRequest.findUnique({
     where: { id: input.requestId },
     select: { status: true, countSessionId: true, scope: true, storeId: true },

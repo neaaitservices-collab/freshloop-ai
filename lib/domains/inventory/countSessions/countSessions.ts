@@ -38,6 +38,7 @@ import {
 import { approveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprove';
 import {
   findLinkableCountRequest,
+  findLinkedDraftSessionForRequest,
   linkCountSessionToRequest,
   unlinkCountSessionFromRequest,
 } from '@/lib/domains/inventory/countSessions/countRequests';
@@ -203,6 +204,13 @@ export async function createCountSession(input: {
   const storeId = await callerStoreId(prisma);
   const scopeDepartment = input.scopeDepartment ?? null;
   const match = await findLinkableCountRequest({ storeId, scopeDepartment: scopeDepartment });
+  if (match && !input.scopeLocation && Boolean(scopeDepartment)) {
+    const existingDraft = await findLinkedDraftSessionForRequest({
+      requestId: match.id,
+      scopeDepartment,
+    });
+    if (existingDraft) return existingDraft;
+  }
   const linkTarget = match
     ? await prisma.countRequest.findUnique({
         where: { id: match.id },

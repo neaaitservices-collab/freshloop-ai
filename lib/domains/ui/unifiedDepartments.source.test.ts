@@ -18,7 +18,7 @@ test('unified departments: migration.sql is additive and sorts after 20261220100
 test('unified departments: count UI drops hardcoded department labels', () => {
   const files = [
     'lib/domains/inventory/countSessions/countDepartmentChoices.ts',
-    'components/features/inventory/RequestFiscalCountModal.tsx',
+    'components/features/inventory/RequestDatedCountForm.tsx',
     'app/inventory/counts/page.tsx',
     'components/features/inventory/CountBanner.tsx',
     'components/features/inventory/CountSessionWorkspace.tsx',

@@ -6,10 +6,17 @@ import { setOperationalStaffTestAuth } from '@/lib/auth/operationalStaffTestAuth
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import {
+  createCountRequest,
+  startCountFromRequest,
+} from '@/lib/domains/inventory/countSessions/countRequests';
+import {
   createCountSession,
   getCountSessionDetail,
   upsertCountLine,
 } from '@/lib/domains/inventory/countSessions/countSessions';
+import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { torontoToday } from '@/lib/domains/stats/storeTime';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 import { ensureCountSessionsFixtureStore } from '@/lib/domains/inventory/countSessions/testStoreFixture';
 
@@ -118,4 +125,65 @@ test('blind count hides expected and snapshots ledger at count time', { skip: !h
   assert.equal(creditLine.pendingVendorCredit, true);
   const afterCredit = await getCountSessionDetail({ sessionId: session.id, hideExpected: false });
   assert.equal((afterCredit.lines[0] as { expectedQtyAtCount?: number | null }).expectedQtyAtCount, null);
+});
+
+test('createCountSession does not reuse department draft for location-scoped counts', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
+  const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  await ensureCountSessionsFixtureStore();
+  const storeId = await callerStoreId(prisma);
+  const staffId = `loc-guard-${stamp}`;
+
+  t.after(async () => {
+    const open = await prisma.countRequest.findMany({
+      where: { storeId, createdBy: staffId, status: { in: ['OPEN', 'STARTED'] } },
+      select: { id: true },
+    });
+    const requestIds = open.map((row) => row.id);
+    if (requestIds.length > 0) {
+      await prisma.countSession
+        .updateMany({
+          where: { countRequestId: { in: requestIds } },
+          data: { countRequestId: null },
+        })
+        .catch(() => undefined);
+    }
+    await prisma.countSession.deleteMany({ where: { startedBy: staffId } }).catch(() => undefined);
+    await prisma.countRequest.deleteMany({ where: { storeId, createdBy: staffId } }).catch(() => undefined);
+  });
+
+  const department = 'PANTRY';
+  const request = await createCountRequest({
+    actorId: staffId,
+    dueDate: torontoToday(),
+    scope: 'DEPARTMENTS',
+    departments: [department],
+  });
+  const fromRequest = await startCountFromRequest({ actorId: staffId, requestId: request.id });
+  assert.equal(fromRequest.scopeDepartment, department);
+  assert.equal(fromRequest.scopeLocation, null);
+
+  const locationScoped = await createCountSession({
+    actorId: staffId,
+    scopeLocation: InventoryLocation.Main_Storage,
+    scopeDepartment: department,
+  });
+  assert.notEqual(locationScoped.id, fromRequest.id);
+  assert.equal(locationScoped.scopeLocation, InventoryLocation.Main_Storage);
+
+  const deptWide = await createCountSession({
+    actorId: staffId,
+    scopeDepartment: department,
+  });
+  assert.equal(deptWide.id, fromRequest.id);
 });

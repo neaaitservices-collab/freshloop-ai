@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
 import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
-import { RequestFiscalCountModal } from '@/components/features/inventory/RequestFiscalCountModal';
+import { RequestDatedCountForm } from '@/components/features/inventory/RequestDatedCountForm';
 import { canStartCountSession } from '@/lib/domains/auth/roleVisibility';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
@@ -16,12 +16,19 @@ import {
   defaultCountDepartment,
   parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
+import {
+  countRequestRowPrimaryAction,
+  countRequestShowCancel,
+} from '@/lib/domains/inventory/countSessions/countRequestRowActions';
 import { useDepartmentNames, useDepartmentOptions } from '@/hooks/use-department-options';
 import {
   countHistoryDateLabel,
   countHistoryScopeLabel,
+  countRequestDueDateLabel,
+  countRequestScopeLabel,
 } from '@/lib/domains/inventory/countSessions/countHistoryLabel';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
+import { torontoToday } from '@/lib/domains/stats/storeTime';
 import { canManageInventory } from '@/lib/utils/roles';
 
 type StaffPickerUser = {
@@ -72,12 +79,26 @@ function AssignEmployeesChecklist({
   );
 }
 
+function assigneeSummary(
+  ids: string[],
+  staffById: Map<string, StaffPickerUser>
+): string {
+  if (ids.length === 0) return 'Manager only';
+  const names = ids
+    .map((id) => staffById.get(id)?.name)
+    .filter((name): name is string => Boolean(name));
+  if (names.length === 0) return `${ids.length} assigned`;
+  if (names.length <= 2) return names.join(', ');
+  return `${names[0]} +${names.length - 1}`;
+}
+
 export default function InventoryCountsPage() {
   const router = useRouter();
   const { activeUser } = useRole();
   const manager = Boolean(activeUser && canManageInventory(activeUser.role));
   const floorStaff = activeUser?.role === 'FLOOR_STAFF';
   const canStartCount = Boolean(activeUser && canStartCountSession(activeUser.role));
+  const todayYmd = useMemo(() => torontoToday(), []);
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [requests, setRequests] = useState<CountRequestSummary[]>([]);
@@ -97,9 +118,16 @@ export default function InventoryCountsPage() {
   const [editAssignees, setEditAssignees] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [requestFormOpen, setRequestFormOpen] = useState(false);
+  const [storeStartDept, setStoreStartDept] = useState<Record<string, string>>({});
+  const [startingRequestId, setStartingRequestId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [savingTeamId, setSavingTeamId] = useState<string | null>(null);
+
+  const staffById = useMemo(
+    () => new Map(assignableStaff.map((row) => [row.id, row])),
+    [assignableStaff]
+  );
 
   const loadSessions = useCallback(() => {
     return fetch('/api/count-sessions', { cache: 'no-store' })
@@ -185,6 +213,41 @@ export default function InventoryCountsPage() {
     }
   };
 
+  const startFromRequest = async (request: CountRequestSummary) => {
+    setStartingRequestId(request.id);
+    setError(null);
+    try {
+      const body =
+        request.scope === 'STORE'
+          ? {
+              scopeDepartment:
+                storeStartDept[request.id] ??
+                defaultCountDepartment(countDepartments) ??
+                countDepartments[0]?.code,
+            }
+          : {};
+      const response = await fetch(`/api/count-requests/${request.id}/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = (await response.json()) as { session?: CountSessionSummary; error?: string };
+      if (!response.ok || !json.session) {
+        throw new Error(json.error || 'Could not start count.');
+      }
+      router.push(`/inventory/counts/${json.session.id}`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not start count.');
+      setStartingRequestId(null);
+    }
+  };
+
+  const resumeFromRequest = (request: CountRequestSummary) => {
+    const sessionId = request.linkedDraftSessionId;
+    if (!sessionId) return;
+    router.push(`/inventory/counts/${sessionId}`);
+  };
+
   const saveTeam = async (sessionId: string) => {
     setSavingTeamId(sessionId);
     setError(null);
@@ -266,37 +329,105 @@ export default function InventoryCountsPage() {
       {error ? <p className="text-sm text-rose-300">{error}</p> : null}
       {manager ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
-          <Button type="button" className="w-full" onClick={() => setModalOpen(true)}>
-            Request fiscal count
-          </Button>
+          {requestFormOpen ? (
+            <RequestDatedCountForm
+              staff={assignableStaff}
+              onCancel={() => setRequestFormOpen(false)}
+              onSaved={() => void loadRequests()}
+            />
+          ) : (
+            <Button type="button" className="w-full" onClick={() => setRequestFormOpen(true)}>
+              Request fiscal count
+            </Button>
+          )}
           {requests.length > 0 ? (
             <ul className="mt-4 divide-y divide-slate-800 border-t border-slate-800">
-              {requests.map((request) => (
-                <li key={request.id} className="flex flex-col gap-2 py-3 text-sm">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-white">
-                      {request.dueDate} ·{' '}
-                      {request.scope === 'STORE'
-                        ? 'Whole store'
-                        : request.departments.join(', ')}
-                    </span>
-                    <span className="text-xs text-slate-400">{request.status}</span>
-                  </div>
-                  {request.note ? <p className="text-xs text-slate-400">{request.note}</p> : null}
-                  {request.status === 'OPEN' ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="w-full"
-                      onClick={() => void cancelRequest(request.id)}
-                    >
-                      Cancel
-                    </Button>
-                  ) : null}
-                </li>
-              ))}
+              {requests.map((request) => {
+                const canStartOnDate = request.dueDate <= todayYmd;
+                const hasDraft = Boolean(request.linkedDraftSessionId);
+                const primaryAction = countRequestRowPrimaryAction(request);
+                const showCancel = countRequestShowCancel(request);
+                const inProgress = request.status === 'STARTED' || hasDraft;
+                const assignedLabel = assigneeSummary(request.assignedStaffIds, staffById);
+                const rowTitle = `${countRequestDueDateLabel(request.dueDate)} · ${countRequestScopeLabel(request, departmentNames)}`;
+                const statusLabel = inProgress
+                  ? `IN PROGRESS · ${assignedLabel}`
+                  : request.status === 'OPEN'
+                    ? `OPEN · Assigned: ${assignedLabel}`
+                    : request.status;
+                return (
+                  <li key={request.id} className="flex flex-col gap-2 py-3 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-white">{rowTitle}</span>
+                      <span className="text-right text-xs text-slate-400">{statusLabel}</span>
+                    </div>
+                    {request.note ? <p className="text-xs text-slate-400">{request.note}</p> : null}
+                    {request.scope === 'STORE' && canStartOnDate && !hasDraft ? (
+                      <label className="text-xs font-bold text-slate-500">
+                        Department to count
+                        <select
+                          value={
+                            storeStartDept[request.id] ??
+                            defaultCountDepartment(countDepartments) ??
+                            countDepartments[0]?.code ??
+                            ''
+                          }
+                          onChange={(event) =>
+                            setStoreStartDept((current) => ({
+                              ...current,
+                              [request.id]: parseCountDepartmentSelectValue(event.target.value),
+                            }))
+                          }
+                          className="mt-1 w-full min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm text-white"
+                        >
+                          {countDepartments.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                    <div className="flex gap-2">
+                      {primaryAction === 'resume' ? (
+                        <Button
+                          type="button"
+                          className="flex-1"
+                          onClick={() => resumeFromRequest(request)}
+                        >
+                          Resume count
+                        </Button>
+                      ) : null}
+                      {primaryAction === 'start' ? (
+                        <Button
+                          type="button"
+                          className="flex-1"
+                          disabled={!canStartOnDate || startingRequestId === request.id}
+                          onClick={() => void startFromRequest(request)}
+                        >
+                          {!canStartOnDate
+                            ? `Starts ${countRequestDueDateLabel(request.dueDate)}`
+                            : startingRequestId === request.id
+                              ? 'Starting…'
+                              : 'Start count'}
+                        </Button>
+                      ) : null}
+                      {showCancel ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="flex-1"
+                          onClick={() => void cancelRequest(request.id)}
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
-          ) : (
+          ) : requestFormOpen ? null : (
             <p className="mt-3 text-xs text-slate-500">No open fiscal count requests.</p>
           )}
         </section>
@@ -411,13 +542,6 @@ export default function InventoryCountsPage() {
           );
         })}
       </ul>
-      {manager ? (
-        <RequestFiscalCountModal
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          onSaved={loadRequests}
-        />
-      ) : null}
     </div>
   );
 }
