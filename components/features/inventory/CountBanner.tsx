@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { AssignedDraftSession } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import { useDepartmentNames } from '@/hooks/use-department-options';
 
 const REFRESH_MS = 60_000;
@@ -31,7 +31,7 @@ function sessionScopeLabel(session: AssignedDraftSession, names: ReadonlyMap<str
 function roleSeesBanner(role: RoleName | undefined): boolean {
   if (!role) return false;
   if (role === 'DELI_CHEF') return false;
-  return isManager(role) || role === 'RECEIVING_CLERK' || role === 'FLOOR_STAFF';
+  return canManageInventory(role) || role === 'RECEIVING_CLERK' || role === 'FLOOR_STAFF';
 }
 
 function bannerForState(
@@ -39,7 +39,7 @@ function bannerForState(
   state: BannerState,
   names: ReadonlyMap<string, string>
 ): { href: string; text: string; tone: 'emerald' | 'amber' } | null {
-  const manager = isManager(role);
+  const manager = canManageInventory(role);
 
   if (!manager) {
     const assigned = state.sessions;
@@ -113,7 +113,7 @@ export function CountBanner() {
       }
 
       let cycleDueLabel = stateRef.current.cycleDueLabel;
-      if (role && isManager(role)) {
+      if (role && canManageInventory(role)) {
         const dueRes = await fetch('/api/count-sessions/cycle-due', { cache: 'no-store' });
         if (dueRes.ok) {
           const dueJson = (await dueRes.json()) as {

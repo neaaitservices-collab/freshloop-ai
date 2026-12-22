@@ -25,7 +25,13 @@ export async function requireAuthenticatedStaff() {
 }
 
 const OWNER_OR_STORE_MANAGER: RoleName[] = ['ADMIN', 'STORE_MANAGER'];
-const RECEIVING_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK'];
+const INVENTORY_MANAGER_LIST: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'];
+const RECEIVING_ROLES: RoleName[] = [
+  'ADMIN',
+  'STORE_MANAGER',
+  'INVENTORY_MANAGER',
+  'RECEIVING_CLERK',
+];
 const ADMIN_ONLY: RoleName[] = ['ADMIN'];
 
 function managerStaffTestAuth(): ReceivingStaffTestAuth | null {
@@ -113,6 +119,18 @@ export async function requireReceivingStaff() {
   return requireRoles(RECEIVING_ROLES);
 }
 
+export async function requireInventoryManagerStaff() {
+  const hooked = await userFromTestHook(managerStaffTestAuth(), INVENTORY_MANAGER_LIST);
+  if (hooked) return hooked;
+  return requireRoles(INVENTORY_MANAGER_LIST);
+}
+
+export async function requireReceivingPostStaff() {
+  const hooked = await userFromTestHook(receivingStaffTestAuth(), INVENTORY_MANAGER_LIST);
+  if (hooked) return hooked;
+  return requireRoles(INVENTORY_MANAGER_LIST);
+}
+
 function kitchenStaffTestAuth(): ReceivingStaffTestAuth | null {
   if (process.env.NODE_ENV === 'production') return null;
   const hook = (globalThis as { __freshloopKitchenStaffTestAuth?: ReceivingStaffTestAuth | null })
@@ -138,6 +156,7 @@ export async function requireOperationalStaff() {
   return requireRoles([
     'ADMIN',
     'STORE_MANAGER',
+    'INVENTORY_MANAGER',
     'RECEIVING_CLERK',
     'FLOOR_STAFF',
     'DELI_CHEF',

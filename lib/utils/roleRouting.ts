@@ -14,6 +14,8 @@ export function homePathForRole(role: string | undefined | null): string {
       return '/inventory/floor';
     case 'DELI_CHEF':
       return '/production';
+    case 'INVENTORY_MANAGER':
+      return '/inventory';
     default:
       return '/admin';
   }

@@ -99,7 +99,12 @@ test('a credit line and a negative quantity stay off stock and on the invoice', 
   });
 
   const user = await prisma.user.create({
-    data: { name: `Clerk ${stamp}`, email: `${stamp}@example.com`, position: 'Receiver', role: 'RECEIVING_CLERK' },
+    data: {
+      name: `Inventory ${stamp}`,
+      email: `${stamp}@example.com`,
+      position: 'Inventory',
+      role: 'INVENTORY_MANAGER',
+    },
   });
   ids.user = user.id;
   const supplier = await prisma.supplier.create({ data: { name: `Credit Dock ${stamp}` } });
@@ -208,7 +213,12 @@ test('a $0 line with a positive printed total blocks confirm', { skip: !hasDb },
   });
 
   const user = await prisma.user.create({
-    data: { name: `Clerk ${stamp}`, email: `${stamp}@example.com`, position: 'Receiver', role: 'RECEIVING_CLERK' },
+    data: {
+      name: `Inventory ${stamp}`,
+      email: `${stamp}@example.com`,
+      position: 'Inventory',
+      role: 'INVENTORY_MANAGER',
+    },
   });
   ids.user = user.id;
   const supplier = await prisma.supplier.create({ data: { name: `Misread Dock ${stamp}` } });
@@ -332,8 +342,8 @@ test('a manager can mark a $0 misread not stocked, and a clerk gets 409', { skip
       request({ confirmCommit: true, draftId: draft.id, supplierId: supplier.id, resolutions })
     )
   );
-  assert.equal(denied.status, 409);
-  assert.match(String(denied.body.error ?? denied.body.blockers ?? ''), /manager/i);
+  assert.equal(denied.status, 403);
+  assert.match(String(denied.body.error ?? ''), /inventory manager/i);
   assert.equal(await getCurrentStock(paid.id, InventoryLocation.Retail_Floor), 0);
   assert.equal(await prisma.vendorInvoice.count({ where: { supplierId: supplier.id } }), 0);
 

@@ -39,6 +39,7 @@ export function PendingInvoiceQueue({
   error,
   onOpen,
   onDiscard,
+  canDiscard = true,
 }: {
   items: PendingInvoiceQueueItem[];
   openingDraftId: string | null;
@@ -46,6 +47,7 @@ export function PendingInvoiceQueue({
   error: string | null;
   onOpen: (item: PendingInvoiceQueueItem) => void;
   onDiscard: (item: PendingInvoiceQueueItem) => void;
+  canDiscard?: boolean;
 }) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
@@ -98,7 +100,7 @@ export function PendingInvoiceQueue({
                     {pendingInvoiceStatusLabel(item.status)}
                   </span>
                 </div>
-                {confirming ? (
+                {confirming && canDiscard ? (
                   <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
                     <p className="text-xs text-slate-300">
                       Discard this invoice? It leaves the queue. Nothing posted is deleted.
@@ -134,14 +136,16 @@ export function PendingInvoiceQueue({
                     >
                       {busyOpen ? 'Opening…' : openLabel(item.status)}
                     </Button>
-                    <Button
-                      variant="secondary"
-                      className="min-h-11 shrink-0"
-                      disabled={busyOpen || busyDiscard}
-                      onClick={() => setConfirmingId(item.draftId)}
-                    >
-                      Discard
-                    </Button>
+                    {canDiscard ? (
+                      <Button
+                        variant="secondary"
+                        className="min-h-11 shrink-0"
+                        disabled={busyOpen || busyDiscard}
+                        onClick={() => setConfirmingId(item.draftId)}
+                      >
+                        Discard
+                      </Button>
+                    ) : null}
                   </div>
                 )}
               </li>

@@ -8,7 +8,12 @@ export interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'receive', label: 'Receive', href: '/receive', roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK'] },
+  {
+    id: 'receive',
+    label: 'Receive',
+    href: '/receive',
+    roles: ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK'],
+  },
   {
     id: 'suppliers',
     label: 'Suppliers',
@@ -19,15 +24,27 @@ const NAV_ITEMS: NavItem[] = [
     id: 'inventory',
     label: 'Inventory',
     href: '/inventory',
-    roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF'],
+    roles: ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF'],
   },
   { id: 'production', label: 'Production', href: '/production', roles: ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'] },
-  { id: 'orders', label: 'Orders', href: '/orders', roles: ['ADMIN', 'STORE_MANAGER'] },
+  {
+    id: 'orders',
+    label: 'Orders',
+    href: '/orders',
+    roles: ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'],
+  },
   {
     id: 'account',
     label: 'Admin',
     href: '/admin',
-    roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF', 'DELI_CHEF'],
+    roles: [
+      'ADMIN',
+      'STORE_MANAGER',
+      'INVENTORY_MANAGER',
+      'RECEIVING_CLERK',
+      'FLOOR_STAFF',
+      'DELI_CHEF',
+    ],
   },
 ];
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { authErrorResponse } from '@/lib/auth/http';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { listOpenInventoryLots, setInventoryLotExpiration } from '@/lib/domains/inventory/stock';
@@ -16,7 +16,7 @@ const patchSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const productId = productIdSchema.parse(req.nextUrl.searchParams.get('productId')?.trim() ?? '');
     const lots = await listOpenInventoryLots(productId);
     return NextResponse.json({ success: true, lots });
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const body = patchSchema.parse(await req.json());
     await setInventoryLotExpiration({
       lotId: body.lotId,

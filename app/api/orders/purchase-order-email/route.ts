@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { prisma } from '@/lib/db/prisma';
 import { purchaseOrderLineKey, singleSupplierEmail } from '@/components/features/orders/supplierMail';
@@ -56,7 +56,7 @@ async function resolveSupplierId(
 
 export async function GET(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'purchase-order-history', 60);
     if (limited) return limited;
     const parsed = purchaseOrderSupplierIdsSchema.safeParse(req.nextUrl.searchParams.getAll('supplierId'));
@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'purchase-order-email', 60);
     if (limited) return limited;
 

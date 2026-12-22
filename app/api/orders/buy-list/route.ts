@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/buyListLevels';
 import { resolveBuyForecastConfig } from '@/lib/domains/inventory/forecasting';
 import { buyForecastQuerySchema } from '@/lib/security/schemas/buyForecast';
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const raw = Object.fromEntries(req.nextUrl.searchParams.entries());
     const query = buyForecastQuerySchema.parse(raw);
     const config = resolveBuyForecastConfig({

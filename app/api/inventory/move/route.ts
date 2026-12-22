@@ -9,7 +9,7 @@ import {
 } from '@/lib/domains/inventory/stock';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { inventoryMoveBodySchema } from '@/lib/security/schemas/inventory';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
     const { productId, action } = body;
 
     if (action === 'markdown') {
-      await requireManagerStaff();
+      await requireInventoryManagerStaff();
       const discountPct = body.discountPct ?? 30;
       const marked = await applyRetailMarkdown(productId, actor.id, discountPct);
       return NextResponse.json({

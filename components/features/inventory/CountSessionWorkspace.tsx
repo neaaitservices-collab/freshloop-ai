@@ -16,7 +16,7 @@ import {
 } from '@/lib/domains/inventory/countSessions/countQueue';
 import { YIELD_MEASURE_UNITS } from '@/lib/domains/receiving/units';
 import { canSubmitCountSession } from '@/lib/domains/inventory/countSessions/countSubmitAccess';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import { CountSessionReviewPanel } from '@/components/features/inventory/CountSessionReviewPanel';
 import { useDepartmentNames } from '@/hooks/use-department-options';
 
@@ -65,7 +65,7 @@ export function CountSessionWorkspace({
   role: RoleName;
   initialLocation?: string | null;
 }) {
-  const manager = isManager(role);
+  const manager = canManageInventory(role);
   const departmentNames = useDepartmentNames();
   const scopeDepartmentLabel = useCallback(
     (code: string | null | undefined) => {

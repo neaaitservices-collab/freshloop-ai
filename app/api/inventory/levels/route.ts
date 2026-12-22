@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown, handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { requireSessionUser } from '@/lib/auth/session';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { inventoryLevelsPatchSchema } from '@/lib/security/schemas/inventory';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { productIdSchema } from '@/lib/security/schemas/common';
-import { isManager } from '@/lib/utils/roles';
+import { canManageInventory } from '@/lib/utils/roles';
 import { parsePosSalesDaysParam } from '@/lib/domains/inventory/posSalesUnits';
 import { paginateStockLevels, parseLevelsPagination } from '@/lib/domains/inventory/levelsList';
 import { filterLevelsWithAnyStock } from '@/lib/domains/inventory/subInventoryView';
@@ -124,12 +124,12 @@ export async function PATCH(req: NextRequest) {
     if (limited) return limited;
 
     if (body.action === 'generateInStoreBarcode') {
-      await requireManagerStaff();
+      await requireInventoryManagerStaff();
       const level = await assignInStoreBarcode(productId);
       return NextResponse.json({ success: true, level });
     }
     if (body.action === 'setLotExpiration') {
-      await requireManagerStaff();
+      await requireInventoryManagerStaff();
       if (!body.lotId) {
         return NextResponse.json({ success: false, error: 'lotId is required.' }, { status: 400 });
       }
@@ -157,7 +157,7 @@ export async function PATCH(req: NextRequest) {
       body.pluCode !== undefined ||
       typeof body.supplier === 'string';
 
-    if (isPricingOrCatalogPatch && !isManager(actor.role)) {
+    if (isPricingOrCatalogPatch && !canManageInventory(actor.role)) {
       return NextResponse.json(
         {
           success: false,
@@ -168,7 +168,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (body.action === 'markdown') {
-      await requireManagerStaff();
+      await requireInventoryManagerStaff();
       const discountPct =
         typeof body.discountPct === 'number' && Number.isFinite(body.discountPct)
           ? body.discountPct
@@ -201,7 +201,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (body.casesOnHand !== undefined) {
-      if (!isManager(actor.role)) {
+      if (!canManageInventory(actor.role)) {
         return NextResponse.json(
           { success: false, error: 'Only an admin or store manager can change stock.' },
           { status: 403 }

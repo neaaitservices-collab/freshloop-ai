@@ -1,4 +1,4 @@
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 
 /** Ledger locations exposed in the UI (maps to `InventoryLocation` in Prisma). */
@@ -12,7 +12,7 @@ export const SUB_INVENTORY_TAB_LABELS: Record<SubInventoryTab, string> = {
 
 /** Which sub-inventory tabs a role may see. Managers/deli see all three; floor clerks see floor + production stock. */
 export function subInventoryTabsForRole(role: RoleName | undefined): SubInventoryTab[] {
-  if (!role || isManager(role)) return ['retail_floor', 'kitchen_prep', 'production_output'];
+  if (!role || canManageInventory(role)) return ['retail_floor', 'kitchen_prep', 'production_output'];
   if (role === 'DELI_CHEF') return ['kitchen_prep', 'production_output', 'retail_floor'];
   if (role === 'FLOOR_STAFF') return ['retail_floor', 'production_output'];
   if (role === 'RECEIVING_CLERK') return ['retail_floor'];

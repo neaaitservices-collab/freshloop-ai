@@ -3,7 +3,7 @@ import { effectiveScopeDepartment } from '@/lib/domains/inventory/countSessions/
 import { prisma } from '@/lib/db/prisma';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 
 export const ASSIGNABLE_COUNT_ROLES = ['RECEIVING_CLERK', 'FLOOR_STAFF'] as const;
@@ -61,7 +61,7 @@ export function canAccessCountSession(input: {
   actorId: string;
   assignedStaffIds: readonly string[];
 }): boolean {
-  if (isManager(input.role)) return true;
+  if (canManageInventory(input.role)) return true;
   return input.assignedStaffIds.includes(input.actorId);
 }
 
@@ -83,7 +83,7 @@ export async function assertCountSessionAccessById(input: {
   actorId: string;
   role: RoleName;
 }): Promise<void> {
-  if (isManager(input.role)) return;
+  if (canManageInventory(input.role)) return;
   const row = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
     select: { assignedStaffIds: true },
@@ -102,7 +102,7 @@ export function summaryForViewer(
   summary: CountSessionSummary,
   viewer: { actorId: string; role: RoleName }
 ): CountSessionSummary {
-  if (isManager(viewer.role)) return summary;
+  if (canManageInventory(viewer.role)) return summary;
   const { assignedStaffIds, ...rest } = summary;
   void assignedStaffIds;
   return {
@@ -166,7 +166,7 @@ export async function listAssignedDraftSessions(input: {
   role: RoleName;
 }): Promise<AssignedDraftSession[]> {
   const storeId = await callerStoreId(prisma);
-  const where = isManager(input.role)
+  const where = canManageInventory(input.role)
     ? { storeId, status: 'DRAFT' as const }
   : {
       storeId,

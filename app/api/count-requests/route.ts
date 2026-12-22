@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import {
   createCountRequest,
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const requests = await listCountRequests();
     return NextResponse.json({ success: true, requests });
   } catch (error) {
@@ -26,7 +26,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'count-request-create', 20);
     if (limited) return limited;
     const body = await parseJsonBody(req, countRequestCreateSchema);

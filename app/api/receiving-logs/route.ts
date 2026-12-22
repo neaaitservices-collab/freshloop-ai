@@ -14,7 +14,8 @@ import {
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireReceivingStaff } from '@/lib/auth/guardRoute';
+import { requireReceivingPostStaff, requireReceivingStaff } from '@/lib/auth/guardRoute';
+import { canPostReceiving } from '@/lib/utils/roles';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import {
   isInvoiceOcrReceiveRequest,
@@ -41,7 +42,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireReceivingStaff();
+    const actor = await requireReceivingPostStaff();
     const limited = assertHotPathRateLimit(actor.id, 'receivingPost');
     if (limited) return limited;
 
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
     if (isInvoiceOcrReceiveRequest(body)) {
       const outcome = await receiveAcceptedInvoiceOcr({
         actorId: actor.id,
-        actorIsManager: actor.role === 'ADMIN' || actor.role === 'STORE_MANAGER',
+        actorIsManager: canPostReceiving(actor.role),
         body,
       });
       if (!outcome.ok) {

@@ -91,7 +91,7 @@ import {
   draftPostingBlockers,
 } from '@/lib/domains/receiving/invoiceOcrDraft';
 import { selectInvoiceHeaderTotal } from '@/lib/domains/receiving/invoiceHeaderTotal';
-import type { RoleName } from '@/lib/utils/roles';
+import { canPostReceiving } from '@/lib/utils/roles';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -892,8 +892,7 @@ export async function POST(req: NextRequest) {
       operation = 'commit';
       const resolveBody = invoiceOcrResolveBodySchema.parse(rawBody);
       actorId = actor.id;
-      const managerRoles: RoleName[] = ['ADMIN', 'STORE_MANAGER'];
-      const actorIsManager = managerRoles.includes(actor.role);
+      const actorIsManager = canPostReceiving(actor.role);
       const saved = await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<
           Array<{ id: string; payload: OcrDraftPayload; expires_at: Date; consumed_at: Date | null }>
@@ -952,6 +951,15 @@ export async function POST(req: NextRequest) {
       operation = 'commit';
       const commitBody = invoiceOcrCommitBodySchema.parse(rawBody);
       actorId = actor.id;
+      if (!canPostReceiving(actor.role)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Only an inventory manager, store manager, or admin can post invoices to inventory.',
+          },
+          { status: 403 }
+        );
+      }
       const draft = await prisma.invoiceOcrDraft.findUnique({ where: { id: commitBody.draftId } });
       const gate = gateStoredOcrDraft(
         draft
@@ -970,8 +978,7 @@ export async function POST(req: NextRequest) {
           { status: gate.ok ? 404 : gate.status }
         );
       }
-      const managerRoles: RoleName[] = ['ADMIN', 'STORE_MANAGER'];
-      const actorIsManager = managerRoles.includes(actor.role);
+      const actorIsManager = canPostReceiving(actor.role);
       const managerPriceOverride = actorIsManager && commitBody.manualReviewOverride === true;
       const storedPayload = draft.payload as unknown as OcrDraftPayload;
       const payload = commitBody.resolutions
@@ -1094,7 +1101,7 @@ export async function POST(req: NextRequest) {
       }
       const outcome = await runInvoicePageScan({
         staffId: actor.id,
-        actorIsManager: actor.role === 'ADMIN' || actor.role === 'STORE_MANAGER',
+        actorIsManager: canPostReceiving(actor.role),
         body: rawBody,
         readPage: (page) =>
           extractInvoicePageForBatch(

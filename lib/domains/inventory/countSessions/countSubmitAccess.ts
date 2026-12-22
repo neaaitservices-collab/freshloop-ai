@@ -1,5 +1,5 @@
 import type { CountSessionStatus } from '@prisma/client';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 
 export function canSubmitCountSession(input: {
   role: RoleName;
@@ -7,7 +7,7 @@ export function canSubmitCountSession(input: {
   assignedToMe?: boolean;
 }): boolean {
   if (input.status !== 'DRAFT') return false;
-  if (isManager(input.role)) return true;
+  if (canManageInventory(input.role)) return true;
   return Boolean(input.assignedToMe);
 }
 
@@ -17,6 +17,6 @@ export function canActorSubmitCountSession(input: {
   actorId: string;
   assignedStaffIds: readonly string[];
 }): boolean {
-  if (isManager(input.role)) return true;
+  if (canManageInventory(input.role)) return true;
   return input.assignedStaffIds.includes(input.actorId);
 }

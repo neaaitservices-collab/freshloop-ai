@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireReceivingStaff } from '@/lib/auth/guardRoute';
+import { requireReceivingPostStaff, requireReceivingStaff } from '@/lib/auth/guardRoute';
 import { pendingDiscardMessage } from '@/lib/domains/receiving/pendingInvoiceQueue';
 import {
   discardPendingInvoiceDraft,
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const actor = await requireReceivingStaff();
+    const actor = await requireReceivingPostStaff();
     const limited = assertMutationRateLimit(actor.id, 'receiving-invoices-pending-discard', 30);
     if (limited) return limited;
     const body = await parseJsonBody(req, discardSchema);

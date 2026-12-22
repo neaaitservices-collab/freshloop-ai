@@ -45,7 +45,7 @@ import {
   assertCountSessionAccess,
   validateAssignedStaffIds,
 } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 
 const lineInclude = {
   product: { select: { id: true, name: true, barcode: true } },
@@ -245,7 +245,7 @@ export async function listCountSessions(
 ): Promise<CountSessionSummary[]> {
   const storeId = await callerStoreId(prisma);
   const staffFilter =
-    viewer && !isManager(viewer.role)
+    viewer && !canManageInventory(viewer.role)
       ? {
           status: 'DRAFT' as const,
           assignedStaffIds: { has: viewer.actorId },

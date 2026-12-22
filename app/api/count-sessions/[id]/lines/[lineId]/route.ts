@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { updateCountLineReview } from '@/lib/domains/inventory/countSessions/countSessions';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -14,7 +14,7 @@ type RouteParams = { params: Promise<{ id: string; lineId: string }> };
 
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'count-line-review', 60);
     if (limited) return limited;
     const { id, lineId } = await params;

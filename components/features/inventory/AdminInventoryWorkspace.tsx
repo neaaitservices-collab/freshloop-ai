@@ -28,7 +28,7 @@ import {
 import { canOverrideInventoryStock } from '@/lib/auth/staffCapabilities';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import type { PullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
-import { isManager } from '@/lib/utils/roles';
+import { canManageInventory, isManager } from '@/lib/utils/roles';
 import { CatalogDuplicateMergePanel } from '@/components/features/inventory/CatalogDuplicateMergePanel';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 import { ExpandCollapseAllButton } from '@/components/ui/CollapsibleGroupList';
@@ -435,7 +435,7 @@ export function AdminInventoryWorkspace({
         storePullDays={pullDays}
         onClose={() => setModalRow(null)}
         canOverride={canOverride}
-        canMergeProducts={effectiveRole === 'ADMIN' || effectiveRole === 'STORE_MANAGER'}
+        canMergeProducts={effectiveRole != null && canManageInventory(effectiveRole)}
         canRemoveFromCatalog={canRemoveFromCatalog}
         onRemoveFromCatalog={async () => {
           if (!modalRow) return;
