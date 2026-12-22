@@ -13,6 +13,7 @@ import { Card, CardBody } from '@/components/ui/Card';
 import { Input, Select } from '@/components/ui/Input';
 import { Toast } from '@/components/ui/Toast';
 import { Button } from '@/components/ui/Button';
+import { departmentFilterLabel } from '@/lib/domains/catalog/departmentFilterLabel';
 import { matchesStoredDepartment } from '@/lib/domains/inventory/inventoryCatalog';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
@@ -180,7 +181,7 @@ export function SlateInventory({
           <option value="ALL">All departments</option>
           {departmentOptions.map((dept) => (
             <option key={dept.code} value={dept.code}>
-              {dept.name}
+              {departmentFilterLabel(dept)}
             </option>
           ))}
         </Select>

@@ -210,19 +210,14 @@ export function restoredScanLogs(scan: RestoredInvoiceScan): ReceivingLog[] {
   );
 }
 
-/** The newest unconsumed, unexpired scan. An older open draft is not a fallback. */
+/** The newest unconsumed scan for this clerk. An older open draft is not a fallback. */
 export function pickOpenInvoiceScan(
   rows: OpenScanRow[],
   staffId: string,
   now = new Date()
 ): OpenScanRow | null {
   const newest = rows
-    .filter(
-      (row) =>
-        row.staffId === staffId &&
-        row.consumedAt === null &&
-        row.expiresAt.getTime() > now.getTime()
-    )
+    .filter((row) => row.staffId === staffId && row.consumedAt === null)
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   if (!newest) return null;
   const payload = readPayload(newest.payload);

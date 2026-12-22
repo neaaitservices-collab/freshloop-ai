@@ -15,7 +15,7 @@ export async function loadPendingInvoiceQueue(
 ): Promise<PendingInvoiceQueueItem[]> {
   try {
     const rows = await prisma.invoiceOcrDraft.findMany({
-      where: { consumedAt: null, expiresAt: { gt: now } },
+      where: { consumedAt: null },
       orderBy: { createdAt: 'desc' },
       take: PENDING_INVOICE_QUEUE_LIMIT * 2,
       select: {
@@ -57,7 +57,7 @@ export async function loadPendingInvoiceScan(
   if (!id) return null;
   try {
     const row = await prisma.invoiceOcrDraft.findFirst({
-      where: { id, consumedAt: null, expiresAt: { gt: now } },
+      where: { id, consumedAt: null },
       select: { id: true, payload: true },
     });
     if (!row) return null;

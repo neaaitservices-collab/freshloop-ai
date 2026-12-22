@@ -958,7 +958,6 @@ export async function POST(req: NextRequest) {
         `;
         const row = rows[0];
         if (!row) return { kind: 'missing' as const };
-        if (new Date(row.expires_at).getTime() < Date.now()) return { kind: 'expired' as const };
         if (row.consumed_at) return { kind: 'consumed' as const };
         const next = applyOcrDraftResolutions(row.payload, resolveBody.resolutions, {
           actorIsManager,
@@ -974,12 +973,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           { success: false, error: 'Invoice scan was not found. Scan the invoice again.' },
           { status: 404 }
-        );
-      }
-      if (saved.kind === 'expired') {
-        return NextResponse.json(
-          { success: false, error: 'Invoice scan expired. Scan the invoice again.' },
-          { status: 409 }
         );
       }
       if (saved.kind === 'consumed') {

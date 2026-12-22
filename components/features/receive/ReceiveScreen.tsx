@@ -558,7 +558,7 @@ export function ReceiveScreen({
             </label>
             <p className="self-end text-xs text-slate-500 sm:col-span-2 lg:col-span-3">
               Invoice lines stay blocked until you pick a saved supplier. The printed vendor name is not used as
-              the receipt identity. {SUPPLIER_REQUIRED_ERROR} Dairy, bakery, pantry, produce, and deli names are
+              the receipt identity. Dairy, bakery, pantry, produce, and deli names are
               classified from the line. This pick is used only when the line does not say.
             </p>
           </CardBody>

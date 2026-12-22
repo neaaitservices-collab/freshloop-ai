@@ -75,7 +75,6 @@ export function buildPendingInvoiceQueue(
 
   for (const row of rows) {
     if (row.consumedAt !== null) continue;
-    if (row.expiresAt.getTime() <= nowMs) continue;
     const gate = gateStoredOcrDraft(
       { expiresAt: row.expiresAt, payload: { invoiceNumber: invoiceNumberFromPayload(row.payload) } },
       nowMs

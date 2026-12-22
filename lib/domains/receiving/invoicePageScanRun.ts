@@ -441,9 +441,6 @@ async function retryScan(runner: InvoicePageScanRunner, now: Date): Promise<Scan
   const row = await loadShared(body.draftId);
   if (!row) return { status: 404, body: { success: false, error: 'Invoice scan was not found. Scan the invoice again.' } };
   if (row.consumedAt) return { status: 409, body: { success: false, error: 'This scan was already received.' } };
-  if (row.expiresAt.getTime() < now.getTime()) {
-    return { status: 409, body: { success: false, error: 'Invoice scan expired. Scan the invoice again.' } };
-  }
   const stored = readStoredPageScan(row.payload);
   if (!stored) return { status: 409, body: { success: false, error: 'That scan could not be continued. Start it again.' } };
   const settled = settleStaleScanningPages(stored, now.getTime());
@@ -483,9 +480,6 @@ async function undoScan(runner: InvoicePageScanRunner, now: Date): Promise<ScanR
   const row = await loadShared(body.draftId);
   if (!row) return { status: 404, body: { success: false, error: 'Invoice scan was not found. Scan the invoice again.' } };
   if (row.consumedAt) return { status: 409, body: { success: false, error: 'This scan was already received.' } };
-  if (row.expiresAt.getTime() < now.getTime()) {
-    return { status: 409, body: { success: false, error: 'Invoice scan expired. Scan the invoice again.' } };
-  }
   const stored = readStoredPageScan(row.payload);
   if (!stored || stored.scanStatus !== 'ready') {
     return { status: 409, body: { success: false, error: 'Duplicates can be restored after every page has been read.' } };
@@ -497,7 +491,7 @@ async function undoScan(runner: InvoicePageScanRunner, now: Date): Promise<ScanR
 
 async function findByClientScan(staffId: string, clientScanId: string, now: Date) {
   const rows = await prisma.invoiceOcrDraft.findMany({
-    where: { staffId, expiresAt: { gt: now } },
+    where: { staffId },
     orderBy: { createdAt: 'desc' },
     take: 12,
     select: { id: true, payload: true, consumedAt: true, expiresAt: true },

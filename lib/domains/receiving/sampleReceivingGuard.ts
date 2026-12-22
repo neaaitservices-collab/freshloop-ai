@@ -55,7 +55,7 @@ export interface StoredOcrDraftGate {
 /**
  * Decide whether a stored OCR draft may be committed.
  * A missing draft is 404 and must not call the ledger writer.
- * The practice invoice number is 409. Line prices are not consulted.
+ * The practice invoice number is 409. Draft age does not block. Line prices are not consulted.
  */
 export function gateStoredOcrDraft(
   draft: StoredOcrDraftGate | null,
@@ -68,13 +68,7 @@ export function gateStoredOcrDraft(
       error: 'Invoice scan was not found. Scan the invoice again.',
     };
   }
-  if (draft.expiresAt.getTime() < now) {
-    return {
-      ok: false,
-      status: 409,
-      error: 'Invoice scan expired. Scan the invoice again.',
-    };
-  }
+  void now;
   const sampleReason = sampleInvoiceCommitRejection({
     invoiceNumber: draft.payload.invoiceNumber,
   });

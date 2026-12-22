@@ -518,10 +518,16 @@ test('a missing draft line index is rejected', async () => {
   assert.equal(wrote, false);
 });
 
-test('an expired draft fails once and does not post', async () => {
+test('an expired unconsumed draft is not blocked and can post', async () => {
   let wrote = false;
   const draft = storedDraft();
   draft.expiresAt = new Date(Date.now() - 1_000);
+  const block = draftReceiveBlock({
+    consumedAt: draft.consumedAt,
+    expiresAt: draft.expiresAt,
+    payload: { invoiceNumber: 'INV-100' },
+  });
+  assert.equal(block, null);
   const outcome = await receiveAcceptedInvoiceOcr({
     actorId: 'clerk-1',
     actorIsManager: false,
@@ -539,18 +545,8 @@ test('an expired draft fails once and does not post', async () => {
       },
     },
   });
-  assert.equal(outcome.ok, false);
-  if (outcome.ok) return;
-  assert.equal(outcome.status, 409);
-  assert.equal(outcome.code, 'OCR_DRAFT_EXPIRED');
-  assert.match(outcome.error, /expired/i);
-  assert.equal(wrote, false);
-  const again = draftReceiveBlock({
-    consumedAt: draft.consumedAt,
-    expiresAt: draft.expiresAt,
-    payload: { invoiceNumber: 'INV-100' },
-  });
-  assert.equal(again?.code, 'OCR_DRAFT_EXPIRED');
+  assert.equal(outcome.ok, true);
+  assert.equal(wrote, true);
 });
 
 test('a consumed draft is blocked before stock is written', async () => {
