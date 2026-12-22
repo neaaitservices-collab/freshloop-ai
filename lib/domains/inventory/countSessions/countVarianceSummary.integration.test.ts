@@ -16,6 +16,7 @@ import {
 } from '@/lib/domains/inventory/countSessions/testStoreFixture';
 import { getAdminPeriodFigures, invalidateStoreStats } from '@/lib/domains/stats/storeStats';
 import { torontoYmd } from '@/lib/domains/stats/storeTime';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 
 const hasCiDb = isFreshloopCiTestDatabase(process.env.DATABASE_URL);
@@ -84,6 +85,11 @@ test('approved shortage increases range loss and session loss dollars', { skip: 
     return;
   }
 
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   let sessionId: string | null = null;
@@ -135,6 +141,11 @@ test('unexplained loss still counts session rows when approvedAt is after ledger
     return;
   }
 
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}-race`;
   let sessionId: string | null = null;
@@ -174,6 +185,11 @@ test('approved overage increases range gain without loss delta', { skip: !hasCiD
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}-gain`;
@@ -224,6 +240,11 @@ test('getAdminPeriodFigures exposes count variance fields', { skip: !hasCiDb }, 
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   await ensureCountSessionsFixtureStore();
   invalidateStoreStats();

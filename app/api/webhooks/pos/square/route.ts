@@ -9,6 +9,7 @@ import {
   squareWebhookEventType,
   squareWebhookMerchantId,
 } from '@/lib/domains/pos/square/webhookEvents';
+import { claimSquareWebhookEvent } from '@/lib/domains/pos/square/squareWebhookDedupe';
 import { assertHotPathRateLimit, clientIpKey } from '@/lib/security/rateLimit';
 
 export const dynamic = 'force-dynamic';
@@ -91,6 +92,17 @@ export async function POST(req: NextRequest) {
       : null;
 
   try {
+    if (eventId) {
+      const claim = await claimSquareWebhookEvent({
+        eventId,
+        merchantId,
+        eventType,
+      });
+      if (claim === 'duplicate') {
+        return NextResponse.json({ success: true, duplicate: true, queued: 0 });
+      }
+    }
+
     const queued = await scheduleSquareWebhookSync({ merchantId, eventId });
     if (queued === 0) {
       return NextResponse.json({ success: true, ignored: true, reason: 'no_connection' });

@@ -11,6 +11,7 @@ import {
   upsertCountLine,
 } from '@/lib/domains/inventory/countSessions/countSessions';
 import { loadUnexplainedLossReport, lossReportRange } from '@/lib/domains/inventory/countSessions/lossReport';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import {
   deleteCountApproveIdempotencyForSessionIds,
@@ -42,6 +43,10 @@ async function seedReceive(
 }
 
 test('department count uses store total and posts loss from Retail_Floor', { skip: !hasCiDb }, async (t) => {
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `all-loc-${stamp}`;
@@ -105,6 +110,10 @@ test('department count uses store total and posts loss from Retail_Floor', { ski
 });
 
 test('loss splits across buckets with one COUNT-LINE pair per location', { skip: !hasCiDb }, async (t) => {
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `split-${stamp}`;
@@ -158,6 +167,10 @@ test('loss splits across buckets with one COUNT-LINE pair per location', { skip:
 });
 
 test('gain posts to dominant location or Retail_Floor when empty', { skip: !hasCiDb }, async (t) => {
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `gain-${stamp}`;
@@ -236,6 +249,10 @@ test('gain posts to dominant location or Retail_Floor when empty', { skip: !hasC
 });
 
 test('duplicate lines sum to one variance posting', { skip: !hasCiDb }, async (t) => {
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `dup-${stamp}`;
@@ -296,6 +313,10 @@ test('duplicate lines sum to one variance posting', { skip: !hasCiDb }, async (t
 });
 
 test('location-scoped session unchanged', { skip: !hasCiDb }, async (t) => {
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `scoped-${stamp}`;
@@ -347,6 +368,10 @@ test('location-scoped session unchanged', { skip: !hasCiDb }, async (t) => {
 });
 
 test('loss report still picks up count loss rows', { skip: !hasCiDb }, async (t) => {
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const staffId = `lr-${stamp}`;

@@ -12,6 +12,7 @@ import {
 } from '@/lib/domains/inventory/countSessions/countSessions';
 import { loadCycleCountDue } from '@/lib/domains/inventory/countSessions/cycleCountDue';
 import { addCalendarDays, torontoYmd } from '@/lib/domains/stats/storeTime';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import {
   deleteCountApproveIdempotencyForSessionIds,
@@ -38,6 +39,11 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   await ensureCountSessionsFixtureStore();

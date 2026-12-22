@@ -22,6 +22,7 @@ import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { getCurrentStock } from '@/lib/domains/inventory/ledger';
 import { torontoToday } from '@/lib/domains/stats/storeTime';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import {
   deleteCountApproveIdempotencyForSessionIds,
@@ -80,6 +81,11 @@ test('department-wide approve posts count loss and sets on hand to counted qty',
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -172,6 +178,11 @@ test('second approve is idempotent and posts no additional count ledger rows', {
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -414,6 +425,11 @@ test('linked count requests complete after department-wide approval', { skip: !h
     return;
   }
 
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
   await ensureCountSessionsFixtureStore();
   const storeId = await callerStoreId(prisma);
   const stamp = `${Date.now()}`;
@@ -560,6 +576,11 @@ test('STORE linked request stays STARTED until every active department is depart
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   await ensureCountSessionsFixtureStore();
   const storeId = await callerStoreId(prisma);

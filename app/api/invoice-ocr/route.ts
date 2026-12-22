@@ -7,6 +7,7 @@ import {
   saveInvoiceOcrDraft,
   type OcrDraftPayload,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { runWithAiScanContext, setAiScanPageCount } from '@/lib/domains/ai/aiScanContext';
 import { generateContentWithFallback, tryParseModelJson } from '@/lib/domains/ai/gemini';
 import {
   INVOICE_OCR_FLASH_MODEL,
@@ -657,6 +658,7 @@ async function readInvoiceModelJson(
     systemInstruction: invoiceOcrSystemInstruction(),
   };
 
+  setAiScanPageCount(pages.length);
   const modelStarted = Date.now();
   const firstResult = await generateContentWithFallback(userPrompt, prepared, ocrModels, {
     ...generateOptions,
@@ -692,6 +694,7 @@ async function readInvoiceModelJson(
       try {
         const retryModelStarted = Date.now();
         const retryPrompt = `${userPrompt}\n\n${INVOICE_OCR_EMPTY_RETRY_PROMPT_SUFFIX}`;
+        setAiScanPageCount(pages.length);
       const secondResult = await generateContentWithFallback(retryPrompt, prepared, ocrModels, {
         ...generateOptions,
         maxModelsToTry: 1,
@@ -918,6 +921,9 @@ export async function POST(req: NextRequest) {
   let referenceId: string | undefined;
   try {
     const actor = await requireReceivingStaff();
+    return await runWithAiScanContext(
+      { feature: 'invoice_ocr', userId: actor.id, pageCount: null },
+      async () => {
     const limited = assertHotPathRateLimit(actor.id, 'invoiceOcr');
     if (limited) return limited;
     let rawBody: unknown;
@@ -1405,6 +1411,8 @@ export async function POST(req: NextRequest) {
     };
 
     return NextResponse.json(responsePayload);
+      },
+    );
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

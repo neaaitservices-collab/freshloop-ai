@@ -3,7 +3,7 @@
   "framework": "nextjs",
   "buildCommand": "npm run build",
   "installCommand": "npm install",
-  "regions": ["iad1"],
+  "regions": ["pdx1"],
   "crons": [
     {
       "path": "/api/cron/pos-sync",

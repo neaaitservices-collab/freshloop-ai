@@ -9,7 +9,8 @@ import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { ROLES, type RoleName } from '@/lib/utils/roles';
 import { DEFAULT_STORE_LABEL_SETTINGS } from '@/lib/domains/labels/labelSettingsTypes';
 import { prisma } from '@/lib/db/prisma';
-import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
+import { canRunDbIntegrationTests, isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import { invalidateLabelSettingsCache } from '@/lib/domains/labels/labelSettings';
 
 function user(role: RoleName): AuthSessionUser {
@@ -48,7 +49,11 @@ test('label settings GET is operational; PATCH is owner-only', async (t) => {
 
   let storeId: string | null = null;
   let settingId: string | null = null;
+  let releaseCycleLock: (() => Promise<void>) | null = null;
   if (canRunDbIntegrationTests()) {
+    if (isFreshloopCiTestDatabase(process.env.DATABASE_URL)) {
+      releaseCycleLock = await acquireCycleCountSettingsLock();
+    }
     const stamp = `label-http-${Date.now()}`;
     const store = await prisma.store.create({
       data: { slug: stamp, name: 'Label HTTP test store' },
@@ -60,6 +65,9 @@ test('label settings GET is operational; PATCH is owner-only', async (t) => {
     settingId = setting.id;
     invalidateLabelSettingsCache();
     t.after(async () => {
+      if (releaseCycleLock) {
+        await releaseCycleLock();
+      }
       if (storeId) {
         await prisma.labelSetting.deleteMany({ where: { storeId } });
       }

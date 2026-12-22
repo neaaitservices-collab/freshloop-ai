@@ -153,8 +153,11 @@ test('Square webhook queues sync for a connected merchant', { skip: !hasDb }, as
     syncCalls += 1;
   });
 
+  const eventId = `ev-${stamp}`;
+
   t.after(async () => {
     setSquareWebhookSyncHandlerForTest(null);
+    await prisma.squareWebhookEvent.delete({ where: { eventId } }).catch(() => undefined);
     await prisma.posConnection.delete({ where: { id: connection.id } });
     await prisma.store.delete({ where: { id: store.id } });
     if (prevKey === undefined) delete process.env.SQUARE_WEBHOOK_SIGNATURE_KEY;
@@ -163,7 +166,7 @@ test('Square webhook queues sync for a connected merchant', { skip: !hasDb }, as
     else process.env.SQUARE_WEBHOOK_NOTIFICATION_URL = prevUrl;
   });
 
-  const body = JSON.stringify({ type: 'order.updated', merchant_id: merchantId, event_id: 'ev-1' });
+  const body = JSON.stringify({ type: 'order.updated', merchant_id: merchantId, event_id: eventId });
   const res = await POST(
     webhookRequest(body, { 'x-square-hmacsha256-signature': sign(body, key) })
   );
