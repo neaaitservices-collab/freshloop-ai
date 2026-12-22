@@ -25,6 +25,7 @@ import { fiscalCountRequestDue } from '@/lib/domains/inventory/countSessions/fis
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { addCalendarDays, torontoToday } from '@/lib/domains/stats/storeTime';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import {
   deleteCountApproveIdempotencyForSessionIds,
@@ -180,6 +181,11 @@ test('count request API validation and permissions', { skip: !hasCiDb }, async (
     return;
   }
 
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
   const staffId = `mgr-req-${Date.now()}`;
   await ensureCountSessionsFixtureStore();
 
@@ -248,6 +254,11 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const store = await ensureStoreRow();
@@ -386,6 +397,11 @@ test('count request due date round-trips and due logic uses stored calendar day'
     return;
   }
 
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
   await ensureStoreRow();
   const staffId = `date-roundtrip-${Date.now()}`;
   const dueYmd = torontoToday();
@@ -419,6 +435,11 @@ test('STORE fiscal request completes per active department-wide sessions', { ski
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   const store = await ensureStoreRow();
   const stamp = `${Date.now()}`;
@@ -569,6 +590,11 @@ test('DEPARTMENTS fiscal request waits for department-wide approved sessions', {
     return;
   }
 
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
+
   const store = await ensureStoreRow();
   const stamp = `${Date.now()}`;
   const staffId = `dept-pair-${stamp}`;
@@ -697,6 +723,11 @@ test('STORE fiscal request stays open after location-only session without depart
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   const store = await ensureStoreRow();
   const stamp = `${Date.now()}`;

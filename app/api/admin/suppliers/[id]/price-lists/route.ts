@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { runWithAiScanContext } from '@/lib/domains/ai/aiScanContext';
 import { apiErrorFromUnknown, logServerError } from '@/lib/domains/ai/apiError';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -204,6 +205,9 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
 export async function POST(req: NextRequest, { params }: RouteParams) {
   try {
     const actor = await requireManagerStaff();
+    return await runWithAiScanContext(
+      { feature: 'price_list_ocr', userId: actor.id, pageCount: null },
+      async () => {
     const limited = assertMutationRateLimit(actor.id, 'supplier-price-list', 20);
     if (limited) return limited;
     const { id: supplierId } = await params;
@@ -448,6 +452,8 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ success: true, list });
     }
     return NextResponse.json({ success: false, error: 'Invalid action.' }, { status: 400 });
+      },
+    );
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

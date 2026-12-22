@@ -16,6 +16,7 @@ import {
 } from '@/lib/domains/inventory/countSessions/countSessions';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { readJsonResponse } from '@/lib/testing/posWebhookHttp';
+import { acquireCycleCountSettingsLock } from '@/lib/testing/cycleCountSettingsLock';
 import { isFreshloopCiTestDatabase } from '@/lib/testing/databaseTestGuard';
 import {
   deleteCountApproveIdempotencyForSessionIds,
@@ -218,6 +219,11 @@ test('manager reopen on draft or approved session returns 409', { skip: !hasCiDb
     t.skip('Database unreachable.');
     return;
   }
+
+  const releaseCycleLock = await acquireCycleCountSettingsLock();
+  t.after(async () => {
+    await releaseCycleLock();
+  });
 
   await ensureCountSessionsFixtureStore();
   const stamp = `${Date.now()}`;

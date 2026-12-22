@@ -5,6 +5,8 @@ import { GEMINI_FLASH_MODEL_FALLBACKS } from '@/lib/domains/ai/geminiModels';
 import { departmentPromptUnion } from '@/lib/domains/inventory/inventoryCatalog';
 import { selectInvoiceHeaderTotal } from '@/lib/domains/receiving/invoiceHeaderTotal';
 import { interpretInvoiceOcrModel } from '@/lib/domains/receiving/invoiceOcrModel';
+import { getAiScanContext } from '@/lib/domains/ai/aiScanContext';
+import { geminiUsageFromMetadata, recordAiScanEvent, type AiScanUsage } from '@/lib/domains/ai/aiScanEvents';
 import { readOptionalMoney, readPrintedMoneyFields } from '@/lib/domains/receiving/invoicePageScan';
 
 /**
@@ -68,7 +70,7 @@ type GeminiSdkClient = {
       parts: GeminiContentPart[],
       requestOptions?: { signal?: AbortSignal }
     ) => Promise<{
-      response: { text: () => string };
+      response: { text: () => string; usageMetadata?: unknown };
     }>;
   };
 };
@@ -113,6 +115,7 @@ export type GenerateContentOptions = {
   deadlineAtMs?: number;
   /** Locked rules sent as Gemini's native systemInstruction. Untrusted images and text stay in the user turn. */
   systemInstruction?: string;
+  onUsage?: (usage: AiScanUsage) => void;
 };
 
 const MODEL_LIST_TTL_MS = 30 * 60 * 1000;
@@ -233,8 +236,14 @@ async function tryGeminiRestGenerateContent(
   remember: (model: string, detail: string) => void,
   signal?: AbortSignal,
   deadlineAtMs?: number,
-  systemInstruction?: string
-): Promise<{ text: string | null; rateLimited: boolean; finishReason: string | null }> {
+  systemInstruction?: string,
+  onUsage?: (usage: AiScanUsage) => void
+): Promise<{
+  text: string | null;
+  rateLimited: boolean;
+  finishReason: string | null;
+  usageMetadata?: unknown;
+}> {
   const parts: GeminiContentPart[] = [{ text: promptText }];
   for (const inlinePart of inlineParts) {
     parts.push({ inlineData: inlinePart });
@@ -270,7 +279,7 @@ async function tryGeminiRestGenerateContent(
   const postOnce = async (
     attempt: (typeof attempts)[number]
   ): Promise<
-    | { ok: true; text: string; finishReason: string | null }
+    | { ok: true; text: string; finishReason: string | null; usageMetadata?: unknown }
     | { ok: false; status: number; retryAfter: string | null; detail: string; finishReason: string | null }
   > => {
     if (signal?.aborted) {
@@ -287,9 +296,11 @@ async function tryGeminiRestGenerateContent(
       if (response.ok) {
         const data = JSON.parse(raw) as {
           candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;
+          usageMetadata?: unknown;
         };
         const candidate = data.candidates?.[0];
         const finishReason = typeof candidate?.finishReason === 'string' ? candidate.finishReason : null;
+        const usageMetadata = data.usageMetadata;
         if (finishReason === 'MAX_TOKENS') {
           return {
             ok: false,
@@ -300,7 +311,7 @@ async function tryGeminiRestGenerateContent(
           };
         }
         const responseText = candidate?.content?.parts?.[0]?.text;
-        if (responseText) return { ok: true, text: responseText, finishReason };
+        if (responseText) return { ok: true, text: responseText, finishReason, usageMetadata };
         return {
           ok: false,
           status: response.status,
@@ -337,7 +348,15 @@ async function tryGeminiRestGenerateContent(
       const canWait = await waitForGeminiRetry(delay, signal, deadlineAtMs);
       if (canWait) result = await postOnce(attempt);
     }
-    if (result.ok) return { text: result.text, rateLimited: false, finishReason: result.finishReason };
+    if (result.ok) {
+      onUsage?.(geminiUsageFromMetadata(result.usageMetadata));
+      return {
+        text: result.text,
+        rateLimited: false,
+        finishReason: result.finishReason,
+        usageMetadata: result.usageMetadata,
+      };
+    }
     if (result.finishReason === 'MAX_TOKENS') {
       return { text: null, rateLimited: false, finishReason: 'MAX_TOKENS' };
     }
@@ -359,10 +378,11 @@ function tryGeminiSdkGenerateContent(
   genConfig: Record<string, unknown>,
   remember: (model: string, detail: string) => void,
   signal?: AbortSignal,
-  systemInstruction?: string
-): Promise<string | null> {
+  systemInstruction?: string,
+  onUsage?: (usage: AiScanUsage) => void
+): Promise<{ text: string | null; usageMetadata?: unknown }> {
   const sdk = getGenAIClient(apiKey);
-  if (!sdk) return Promise.resolve(null);
+  if (!sdk) return Promise.resolve({ text: null });
   return (async () => {
     try {
       const model = sdk.client.getGenerativeModel({
@@ -375,11 +395,15 @@ function tryGeminiSdkGenerateContent(
         parts.push({ inlineData: inlinePart });
       }
       const result = await model.generateContent(parts, signal ? { signal } : undefined);
+      const usageMetadata = result.response.usageMetadata;
       const text = result.response.text();
-      return text || null;
+      if (text) {
+        onUsage?.(geminiUsageFromMetadata(usageMetadata));
+      }
+      return { text: text || null, usageMetadata };
     } catch (e: unknown) {
       remember(modelName, geminiFailureDetail(e));
-      return null;
+      return { text: null };
     }
   })();
 }
@@ -390,115 +414,98 @@ export async function generateContentWithFallback(
   preferredModels: string[] = [...GEMINI_FLASH_MODEL_FALLBACKS],
   options?: GenerateContentOptions
 ): Promise<{ text: string; modelUsed: string; finishReason: string | null }> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY missing or empty');
-  }
-
-  const failures: string[] = [];
-
-  const remember = (modelName: string, detail: string) => {
-    const safe = detail
-      .split(apiKey)
-      .join('[key]')
-      .split(encodeURIComponent(apiKey))
-      .join('[key]')
-      .slice(0, 240);
-    failures.push(`${modelName}: ${safe}`);
-  };
-
-  const genConfig = buildGenerationConfig(options);
-  const systemInstruction = options?.systemInstruction?.trim() || undefined;
+  const startedAt = Date.now();
+  const scanContext = getAiScanContext();
   const images = geminiInlineImages(inlinePart);
-  const preferRest = Boolean(options?.preferRestApi && images.length > 0);
+  const pageCount =
+    scanContext?.pageCount ?? (images.length > 0 ? images.length : null);
+  let lastUsage: AiScanUsage = { promptTokens: null, outputTokens: null, totalTokens: null };
+  let lastModel: string | null = null;
+  let recorded = false;
 
-  const maxTry = options?.maxModelsToTry ?? 4;
-  let modelsToTry: string[];
-
-  if (options?.skipModelDiscovery) {
-    modelsToTry = rankFlashModels(preferredModels).slice(0, maxTry);
-  } else {
-    const listedModels = await discoverGenerativeModels(apiKey);
-    const ranked = rankFlashModels(listedModels.length ? listedModels : preferredModels).slice(
-      0,
-      maxTry
-    );
-    modelsToTry = ranked.length ? ranked : preferredModels.slice(0, maxTry);
-  }
-
-  const runBounded = async <T,>(
-    modelName: string,
-    run: (signal?: AbortSignal) => Promise<T>
-  ): Promise<{ value: T | undefined; stop: boolean }> => {
-    const limit = boundedAttemptMs(Date.now(), options);
-    if (limit === null) {
-      remember(modelName, 'time budget spent');
-      return { value: undefined, stop: true };
-    }
-    const attempt = limit === 'unlimited' ? null : createAttemptAbort(limit);
-    try {
-      return { value: await run(attempt?.signal), stop: false };
-    } finally {
-      attempt?.cancel();
-    }
+  const emitScanEvent = (status: 'ok' | 'error', model: string | null, errorName: string | null) => {
+    if (recorded) return;
+    recorded = true;
+    void recordAiScanEvent({
+      feature: scanContext?.feature ?? 'gemini',
+      userId: scanContext?.userId ?? null,
+      model,
+      status,
+      pageCount,
+      promptTokens: lastUsage.promptTokens,
+      outputTokens: lastUsage.outputTokens,
+      totalTokens: lastUsage.totalTokens,
+      latencyMs: Date.now() - startedAt,
+      errorName,
+    });
   };
 
-  for (const modelName of modelsToTry) {
-    try {
-      let text: string | null = null;
-      let stop = false;
-      let finishReason: string | null = null;
+  const onUsage = (usage: AiScanUsage) => {
+    lastUsage = usage;
+    options?.onUsage?.(usage);
+  };
 
-      if (preferRest) {
-        const rest = await runBounded(modelName, (signal) =>
-          tryGeminiRestGenerateContent(
-            modelName,
-            apiKey,
-            promptText,
-            images,
-            genConfig,
-            remember,
-            signal,
-            options?.deadlineAtMs,
-            systemInstruction
-          )
-        );
-        stop = rest.stop;
-        text = rest.value?.text ?? null;
-        finishReason = rest.value?.finishReason ?? null;
-        if (finishReason === 'MAX_TOKENS') throw new GeminiMaxTokensError();
-        if (!stop && !text && shouldUseSdkAfterRest(Boolean(rest.value?.rateLimited))) {
-          const sdk = await runBounded(modelName, (signal) =>
-            tryGeminiSdkGenerateContent(
-              apiKey,
-              modelName,
-              promptText,
-              images,
-              genConfig,
-              remember,
-              signal,
-              systemInstruction
-            )
-          );
-          text = sdk.value ?? null;
-          stop = sdk.stop;
-        }
-      } else {
-        const sdk = await runBounded(modelName, (signal) =>
-          tryGeminiSdkGenerateContent(
-            apiKey,
-            modelName,
-            promptText,
-            images,
-            genConfig,
-            remember,
-            signal,
-            systemInstruction
-          )
-        );
-        text = sdk.value ?? null;
-        stop = sdk.stop;
-        if (!text && !stop) {
+  try {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+      throw new Error('GEMINI_API_KEY missing or empty');
+    }
+
+    const failures: string[] = [];
+
+    const remember = (modelName: string, detail: string) => {
+      const safe = detail
+        .split(apiKey)
+        .join('[key]')
+        .split(encodeURIComponent(apiKey))
+        .join('[key]')
+        .slice(0, 240);
+      failures.push(`${modelName}: ${safe}`);
+    };
+
+    const genConfig = buildGenerationConfig(options);
+    const systemInstruction = options?.systemInstruction?.trim() || undefined;
+    const preferRest = Boolean(options?.preferRestApi && images.length > 0);
+
+    const maxTry = options?.maxModelsToTry ?? 4;
+    let modelsToTry: string[];
+
+    if (options?.skipModelDiscovery) {
+      modelsToTry = rankFlashModels(preferredModels).slice(0, maxTry);
+    } else {
+      const listedModels = await discoverGenerativeModels(apiKey);
+      const ranked = rankFlashModels(listedModels.length ? listedModels : preferredModels).slice(
+        0,
+        maxTry
+      );
+      modelsToTry = ranked.length ? ranked : preferredModels.slice(0, maxTry);
+    }
+
+    const runBounded = async <T,>(
+      modelName: string,
+      run: (signal?: AbortSignal) => Promise<T>
+    ): Promise<{ value: T | undefined; stop: boolean }> => {
+      const limit = boundedAttemptMs(Date.now(), options);
+      if (limit === null) {
+        remember(modelName, 'time budget spent');
+        return { value: undefined, stop: true };
+      }
+      const attempt = limit === 'unlimited' ? null : createAttemptAbort(limit);
+      try {
+        return { value: await run(attempt?.signal), stop: false };
+      } finally {
+        attempt?.cancel();
+      }
+    };
+
+    for (const modelName of modelsToTry) {
+      lastModel = modelName;
+      try {
+        let text: string | null = null;
+        let stop = false;
+        let finishReason: string | null = null;
+
+        if (preferRest) {
           const rest = await runBounded(modelName, (signal) =>
             tryGeminiRestGenerateContent(
               modelName,
@@ -509,58 +516,126 @@ export async function generateContentWithFallback(
               remember,
               signal,
               options?.deadlineAtMs,
-              systemInstruction
+              systemInstruction,
+              onUsage
             )
           );
+          stop = rest.stop;
           text = rest.value?.text ?? null;
           finishReason = rest.value?.finishReason ?? null;
           if (finishReason === 'MAX_TOKENS') throw new GeminiMaxTokensError();
-          stop = rest.stop;
+          if (!stop && !text && shouldUseSdkAfterRest(Boolean(rest.value?.rateLimited))) {
+            const sdk = await runBounded(modelName, (signal) =>
+              tryGeminiSdkGenerateContent(
+                apiKey,
+                modelName,
+                promptText,
+                images,
+                genConfig,
+                remember,
+                signal,
+                systemInstruction,
+                onUsage
+              )
+            );
+            text = sdk.value?.text ?? null;
+            stop = sdk.stop;
+          }
+        } else {
+          const sdk = await runBounded(modelName, (signal) =>
+            tryGeminiSdkGenerateContent(
+              apiKey,
+              modelName,
+              promptText,
+              images,
+              genConfig,
+              remember,
+              signal,
+              systemInstruction,
+              onUsage
+            )
+          );
+          text = sdk.value?.text ?? null;
+          stop = sdk.stop;
+          if (!text && !stop) {
+            const rest = await runBounded(modelName, (signal) =>
+              tryGeminiRestGenerateContent(
+                modelName,
+                apiKey,
+                promptText,
+                images,
+                genConfig,
+                remember,
+                signal,
+                options?.deadlineAtMs,
+                systemInstruction,
+                onUsage
+              )
+            );
+            text = rest.value?.text ?? null;
+            finishReason = rest.value?.finishReason ?? null;
+            if (finishReason === 'MAX_TOKENS') throw new GeminiMaxTokensError();
+            stop = rest.stop;
+          }
         }
-      }
 
-      if (stop) break;
-      if (text) {
-        return { text, modelUsed: modelName, finishReason };
+        if (stop) break;
+        if (text) {
+          emitScanEvent('ok', modelName, null);
+          return { text, modelUsed: modelName, finishReason };
+        }
+      } catch (err: unknown) {
+        if (isGeminiMaxTokensError(err)) throw err;
+        remember(modelName, geminiFailureDetail(err));
       }
-    } catch (err: unknown) {
-      if (isGeminiMaxTokensError(err)) throw err;
-      remember(modelName, geminiFailureDetail(err));
     }
-  }
 
-  console.warn('[gemini] tried', modelsToTry.join(', '));
-  console.warn('[gemini] model failures', failures.join(' | '));
-  const keyLines = failures.filter((line) => line.includes(': key '));
-  const rejected =
-    keyLines.length > 0 &&
-    keyLines.every(
-      (line) => line.includes('401') || line.includes('403') || line.includes('API_KEY_INVALID')
+    console.warn('[gemini] tried', modelsToTry.join(', '));
+    console.warn('[gemini] model failures', failures.join(' | '));
+    const keyLines = failures.filter((line) => line.includes(': key '));
+    const rejected =
+      keyLines.length > 0 &&
+      keyLines.every(
+        (line) => line.includes('401') || line.includes('403') || line.includes('API_KEY_INVALID')
+      );
+    const modelUnavailable =
+      failures.length > 0 &&
+      failures.every(
+        (line) =>
+          line.includes('404') ||
+          line.includes('no longer available') ||
+          line.includes('not found')
+      );
+    const timedOut =
+      failures.length > 0 &&
+      failures.every((line) => /timed out|time budget spent/i.test(line));
+    const invalidArgument = failures.some((line) => /400/.test(line) && /INVALID_ARGUMENT/i.test(line));
+    const failure = new Error(
+      invalidArgument
+        ? failures.find((line) => /400/.test(line) && /INVALID_ARGUMENT/i.test(line)) ||
+          "Couldn't read this file."
+        : timedOut
+          ? 'The invoice reader timed out before a result came back. Try a closer photo of the line items.'
+          : rejected
+          ? 'The photo could not be read. The Gemini key on this store was rejected.'
+          : modelUnavailable
+            ? 'The vision model is unavailable on this API key. Set GEMINI_OCR_MODEL=gemini-3.8-flash and restart the dev server.'
+            : failures[0] || 'The invoice reader could not reach the model.'
     );
-  const modelUnavailable =
-    failures.length > 0 &&
-    failures.every(
-      (line) =>
-        line.includes('404') ||
-        line.includes('no longer available') ||
-        line.includes('not found')
-    );
-  const timedOut =
-    failures.length > 0 &&
-    failures.every((line) => /timed out|time budget spent/i.test(line));
-  const invalidArgument = failures.some((line) => /400/.test(line) && /INVALID_ARGUMENT/i.test(line));
-  throw new Error(
-    invalidArgument
-      ? failures.find((line) => /400/.test(line) && /INVALID_ARGUMENT/i.test(line)) ||
-        "Couldn't read this file."
-      : timedOut
-        ? 'The invoice reader timed out before a result came back. Try a closer photo of the line items.'
-        : rejected
-        ? 'The photo could not be read. The Gemini key on this store was rejected.'
-        : modelUnavailable
-          ? 'The vision model is unavailable on this API key. Set GEMINI_OCR_MODEL=gemini-3.8-flash and restart the dev server.'
-          : failures[0] || 'The invoice reader could not reach the model.'
-  );
+    emitScanEvent('error', lastModel, failure.name);
+    throw failure;
+  } catch (error: unknown) {
+    if (!recorded) {
+      const errorName =
+        error instanceof Error
+          ? error.name === 'AiUnavailableError'
+            ? 'AiUnavailable'
+            : error.name
+          : 'AiUnavailable';
+      emitScanEvent('error', lastModel, errorName);
+    }
+    throw error;
+  }
 }
 
 export class AiUnavailableError extends Error {

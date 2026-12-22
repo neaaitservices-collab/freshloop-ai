@@ -22,7 +22,7 @@ Repo artifacts:
 | File | Purpose |
 |------|---------|
 | [`.env.example`](../.env.example) | Env template for local + Vercel |
-| [`vercel.json`](../vercel.json) | Build/install commands, default region (`iad1`) |
+| [`vercel.json`](../vercel.json) | Build/install commands, default region (`pdx1`) |
 | [`instrumentation.ts`](../instrumentation.ts) | On the Node.js runtime, calls `assertProductionEnv()` in [`lib/env/server.ts`](../lib/env/server.ts), which **throws** if production env is incomplete |
 | [`lib/env/server.ts`](../lib/env/server.ts) | Site URL + auth secret helpers |
 | [`GET /api/health`](../app/api/health/route.ts) | Deploy smoke test (DB ping) |

@@ -1298,3 +1298,34 @@ model ManufacturingOperation {
   @@index([outputProductId, status])
   @@map("manufacturing_operations")
 }
+
+/// One row per Gemini generateContent call (invoice OCR, price list OCR). No prompts, images or responses are stored.
+model AiScanEvent {
+  id           String   @id @default(uuid())
+  feature      String
+  userId       String?  @map("user_id")
+  model        String?
+  status       String
+  pageCount    Int?     @map("page_count")
+  promptTokens Int?     @map("prompt_tokens")
+  outputTokens Int?     @map("output_tokens")
+  totalTokens  Int?     @map("total_tokens")
+  latencyMs    Int      @map("latency_ms")
+  errorName    String?  @map("error_name")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@map("ai_scan_events")
+}
+
+/// Square webhook event ids already accepted, so a redelivery does not queue another sync.
+model SquareWebhookEvent {
+  eventId    String   @id @map("event_id")
+  merchantId String?  @map("merchant_id")
+  eventType  String?  @map("event_type")
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  @@index([receivedAt])
+  @@map("square_webhook_events")
+}
