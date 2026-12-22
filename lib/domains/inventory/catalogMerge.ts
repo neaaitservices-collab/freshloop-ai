@@ -5,6 +5,10 @@ import {
   catalogNamePreference,
   normalizeProductNameForMatch,
 } from '@/lib/domains/inventory/productMatching';
+import {
+  duplicatePairKey,
+  loadDismissedDuplicatePairs,
+} from '@/lib/domains/inventory/catalogDuplicateDismissals';
 import { formatCad } from '@/lib/utils/money';
 
 export type CatalogProductRef = {
@@ -104,11 +108,27 @@ function reasonsForGroup(
 export function findDuplicateCatalogGroups(
   products: CatalogProductRef[],
   minScore = 85,
-  extraPairs: Array<[string, string]> = []
+  extraPairs: Array<[string, string]> = [],
+  dismissedPairs: ReadonlyArray<readonly [string, string]> = []
 ): DuplicateCatalogGroup[] {
   const purchasable = products.filter((p) => p.id && p.name.trim());
   const parent = new Map<string, string>();
   const idSet = new Set(purchasable.map((p) => p.id));
+  const dismissedKeys = new Set<string>();
+  for (const [a, b] of dismissedPairs) {
+    const key = duplicatePairKey(a, b);
+    if (key) dismissedKeys.add(key);
+  }
+  const membersByRoot = new Map<string, string[]>();
+
+  function pairIsDismissed(a: string, b: string): boolean {
+    const key = duplicatePairKey(a, b);
+    return Boolean(key && dismissedKeys.has(key));
+  }
+
+  function clusterMembers(root: string): string[] {
+    return membersByRoot.get(root) ?? [root];
+  }
 
   function find(id: string): string {
     const parentId = parent.get(id);
@@ -122,20 +142,36 @@ export function findDuplicateCatalogGroups(
     if (!idSet.has(a) || !idSet.has(b)) return;
     const ra = find(a);
     const rb = find(b);
-    if (ra !== rb) parent.set(rb, ra);
+    if (ra === rb) return;
+    const listA = clusterMembers(ra);
+    const listB = clusterMembers(rb);
+    for (const x of listA) {
+      for (const y of listB) {
+        const key = duplicatePairKey(x, y);
+        if (key && dismissedKeys.has(key)) return;
+      }
+    }
+    parent.set(rb, ra);
+    membersByRoot.set(ra, [...new Set([...listA, ...listB])]);
+    membersByRoot.delete(rb);
   }
 
   for (let i = 0; i < purchasable.length; i++) {
     for (let j = i + 1; j < purchasable.length; j++) {
+      const idA = purchasable[i].id;
+      const idB = purchasable[j].id;
+      if (pairIsDismissed(idA, idB)) continue;
       const score = pairMatchScore(purchasable[i], purchasable[j]);
-      if (score >= minScore) union(purchasable[i].id, purchasable[j].id);
+      if (score >= minScore) union(idA, idB);
       const a = normalizeProductNameForMatch(purchasable[i].name);
       const b = normalizeProductNameForMatch(purchasable[j].name);
-      if (a && a === b) union(purchasable[i].id, purchasable[j].id);
+      if (a && a === b) union(idA, idB);
     }
   }
 
-  for (const [a, b] of extraPairs) union(a, b);
+  for (const [a, b] of extraPairs) {
+    if (!pairIsDismissed(a, b)) union(a, b);
+  }
 
   const buckets = new Map<string, CatalogProductRef[]>();
   for (const product of purchasable) {
@@ -226,7 +262,8 @@ async function loadDuplicateCatalogGroups(): Promise<DuplicateCatalogGroup[]> {
     unitCost: row.standardCost ?? 0,
   }));
 
-  return findDuplicateCatalogGroups(refs, 85, extraPairs);
+  const dismissedPairs = await loadDismissedDuplicatePairs();
+  return findDuplicateCatalogGroups(refs, 85, extraPairs, dismissedPairs);
 }
 
 export function listDuplicateCatalogGroups(): Promise<DuplicateCatalogGroup[]> {

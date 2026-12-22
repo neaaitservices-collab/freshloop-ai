@@ -9,6 +9,7 @@ import {
   type prisma as prismaClient,
 } from '@/lib/domains/inventory/ledger';
 import { readLocationOnHand } from '@/lib/domains/inventory/lots';
+import { isIndexedAutoPriceChange } from '@/lib/domains/catalog/supplierActivityMergeDedupe';
 
 export type MergeTableCounts = Record<string, number>;
 
@@ -147,11 +148,45 @@ export async function executeCatalogProductPairMerge(
     {
       key: 'supplier_activities',
       run: async () => {
-        const result = await tx.supplierActivity.updateMany({
+        const sourceRows = await tx.supplierActivity.findMany({
           where: { productId: source.id },
-          data: { productId: target.id },
+          select: {
+            id: true,
+            supplierId: true,
+            productId: true,
+            vendorInvoiceId: true,
+            type: true,
+            source: true,
+            note: true,
+          },
         });
-        return result.count;
+        let movedCount = 0;
+        for (const row of sourceRows) {
+          if (isIndexedAutoPriceChange(row) && row.vendorInvoiceId !== null) {
+            const clash = await tx.supplierActivity.findFirst({
+              where: {
+                supplierId: row.supplierId,
+                productId: target.id,
+                vendorInvoiceId: row.vendorInvoiceId,
+                type: 'PRICE_CHANGE',
+                source: 'AUTO',
+                note: null,
+              },
+              select: { id: true },
+            });
+            if (clash) {
+              await tx.supplierActivity.delete({ where: { id: row.id } });
+              droppedLinks += 1;
+              continue;
+            }
+          }
+          await tx.supplierActivity.update({
+            where: { id: row.id },
+            data: { productId: target.id },
+          });
+          movedCount += 1;
+        }
+        return movedCount;
       },
     },
     {

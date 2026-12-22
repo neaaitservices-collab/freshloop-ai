@@ -21,6 +21,7 @@ export function CatalogDuplicateMergePanel({ onMerged }: { onMerged?: () => void
   const [primaryByGroup, setPrimaryByGroup] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [mergingId, setMergingId] = useState<string | null>(null);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -99,6 +100,33 @@ export function CatalogDuplicateMergePanel({ onMerged }: { onMerged?: () => void
       setError(e instanceof Error ? e.message : 'Could not merge SKUs.');
     } finally {
       setMergingId(null);
+    }
+  };
+
+  const keepGroupSeparate = async (group: DuplicateGroup) => {
+    const productIds = group.members.map((m) => m.id);
+    if (productIds.length < 2) return;
+
+    setDismissingId(group.primaryId);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch('/api/admin/catalog/duplicates/dismiss', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productIds }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Could not keep these SKUs separate.');
+      }
+      setGroups((current) => (current ?? []).filter((g) => g.primaryId !== group.primaryId));
+      setMessage('Kept separate. These SKUs will not be suggested as duplicates again.');
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not keep these SKUs separate.');
+    } finally {
+      setDismissingId(null);
     }
   };
 
@@ -184,19 +212,36 @@ export function CatalogDuplicateMergePanel({ onMerged }: { onMerged?: () => void
                       </p>
                     ) : null}
                   </div>
-                  <button
-                    type="button"
-                    disabled={mergingId === selectedPrimary || losers.length === 0}
-                    onClick={() => void combineGroup({ ...group, primaryId: selectedPrimary })}
-                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-500/90 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-                  >
-                    {mergingId === selectedPrimary ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <ArrowRightLeft className="h-4 w-4" />
-                    )}
-                    Merge
-                  </button>
+                  <div className="flex shrink-0 flex-col gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        mergingId === selectedPrimary ||
+                        losers.length === 0 ||
+                        dismissingId === group.primaryId
+                      }
+                      onClick={() => void combineGroup({ ...group, primaryId: selectedPrimary })}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500/90 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      {mergingId === selectedPrimary ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ArrowRightLeft className="h-4 w-4" />
+                      )}
+                      Merge
+                    </button>
+                    <button
+                      type="button"
+                      disabled={dismissingId === group.primaryId || mergingId === selectedPrimary}
+                      onClick={() => void keepGroupSeparate(group)}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {dismissingId === group.primaryId ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : null}
+                      Keep separate
+                    </button>
+                  </div>
                 </div>
               </li>
             );

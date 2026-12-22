@@ -1329,3 +1329,16 @@ model SquareWebhookEvent {
   @@index([receivedAt])
   @@map("square_webhook_events")
 }
+
+/// Admin "Keep separate" on the duplicate SKU panel: this pair is not the same item.
+/// product_a_id < product_b_id (canonical order). Ids stored without foreign keys.
+model CatalogDuplicateDismissal {
+  id            String   @id @default(cuid())
+  productAId    String   @map("product_a_id")
+  productBId    String   @map("product_b_id")
+  dismissedById String?  @map("dismissed_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([productAId, productBId])
+  @@map("catalog_duplicate_dismissals")
+}
