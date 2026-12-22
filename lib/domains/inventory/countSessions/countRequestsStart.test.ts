@@ -99,8 +99,10 @@ test('startCountFromRequest integration', { skip: !hasCiDb }, async (t) => {
       assignedStaffIds: [clerk.id],
     });
 
-    const first = await startCountFromRequest({ actorId: managerId, requestId: request.id });
-    const second = await startCountFromRequest({ actorId: managerId, requestId: request.id });
+    const [first, second] = await Promise.all([
+      startCountFromRequest({ actorId: managerId, requestId: request.id }),
+      startCountFromRequest({ actorId: managerId, requestId: request.id }),
+    ]);
     assert.equal(second.id, first.id);
 
     const count = await prisma.countSession.count({

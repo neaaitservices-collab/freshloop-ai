@@ -75,6 +75,25 @@ function AssignEmployeesChecklist({
   );
 }
 
+export type CountRequestRowAction = 'start' | 'resume';
+
+/** Pure row CTA: Resume only when a linked draft exists; Start for OPEN/STARTED without one. */
+export function countRequestRowPrimaryAction(request: {
+  status: CountRequestSummary['status'];
+  linkedDraftSessionId: string | null;
+}): CountRequestRowAction | null {
+  if (request.linkedDraftSessionId) return 'resume';
+  if (request.status === 'OPEN' || request.status === 'STARTED') return 'start';
+  return null;
+}
+
+export function countRequestShowCancel(request: {
+  status: CountRequestSummary['status'];
+  linkedDraftSessionId: string | null;
+}): boolean {
+  return request.status === 'OPEN' && !request.linkedDraftSessionId;
+}
+
 function assigneeSummary(
   ids: string[],
   staffById: Map<string, StaffPickerUser>
@@ -341,6 +360,8 @@ export default function InventoryCountsPage() {
               {requests.map((request) => {
                 const canStartOnDate = request.dueDate <= todayYmd;
                 const hasDraft = Boolean(request.linkedDraftSessionId);
+                const primaryAction = countRequestRowPrimaryAction(request);
+                const showCancel = countRequestShowCancel(request);
                 const inProgress = request.status === 'STARTED' || hasDraft;
                 const assignedLabel = assigneeSummary(request.assignedStaffIds, staffById);
                 const rowTitle = `${countRequestDueDateLabel(request.dueDate)} · ${countRequestScopeLabel(request, departmentNames)}`;
@@ -383,38 +404,38 @@ export default function InventoryCountsPage() {
                       </label>
                     ) : null}
                     <div className="flex gap-2">
-                      {inProgress ? (
+                      {primaryAction === 'resume' ? (
                         <Button
                           type="button"
                           className="flex-1"
-                          disabled={!request.linkedDraftSessionId}
                           onClick={() => resumeFromRequest(request)}
                         >
                           Resume count
                         </Button>
-                      ) : request.status === 'OPEN' ? (
-                        <>
-                          <Button
-                            type="button"
-                            className="flex-1"
-                            disabled={!canStartOnDate || startingRequestId === request.id}
-                            onClick={() => void startFromRequest(request)}
-                          >
-                            {!canStartOnDate
-                              ? `Starts ${countRequestDueDateLabel(request.dueDate)}`
-                              : startingRequestId === request.id
-                                ? 'Starting…'
-                                : 'Start count'}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            className="flex-1"
-                            onClick={() => void cancelRequest(request.id)}
-                          >
-                            Cancel
-                          </Button>
-                        </>
+                      ) : null}
+                      {primaryAction === 'start' ? (
+                        <Button
+                          type="button"
+                          className="flex-1"
+                          disabled={!canStartOnDate || startingRequestId === request.id}
+                          onClick={() => void startFromRequest(request)}
+                        >
+                          {!canStartOnDate
+                            ? `Starts ${countRequestDueDateLabel(request.dueDate)}`
+                            : startingRequestId === request.id
+                              ? 'Starting…'
+                              : 'Start count'}
+                        </Button>
+                      ) : null}
+                      {showCancel ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="flex-1"
+                          onClick={() => void cancelRequest(request.id)}
+                        >
+                          Cancel
+                        </Button>
                       ) : null}
                     </div>
                   </li>

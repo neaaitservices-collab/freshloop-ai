@@ -204,7 +204,7 @@ export async function createCountSession(input: {
   const storeId = await callerStoreId(prisma);
   const scopeDepartment = input.scopeDepartment ?? null;
   const match = await findLinkableCountRequest({ storeId, scopeDepartment: scopeDepartment });
-  if (match) {
+  if (match && !input.scopeLocation && Boolean(scopeDepartment)) {
     const existingDraft = await findLinkedDraftSessionForRequest({
       requestId: match.id,
       scopeDepartment,
