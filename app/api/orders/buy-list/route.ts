@@ -5,6 +5,7 @@ import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/buyListLevels';
 import { resolveBuyForecastConfig } from '@/lib/domains/inventory/forecasting';
 import { buyForecastQuerySchema } from '@/lib/security/schemas/buyForecast';
+import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,23 +22,26 @@ export async function GET(req: NextRequest) {
         seasonalFactor: query.seasonalFactor,
       },
     });
-    const levels = await getBuyListLevelsWithForecast(config);
+    const levels = await getBuyListLevelsWithForecast(config, { bypassCache: true });
     const low = levels.filter((row) => row.low);
     const forecastDriven = low.filter((row) => row.forecastDriven);
-    return NextResponse.json({
-      success: true,
-      config: {
-        lookbackDays: config.velocityLookbackDays,
-        leadTimeDays: config.leadTimeDays,
-        safetyDays: config.safetyStockDays,
-        seasonalFactor: config.hooks.seasonalFactor ?? 1,
+    return NextResponse.json(
+      {
+        success: true,
+        config: {
+          lookbackDays: config.velocityLookbackDays,
+          leadTimeDays: config.leadTimeDays,
+          safetyDays: config.safetyStockDays,
+          seasonalFactor: config.hooks.seasonalFactor ?? 1,
+        },
+        count: levels.length,
+        lowCount: low.length,
+        forecastDrivenCount: forecastDriven.length,
+        orderCost: Number(low.reduce((sum, row) => sum + row.orderCost, 0).toFixed(2)),
+        levels,
       },
-      count: levels.length,
-      lowCount: low.length,
-      forecastDrivenCount: forecastDriven.length,
-      orderCost: Number(low.reduce((sum, row) => sum + row.orderCost, 0).toFixed(2)),
-      levels,
-    });
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

@@ -6,6 +6,8 @@ interface CacheEntry<T> {
 
 let generation = 0;
 
+export type LedgerReadOptions = { bypassCache?: boolean };
+
 export function invalidateLedgerReads(): void {
   generation += 1;
 }
@@ -14,12 +16,20 @@ export function rememberLedgerRead<T>(
   bucket: Map<string, CacheEntry<T>>,
   key: string,
   ttlMs: number,
-  load: () => Promise<T>
+  load: () => Promise<T>,
+  options?: LedgerReadOptions
 ): Promise<T> {
   const now = Date.now();
   const gen = generation;
   const hit = bucket.get(key);
-  if (hit && hit.gen === gen && now - hit.at < ttlMs) return hit.value;
+  if (
+    !options?.bypassCache &&
+    hit &&
+    hit.gen === gen &&
+    now - hit.at < ttlMs
+  ) {
+    return hit.value;
+  }
 
   const value = load().catch((error: unknown) => {
     const current = bucket.get(key);

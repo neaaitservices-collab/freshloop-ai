@@ -18,6 +18,7 @@ import {
   parseCountDepartmentSelectValue,
 } from '@/lib/domains/inventory/countSessions/countDepartmentChoices';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { canManageInventory } from '@/lib/utils/roles';
 
 type StaffPickerUser = {
@@ -150,6 +151,13 @@ export default function InventoryCountsPage() {
     if (!manager) return;
     void Promise.all([loadRequests(), loadStaff()]);
   }, [manager, loadRequests, loadStaff]);
+
+  useEffect(() => {
+    return subscribeInventoryUpdated(() => {
+      void loadSessions();
+      void loadRequests();
+    });
+  }, [loadSessions, loadRequests]);
 
   const startCount = async () => {
     setBusy(true);

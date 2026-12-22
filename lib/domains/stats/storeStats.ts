@@ -7,6 +7,7 @@ import {
 import { loadDepartmentRefState } from '@/lib/domains/catalog/departmentRefStore';
 import type { WasteKpiReport } from '@/lib/domains/inventory/ledger';
 import { getCachedRealTimeWastePctBounded } from '@/lib/domains/inventory/ledger';
+import type { LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { belowParSkus, isBelowPar, outOfStockSkus } from '@/lib/domains/inventory/lowStock';
 import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
@@ -187,10 +188,15 @@ export function invalidateStoreStats(): void {
   periodCache.clear();
 }
 
-export function getStoreStats(transferRange?: StoreInstantRange | null): Promise<StoreStats> {
+export function getStoreStats(
+  transferRange?: StoreInstantRange | null,
+  options?: LedgerReadOptions
+): Promise<StoreStats> {
   if (!transferRange) {
     const now = Date.now();
-    if (cachedStats && now - cachedStats.at < CACHE_MS) return cachedStats.value;
+    if (!options?.bypassCache && cachedStats && now - cachedStats.at < CACHE_MS) {
+      return cachedStats.value;
+    }
     const value = loadStoreStats().catch((error: unknown) => {
       cachedStats = null;
       throw error;
@@ -201,7 +207,7 @@ export function getStoreStats(transferRange?: StoreInstantRange | null): Promise
   const key = statsBoundsCacheKey(transferRange);
   const now = Date.now();
   const hit = rangedStatsCache.get(key);
-  if (hit && now - hit.at < CACHE_MS) return hit.value;
+  if (!options?.bypassCache && hit && now - hit.at < CACHE_MS) return hit.value;
   const value = loadStoreStats(transferRange).catch((error: unknown) => {
     rangedStatsCache.delete(key);
     throw error;
@@ -230,23 +236,27 @@ function wasteKpiOptions(transferRange?: StoreInstantRange | null) {
   return halfOpenWasteBounds(transferRange);
 }
 
-function loadAdminWasteKpi(transferRange?: StoreInstantRange | null) {
+function loadAdminWasteKpi(
+  transferRange?: StoreInstantRange | null,
+  options?: LedgerReadOptions
+) {
   const bounds = wasteKpiOptions(transferRange);
-  if (bounds) return getCachedRealTimeWastePctBounded(bounds);
-  return getCachedRealTimeWastePctBounded(null);
+  if (bounds) return getCachedRealTimeWastePctBounded(bounds, options);
+  return getCachedRealTimeWastePctBounded(null, options);
 }
 
 
 /** Admin dashboard: inventory/chart stats + live waste KPI in one round-trip. */
 export async function getAdminStoreStatsBundle(
-  transferRange?: StoreInstantRange | null
+  transferRange?: StoreInstantRange | null,
+  options?: LedgerReadOptions
 ): Promise<{
   stats: StoreStats;
   wasteKpi: WasteKpiReport;
 }> {
   const [baseStats, wasteKpi] = await Promise.all([
-    getStoreStats(transferRange),
-    loadAdminWasteKpi(transferRange),
+    getStoreStats(transferRange, options),
+    loadAdminWasteKpi(transferRange, options),
   ]);
   return { stats: applyWasteKpiToStoreStats(baseStats, wasteKpi), wasteKpi };
 }
@@ -256,11 +266,14 @@ export async function getAdminStoreStatsBundle(
  * Does not read on-hand inventory, alerts, or the transfer-chart series.
  * Rescue, scraps, and sales all use [startUtc, endUtc).
  */
-export function getAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPeriodFigures> {
+export function getAdminPeriodFigures(
+  range: StoreInstantRange,
+  options?: LedgerReadOptions
+): Promise<AdminPeriodFigures> {
   const key = statsBoundsCacheKey(range);
   const now = Date.now();
   const hit = periodCache.get(key);
-  if (hit && now - hit.at < PERIOD_CACHE_MS) return hit.value;
+  if (!options?.bypassCache && hit && now - hit.at < PERIOD_CACHE_MS) return hit.value;
   const value = loadAdminPeriodFigures(range).catch((error: unknown) => {
     periodCache.delete(key);
     throw error;

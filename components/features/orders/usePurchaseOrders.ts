@@ -21,6 +21,7 @@ import {
   purchaseOrderSaveResponseSchema,
   type PurchaseOrderHistoryEntry,
 } from '@/lib/domains/orders/purchaseOrderSubmit';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 
 function supplierIdsOnList(
   levels: readonly StockLevel[],
@@ -92,6 +93,12 @@ export function usePurchaseOrders(input: {
       cancelled = true;
     };
   }, [directoryReady, supplierKey, onError, historyAttempt]);
+
+  useEffect(() => {
+    return subscribeInventoryUpdated(() => {
+      setHistoryAttempt((attempt) => attempt + 1);
+    });
+  }, []);
 
   const marks = useMemo(() => marksFromPurchaseOrders(orders ?? []), [orders]);
 

@@ -5,6 +5,7 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
 import { statsRangeQuerySchema } from '@/lib/security/schemas/statsRange';
 import { presetRange, torontoRange } from '@/lib/domains/stats/storeTime';
+import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,24 +43,13 @@ export async function GET(req: NextRequest) {
           { status: 400 }
         );
       }
-      const period = await getAdminPeriodFigures(range);
-      return NextResponse.json(
-        { success: true, period },
-        {
-          headers: {
-            'Cache-Control': 'private, max-age=10, stale-while-revalidate=20',
-          },
-        }
-      );
+      const period = await getAdminPeriodFigures(range, { bypassCache: true });
+      return NextResponse.json({ success: true, period }, { headers: NO_STORE_HEADERS });
     }
-    const { stats, wasteKpi } = await getAdminStoreStatsBundle(range);
+    const { stats, wasteKpi } = await getAdminStoreStatsBundle(range, { bypassCache: true });
     return NextResponse.json(
       { success: true, stats, wasteKpi },
-      {
-        headers: {
-          'Cache-Control': 'private, max-age=10, stale-while-revalidate=20',
-        },
-      }
+      { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
     const authRes = authErrorResponse(error);

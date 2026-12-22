@@ -61,7 +61,7 @@ export function LabelSettingsPanel({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/admin/settings/labels');
+      const res = await fetch('/api/admin/settings/labels', { cache: 'no-store' });
       const json = (await res.json()) as {
         success?: boolean;
         settings?: StoreLabelSettingsResponse;

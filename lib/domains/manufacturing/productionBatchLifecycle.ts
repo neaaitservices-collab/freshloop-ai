@@ -1,6 +1,7 @@
 import { ManufacturingOperationStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
 import { type ManufacturingPayloadInput } from '@/lib/domains/manufacturing/manufacturingPayload';
 import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufacturingPayloadHash';
@@ -206,4 +207,5 @@ export async function voidProductionBatch(operationId: string, staffId: string):
       throw new ProductionBatchStateError('Only posted batches can be voided.', 'BATCH_NOT_POSTED', 409);
     }
   });
+  invalidateInventoryCaches();
 }

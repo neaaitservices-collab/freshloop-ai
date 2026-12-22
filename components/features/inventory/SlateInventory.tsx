@@ -18,6 +18,7 @@ import { useDepartmentOptions } from '@/hooks/use-department-options';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { useOptimisticInventoryLevels } from '@/hooks/use-optimistic-inventory-levels';
 import { formatCurrency } from '@/lib/domains/receiving/yieldPricing';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 
 export function SlateInventory({
   levels: initialLevels,
@@ -69,8 +70,7 @@ export function SlateInventory({
           console.error('[freshloop] SlateInventory syncFromServer', err);
         });
     };
-    window.addEventListener('freshloop-inventory-updated', syncFromServer);
-    return () => window.removeEventListener('freshloop-inventory-updated', syncFromServer);
+    return subscribeInventoryUpdated(() => syncFromServer());
   }, [setLevels, windowDays]);
 
   const departmentFilter = useCallback(

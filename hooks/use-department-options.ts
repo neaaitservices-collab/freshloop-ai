@@ -10,6 +10,8 @@ let cachedOptions: DepartmentOption[] | null = null;
 let cachedNames: Map<string, string> | null = null;
 let inflight: Promise<DepartmentOption[] | null> | null = null;
 
+const DEPARTMENT_OPTIONS_CHANGED = 'freshloop-department-options-changed';
+
 function namesFromOptions(options: DepartmentOption[]): Map<string, string> {
   return new Map(options.map((row) => [row.code, row.name]));
 }
@@ -48,6 +50,9 @@ export function invalidateDepartmentOptions(): void {
   cachedOptions = null;
   cachedNames = null;
   inflight = null;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DEPARTMENT_OPTIONS_CHANGED));
+  }
 }
 
 /** Table-backed department list. Starts on the enum labels if the request fails or the table is empty. */
@@ -56,11 +61,16 @@ export function useDepartmentOptions(): DepartmentOption[] {
 
   useEffect(() => {
     let cancelled = false;
-    void loadClientDepartmentOptions().then((next) => {
-      if (!cancelled && next && next.length > 0) setOptions(next);
-    });
+    const reload = () => {
+      void loadClientDepartmentOptions().then((next) => {
+        if (!cancelled && next && next.length > 0) setOptions(next);
+      });
+    };
+    reload();
+    window.addEventListener(DEPARTMENT_OPTIONS_CHANGED, reload);
     return () => {
       cancelled = true;
+      window.removeEventListener(DEPARTMENT_OPTIONS_CHANGED, reload);
     };
   }, []);
 
@@ -75,13 +85,18 @@ export function useDepartmentNames(): Map<string, string> {
 
   useEffect(() => {
     let cancelled = false;
-    void loadClientDepartmentOptions().then((next) => {
-      if (!cancelled && next && next.length > 0 && cachedNames) {
-        setNames(new Map(cachedNames));
-      }
-    });
+    const reload = () => {
+      void loadClientDepartmentOptions().then((next) => {
+        if (!cancelled && next && next.length > 0 && cachedNames) {
+          setNames(new Map(cachedNames));
+        }
+      });
+    };
+    reload();
+    window.addEventListener(DEPARTMENT_OPTIONS_CHANGED, reload);
     return () => {
       cancelled = true;
+      window.removeEventListener(DEPARTMENT_OPTIONS_CHANGED, reload);
     };
   }, []);
 

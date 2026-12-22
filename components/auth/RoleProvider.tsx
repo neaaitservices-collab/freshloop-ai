@@ -23,6 +23,8 @@ interface RoleContextValue {
   setActiveUserId: (id: string) => void;
   /** Latest staff row from the server segment that just rendered. */
   applyServerUser: (user: StaffUser | null) => void;
+  /** Replace or insert one staff row in the roster without refetching. */
+  applyStaffUser: (user: StaffUser) => void;
   refresh: () => Promise<void>;
   signOutUser: () => Promise<void>;
   rosterError: string | null;
@@ -119,6 +121,45 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
     }
   }, [activeUser]);
 
+  const applyStaffUser = useCallback((user: StaffUser) => {
+    setUsers((current) => {
+      const index = current.findIndex((row) => row.id === user.id);
+      if (index >= 0) {
+        const existing = current[index];
+        const merged: StaffUser = {
+          ...existing,
+          ...user,
+          deactivatedAt:
+            user.deactivatedAt !== undefined ? user.deactivatedAt : existing.deactivatedAt,
+        };
+        const next = current.slice();
+        next[index] = merged;
+        return next;
+      }
+      return [...current, user];
+    });
+  }, []);
+
+  const rosterRefreshLastAtRef = useRef(0);
+  useEffect(() => {
+    if (!activeUser || !isManager(activeUser.role)) return;
+
+    const maybeReload = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - rosterRefreshLastAtRef.current < 5000) return;
+      rosterRefreshLastAtRef.current = now;
+      void loadStaffDirectory();
+    };
+
+    window.addEventListener('focus', maybeReload);
+    document.addEventListener('visibilitychange', maybeReload);
+    return () => {
+      window.removeEventListener('focus', maybeReload);
+      document.removeEventListener('visibilitychange', maybeReload);
+    };
+  }, [activeUser, loadStaffDirectory]);
+
   useEffect(() => {
     if (!activeUser) {
       loadedForUserIdRef.current = null;
@@ -161,11 +202,22 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
       loading,
       setActiveUserId,
       applyServerUser,
+      applyStaffUser,
       refresh,
       signOutUser,
       rosterError,
     }),
-    [users, activeUser, loading, setActiveUserId, applyServerUser, refresh, signOutUser, rosterError]
+    [
+      users,
+      activeUser,
+      loading,
+      setActiveUserId,
+      applyServerUser,
+      applyStaffUser,
+      refresh,
+      signOutUser,
+      rosterError,
+    ]
   );
 
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;

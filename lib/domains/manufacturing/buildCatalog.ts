@@ -23,6 +23,7 @@ export type BuildManufacturingCatalogOptions = {
   ingredientSnapshots?: Map<string, IngredientSnapshot>;
   /** Active BOM rows — skips a second Prisma recipe round-trip when provided. */
   recipeSource?: RecipeWithBom[];
+  bypassCache?: boolean;
 };
 
 export function ingredientSnapshotsFromLevels(
@@ -38,8 +39,10 @@ export function ingredientSnapshotsFromLevels(
   return map;
 }
 
-async function loadIngredientSnapshots(): Promise<Map<string, IngredientSnapshot>> {
-  const levels = await getStockLevels();
+async function loadIngredientSnapshots(options?: {
+  bypassCache?: boolean;
+}): Promise<Map<string, IngredientSnapshot>> {
+  const levels = await getStockLevels({ bypassCache: options?.bypassCache });
   return ingredientSnapshotsFromLevels(levels);
 }
 
@@ -217,7 +220,9 @@ export function selectManufacturingCatalog(input: {
 async function buildManufacturingRecipeCatalogUncached(
   options?: BuildManufacturingCatalogOptions
 ): Promise<KitchenRecipeDefinition[]> {
-  const snapshots = options?.ingredientSnapshots ?? (await loadIngredientSnapshots());
+  const snapshots =
+    options?.ingredientSnapshots ??
+    (await loadIngredientSnapshots({ bypassCache: options?.bypassCache }));
   const storeSetting = await findLatestStoreSetting().catch((error: unknown) => {
     if (isDatabaseUnreachableError(error)) throw error;
     return null;
@@ -282,6 +287,7 @@ export function buildManufacturingRecipeCatalog(
     catalogCache,
     'manufacturing-recipes',
     CATALOG_CACHE_MS,
-    () => buildManufacturingRecipeCatalogUncached()
+    () => buildManufacturingRecipeCatalogUncached(options),
+    { bypassCache: options?.bypassCache }
   );
 }

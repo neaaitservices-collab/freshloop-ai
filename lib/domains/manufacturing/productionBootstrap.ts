@@ -4,7 +4,7 @@ import {
   RECIPE_API_LIST_SELECT,
   type RecipeApiListRow,
 } from '@/lib/domains/manufacturing/recipeListSelect';
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { loadProductionInStockLevels, type StockLevel } from '@/lib/domains/inventory/stock';
 import { filterLevelsWithAnyStock } from '@/lib/domains/inventory/subInventoryView';
 import {
@@ -88,13 +88,15 @@ const bootstrapCache = new Map<
   { at: number; gen: number; value: Promise<ProductionBootstrapData> }
 >();
 
-async function loadProductionBootstrapDataUncached(): Promise<ProductionBootstrapData> {
-  const storeSettingsPromise = getPlatformSettings();
+async function loadProductionBootstrapDataUncached(
+  options?: LedgerReadOptions
+): Promise<ProductionBootstrapData> {
+  const storeSettingsPromise = getPlatformSettings(options);
 
   const [storeSettings, dbRecipes, wasteKpi, rawLevels] = await Promise.all([
     storeSettingsPromise,
     loadBootstrapRecipes(),
-    getCachedRealTimeWastePct(),
+    getCachedRealTimeWastePct(options),
     loadProductionInStockLevels(),
   ]);
 
@@ -119,11 +121,14 @@ async function loadProductionBootstrapDataUncached(): Promise<ProductionBootstra
 }
 
 /** Single initial payload for `/production` (recipes, BOM catalog, waste KPI, settings, stock levels). */
-export function loadProductionBootstrapData(): Promise<ProductionBootstrapData> {
+export function loadProductionBootstrapData(
+  options?: LedgerReadOptions
+): Promise<ProductionBootstrapData> {
   return rememberLedgerRead(
     bootstrapCache,
     'production-bootstrap',
     BOOTSTRAP_CACHE_MS,
-    loadProductionBootstrapDataUncached
+    () => loadProductionBootstrapDataUncached(options),
+    options
   );
 }

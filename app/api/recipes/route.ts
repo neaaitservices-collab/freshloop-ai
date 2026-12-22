@@ -19,6 +19,7 @@ import {
   isUnknownIngredientForeignKey,
   UNKNOWN_INGREDIENT_MESSAGE,
 } from '@/lib/domains/manufacturing/recipeIngredientError';
+import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,12 +27,15 @@ export async function GET() {
   try {
     await requireKitchenStaff();
 
-    const { recipes } = await getRecipeListBundle();
+    const { recipes } = await getRecipeListBundle({ bypassCache: true });
 
-    return NextResponse.json({
-      success: true,
-      recipes,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        recipes,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

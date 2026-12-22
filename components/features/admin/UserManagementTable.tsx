@@ -38,7 +38,7 @@ function StaffRoster({
   embedded?: boolean;
   hideHeader?: boolean;
 }) {
-  const { users, activeUser, loading, refresh, rosterError } = useRole();
+  const { users, activeUser, loading, refresh, rosterError, applyStaffUser } = useRole();
   const canManage = Boolean(activeUser && canManageStaff(activeUser.role));
   const canRemove = Boolean(activeUser && canRemoveStaff(activeUser.role));
   const canAssignRole = canRemove;
@@ -88,8 +88,8 @@ function StaffRoster({
 
   const reload = useCallback(async () => {
     await refresh();
-    if (showInactive) await loadInactive();
-  }, [refresh, showInactive, loadInactive]);
+    if (showInactive || inactiveIncluded !== null) await loadInactive();
+  }, [refresh, showInactive, loadInactive, inactiveIncluded]);
 
   const toggleInactive = () => {
     const next = !showInactive;
@@ -178,6 +178,9 @@ function StaffRoster({
       const newSetupUrl = typeof json.setupUrl === 'string' ? json.setupUrl : null;
       const newSetupEmailSent =
         typeof json.setupEmailSent === 'boolean' ? json.setupEmailSent : null;
+      if (json.user && typeof json.user === 'object' && typeof json.user.id === 'string') {
+        applyStaffUser(json.user as StaffUser);
+      }
       if (!editingId && newSetupUrl) {
         setSetupUrl(newSetupUrl);
         setSetupEmailSent(newSetupEmailSent);
@@ -203,18 +206,20 @@ function StaffRoster({
 
   const deactivate = async () => {
     if (!pendingDeactivate) return;
+    const target = pendingDeactivate;
     setSaving(true);
     setError(null);
     try {
-      const response = await fetch(`/api/users/${pendingDeactivate.id}`, { method: 'DELETE' });
+      const response = await fetch(`/api/users/${target.id}`, { method: 'DELETE' });
       const json = await response.json();
       if (!response.ok || !json.success) {
         setError(readApiError(json, 'Could not deactivate that employee.'));
         return;
       }
+      applyStaffUser({ ...target, deactivatedAt: new Date().toISOString() });
       setPendingDeactivate(null);
-      if (editingId === pendingDeactivate.id) closeModal();
-      setSaveSuccess(`${pendingDeactivate.name} is deactivated. Their inventory history stays.`);
+      if (editingId === target.id) closeModal();
+      setSaveSuccess(`${target.name} is deactivated. Their inventory history stays.`);
       await reload();
     } catch {
       setError('Could not deactivate that employee.');
@@ -259,6 +264,9 @@ function StaffRoster({
       if (!response.ok || !json.success) {
         setError(readApiError(json, 'Could not reactivate that employee.'));
         return;
+      }
+      if (json.user && typeof json.user === 'object' && typeof json.user.id === 'string') {
+        applyStaffUser(json.user as StaffUser);
       }
       closeModal();
       setSaveSuccess(`${editing.name} can sign in again.`);

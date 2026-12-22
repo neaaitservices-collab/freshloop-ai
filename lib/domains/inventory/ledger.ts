@@ -38,7 +38,7 @@ import {
 } from '@/lib/domains/stats/scrapBucketEconomics';
 
 import { prisma } from '@/lib/db/prisma';
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import {
   allocateBundleRealizedRevenue,
   legacySaleDisclosure,
@@ -993,9 +993,13 @@ const wasteKpiCache = new Map<
 const WASTE_KPI_CACHE_MS = 30_000;
 
 /** Default KPI window only — custom date ranges bypass cache. */
-export function getCachedRealTimeWastePct(): Promise<WasteKpiReport> {
-  return rememberLedgerRead(wasteKpiCache, 'waste-kpi-default', WASTE_KPI_CACHE_MS, () =>
-    calculateRealTimeWastePct()
+export function getCachedRealTimeWastePct(options?: LedgerReadOptions): Promise<WasteKpiReport> {
+  return rememberLedgerRead(
+    wasteKpiCache,
+    'waste-kpi-default',
+    WASTE_KPI_CACHE_MS,
+    () => calculateRealTimeWastePct(),
+    options
   );
 }
 
@@ -1003,12 +1007,17 @@ type WasteKpiBounds = { startDate: Date; endDate: Date; endExclusive: true };
 
 /** Bounded waste KPI (30s TTL per half-open window). Omit bounds for the default lookback. */
 export function getCachedRealTimeWastePctBounded(
-  bounds?: WasteKpiBounds | null
+  bounds?: WasteKpiBounds | null,
+  options?: LedgerReadOptions
 ): Promise<WasteKpiReport> {
-  if (!bounds) return getCachedRealTimeWastePct();
+  if (!bounds) return getCachedRealTimeWastePct(options);
   const key = `waste-kpi-${bounds.startDate.toISOString()}-${bounds.endDate.toISOString()}`;
-  return rememberLedgerRead(wasteKpiCache, key, WASTE_KPI_CACHE_MS, () =>
-    calculateRealTimeWastePct(bounds)
+  return rememberLedgerRead(
+    wasteKpiCache,
+    key,
+    WASTE_KPI_CACHE_MS,
+    () => calculateRealTimeWastePct(bounds),
+    options
   );
 }
 

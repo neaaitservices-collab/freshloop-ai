@@ -21,6 +21,7 @@ import { matchesStoredDepartment } from '@/lib/domains/inventory/inventoryCatalo
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { useOptimisticInventoryLevels } from '@/hooks/use-optimistic-inventory-levels';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 
 export function FloorTransferPage({
   levels: initialLevels,
@@ -66,8 +67,7 @@ export function FloorTransferPage({
           setRefreshError(STOCK_REFRESH_NETWORK_ERROR);
         });
     };
-    window.addEventListener('freshloop-inventory-updated', sync);
-    return () => window.removeEventListener('freshloop-inventory-updated', sync);
+    return subscribeInventoryUpdated(() => sync());
   }, [setLevels, windowDays]);
 
   const departmentFilter = useCallback(

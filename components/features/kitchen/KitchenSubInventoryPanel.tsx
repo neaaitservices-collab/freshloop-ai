@@ -8,6 +8,7 @@ import { Toast } from '@/components/ui/Toast';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { useOptimisticInventoryLevels } from '@/hooks/use-optimistic-inventory-levels';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 
 export function KitchenSubInventoryPanel() {
   const { activeUser } = useRole();
@@ -39,8 +40,7 @@ export function KitchenSubInventoryPanel() {
   useEffect(() => {
     void load();
     const onUpdate = () => void load();
-    window.addEventListener('freshloop-inventory-updated', onUpdate);
-    return () => window.removeEventListener('freshloop-inventory-updated', onUpdate);
+    return subscribeInventoryUpdated(() => onUpdate());
   }, [load]);
 
   const patchLevel = (level: StockLevel) => {

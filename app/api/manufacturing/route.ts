@@ -14,13 +14,17 @@ import {
   executeManufacturingBatch,
 } from '@/lib/domains/manufacturing/executeBatch';
 import { ReceiveUnitMismatchError } from '@/lib/domains/receiving/receiveUnitMath';
+import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export async function GET() {
   try {
     await requireRoles(MANUFACTURING_ROLES);
-    const recipes = await buildManufacturingRecipeCatalog();
+    const recipes = await buildManufacturingRecipeCatalog({ bypassCache: true });
     const readOnly = recipes.some((recipe) => recipe.fallback === true || recipe.readOnly === true);
-    return NextResponse.json({ success: true, recipes, fallback: readOnly, readOnly });
+    return NextResponse.json(
+      { success: true, recipes, fallback: readOnly, readOnly },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

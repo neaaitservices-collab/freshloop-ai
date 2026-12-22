@@ -21,6 +21,7 @@ import { positionByLabel } from '@/lib/utils/positions';
 import { roleAtOrAbove, type StaffUser } from '@/lib/utils/roles';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,12 +72,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: true, users: [sessionUser] });
     }
     const includeInactive = new URL(req.url).searchParams.get('includeInactive') === '1';
-    const users = await getStaffDirectory(includeInactive);
+    const users = await getStaffDirectory(includeInactive, { bypassCache: true });
     const visible = users.filter((u) => canViewOrManageHiddenAdmin(sessionUser, u));
-    return NextResponse.json({
-      success: true,
-      users: visible,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        users: visible,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

@@ -10,7 +10,7 @@ import {
   readShelfOnHandPair,
   VOLUMETRIC_SCRAP_REF_PREFIX,
 } from '@/lib/domains/inventory/ledger';
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import {
   DEFAULT_PAR_CASES,
@@ -1415,11 +1415,18 @@ async function loadStockLevelsWithPosSales(lookbackDays: number): Promise<StockL
 }
 
 /** Fresh catalog + POS sold in one query (cached per lookback window). */
-export function getStockLevelsWithPosSales(lookbackDays: number): Promise<StockLevel[]> {
+export function getStockLevelsWithPosSales(
+  lookbackDays: number,
+  options?: LedgerReadOptions
+): Promise<StockLevel[]> {
   const salesDays = parsePosSalesDaysParam(String(lookbackDays), 7);
   const key = `levels-pos-${salesDays}`;
-  return rememberLedgerRead(posSalesCache, key, STOCK_CACHE_MS, () =>
-    loadStockLevelsWithPosSales(lookbackDays)
+  return rememberLedgerRead(
+    posSalesCache,
+    key,
+    STOCK_CACHE_MS,
+    () => loadStockLevelsWithPosSales(lookbackDays),
+    options
   );
 }
 
@@ -1457,8 +1464,8 @@ async function loadStockLevels(): Promise<StockLevel[]> {
     .sort(compareStockLevels);
 }
 
-export function getStockLevels(): Promise<StockLevel[]> {
-  return rememberLedgerRead(stockCache, 'levels', STOCK_CACHE_MS, loadStockLevels);
+export function getStockLevels(options?: LedgerReadOptions): Promise<StockLevel[]> {
+  return rememberLedgerRead(stockCache, 'levels', STOCK_CACHE_MS, loadStockLevels, options);
 }
 
 async function readStockLevel(productId: string): Promise<StockLevel> {

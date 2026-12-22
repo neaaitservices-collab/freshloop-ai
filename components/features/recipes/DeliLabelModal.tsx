@@ -43,7 +43,7 @@ export function DeliLabelModal({ isOpen, onClose, recipe }: DeliLabelModalProps)
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch('/api/admin/settings/labels');
+        const res = await fetch('/api/admin/settings/labels', { cache: 'no-store' });
         const json = (await res.json()) as {
           success?: boolean;
           settings?: StoreLabelSettingsResponse;

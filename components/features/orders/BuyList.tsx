@@ -39,6 +39,7 @@ import {
 import { forecastApprovalLines, listedForecastLines, stockAlertCounts } from '@/lib/domains/inventory/lowStock';
 import { stockFromPar } from '@/lib/domains/inventory/parLevel';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import {
   rowsForOrderAlert,
   type OrderAlertFocus,
@@ -328,8 +329,7 @@ export function BuyList({
     const syncFromServer = () => {
       replaceFromBuyList(forecastRef.current);
     };
-    window.addEventListener('freshloop-inventory-updated', syncFromServer);
-    return () => window.removeEventListener('freshloop-inventory-updated', syncFromServer);
+    return subscribeInventoryUpdated(() => syncFromServer());
   }, [replaceFromBuyList]);
 
   useEffect(() => {

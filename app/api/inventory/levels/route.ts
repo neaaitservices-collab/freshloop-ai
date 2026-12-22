@@ -34,6 +34,7 @@ import {
   getLastStockOverrideAudit,
   removeProductFromCatalog,
 } from '@/lib/domains/inventory/stock';
+import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,8 +55,8 @@ export async function GET(req: NextRequest) {
     const includePosSales = req.nextUrl.searchParams.get('includePosSales') === '1';
     const salesDays = parsePosSalesDaysParam(req.nextUrl.searchParams.get('salesDays'));
     let levels = includePosSales
-      ? await getStockLevelsWithPosSales(salesDays)
-      : await getStockLevels();
+      ? await getStockLevelsWithPosSales(salesDays, { bypassCache: true })
+      : await getStockLevels({ bypassCache: true });
     if (inStockOnly) {
       levels = filterLevelsWithAnyStock(levels);
     }
@@ -69,17 +70,20 @@ export async function GET(req: NextRequest) {
       limit,
       offset
     );
-    return NextResponse.json({
-      success: true,
-      parCases: PAR_CASES,
-      count: total,
-      lowCount: low.length,
-      orderCost: Number(low.reduce((sum, row) => sum + row.orderCost, 0).toFixed(2)),
-      levels: page,
-      total,
-      limit: appliedLimit,
-      offset: appliedOffset,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        parCases: PAR_CASES,
+        count: total,
+        lowCount: low.length,
+        orderCost: Number(low.reduce((sum, row) => sum + row.orderCost, 0).toFixed(2)),
+        levels: page,
+        total,
+        limit: appliedLimit,
+        offset: appliedOffset,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
