@@ -5,13 +5,19 @@ import {
   InventoryLocation,
   PosConnectionStatus,
   PosProvider,
+  SupplierActivitySource,
+  SupplierActivityType,
   TransactionType,
   UnitType,
 } from '@prisma/client';
 import { createLotOnReceive } from '@/lib/domains/inventory/lots';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
-import { mergeCatalogProducts, MergeProductsError } from '@/lib/domains/catalog/mergeProducts';
+import {
+  mergeCatalogProducts,
+  mergeCatalogSkusWithLedger,
+  MergeProductsError,
+} from '@/lib/domains/catalog/mergeProducts';
 
 const hasDb = canRunDbIntegrationTests();
 
@@ -78,6 +84,7 @@ async function seedSourceWithStock(sourceId: string): Promise<void> {
 
 async function deleteProducts(ids: string[]) {
   if (ids.length === 0) return;
+  await prisma.supplierActivity.deleteMany({ where: { productId: { in: ids } } });
   await prisma.posItemMatch.deleteMany({ where: { productId: { in: ids } } });
   await prisma.supplierProductMatch.deleteMany({ where: { productId: { in: ids } } });
   await prisma.bundleItem.deleteMany({ where: { productId: { in: ids } } });
@@ -371,6 +378,177 @@ describe('mergeCatalogProducts integration', { skip: !hasDb }, () => {
     assert.equal(source?.catalogActive, true);
     assert.equal(source?.mergedIntoId, null);
 
+    await deleteProducts([pair.targetId, pair.sourceId]);
+  });
+
+  test('dedupes colliding AUTO PRICE_CHANGE supplier activities from the same invoice', async (t) => {
+    if (!(await connectOrSkip(t))) return;
+    const pair = await createPair(`${stamp}-supplier-act`);
+    const supplier = await prisma.supplier.create({ data: { name: `Sup act ${stamp}` } });
+    const vendorInvoice = await prisma.vendorInvoice.create({
+      data: {
+        vendorName: `Vendor ${stamp}`,
+        supplierId: supplier.id,
+        invoiceDate: new Date(),
+        totalAmount: 10,
+        departmentBreakdown: {},
+      },
+    });
+  await prisma.supplierActivity.createMany({
+      data: [
+        {
+          supplierId: supplier.id,
+          productId: pair.sourceId,
+          vendorInvoiceId: vendorInvoice.id,
+          type: SupplierActivityType.PRICE_CHANGE,
+          source: SupplierActivitySource.AUTO,
+          note: null,
+        },
+        {
+          supplierId: supplier.id,
+          productId: pair.targetId,
+          vendorInvoiceId: vendorInvoice.id,
+          type: SupplierActivityType.PRICE_CHANGE,
+          source: SupplierActivitySource.AUTO,
+          note: null,
+        },
+      ],
+    });
+
+    const result = await mergeCatalogProducts(prisma, {
+      sourceProductId: pair.sourceId,
+      targetProductId: pair.targetId,
+      actorRole: 'ADMIN',
+    });
+    assert.ok(result.droppedLinks >= 1);
+    const rows = await prisma.supplierActivity.findMany({
+      where: {
+        supplierId: supplier.id,
+        vendorInvoiceId: vendorInvoice.id,
+        type: SupplierActivityType.PRICE_CHANGE,
+        source: SupplierActivitySource.AUTO,
+        note: null,
+      },
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.productId, pair.targetId);
+    const source = await prisma.product.findUnique({
+      where: { id: pair.sourceId },
+      select: { mergedIntoId: true },
+    });
+    assert.equal(source?.mergedIntoId, pair.targetId);
+
+    await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.vendorInvoice.delete({ where: { id: vendorInvoice.id } });
+    await prisma.supplier.delete({ where: { id: supplier.id } });
+    await deleteProducts([pair.targetId, pair.sourceId]);
+  });
+
+  test('mergeCatalogSkusWithLedger survives duplicate AUTO price-change rows', async (t) => {
+    if (!(await connectOrSkip(t))) return;
+    const pair = await createPair(`${stamp}-ledger-act`);
+    const supplier = await prisma.supplier.create({ data: { name: `Sup ledger ${stamp}` } });
+    const vendorInvoice = await prisma.vendorInvoice.create({
+      data: {
+        vendorName: `Vendor ledger ${stamp}`,
+        supplierId: supplier.id,
+        invoiceDate: new Date(),
+        totalAmount: 12,
+        departmentBreakdown: {},
+      },
+    });
+    await prisma.supplierActivity.createMany({
+      data: [
+        {
+          supplierId: supplier.id,
+          productId: pair.sourceId,
+          vendorInvoiceId: vendorInvoice.id,
+          type: SupplierActivityType.PRICE_CHANGE,
+          source: SupplierActivitySource.AUTO,
+          note: null,
+        },
+        {
+          supplierId: supplier.id,
+          productId: pair.targetId,
+          vendorInvoiceId: vendorInvoice.id,
+          type: SupplierActivityType.PRICE_CHANGE,
+          source: SupplierActivitySource.AUTO,
+          note: null,
+        },
+      ],
+    });
+
+    await mergeCatalogSkusWithLedger({
+      primaryId: pair.targetId,
+      mergeProductIds: [pair.sourceId],
+      staffId: 'merge-int-test',
+    });
+
+    const rows = await prisma.supplierActivity.findMany({
+      where: {
+        supplierId: supplier.id,
+        vendorInvoiceId: vendorInvoice.id,
+        type: SupplierActivityType.PRICE_CHANGE,
+        source: SupplierActivitySource.AUTO,
+        note: null,
+      },
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.productId, pair.targetId);
+
+    await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.vendorInvoice.delete({ where: { id: vendorInvoice.id } });
+    await prisma.supplier.delete({ where: { id: supplier.id } });
+    await deleteProducts([pair.targetId, pair.sourceId]);
+  });
+
+  test('moves non-colliding supplier activities without deleting MANUAL rows', async (t) => {
+    if (!(await connectOrSkip(t))) return;
+    const pair = await createPair(`${stamp}-supplier-move`);
+    const supplier = await prisma.supplier.create({ data: { name: `Sup move ${stamp}` } });
+    const sourceOnlyInvoice = await prisma.vendorInvoice.create({
+      data: {
+        vendorName: `Vendor src ${stamp}`,
+        supplierId: supplier.id,
+        invoiceDate: new Date(),
+        totalAmount: 5,
+        departmentBreakdown: {},
+      },
+    });
+    const manualRow = await prisma.supplierActivity.create({
+      data: {
+        supplierId: supplier.id,
+        productId: pair.sourceId,
+        type: SupplierActivityType.PRICE_CHANGE,
+        source: SupplierActivitySource.MANUAL,
+        note: 'cleric note',
+      },
+    });
+    const autoRow = await prisma.supplierActivity.create({
+      data: {
+        supplierId: supplier.id,
+        productId: pair.sourceId,
+        vendorInvoiceId: sourceOnlyInvoice.id,
+        type: SupplierActivityType.PRICE_CHANGE,
+        source: SupplierActivitySource.AUTO,
+        note: null,
+      },
+    });
+
+    await mergeCatalogProducts(prisma, {
+      sourceProductId: pair.sourceId,
+      targetProductId: pair.targetId,
+      actorRole: 'ADMIN',
+    });
+
+    const movedManual = await prisma.supplierActivity.findUnique({ where: { id: manualRow.id } });
+    const movedAuto = await prisma.supplierActivity.findUnique({ where: { id: autoRow.id } });
+    assert.equal(movedManual?.productId, pair.targetId);
+    assert.equal(movedAuto?.productId, pair.targetId);
+
+    await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.vendorInvoice.delete({ where: { id: sourceOnlyInvoice.id } });
+    await prisma.supplier.delete({ where: { id: supplier.id } });
     await deleteProducts([pair.targetId, pair.sourceId]);
   });
 });
