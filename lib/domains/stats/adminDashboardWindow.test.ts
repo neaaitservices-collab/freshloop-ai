@@ -191,9 +191,9 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(api, /presetRange/);
   assert.match(api, /statsRangeQuerySchema/);
   assert.match(api, /scope === 'period'/);
-  assert.match(api, /getAdminPeriodFigures\(range\)/);
-  const periodCall = api.indexOf('getAdminPeriodFigures(range)');
-  const bundleCall = api.indexOf('getAdminStoreStatsBundle(range)');
+  assert.match(api, /getAdminPeriodFigures\(range\b/);
+  const periodCall = api.indexOf('getAdminPeriodFigures(range');
+  const bundleCall = api.indexOf('getAdminStoreStatsBundle(range');
   assert.ok(periodCall !== -1 && bundleCall !== -1 && periodCall < bundleCall);
 
   assert.match(storeStats, /export function getAdminPeriodFigures/);
