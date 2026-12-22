@@ -1,4 +1,4 @@
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { getStockLevelsWithPosSales, type StockLevel } from '@/lib/domains/inventory/stock';
 import {
   applyBuyForecastBatch,
@@ -13,10 +13,13 @@ const buyListCache = new Map<
 >();
 
 async function loadBuyListLevelsWithForecast(
-  partialConfig?: BuyForecastConfigInput
+  partialConfig?: BuyForecastConfigInput,
+  options?: LedgerReadOptions
 ): Promise<StockLevel[]> {
   const config = resolveBuyForecastConfig(partialConfig);
-  const levels = (await getStockLevelsWithPosSales(config.velocityLookbackDays)).filter(
+  const levels = (
+    await getStockLevelsWithPosSales(config.velocityLookbackDays, options)
+  ).filter(
     (row) => !row.isManufactured
   );
   const forecasted = applyBuyForecastBatch(levels, config);
@@ -37,15 +40,17 @@ function buyListCacheKey(partialConfig?: BuyForecastConfigInput): string {
 
 /** POS-enriched levels + in-memory forecast (cached per config fingerprint). */
 export function getBuyListLevelsWithForecast(
-  partialConfig?: BuyForecastConfigInput
+  partialConfig?: BuyForecastConfigInput,
+  options?: LedgerReadOptions
 ): Promise<StockLevel[]> {
   if (partialConfig) {
-    return loadBuyListLevelsWithForecast(partialConfig);
+    return loadBuyListLevelsWithForecast(partialConfig, options);
   }
   return rememberLedgerRead(
     buyListCache,
     buyListCacheKey(partialConfig),
     BUY_LIST_CACHE_MS,
-    () => loadBuyListLevelsWithForecast(partialConfig)
+    () => loadBuyListLevelsWithForecast(partialConfig, options),
+    options
   );
 }

@@ -1299,7 +1299,9 @@ export function ItemSettingsModal({
                       const q = e.target.value;
                       setMergeQuery(q);
                       if (!q.trim()) return;
-                      void fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(q.trim())}`)
+                      void fetch(`/api/inventory/catalog-search?q=${encodeURIComponent(q.trim())}`, {
+                        cache: 'no-store',
+                      })
                         .then((res) => res.json())
                         .then((json: { products?: { id: string; name: string }[] }) =>
                           setMergeHits(json.products ?? [])

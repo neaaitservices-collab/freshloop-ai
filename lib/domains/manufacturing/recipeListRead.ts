@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/domains/inventory/ledger';
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { RECIPE_API_LIST_SELECT, type RecipeApiListRow } from '@/lib/domains/manufacturing/recipeListSelect';
 
 const RECIPE_LIST_MS = 45_000;
@@ -20,6 +20,12 @@ async function loadRecipeListBundle(): Promise<RecipeListBundle> {
   return { recipes };
 }
 
-export function getRecipeListBundle(): Promise<RecipeListBundle> {
-  return rememberLedgerRead(recipeListCache, 'recipe-list-bundle', RECIPE_LIST_MS, loadRecipeListBundle);
+export function getRecipeListBundle(options?: LedgerReadOptions): Promise<RecipeListBundle> {
+  return rememberLedgerRead(
+    recipeListCache,
+    'recipe-list-bundle',
+    RECIPE_LIST_MS,
+    loadRecipeListBundle,
+    options
+  );
 }

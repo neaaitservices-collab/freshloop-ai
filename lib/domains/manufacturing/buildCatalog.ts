@@ -23,6 +23,7 @@ export type BuildManufacturingCatalogOptions = {
   ingredientSnapshots?: Map<string, IngredientSnapshot>;
   /** Active BOM rows — skips a second Prisma recipe round-trip when provided. */
   recipeSource?: RecipeWithBom[];
+  bypassCache?: boolean;
 };
 
 export function ingredientSnapshotsFromLevels(
@@ -282,6 +283,7 @@ export function buildManufacturingRecipeCatalog(
     catalogCache,
     'manufacturing-recipes',
     CATALOG_CACHE_MS,
-    () => buildManufacturingRecipeCatalogUncached()
+    () => buildManufacturingRecipeCatalogUncached(),
+    { bypassCache: options?.bypassCache }
   );
 }

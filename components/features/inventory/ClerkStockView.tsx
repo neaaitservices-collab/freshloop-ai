@@ -20,6 +20,7 @@ import {
 import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
 import { cn } from '@/lib/utils/cn';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 
 export function ClerkStockView({
   levels: initialLevels,
@@ -58,8 +59,7 @@ export function ClerkStockView({
           setRefreshError(STOCK_REFRESH_NETWORK_ERROR);
         });
     };
-    window.addEventListener('freshloop-inventory-updated', sync);
-    return () => window.removeEventListener('freshloop-inventory-updated', sync);
+    return subscribeInventoryUpdated(() => sync());
   }, []);
 
   const rows = useMemo(() => {

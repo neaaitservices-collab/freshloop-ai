@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/domains/inventory/ledger';
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import type { StaffUser } from '@/lib/utils/roles';
 
 const STAFF_DIRECTORY_MS = 30_000;
@@ -46,11 +46,15 @@ async function loadStaffDirectory(includeInactive: boolean): Promise<StaffUser[]
 }
 
 /** Manager staff roster (single Prisma round-trip, short TTL). */
-export function getStaffDirectory(includeInactive = false): Promise<StaffUser[]> {
+export function getStaffDirectory(
+  includeInactive = false,
+  options?: LedgerReadOptions
+): Promise<StaffUser[]> {
   return rememberLedgerRead(
     staffDirectoryCache,
     includeInactive ? 'staff-directory-all' : 'staff-directory',
     STAFF_DIRECTORY_MS,
-    () => loadStaffDirectory(includeInactive)
+    () => loadStaffDirectory(includeInactive),
+    options
   );
 }

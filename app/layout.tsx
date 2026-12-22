@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { RoleProvider } from "@/components/auth/RoleProvider";
 import { RefreshOnBrowserHistory } from "@/components/auth/RefreshOnBrowserHistory";
+import { RefreshOnReturn } from "@/components/auth/RefreshOnReturn";
 import { PersistentAppChrome } from "@/components/layout/PersistentAppChrome";
 import { OfflineSyncProvider } from "@/components/offline/OfflineSyncProvider";
 import { AuthError, getSessionUser } from "@/lib/auth/session";
@@ -82,6 +83,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       >
         <RoleProvider session={session}>
           <RefreshOnBrowserHistory />
+          <RefreshOnReturn />
           <OfflineSyncProvider>
             <PersistentAppChrome>{children}</PersistentAppChrome>
           </OfflineSyncProvider>

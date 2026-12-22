@@ -28,6 +28,7 @@ import {
   LazyRecipeProductionModal,
 } from '@/components/modals/lazyModals';
 import { useProductionWasteKpi } from '@/hooks/use-production-waste-kpi';
+import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { RecipeFusionResult } from '@/lib/types';
 import {
   RECIPE_LOAD_ERROR,
@@ -219,6 +220,22 @@ function ProductionDashboardContent({
       window.removeEventListener(FRESHLOOP_SETTINGS_UPDATED, onSettings);
     };
   }, [applyBootstrap, fetchRecipes, initialBootstrap, refreshWasteKpi]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeInventoryUpdated((detail) => {
+      if (detail?.source === 'level-patch') return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchRecipes();
+        void refreshManufacturingCatalog();
+      }, 350);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsub();
+    };
+  }, [fetchRecipes, refreshManufacturingCatalog]);
 
   const scrollToCatalog = useCallback(() => {
     if (catalogRef.current) {

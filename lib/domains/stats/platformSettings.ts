@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
+import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { PLATFORM_DEFAULTS, type PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
 import { invalidateStoreStats } from '@/lib/domains/stats/storeStats';
 import {
@@ -115,12 +115,13 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
   };
 }
 
-export function getPlatformSettings(): Promise<PlatformSettings> {
+export function getPlatformSettings(options?: LedgerReadOptions): Promise<PlatformSettings> {
   return rememberLedgerRead(
     platformSettingsCache,
     'platform-settings',
     PLATFORM_SETTINGS_CACHE_MS,
-    loadPlatformSettings
+    loadPlatformSettings,
+    options
   );
 }
 
