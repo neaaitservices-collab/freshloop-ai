@@ -1,5 +1,6 @@
 import type { AdminPeriodFigures } from '@/lib/domains/stats/storeStatsTypes';
 import { readNetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdown';
+import { readStatsItemBreakdown } from '@/lib/domains/stats/statsItemBreakdowns';
 import {
   isValidYmd,
   presetRange,
@@ -184,6 +185,12 @@ function readFigures(value: unknown): AdminPeriodFigures | null {
     countGainDollars,
     ...('statsByDepartment' in row ? { statsByDepartment } : {}),
     ...('netSalesBreakdown' in row ? { netSalesBreakdown: readNetSalesBreakdown(row.netSalesBreakdown) } : {}),
+    ...('cogsByItem' in row ? { cogsByItem: readStatsItemBreakdown(row.cogsByItem) } : {}),
+    ...('knownWasteByItem' in row ? { knownWasteByItem: readStatsItemBreakdown(row.knownWasteByItem) } : {}),
+    ...('countVarianceByItem' in row
+      ? { countVarianceByItem: readStatsItemBreakdown(row.countVarianceByItem) }
+      : {}),
+    ...('inventoryByItem' in row ? { inventoryByItem: readStatsItemBreakdown(row.inventoryByItem) } : {}),
   };
 }
 

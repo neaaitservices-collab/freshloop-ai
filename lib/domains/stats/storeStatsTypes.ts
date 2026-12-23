@@ -1,4 +1,5 @@
 import type { NetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdown';
+import type { StatsItemBreakdown } from '@/lib/domains/stats/statsItemBreakdowns';
 
 export interface RescueSlice {
   name: string;
@@ -68,6 +69,10 @@ export interface AdminPeriodFigures {
   statsByDepartment?: DepartmentStatsRow[] | null;
   /** Net sales split by department and item for the same range. Undefined = older payload; null = loader failed. */
   netSalesBreakdown?: NetSalesBreakdown | null;
+  cogsByItem?: StatsItemBreakdown | null;
+  knownWasteByItem?: StatsItemBreakdown | null;
+  countVarianceByItem?: StatsItemBreakdown | null;
+  inventoryByItem?: StatsItemBreakdown | null;
 }
 
 export interface StoreStats {

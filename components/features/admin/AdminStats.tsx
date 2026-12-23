@@ -4,7 +4,6 @@ import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { WasteSalesGoalCard } from '@/components/features/admin/WasteSemaphoreCard';
-import { MarginHeadlineCard } from '@/components/features/admin/MarginHeadlineCard';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import { subscribeKpiUpdated } from '@/lib/domains/stats/kpiEvents';
@@ -702,22 +701,13 @@ function AdminStatsLive({
           {error}
         </p>
       ) : null}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <DashboardCard className="p-0" aria-label="Waste vs sales">
-          <WasteSalesGoalCard
-            wastePct={wastePctPending ? null : wastePct}
-            targetWastePct={targetWastePct}
-            pending={wastePctPending || periodPending}
-          />
-        </DashboardCard>
-        <DashboardCard className="p-0" aria-label="Margin">
-          <MarginHeadlineCard
-            marginPct={visibleFigures?.marginPct ?? null}
-            marginSales={visibleFigures?.marginSales ?? null}
-            pending={periodPending}
-          />
-        </DashboardCard>
-      </div>
+      <DashboardCard className="p-0" aria-label="Waste vs sales">
+        <WasteSalesGoalCard
+          wastePct={wastePctPending ? null : wastePct}
+          targetWastePct={targetWastePct}
+          pending={wastePctPending || periodPending}
+        />
+      </DashboardCard>
       <DashboardCard className="p-4" aria-label="Stats">
         <header className="flex items-start justify-between gap-3 pb-1">
           <div className="min-w-0 flex-1">
@@ -759,6 +749,10 @@ function AdminStatsLive({
                   model={reportModel}
                   unit={unit}
                   netSalesBreakdown={visibleFigures?.netSalesBreakdown}
+                  cogsByItem={visibleFigures?.cogsByItem}
+                  knownWasteByItem={visibleFigures?.knownWasteByItem}
+                  countVarianceByItem={visibleFigures?.countVarianceByItem}
+                  inventoryByItem={visibleFigures?.inventoryByItem}
                 />
               ) : (
                 <StatsScorecardRows

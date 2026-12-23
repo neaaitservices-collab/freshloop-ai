@@ -31,6 +31,12 @@ import {
 import { loadAdminSalesMargin } from '@/lib/domains/stats/adminSalesMargin';
 import { loadAdminSalesMarginByDepartment } from '@/lib/domains/stats/adminSalesMarginByDepartment';
 import { loadNetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdownLoader';
+import {
+  loadCogsByItem,
+  loadCountVarianceByItem,
+  loadInventoryByItem,
+  loadKnownWasteByItemWithSettings,
+} from '@/lib/domains/stats/statsItemBreakdownsLoader';
 import { mergeDepartmentStatsRows } from '@/lib/domains/stats/adminStatsProfitability';
 import {
   formatCardRangeLabel,
@@ -463,6 +469,10 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     salesByDepartment,
     wasteSplitByDepartment,
     netSalesBreakdown,
+    cogsByItem,
+    knownWasteByItem,
+    countVarianceByItem,
+    inventoryByItem,
   ] = await Promise.all([
     loadPeriodRescueTotals(range),
     loadPeriodScrapTotals(range, scrapInputs),
@@ -486,6 +496,22 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     }),
     loadNetSalesBreakdown(range).catch((error: unknown) => {
       logServerError('store-stats.period-net-sales-breakdown', error);
+      return null;
+    }),
+    loadCogsByItem(range).catch((error: unknown) => {
+      logServerError('store-stats.period-cogs-by-item', error);
+      return null;
+    }),
+    loadKnownWasteByItemWithSettings(range).catch((error: unknown) => {
+      logServerError('store-stats.period-known-waste-by-item', error);
+      return null;
+    }),
+    loadCountVarianceByItem(range).catch((error: unknown) => {
+      logServerError('store-stats.period-count-variance-by-item', error);
+      return null;
+    }),
+    loadInventoryByItem().catch((error: unknown) => {
+      logServerError('store-stats.period-inventory-by-item', error);
       return null;
     }),
   ]);
@@ -515,6 +541,10 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     countGainDollars: countVariance?.gainDollars ?? null,
     statsByDepartment,
     netSalesBreakdown,
+    cogsByItem,
+    knownWasteByItem,
+    countVarianceByItem,
+    inventoryByItem,
   };
 }
 
