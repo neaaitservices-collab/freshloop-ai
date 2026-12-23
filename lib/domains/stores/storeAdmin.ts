@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 
 export class StoreAdminError extends Error {
   constructor(
@@ -100,16 +101,23 @@ export async function createStore(
     throw new StoreAdminError('A store with that slug already exists.', 'DUPLICATE_SLUG', 409);
   }
 
-  return db.store.create({
-    data: {
-      name,
-      slug,
-      timezone,
-      hasRetailFloor: input.hasRetailFloor ?? true,
-      canTransferOut: input.canTransferOut ?? false,
-    },
-    select: storeSelect,
-  });
+  try {
+    return await db.store.create({
+      data: {
+        name,
+        slug,
+        timezone,
+        hasRetailFloor: input.hasRetailFloor ?? true,
+        canTransferOut: input.canTransferOut ?? false,
+      },
+      select: storeSelect,
+    });
+  } catch (error) {
+    if (prismaErrorCode(error) === 'P2002') {
+      throw new StoreAdminError('A store with that slug already exists.', 'DUPLICATE_SLUG', 409);
+    }
+    throw error;
+  }
 }
 
 export async function updateStore(
@@ -156,7 +164,10 @@ export async function updateStore(
       data,
       select: storeSelect,
     });
-  } catch {
-    throw new StoreAdminError('Store not found.', 'NOT_FOUND', 404);
+  } catch (error) {
+    if (prismaErrorCode(error) === 'P2025') {
+      throw new StoreAdminError('Store not found.', 'NOT_FOUND', 404);
+    }
+    throw error;
   }
 }
