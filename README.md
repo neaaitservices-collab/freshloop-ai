@@ -7,12 +7,14 @@ FreshLoop helps independent fresh grocers eliminate inventory shrinkage and maxi
 
 ## For developers
 
-**Architecture:** Next.js 16 App Router monolith on Node.js 24 — UI in `app/` + `components/features/*`, business logic in **`lib/domains/*`**, PostgreSQL via **Prisma**. Floor stock, rescue, and waste KPIs come only from the **`InventoryTransaction` ledger** (`lib/domains/inventory/ledger.ts`, `stock.ts`). Operations (`/operations` → `/production`), Kitchen (`/kitchen` → `/production`), Inventory, and Admin render an empty store as zeros and empty lists. They do not fill sample SKUs or sample fusion cards.
+**Architecture:** Next.js 16 App Router monolith on Node.js 24 — UI in `app/` + `components/features/*`, business logic in **`lib/domains/*`**, PostgreSQL via **Prisma**. Floor stock, rescue, and waste KPIs come only from the **`InventoryTransaction` ledger** (`lib/domains/inventory/ledger.ts`, `stock.ts`). Inventory, Production, Receive, and Admin render an empty store as zeros and empty lists—no demo fill-ins.
 
 **Start here:**
 
-- **[Developer guide](./docs/FOR_DEVELOPERS.md)** — stack, routes, **API table**, domain modules, schema, legacy vs live ledger, extension patterns  
+- **[Developer guide](./docs/FOR_DEVELOPERS.md)** — stack, routes, **API table**, domain modules, schema, extension patterns  
 - **[Project structure](./docs/PROJECT_STRUCTURE.md)** — folder conventions  
+- **[Store managers & roles](./docs/FOR_STORE_MANAGERS.md)** — six-role onboarding and daily workflows  
+- **[ERP workflows](./docs/ERP_WORKFLOWS.md)** — receive → POS → production  
 
 **Quick map**
 
@@ -22,38 +24,45 @@ FreshLoop helps independent fresh grocers eliminate inventory shrinkage and maxi
 | Stock levels / receive post | `lib/domains/inventory/stock.ts` |
 | Yield & receiving | `lib/domains/receiving/*` |
 | Route handlers | `app/api/**/route.ts` |
-| Staff auth | Auth.js — `middleware.ts`, `components/auth/RoleProvider.tsx` |
+| Staff auth | Auth.js — `proxy.ts` (edge login gate), `lib/auth/pageAccess.ts` (role RBAC), `components/auth/RoleProvider.tsx` |
 | Waste % | Ledger waste $ ÷ recognized `Sale` / `POS_Sale` revenue (`wasteKpiFromLedgerTotals`) |
 
 After changes: `npm run build`. Client refresh hook: `freshloop-inventory-updated` event.
 
-**Other docs:** [Deployment (Vercel + Supabase)](./docs/DEPLOYMENT.md) · [Store managers](./docs/FOR_STORE_MANAGERS.md) · [Executive summary](./docs/EXECUTIVE_SUMMARY.md)
+**Other docs:** [Deployment (Vercel + Postgres)](./docs/DEPLOYMENT.md) · [Executive summary](./docs/EXECUTIVE_SUMMARY.md)
 
 ---
 
 ## 🛠️ Technical Stack
-- **Runtime**: Node.js 24 (`package.json` `engines` and `.nvmrc`)
+- **Runtime**: Node.js 24 (`.nvmrc` / `engines`)
 - **Framework & Frontend**: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide React icons
-- **Database & ORM**: Supabase / PostgreSQL with Prisma ORM
-- **AI Engine**: Google Gemini 1.5 Flash via `@google/generative-ai` SDK
+- **Database & ORM**: PostgreSQL with Prisma ORM
+- **AI Engine**: Google Gemini via `@google/generative-ai` SDK
 
 ---
 
 ## ✨ Key Features & Capabilities
 
-### 1. Vendor Invoice OCR (`/api/invoice-ocr`)
-- Accepts image uploads of vendor delivery receipts and packing slips.
-- Calls **Gemini 1.5 Flash Vision** with structured JSON output mode to extract vendor name, invoice date, line items, unit costs, and total amount across Produce, Dairy, Bakery, and Pantry departments.
-- Supports auto-importing scanned line items directly into floor inventory.
+### 1. Vendor Invoice OCR & multi-invoice queue (`/receive`, `/api/invoice-ocr`)
+- Image uploads of vendor delivery receipts; Gemini structured JSON for lines, costs, and departments.
+- **Pending draft queue** for clerks; **post to ledger** restricted to admin, store manager, and inventory manager.
 
-### 2. Inventory & Human Pull Trigger Dashboard (`/dashboard`)
-- Interactive glassmorphic UI displaying fresh inventory items across all departments.
-- Filter by status: `FRESH`, `WARNING`, `PULL_RESCUE`, `MARKDOWN`.
-- **2-day, 3-day, and 4-day Human Pull Slider Controls** for store managers to adjust pull sensitivity thresholds in real-time.
+### 2. Six-role RBAC & role homes
+- **ADMIN** / **STORE_MANAGER** → `/admin` · **INVENTORY_MANAGER** → `/inventory` · **RECEIVING_CLERK** → `/receive` · **FLOOR_STAFF** → `/inventory/floor` · **DELI_CHEF** → `/production`
+- Nav labels: Admin, Store manager, Inventory manager, Receiving, Floor, Production (`lib/utils/roles.ts`).
 
-### 4. Recipe Fusion Engine (`/api/recipe-fusion`)
-- Cross-matches short-dated items across Produce + Dairy + Bakery + Pantry.
-- Generates high-margin prepared foods (e.g., roasted tomato panzanellas, spiced apple dessert parfaits, creamy roasted soups) with target retail prices, batch food costs, chef prep instructions, and gross margin estimates (up to 80%+).
+### 3. Inventory, FEFO lots & physical counts
+- Ledger locations (floor, prep, storage, waste, deli) with FIFO/FEFO lot tracking and admin **expiry grace days**.
+- **Dated & fiscal blind counts** at `/inventory/counts` — assignees count without expected qty; managers approve variances to the ledger.
+
+### 4. Square POS sync
+- OAuth connect, **bulk catalog import**, webhook sale ingest (`/api/pos/webhook`, Square webhook), optional cron backfill; sales feed waste KPI denominator.
+
+### 5. Production, BOM & AP/EP trim yield (`/production`)
+- Recipes with per-line `yieldPctOverride` and catalog `Product.yieldPct`; manufacturing batch executes true EP costing and receives into **Deli_Grab_N_Go**.
+
+### 6. Recipe Fusion Engine (`/api/recipe-fusion`)
+- Cross-matches short-dated items across departments; suggests prepared foods with target retail, batch cost, and margin estimates for chef review.
 
 ---
 
@@ -73,14 +82,14 @@ cp .env.example .env.local
 
 Fill at minimum: `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `GEMINI_API_KEY`, `NEXTAUTH_URL`, `NEXT_PUBLIC_SITE_URL`.
 
-**Supabase (production / remote):**
+**Remote Postgres (e.g. hosted pooler):**
 
 | Variable | Purpose |
 |----------|---------|
-| `DATABASE_URL` | **Transaction pooler** — port **6543**, append `?pgbouncer=true` (runtime + serverless) |
-| `DIRECT_URL` | **Direct session** — port **5432** (required for `prisma migrate deploy` / `migrate dev`) |
+| `DATABASE_URL` | **Transaction pooler** — port **6543**, append `?pgbouncer=true` when required |
+| `DIRECT_URL` | **Direct session** — port **5432** (for `prisma migrate deploy` / `migrate dev`) |
 
-For local Postgres, both URLs can point at the same `localhost:5432` database.
+For local Postgres, both URLs can point at the same database (CI tests use `postgresql://ci:ci@127.0.0.1:5434/freshloop_ci`).
 
 Generate session secret:
 ```bash
