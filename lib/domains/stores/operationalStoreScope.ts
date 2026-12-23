@@ -3,12 +3,7 @@ import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db/prisma';
 import { getSessionUser } from '@/lib/auth/session';
 import type { RoleName } from '@/lib/utils/roles';
-import {
-  getActiveStoreForRequest,
-  getDefaultStoreId,
-  resolveActiveStore,
-  type StoreSummary,
-} from '@/lib/domains/stores/activeStore';
+import { getDefaultStoreId, resolveActiveStore, type StoreSummary } from '@/lib/domains/stores/activeStore';
 import {
   readActiveStoreCookieValue,
   ACTIVE_STORE_COOKIE,
@@ -100,7 +95,12 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
     };
   }
 
-  const sessionUser = await getSessionUser();
+  let sessionUser: Awaited<ReturnType<typeof getSessionUser>> = null;
+  try {
+    sessionUser = await getSessionUser();
+  } catch {
+    sessionUser = null;
+  }
   if (!sessionUser) {
     return resolveOperationalStore({
       role: 'STORE_MANAGER',
@@ -122,26 +122,20 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
     staffStoreId = null;
   }
 
-  let activeStoreId: string | null = null;
+  let cookieStoreId: string | null = null;
   try {
-    const ctx = await getActiveStoreForRequest();
-    activeStoreId = ctx.storeId;
+    const jar = await cookies();
+    cookieStoreId = readActiveStoreCookieValue(undefined, (name) => jar.get(name)?.value);
   } catch {
-    let cookieStoreId: string | null = null;
-    try {
-      const jar = await cookies();
-      cookieStoreId = readActiveStoreCookieValue(undefined, (name) => jar.get(name)?.value);
-    } catch {
-      cookieStoreId = null;
-    }
-    activeStoreId = resolveActiveStore({
-      role: sessionUser.role,
-      staffStoreId,
-      cookieStoreId,
-      paramStoreId: null,
-      knownStores: stores,
-    });
+    cookieStoreId = null;
   }
+  const activeStoreId = resolveActiveStore({
+    role: sessionUser.role,
+    staffStoreId,
+    cookieStoreId,
+    paramStoreId: null,
+    knownStores: stores,
+  });
 
   return resolveOperationalStore({
     role: sessionUser.role,
@@ -154,19 +148,9 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
 
 const cachedOperationalStore = cache(resolveOperationalStoreForRequestImpl);
 
-/** One concrete store for operational reads; never throws. */
+/** One concrete store for operational reads. Store lookup errors propagate (fail closed). */
 export async function getOperationalStoreForRequest(): Promise<OperationalStoreScope> {
-  try {
-    return await cachedOperationalStore();
-  } catch {
-    const defaultStoreId = (await getDefaultStoreId(prisma)) ?? '';
-    return {
-      storeId: defaultStoreId,
-      defaultStoreId,
-      isDefaultStore: true,
-      multiStore: false,
-    };
-  }
+  return cachedOperationalStore();
 }
 
 export { ACTIVE_STORE_COOKIE };

@@ -78,7 +78,7 @@ async function assertActorMayTouchStaff(
   if (stores.length < 2 || actor.role === 'ADMIN') return;
   const scope = await getOperationalStoreForRequest();
   const knownIds = new Set(stores.map((s) => s.id));
-  let targetStoreId = target.storeId ?? null;
+  let targetStoreId = target.storeId;
   if (targetStoreId === undefined) {
     const map = await loadStaffStoreIds([target.id]);
     targetStoreId = map.get(target.id) ?? null;
