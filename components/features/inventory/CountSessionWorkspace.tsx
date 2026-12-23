@@ -19,6 +19,8 @@ import { canSubmitCountSession } from '@/lib/domains/inventory/countSessions/cou
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import { CountSessionReviewPanel } from '@/components/features/inventory/CountSessionReviewPanel';
 import { useDepartmentNames } from '@/hooks/use-department-options';
+import { FOCUS_RING } from '@/lib/ui/focusRing';
+import { cn } from '@/lib/utils/cn';
 
 const UNITS = [...YIELD_MEASURE_UNITS];
 
@@ -429,6 +431,7 @@ export function CountSessionWorkspace({
             <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Search or scan</label>
             <input
               value={query}
+              aria-label="Search or scan"
               onChange={(event) => {
                 setQuery(event.target.value);
                 if (!queueActive) setProductId('');
@@ -470,21 +473,30 @@ export function CountSessionWorkspace({
               <div className="flex flex-wrap gap-2 text-xs font-semibold">
                 <button
                   type="button"
-                  className="rounded-full border border-slate-700 px-3 py-1 text-slate-200"
+                  className={cn(
+                    'inline-flex min-h-11 items-center rounded-full border border-slate-700 px-3 py-1 text-slate-200',
+                    FOCUS_RING
+                  )}
                   onClick={() => setJumpList(jumpList === 'counted' ? null : 'counted')}
                 >
                   Counted {queueState.counts.counted}
                 </button>
                 <button
                   type="button"
-                  className="rounded-full border border-slate-700 px-3 py-1 text-amber-200"
+                  className={cn(
+                    'inline-flex min-h-11 items-center rounded-full border border-slate-700 px-3 py-1 text-amber-200',
+                    FOCUS_RING
+                  )}
                   onClick={() => setJumpList(jumpList === 'skipped' ? null : 'skipped')}
                 >
                   Skipped {queueState.counts.skipped}
                 </button>
                 <button
                   type="button"
-                  className="rounded-full border border-slate-700 px-3 py-1 text-sky-200"
+                  className={cn(
+                    'inline-flex min-h-11 items-center rounded-full border border-slate-700 px-3 py-1 text-sky-200',
+                    FOCUS_RING
+                  )}
                   onClick={() => setJumpList(jumpList === 'uncounted' ? null : 'uncounted')}
                 >
                   Left {queueState.counts.uncounted}

@@ -3,6 +3,7 @@
 import React from 'react';
 import { RETAIL_UNITS } from '@/lib/domains/receiving/yieldPricing';
 import type { UnitPickerOption } from '@/lib/domains/receiving/units';
+import { cn } from '@/lib/utils/cn';
 
 export function SectionCard({
   step,
@@ -167,9 +168,10 @@ export function CurrencyField({
     <label htmlFor={id} className="block space-y-1.5">
       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</span>
       <div
-        className={`flex overflow-hidden rounded-xl border border-slate-700 bg-slate-950 ${
+        className={cn(
+          'flex overflow-hidden rounded-xl border border-slate-700 bg-slate-950',
           readOnly ? 'opacity-95' : 'focus-within:border-slate-500 focus-within:ring-1 focus-within:ring-slate-600'
-        }`}
+        )}
       >
         <span className="flex min-h-11 items-center bg-slate-900/80 px-3 font-mono text-sm font-black tabular-nums text-slate-300">
           $
@@ -188,9 +190,10 @@ export function CurrencyField({
             const parsed = Number(value);
             if (Number.isFinite(parsed) && parsed >= 0) onChange(parsed.toFixed(2));
           }}
-          className={`min-h-11 w-full bg-transparent px-3 py-2.5 font-mono text-sm font-bold tabular-nums outline-none ${
+          className={cn(
+            'min-h-11 w-full bg-transparent px-3 py-2.5 font-mono text-sm font-bold tabular-nums outline-none',
             readOnly ? 'cursor-default text-emerald-200/95' : 'text-slate-100'
-          }`}
+          )}
         />
       </div>
     </label>

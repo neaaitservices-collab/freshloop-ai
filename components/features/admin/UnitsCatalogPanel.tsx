@@ -112,18 +112,21 @@ export function UnitsCatalogPanel() {
       <div className="mt-4 grid gap-2 sm:grid-cols-4">
         <input
           className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
+          aria-label="Name"
           placeholder="Name"
           value={draft.name}
           onChange={(event) => setDraft((row) => ({ ...row, name: event.target.value }))}
         />
         <input
           className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
+          aria-label="Abbrev"
           placeholder="Abbrev"
           value={draft.abbreviation}
           onChange={(event) => setDraft((row) => ({ ...row, abbreviation: event.target.value }))}
         />
         <select
           className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
+          aria-label="Dimension"
           value={draft.dimension}
           onChange={(event) =>
             setDraft((row) => ({ ...row, dimension: event.target.value as UnitDimension }))
@@ -137,6 +140,7 @@ export function UnitsCatalogPanel() {
         </select>
         <input
           className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm font-mono"
+          aria-label="Factor to base"
           placeholder="Factor to base"
           value={draft.factorToBase}
           onChange={(event) => setDraft((row) => ({ ...row, factorToBase: event.target.value }))}
@@ -169,7 +173,7 @@ export function UnitsCatalogPanel() {
                 {!unit.archived ? (
                   <button
                     type="button"
-                    className="min-h-9 rounded-lg border border-slate-700 px-3 text-xs font-bold"
+                    className="min-h-11 rounded-lg border border-slate-700 px-3 text-xs font-bold"
                     onClick={() => void archiveUnit(unit.id)}
                   >
                     Archive
@@ -177,7 +181,7 @@ export function UnitsCatalogPanel() {
                 ) : null}
                 <button
                   type="button"
-                  className="min-h-9 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
+                  className="min-h-11 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
                   onClick={() => void deleteUnit(unit.id)}
                 >
                   Delete

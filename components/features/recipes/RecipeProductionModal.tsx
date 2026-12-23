@@ -527,6 +527,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                   <select
                     value={selectedRecipeId}
                     onChange={(e) => handleRecipeChange(e.target.value)}
+                    aria-label="Rescue recipe (BOM)"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-bold text-white focus:outline-none focus:border-amber-500/60"
                   >
                     {catalog.map((rec) => (
@@ -546,6 +547,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                     type="number"
                     min={1}
                     value={batchOutputQty}
+                    aria-label="Portions produced"
                     onChange={(e) => {
                       markBatchFormTouched();
                       setBatchOutputQty(Math.max(1, Number(e.target.value) || 1));
@@ -709,6 +711,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                               min={0.1}
                               step={0.25}
                               value={row.actualQty}
+                              aria-label={`Actual weight for ${row.name}`}
                               onChange={(e) => {
                                 markBatchFormTouched();
                                 setCustomWeights((prev) => ({
@@ -765,6 +768,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                 </label>
                 <textarea
                   value={productionNotes}
+                  aria-label="Batch notes (optional)"
                   onChange={(e) => {
                     markBatchFormTouched();
                     setProductionNotes(e.target.value);

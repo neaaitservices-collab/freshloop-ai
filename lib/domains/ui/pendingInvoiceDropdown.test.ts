@@ -45,9 +45,9 @@ test('PendingInvoiceQueue dropdown source', () => {
   assert.match(src, /aria-expanded/);
   assert.match(src, /ChevronRight/);
   assert.match(src, /ChevronDown/);
-  assert.match(src, /Tap to review or discard scanned invoices/);
-  assert.match(src, /Tap to review scanned invoices/);
-  assert.match(src, /Scanned invoices wait here until someone receives them\./);
+  assert.match(src, /pendingInvoiceCollapsedHelper\(/);
+  assert.match(src, /PENDING_INVOICE_EXPANDED_HELPER/);
+  assert.match(src, /@\/lib\/domains\/ui\/pendingInvoiceDropdown/);
   assert.match(src, /canDiscard/);
   assert.match(src, /Review & receive/);
   assert.match(src, /Yes, discard/);

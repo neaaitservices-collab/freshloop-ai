@@ -19,6 +19,7 @@ import { createClientMutationId } from '@/lib/offline/queue';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
 import { numericInput } from '@/lib/security/numericInput';
+import { cn } from '@/lib/utils/cn';
 
 export type TransferBarVariant = 'floor' | 'kitchen' | 'production' | 'both';
 
@@ -194,11 +195,15 @@ function TransferQtyPicker({
           const next = clampTransferQty(value - step, max, step);
           onChange(next > 0 ? next : undefined);
         }}
-        className={`flex min-h-11 min-w-11 items-center justify-center text-slate-200 disabled:opacity-40 ${
+        className={cn(
+          'flex min-h-11 min-w-11 items-center justify-center text-slate-200 disabled:opacity-40',
           unified
             ? 'rounded-l-xl border-r border-slate-700/80 bg-slate-900/80 px-3 hover:bg-slate-800'
-            : `rounded-lg border border-slate-700 bg-slate-950 p-3 ${compact ? 'min-h-11 min-w-11' : 'min-h-12 min-w-12'}`
-        }`}
+            : cn(
+                'rounded-lg border border-slate-700 bg-slate-950 p-3',
+                compact ? 'min-h-11 min-w-11' : 'min-h-12 min-w-12'
+              )
+        )}
         aria-label="Decrease quantity"
       >
         <Minus className="h-3.5 w-3.5" />
@@ -244,9 +249,14 @@ function TransferQtyPicker({
             applyDraft();
           }
         }}
-        className={`min-h-11 border-0 bg-slate-950 text-center font-mono font-bold tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
-          unified ? 'w-[4.5rem] text-sm' : compact ? 'h-11 w-16 rounded-lg border border-slate-600 text-xs' : 'min-h-12 w-20 rounded-lg border border-slate-600 text-sm'
-        }`}
+        className={cn(
+          'min-h-11 border-0 bg-slate-950 text-center font-mono font-bold tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40',
+          unified
+            ? 'w-[4.5rem] text-sm'
+            : compact
+              ? 'h-11 w-16 rounded-lg border border-slate-600 text-xs'
+              : 'min-h-12 w-20 rounded-lg border border-slate-600 text-sm'
+        )}
         aria-label={`Quantity in ${unit}`}
       />
       <button
@@ -256,11 +266,15 @@ function TransferQtyPicker({
           const next = clampTransferQty(value == null ? step : value + step, max, step);
           onChange(next > 0 ? next : undefined);
         }}
-        className={`flex min-h-11 min-w-11 items-center justify-center text-slate-200 disabled:opacity-40 ${
+        className={cn(
+          'flex min-h-11 min-w-11 items-center justify-center text-slate-200 disabled:opacity-40',
           unified
             ? 'border-r border-slate-700/80 bg-slate-900/80 px-3 hover:bg-slate-800'
-            : `rounded-lg border border-slate-700 bg-slate-950 p-3 ${compact ? 'min-h-11 min-w-11' : 'min-h-12 min-w-12'}`
-        }`}
+            : cn(
+                'rounded-lg border border-slate-700 bg-slate-950 p-3',
+                compact ? 'min-h-11 min-w-11' : 'min-h-12 min-w-12'
+              )
+        )}
         aria-label="Increase quantity"
       >
         <Plus className="h-3.5 w-3.5" />
@@ -269,11 +283,15 @@ function TransferQtyPicker({
         type="button"
         disabled={busy}
         onClick={() => onChange(maxTransferQty(max))}
-        className={`min-h-11 shrink-0 px-3 py-2 font-bold text-slate-300 hover:bg-slate-800/80 disabled:opacity-40 ${
+        className={cn(
+          'min-h-11 shrink-0 px-3 py-2 font-bold text-slate-300 hover:bg-slate-800/80 disabled:opacity-40',
           unified
             ? 'rounded-r-xl bg-slate-900/80 text-xs'
-            : `rounded-lg border border-slate-700 text-slate-300 ${compact ? 'min-h-11 text-xs' : 'min-h-12 text-xs'}`
-        }`}
+            : cn(
+                'rounded-lg border border-slate-700 text-slate-300',
+                compact ? 'min-h-11 text-xs' : 'min-h-12 text-xs'
+              )
+        )}
       >
         All
       </button>
@@ -282,14 +300,15 @@ function TransferQtyPicker({
 
   return (
     <div
-      className={`flex flex-col gap-1.5 ${compact ? 'w-full' : ''}`}
+      className={cn('flex flex-col gap-1.5', compact ? 'w-full' : '')}
       role="group"
       aria-label={`${label} in ${unit}`}
     >
       <span
-        className={`font-bold uppercase tracking-wide text-slate-500 ${
+        className={cn(
+          'font-bold uppercase tracking-wide text-slate-500',
           unified ? 'text-xs' : compact ? 'w-full text-xs' : 'text-xs'
-        }`}
+        )}
       >
         {label}
         {!unified ? ` (${unit}, max ${formatUnits(max)})` : null}
@@ -586,7 +605,10 @@ export function SubInventoryTransferBar({
 
   return (
     <div
-      className={`flex min-w-0 w-full max-w-full flex-col gap-3 ${compact ? 'min-w-0 sm:min-w-[12rem]' : operations ? '' : 'rounded-xl border border-slate-800/80 bg-slate-950/50 p-3'}`}
+      className={cn(
+        'flex min-w-0 w-full max-w-full flex-col gap-3',
+        compact ? 'min-w-0 sm:min-w-[12rem]' : operations ? '' : 'rounded-xl border border-slate-800/80 bg-slate-950/50 p-3'
+      )}
     >
       {!compact && !operations ? (
         <div className="flex flex-wrap gap-2 text-xs font-mono">
@@ -624,7 +646,7 @@ export function SubInventoryTransferBar({
                   type="button"
                   disabled={busy || !(floorQty != null && floorQty > 0)}
                   onClick={() => postMove('rescue', floorQtyRef.current)}
-                  className={`${primaryBtn} min-w-[8.5rem] bg-emerald-600 text-white shadow-md shadow-emerald-900/30 hover:bg-emerald-500`}
+                  className={cn(primaryBtn, 'min-w-[8.5rem] bg-emerald-600 text-white shadow-md shadow-emerald-900/30 hover:bg-emerald-500')}
                 >
                   {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
                   To production
@@ -635,7 +657,10 @@ export function SubInventoryTransferBar({
                   type="button"
                   disabled={busy || !(floorQty != null && floorQty > 0)}
                   onClick={requestFloorWaste}
-                  className={`${secondaryBtn} min-w-[8.5rem] border-slate-700 bg-slate-900/50 text-slate-400 hover:border-rose-900/50 hover:bg-rose-950/30 hover:text-rose-300`}
+                  className={cn(
+                    secondaryBtn,
+                    'min-w-[8.5rem] border-slate-700 bg-slate-900/50 text-slate-400 hover:border-rose-900/50 hover:bg-rose-950/30 hover:text-rose-300'
+                  )}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Floor waste
@@ -647,7 +672,7 @@ export function SubInventoryTransferBar({
                     onClick={() =>
                       onOpenBundleEditor ? onOpenBundleEditor() : setBundleModalOpen(true)
                     }
-                    className={`${bundleBtn} min-w-[8.5rem]`}
+                    className={cn(bundleBtn, 'min-w-[8.5rem]')}
                   >
                     <Calculator className="h-3.5 w-3.5" />
                     Bundle calc
@@ -656,12 +681,12 @@ export function SubInventoryTransferBar({
               </div>
             </>
           ) : (
-            <div className={`flex flex-wrap gap-2 ${compact ? 'gap-1' : ''}`}>
+            <div className={cn('flex flex-wrap gap-2', compact ? 'gap-1' : '')}>
               <button
                 type="button"
                 disabled={busy || !(floorQty != null && floorQty > 0)}
                 onClick={() => postMove('rescue', floorQtyRef.current)}
-                className={`${compact ? compactBtn : btnClass} bg-[#163832] text-[#7dcec4]`}
+                className={cn(compact ? compactBtn : btnClass, 'bg-transfer-production-bg text-transfer-production-text')}
               >
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
                 To production
@@ -670,7 +695,7 @@ export function SubInventoryTransferBar({
                 type="button"
                 disabled={busy || !(floorQty != null && floorQty > 0)}
                 onClick={requestFloorWaste}
-                className={`${compact ? compactBtn : btnClass} bg-[#C4847A]/15 text-[#C4847A]`}
+                className={cn(compact ? compactBtn : btnClass, 'bg-shelf-urgent/15 text-shelf-urgent')}
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Floor waste
@@ -682,7 +707,10 @@ export function SubInventoryTransferBar({
                   onClick={() =>
                     onOpenBundleEditor ? onOpenBundleEditor() : setBundleModalOpen(true)
                   }
-                  className={`${compact ? compactBtn : btnClass} border border-amber-500/35 bg-amber-950/50 text-amber-100`}
+                  className={cn(
+                    compact ? compactBtn : btnClass,
+                    'border border-amber-500/35 bg-amber-950/50 text-amber-100'
+                  )}
                 >
                   <Calculator className="h-3.5 w-3.5" />
                   Bundle calc
@@ -721,7 +749,10 @@ export function SubInventoryTransferBar({
             type="button"
             disabled={busy || !(kitchenQty != null && kitchenQty > 0)}
             onClick={() => postMove('kitchen_waste', kitchenQtyRef.current)}
-            className={`${compact ? compactBtn : btnClass} w-full border border-rose-500/40 bg-rose-950/50 text-rose-200`}
+            className={cn(
+              compact ? compactBtn : btnClass,
+              'w-full border border-rose-500/40 bg-rose-950/50 text-rose-200'
+            )}
           >
             <Trash2 className="h-3.5 w-3.5" />
             Production waste
@@ -747,7 +778,10 @@ export function SubInventoryTransferBar({
               type="button"
               disabled={busy || !(productionQty != null && productionQty > 0)}
               onClick={() => postMove('production_to_floor', productionQtyRef.current)}
-              className={`${operations ? primaryBtn : compact ? compactBtn : btnClass} min-w-[8.5rem] bg-cyan-600 text-white shadow-md shadow-cyan-900/30 hover:bg-cyan-500`}
+              className={cn(
+                operations ? primaryBtn : compact ? compactBtn : btnClass,
+                'min-w-[8.5rem] bg-cyan-600 text-white shadow-md shadow-cyan-900/30 hover:bg-cyan-500'
+              )}
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
               Move to floor
@@ -756,7 +790,10 @@ export function SubInventoryTransferBar({
               type="button"
               disabled={busy || !(productionQty != null && productionQty > 0)}
               onClick={() => postMove('production_waste', productionQtyRef.current)}
-              className={`${operations ? secondaryBtn : compact ? compactBtn : btnClass} min-w-[8.5rem] border-rose-500/40 bg-rose-950/50 text-rose-200 hover:bg-rose-950/70`}
+              className={cn(
+                operations ? secondaryBtn : compact ? compactBtn : btnClass,
+                'min-w-[8.5rem] border-rose-500/40 bg-rose-950/50 text-rose-200 hover:bg-rose-950/70'
+              )}
             >
               <Trash2 className="h-3.5 w-3.5" />
               Log waste

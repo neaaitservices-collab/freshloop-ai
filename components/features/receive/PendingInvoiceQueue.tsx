@@ -13,8 +13,11 @@ import {
 } from '@/lib/domains/receiving/pendingInvoiceQueue';
 import {
   countPendingInvoicesWithStatus,
+  PENDING_INVOICE_EXPANDED_HELPER,
+  pendingInvoiceCollapsedHelper,
   pendingInvoiceSummaryPillLabel,
 } from '@/lib/domains/ui/pendingInvoiceDropdown';
+import { cn } from '@/lib/utils/cn';
 
 function statusPillClass(status: PendingInvoiceStatus): string {
   if (status === 'ready') return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200';
@@ -70,38 +73,39 @@ export function PendingInvoiceQueue({
   return (
     <Card className="mt-4 border-slate-800 bg-slate-900/40">
       <CardBody className="space-y-3">
-        <button
-          type="button"
-          className="flex min-h-11 w-full min-w-0 items-center gap-2 text-left"
-          aria-expanded={open}
-          aria-controls={listId}
-          onClick={() => setOpen((prev) => !prev)}
-        >
-          {open ? (
-            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-          )}
-          <h2 className="text-base font-semibold text-slate-100">Pending invoices</h2>
-          {items.length > 0 ? (
-            <span className="shrink-0 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-mono text-slate-300">
-              {items.length}
-            </span>
-          ) : null}
-          {!open && summaryLabel && summaryStatus ? (
-            <span
-              className={`ml-auto shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${statusPillClass(summaryStatus)}`}
-            >
-              {summaryLabel}
-            </span>
-          ) : null}
-        </button>
+        <h2>
+          <button
+            type="button"
+            className="flex min-h-11 w-full min-w-0 items-center gap-2 text-left"
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            onClick={() => setOpen((prev) => !prev)}
+          >
+            {open ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+            )}
+            <span className="text-base font-semibold text-slate-100">Pending invoices</span>
+            {items.length > 0 ? (
+              <span className="shrink-0 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-mono text-slate-300">
+                {items.length}
+              </span>
+            ) : null}
+            {!open && summaryLabel && summaryStatus ? (
+              <span
+                className={cn(
+                  'ml-auto shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold',
+                  statusPillClass(summaryStatus)
+                )}
+              >
+                {summaryLabel}
+              </span>
+            ) : null}
+          </button>
+        </h2>
         <p className="text-xs text-slate-500">
-          {open
-            ? 'Scanned invoices wait here until someone receives them.'
-            : canDiscard
-              ? 'Tap to review or discard scanned invoices'
-              : 'Tap to review scanned invoices'}
+          {open ? PENDING_INVOICE_EXPANDED_HELPER : pendingInvoiceCollapsedHelper(canDiscard)}
         </p>
         {error ? (
           <p className="text-xs text-amber-200" role="alert">
@@ -132,7 +136,10 @@ export function PendingInvoiceQueue({
                       </p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${statusPillClass(item.status)}`}
+                      className={cn(
+                        'shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold',
+                        statusPillClass(item.status)
+                      )}
                     >
                       {pendingInvoiceStatusLabel(item.status)}
                     </span>

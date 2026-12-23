@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
+import { FOCUS_RING } from '@/lib/ui/focusRing';
+import { cn } from '@/lib/utils/cn';
 
 type StoreRow = {
   id: string;
@@ -81,11 +83,14 @@ export function AdminStoreSwitcher() {
   };
 
   return (
-    <div ref={rootRef} className="relative shrink-0">
+    <div ref={rootRef} className="relative mr-3 shrink-0 sm:mr-6">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/60 px-3 text-xs font-bold text-slate-100"
+        className={cn(
+          'inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/60 px-3 text-xs font-bold text-slate-100',
+          FOCUS_RING
+        )}
         aria-expanded={open}
         aria-haspopup="listbox"
       >
@@ -103,7 +108,10 @@ export function AdminStoreSwitcher() {
                 type="button"
                 role="option"
                 aria-selected={statsScope === 'all'}
-                className="block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800"
+                className={cn(
+                  'block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800',
+                  FOCUS_RING
+                )}
                 onClick={() => void switchStore('all')}
               >
                 All stores
@@ -116,7 +124,10 @@ export function AdminStoreSwitcher() {
                 type="button"
                 role="option"
                 aria-selected={statsScope === store.id}
-                className="block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800"
+                className={cn(
+                  'block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800',
+                  FOCUS_RING
+                )}
                 onClick={() => void switchStore(store.id)}
               >
                 {store.name}
@@ -126,7 +137,10 @@ export function AdminStoreSwitcher() {
           <li className="border-t border-slate-800">
             <a
               href="/admin/settings#stores"
-              className="block px-3 py-2 text-left text-xs font-bold text-emerald-400 hover:bg-slate-800"
+              className={cn(
+                'block px-3 py-2 text-left text-xs font-bold text-emerald-400 hover:bg-slate-800',
+                FOCUS_RING
+              )}
               onClick={() => setOpen(false)}
             >
               Manage stores

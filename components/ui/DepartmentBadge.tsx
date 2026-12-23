@@ -3,6 +3,7 @@
 import React from 'react';
 import { Apple, Milk, Cake, Package, UtensilsCrossed, ShoppingBasket, Beer, CircleHelp } from 'lucide-react';
 import { useDepartmentNames } from '@/hooks/use-department-options';
+import { cn } from '@/lib/utils/cn';
 
 interface DepartmentBadgeProps {
   department: string;
@@ -90,7 +91,13 @@ export const DepartmentBadge: React.FC<DepartmentBadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center font-semibold rounded-full border shadow-sm ${config.bg} ${config.text} ${config.border} ${sizeClasses[size]}`}
+      className={cn(
+        'inline-flex items-center font-semibold rounded-full border shadow-sm',
+        config.bg,
+        config.text,
+        config.border,
+        sizeClasses[size]
+      )}
     >
       {showIcon && <Icon className="w-3.5 h-3.5 stroke-[2.2]" />}
       <span>{label}</span>

@@ -87,7 +87,7 @@ function Row({
         <p className="text-[13px] font-bold text-slate-300">{label}</p>
         {detail ? <p className="pt-0.5 text-xs font-semibold text-slate-500">{detail}</p> : null}
       </div>
-      <div className="shrink-0 text-right text-xl font-black tracking-tight text-slate-50">{value}</div>
+      <div className="shrink-0 text-right text-xl font-black tracking-tight tabular-nums text-slate-50">{value}</div>
     </div>
   );
 }
@@ -150,7 +150,7 @@ function HighlightRow({
         <p className="text-[13px] font-bold text-emerald-100">{label}</p>
         <p className="text-xs font-semibold text-emerald-200/70">{detail}</p>
       </div>
-      <div className="shrink-0 text-right text-xl font-black text-emerald-200">{value}</div>
+      <div className="shrink-0 text-right text-xl font-black tabular-nums text-emerald-200">{value}</div>
     </div>
   );
 }

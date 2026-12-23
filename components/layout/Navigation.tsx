@@ -25,6 +25,8 @@ import {
   resolveDisplaySelection,
   settlePendingSelection,
 } from '@/lib/domains/ui/adminPendingSelection';
+import { FOCUS_RING } from '@/lib/ui/focusRing';
+import { cn } from '@/lib/utils/cn';
 
 type NavIcon = React.ComponentType<{ className?: string }>;
 
@@ -145,12 +147,13 @@ export function Navigation() {
   return (
     <>
       <aside
-        className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-slate-800 bg-slate-950 md:flex ${
+        className={cn(
+          'sticky top-0 hidden h-screen shrink-0 flex-col border-r border-slate-800 bg-slate-950 md:flex',
           collapsed ? 'w-[72px]' : 'w-56'
-        }`}
+        )}
       >
-        <div className={`flex items-center gap-2 px-3 py-4 ${collapsed ? 'justify-center' : ''}`}>
-          <Link href={brandHref(role)} className="flex items-center gap-2">
+        <div className={cn('flex items-center gap-2 px-3 py-4', collapsed ? 'justify-center' : '')}>
+          <Link href={brandHref(role)} className={cn('flex items-center gap-2', FOCUS_RING)}>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-900/50 text-blue-200 ring-1 ring-blue-800/60">
               <Leaf className="h-5 w-5" />
             </span>
@@ -182,7 +185,10 @@ export function Navigation() {
               <button
                 type="button"
                 onClick={() => void signOutUser()}
-                className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                className={cn(
+                  'mt-2 w-full rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800',
+                  FOCUS_RING
+                )}
               >
                 Sign out
               </button>
@@ -191,7 +197,10 @@ export function Navigation() {
           <button
             type="button"
             onClick={() => setCollapsed((current) => !current)}
-            className="flex w-full items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs font-bold text-slate-400 hover:bg-slate-800/50"
+            className={cn(
+              'flex w-full items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs font-bold text-slate-400 hover:bg-slate-800/50',
+              FOCUS_RING
+            )}
             aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           >
             <PanelLeft className="h-4 w-4" />
@@ -201,7 +210,7 @@ export function Navigation() {
       </aside>
 
       <header className="sticky top-0 z-40 flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/95 px-3 py-3 backdrop-blur-xl md:hidden">
-        <Link href={brandHref(role)} className="flex items-center gap-2">
+        <Link href={brandHref(role)} className={cn('flex items-center gap-2', FOCUS_RING)}>
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-900/50 text-blue-200 ring-1 ring-blue-800/60">
             <Leaf className="h-4 w-4" />
           </span>
@@ -211,7 +220,10 @@ export function Navigation() {
           <button
             type="button"
             onClick={() => void signOutUser()}
-            className="max-w-[11rem] truncate rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-100"
+            className={cn(
+              'max-w-[11rem] truncate rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-100',
+              FOCUS_RING
+            )}
             title={`${activeUser.name} · ${ROLE_LABELS[activeUser.role]}`}
           >
             {activeUser.name}
@@ -271,9 +283,11 @@ function PhoneNavLink({
   const active =
     displayedHref !== null ? displayedHref === href : item.href ? isActive(pathname, href) : false;
   const showSpinner = pendingHref === href && pendingHref !== committedHref;
-  const className = `flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs font-bold ${
-    active ? 'text-emerald-400' : 'text-slate-500'
-  }`;
+  const className = cn(
+    'flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs font-bold',
+    active ? 'text-emerald-400' : 'text-slate-500',
+    FOCUS_RING
+  );
   return (
     <Link
       href={href}
@@ -283,7 +297,7 @@ function PhoneNavLink({
       onClick={(event) => onNavigate(event, href)}
     >
       <span className="relative flex items-center justify-center">
-        <Icon className={`h-5 w-5 shrink-0 ${showSpinner ? 'animate-pulse' : ''}`} />
+        <Icon className={cn('h-5 w-5 shrink-0', showSpinner ? 'animate-pulse' : '')} />
         {showSpinner ? (
           <Loader2
             className="absolute -right-2 -top-1 size-3 shrink-0 animate-spin opacity-80"
@@ -318,13 +332,14 @@ function NavRow({
   const active =
     displayedHref !== null ? displayedHref === href : item.href ? isActive(pathname, href) : false;
   const showSpinner = pendingHref === href && pendingHref !== committedHref;
-  const className = `flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition ${
-    collapsed ? 'justify-center' : ''
-  } ${
+  const className = cn(
+    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition',
+    collapsed ? 'justify-center' : '',
     active
       ? 'bg-blue-900/40 text-slate-100 ring-1 ring-blue-800/70'
-      : 'text-slate-300 hover:bg-slate-800/50 hover:text-slate-100'
-  }`;
+      : 'text-slate-300 hover:bg-slate-800/50 hover:text-slate-100',
+    FOCUS_RING
+  );
   return (
     <Link
       href={href}
@@ -333,7 +348,7 @@ function NavRow({
       aria-current={active ? 'page' : undefined}
       onClick={(event) => onNavigate(event, href)}
     >
-      <Icon className={`h-4 w-4 shrink-0 ${showSpinner ? 'animate-pulse' : ''}`} />
+      <Icon className={cn('h-4 w-4 shrink-0', showSpinner ? 'animate-pulse' : '')} />
       {collapsed ? null : item.label}
       {showSpinner && !collapsed ? (
         <Loader2 className="ml-auto size-3.5 shrink-0 animate-spin opacity-80" aria-hidden />
