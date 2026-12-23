@@ -20,6 +20,15 @@ import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffReactivateBodySchema, staffUpdateBodySchema } from '@/lib/security/schemas/staff';
 import { isManager, isRoleName, type StaffUser } from '@/lib/utils/roles';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
+import { listStores } from '@/lib/domains/stores/storeAdmin';
+import { isKnownStoreId } from '@/lib/domains/stores/activeStoreCookie';
+import {
+  attachStaffStores,
+  isStaffInOperationalStore,
+  loadStaffStoreIds,
+  setStaffStore,
+} from '@/lib/domains/stores/staffStoreAssignment';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -61,6 +70,30 @@ function hiddenAdminGoneResponse() {
   );
 }
 
+async function assertActorMayTouchStaff(
+  actor: { id: string; role: import('@/lib/utils/roles').RoleName },
+  target: { id: string; role: import('@/lib/utils/roles').RoleName; storeId?: string | null }
+) {
+  const stores = await listStores();
+  if (stores.length < 2 || actor.role === 'ADMIN') return;
+  const scope = await getOperationalStoreForRequest();
+  const knownIds = new Set(stores.map((s) => s.id));
+  let targetStoreId = target.storeId;
+  if (targetStoreId === undefined) {
+    const map = await loadStaffStoreIds([target.id]);
+    targetStoreId = map.get(target.id) ?? null;
+  }
+  if (
+    !isStaffInOperationalStore(
+      { id: target.id, storeId: targetStoreId, role: target.role },
+      scope,
+      knownIds
+    )
+  ) {
+    throw Object.assign(new Error('gone'), { status: 404 as const });
+  }
+}
+
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await context.params;
@@ -72,6 +105,16 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       const reactivateTarget = await getStaffAccountDb().findById(id);
       if (reactivateTarget && !canViewOrManageHiddenAdmin(actor, reactivateTarget)) {
         return hiddenAdminGoneResponse();
+      }
+      if (reactivateTarget) {
+        try {
+          await assertActorMayTouchStaff(actor, {
+            id: reactivateTarget.id,
+            role: reactivateTarget.role,
+          });
+        } catch {
+          return hiddenAdminGoneResponse();
+        }
       }
       const user = await reactivateStaff(getStaffAccountDb(), actor, id);
       const hourlyRate = await getStaffHourlyRate(id);
@@ -94,6 +137,34 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     }
     if (!canViewOrManageHiddenAdmin(actor, current)) {
       return hiddenAdminGoneResponse();
+    }
+    try {
+      await assertActorMayTouchStaff(actor, {
+        id: current.id,
+        role: current.role,
+      });
+    } catch {
+      return hiddenAdminGoneResponse();
+    }
+
+    if (body.storeId !== undefined) {
+      if (actor.role !== 'ADMIN') {
+        return NextResponse.json(
+          { success: false, error: "Only an owner can change a staff member's store." },
+          { status: 403 }
+        );
+      }
+      const stores = await listStores();
+      if (
+        body.storeId !== null &&
+        stores.length >= 2 &&
+        !isKnownStoreId(body.storeId, new Set(stores.map((s) => s.id)))
+      ) {
+        return NextResponse.json(
+          { success: false, error: 'That store was not found.' },
+          { status: 400 }
+        );
+      }
     }
 
     if (typeof body.position === 'string' && body.position.trim() && !isManager(actor.role)) {
@@ -136,15 +207,31 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       role: body.role,
     });
 
+    if (body.storeId !== undefined && actor.role === 'ADMIN') {
+      const stores = await listStores();
+      if (stores.length >= 2) {
+        await setStaffStore(id, body.storeId);
+      }
+    }
+
     const finalHourlyRate =
       hourlyRateUpdate !== undefined
         ? await setStaffHourlyRate(id, hourlyRateUpdate)
         : await getStaffHourlyRate(id);
 
     invalidateReferenceDataCaches();
+    const stores = await listStores();
+    const multiStore = stores.length >= 2;
+    const storeByUser = await loadStaffStoreIds([saved.id]);
+    const [staffUser] = attachStaffStores(
+      [toStaffUser(saved, finalHourlyRate)],
+      storeByUser,
+      stores,
+      multiStore
+    );
     return NextResponse.json({
       success: true,
-      user: toStaffUser(saved, finalHourlyRate),
+      user: staffUser,
     });
   } catch (error) {
     const staffRes = staffErrorResponse(error);
@@ -162,6 +249,16 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ id:
     const deactivateTarget = await getStaffAccountDb().findById(id);
     if (deactivateTarget && !canViewOrManageHiddenAdmin(actor, deactivateTarget)) {
       return hiddenAdminGoneResponse();
+    }
+    if (deactivateTarget) {
+      try {
+        await assertActorMayTouchStaff(actor, {
+          id: deactivateTarget.id,
+          role: deactivateTarget.role,
+        });
+      } catch {
+        return hiddenAdminGoneResponse();
+      }
     }
     await deactivateStaff(getStaffAccountDb(), actor, id);
     invalidateReferenceDataCaches();

@@ -11,6 +11,7 @@ export const staffCreateBodySchema = z
     email: z.string().trim().email().max(254),
     position: safeText(120),
     hourlyRate: hourlyRateSchema.optional(),
+    storeId: z.string().uuid().nullable().optional(),
   })
   .strip();
 
@@ -31,6 +32,7 @@ export const staffUpdateBodySchema = z
     hourlyRate: z.union([hourlyRateSchema, z.null()]).optional(),
     role: staffRoleSchema.optional(),
     currentPassword: z.string().max(200).optional(),
+    storeId: z.string().uuid().nullable().optional(),
   })
   .strict();
 

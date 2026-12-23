@@ -1,6 +1,8 @@
 import { logServerError } from '@/lib/domains/ai/apiError';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import type { ReceivingLog } from '@/lib/domains/receiving/yieldPricing';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
 
 /** Newest posted receipts returned to the receive screen. */
 export const RECEIVING_DELIVERY_LIST_LIMIT = 100;
@@ -39,8 +41,13 @@ export function receivingDeliveryToLog(row: ReceivingDeliveryRecord): ReceivingL
   };
 }
 
-async function findPostedDeliveries(limit: number): Promise<ReceivingDeliveryRecord[]> {
+async function findPostedDeliveries(
+  limit: number,
+  scope?: OperationalStoreScope
+): Promise<ReceivingDeliveryRecord[]> {
+  const storeWhere = operationalStoreWhere(scope);
   return prisma.receivingDelivery.findMany({
+    where: storeWhere,
     orderBy: { createdAt: 'desc' },
     take: limit,
     select: {
@@ -59,10 +66,15 @@ async function findPostedDeliveries(limit: number): Promise<ReceivingDeliveryRec
  * Posted deliveries only. They are read-only on the receive screen (`canPost: false`).
  * A missing table or other read failure returns a warning instead of throwing.
  */
-export async function listReceivingDeliveryLogs(deps?: {
-  findDeliveries?: (limit: number) => Promise<ReceivingDeliveryRecord[]>;
-}): Promise<ReceivingDeliveryListResult> {
-  const find = deps?.findDeliveries ?? findPostedDeliveries;
+export async function listReceivingDeliveryLogs(
+  deps?: {
+    findDeliveries?: (limit: number) => Promise<ReceivingDeliveryRecord[]>;
+  },
+  scope?: OperationalStoreScope
+): Promise<ReceivingDeliveryListResult> {
+  const find =
+    deps?.findDeliveries ??
+    ((limit: number) => findPostedDeliveries(limit, scope));
   try {
     const rows = await find(RECEIVING_DELIVERY_LIST_LIMIT);
     return {
