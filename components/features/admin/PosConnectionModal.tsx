@@ -303,6 +303,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                       <input
                         type="datetime-local"
                         className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+                        aria-label="Sync sales from"
                         value={salesSyncFromInput}
                         onChange={(e) => setSalesSyncFromInput(e.target.value)}
                       />
@@ -415,7 +416,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                           <div className="flex flex-wrap gap-1">
                             <button
                               type="button"
-                              className="min-h-9 rounded-lg px-2 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+                              className="min-h-11 rounded-lg px-2 text-xs font-bold text-emerald-300 hover:bg-slate-800"
                               onClick={() =>
                                 void saveMatch(row.matchId, hit.productId, row.barcode)
                               }
@@ -458,6 +459,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                   <input
                     type="search"
                     className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+                    aria-label="Search catalog"
                     placeholder="Search catalog"
                     value={picker[row.id]?.query ?? ''}
                     onChange={(e) => void searchProducts(row.id, e.target.value)}

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { formatPercent, marginTone } from '@/lib/domains/receiving/yieldPricing';
+import { cn } from '@/lib/utils/cn';
 
 export function MarginBadge({ currentMarginPct }: { currentMarginPct: number | null }) {
   const tone = marginTone(currentMarginPct);
@@ -15,7 +16,7 @@ export function MarginBadge({ currentMarginPct }: { currentMarginPct: number | n
         : 'bg-zinc-800 text-zinc-400 border-zinc-700';
 
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-black ${className}`}>
+    <span className={cn('inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-black', className)}>
       {label}
     </span>
   );

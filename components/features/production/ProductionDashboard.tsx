@@ -265,7 +265,7 @@ function ProductionDashboardContent({
   }, [handleBulkPrintDeliLabels]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0b0f19] font-sans text-slate-100 selection:bg-emerald-500">
+    <div className="flex min-h-screen flex-col bg-production-bg font-sans text-slate-100 selection:bg-emerald-500">
       {scrapToast ? (
         <div
           className="fixed bottom-20 left-3 right-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-emerald-400/50 bg-emerald-950/95 px-4 py-3 text-emerald-200 shadow-2xl backdrop-blur-xl sm:bottom-6 sm:left-auto sm:right-4"

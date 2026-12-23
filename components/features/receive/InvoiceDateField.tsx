@@ -128,7 +128,7 @@ export function InvoiceDateField({
             <button
               type="button"
               aria-label="Previous month"
-              className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-slate-700 bg-slate-950 text-base font-bold text-slate-200"
+              className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-slate-700 bg-slate-950 text-base font-bold text-slate-200"
               onClick={() => setMonth((current) => shiftDeliveryMonth(current, -1))}
             >
               ‹
@@ -139,7 +139,7 @@ export function InvoiceDateField({
               aria-label="Next month"
               disabled={!model.canGoNext}
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-[10px] border text-base font-bold',
+                'flex h-11 w-11 items-center justify-center rounded-[10px] border text-base font-bold',
                 model.canGoNext
                   ? 'border-slate-700 bg-slate-950 text-slate-200'
                   : 'cursor-not-allowed border-slate-800 bg-slate-900 text-slate-700'
@@ -162,7 +162,7 @@ export function InvoiceDateField({
           <div className="grid grid-cols-7 gap-0.5">
             {model.cells.map((cell, index) =>
               cell.kind === 'empty' ? (
-                <span key={`empty-${index}`} className="h-9" />
+                <span key={`empty-${index}`} className="h-11" />
               ) : (
                 <button
                   key={cell.ymd}
@@ -176,7 +176,7 @@ export function InvoiceDateField({
                       : formatInvoiceDeliveryDay(cell.ymd)
                   }
                   className={cn(
-                    'flex h-9 items-center justify-center rounded-[10px] text-[13px] font-bold',
+                    'flex h-11 items-center justify-center rounded-[10px] text-[13px] font-bold',
                     cell.disabled ? 'cursor-not-allowed font-semibold text-slate-700/40' : 'text-slate-50',
                     !cell.disabled &&
                       cell.ymd === value.trim() &&

@@ -97,7 +97,7 @@ export function ExpirationDateField({
             <button
               type="button"
               aria-label="Previous month"
-              className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-slate-700 bg-slate-950 text-base font-bold text-slate-200"
+              className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-slate-700 bg-slate-950 text-base font-bold text-slate-200"
               onClick={() => setMonth((current) => shiftExpiryMonth(current, -1))}
             >
               ‹
@@ -106,7 +106,7 @@ export function ExpirationDateField({
             <button
               type="button"
               aria-label="Next month"
-              className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-slate-700 bg-slate-950 text-base font-bold text-slate-200"
+              className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-slate-700 bg-slate-950 text-base font-bold text-slate-200"
               onClick={() => setMonth((current) => shiftExpiryMonth(current, 1))}
             >
               ›
@@ -122,7 +122,7 @@ export function ExpirationDateField({
           <div className="grid grid-cols-7 gap-0.5">
             {model.cells.map((cell, index) =>
               cell.kind === 'empty' ? (
-                <span key={`empty-${index}`} className="h-9" />
+                <span key={`empty-${index}`} className="h-11" />
               ) : (
                 <button
                   key={cell.ymd}
@@ -136,7 +136,7 @@ export function ExpirationDateField({
                       : formatExpiryDisplay(cell.ymd)
                   }
                   className={cn(
-                    'flex h-9 items-center justify-center rounded-[10px] text-[13px] font-bold',
+                    'flex h-11 items-center justify-center rounded-[10px] text-[13px] font-bold',
                     cell.disabled ? 'cursor-not-allowed font-semibold text-slate-700/40' : 'text-slate-50',
                     !cell.disabled && cell.ymd === value.trim() && 'bg-emerald-400 text-slate-950',
                     cell.isToday &&

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
+import { FOCUS_RING } from '@/lib/ui/focusRing';
+import { cn } from '@/lib/utils/cn';
 
 type StoreRow = {
   id: string;
@@ -110,7 +112,7 @@ export function AdminStoresPanel() {
               </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-4 text-xs">
-              <label className="inline-flex min-h-9 items-center gap-2">
+              <label className="inline-flex min-h-11 items-center gap-2">
                 <input
                   type="checkbox"
                   checked={store.hasRetailFloor}
@@ -128,25 +130,28 @@ export function AdminStoresPanel() {
         <div className="grid gap-2 sm:grid-cols-2">
           <input
             className="min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm"
+            aria-label="Store name"
             placeholder="Store name"
             value={draft.name}
             onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
           />
           <input
             className="min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm"
+            aria-label="Slug (optional)"
             placeholder="Slug (optional)"
             value={draft.slug}
             onChange={(e) => setDraft((d) => ({ ...d, slug: e.target.value }))}
           />
           <input
             className="min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm sm:col-span-2"
+            aria-label="Timezone"
             placeholder="Timezone"
             value={draft.timezone}
             onChange={(e) => setDraft((d) => ({ ...d, timezone: e.target.value }))}
           />
         </div>
         <div className="mt-3 flex flex-wrap gap-4 text-xs">
-          <label className="inline-flex min-h-9 items-center gap-2 text-slate-200">
+          <label className="inline-flex min-h-11 items-center gap-2 text-slate-200">
             <input
               type="checkbox"
               checked={draft.hasRetailFloor}
@@ -158,7 +163,10 @@ export function AdminStoresPanel() {
         <button
           type="button"
           onClick={() => void createStore()}
-          className="mt-3 min-h-11 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-500"
+          className={cn(
+            'mt-3 min-h-11 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-500',
+            FOCUS_RING
+          )}
         >
           Add store
         </button>

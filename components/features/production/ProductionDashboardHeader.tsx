@@ -7,6 +7,7 @@ import {
   type ProductionMobileSection,
 } from '@/components/features/production/ProductionMobileSectionNav';
 import { Button } from '@/components/ui/Button';
+import { cn } from '@/lib/utils/cn';
 
 export type ProductionDashboardHeaderProps = {
   mobileSection: ProductionMobileSection;
@@ -67,7 +68,7 @@ export function ProductionDashboardHeader({
                 <Button
                   type="button"
                   variant="secondary"
-                  className={`${actionClass} border-emerald-500/40 bg-slate-950 font-bold text-emerald-300`}
+                  className={cn(actionClass, 'border-emerald-500/40 bg-slate-950 font-bold text-emerald-300')}
                   onClick={onNewBom}
                 >
                   <Plus className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />
@@ -78,7 +79,7 @@ export function ProductionDashboardHeader({
                 <Button
                   type="button"
                   variant="secondary"
-                  className={`${actionClass} border-amber-500/40 bg-amber-400/90 font-black text-slate-950`}
+                  className={cn(actionClass, 'border-amber-500/40 bg-amber-400/90 font-black text-slate-950')}
                   onClick={onExecuteBatch}
                 >
                   <ChefHat className="h-4 w-4 shrink-0" aria-hidden />
@@ -89,7 +90,10 @@ export function ProductionDashboardHeader({
                 <Button
                   type="button"
                   variant="secondary"
-                  className={`${actionClass} col-span-2 border-emerald-500/35 bg-emerald-500/10 font-bold text-emerald-200 sm:col-span-1`}
+                  className={cn(
+                    actionClass,
+                    'col-span-2 border-emerald-500/35 bg-emerald-500/10 font-bold text-emerald-200 sm:col-span-1'
+                  )}
                   onClick={onPrintLabels}
                 >
                   <Printer className="h-4 w-4 shrink-0" aria-hidden />
@@ -99,7 +103,7 @@ export function ProductionDashboardHeader({
               <Button
                 type="button"
                 variant="secondary"
-                className={`${actionClass} hidden font-bold sm:inline-flex`}
+                className={cn(actionClass, 'hidden font-bold sm:inline-flex')}
                 onClick={onScrollToCatalog}
               >
                 <BookOpen className="h-4 w-4 shrink-0" aria-hidden />
@@ -118,7 +122,7 @@ export function ProductionDashboardHeader({
         ) : null}
       </header>
 
-      <div className="sticky top-14 z-30 -mx-3 border-b border-slate-800/80 bg-[#0b0f19]/95 px-3 pb-2 pt-1 backdrop-blur-md sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+      <div className="sticky top-14 z-30 -mx-3 border-b border-slate-800/80 bg-production-bg/95 px-3 pb-2 pt-1 backdrop-blur-md sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
         <ProductionMobileSectionNav active={mobileSection} onChange={changeSection} />
       </div>
     </>

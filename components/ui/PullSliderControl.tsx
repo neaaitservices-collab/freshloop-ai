@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Sliders, Clock, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { cn } from '@/lib/utils/cn';
 
 type PullDays = 2 | 3 | 4;
 
@@ -83,14 +84,20 @@ export const PullSliderControl: React.FC<PullSliderControlProps> = ({
               <button
                 key={preset.days}
                 onClick={() => onPullDaysChange(preset.days as PullDays)}
-                className={`flex flex-col text-left p-2 sm:p-3 rounded-xl border transition-all ${
+                className={cn(
+                  'flex flex-col text-left p-2 sm:p-3 rounded-xl border transition-all',
                   isSelected
                     ? 'bg-emerald-950/60 border-emerald-500/60 text-white shadow-md shadow-emerald-500/10'
                     : 'bg-zinc-950/40 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                }`}
+                )}
               >
                 <div className="flex items-center justify-between w-full">
-                  <span className={`text-[11px] sm:text-xs font-bold truncate ${isSelected ? 'text-emerald-300' : 'text-zinc-300'}`}>
+                  <span
+                    className={cn(
+                      'text-[11px] sm:text-xs font-bold truncate',
+                      isSelected ? 'text-emerald-300' : 'text-zinc-300'
+                    )}
+                  >
                     <span className="sm:hidden">{preset.days}d</span>
                     <span className="hidden sm:inline">{preset.label}</span>
                   </span>

@@ -19,6 +19,18 @@
   --font-mono: var(--font-geist-mono);
 }
 
+@theme {
+  --color-shelf-urgent: #C4847A;
+  --color-shelf-soon: #C4A574;
+  --color-shelf-fresh: #7F9A78;
+  --color-stock-label: #6E8EAE;
+  --color-stock-action: #3E5C78;
+  --color-stock-action-hover: #4E7090;
+  --color-transfer-production-bg: #163832;
+  --color-transfer-production-text: #7dcec4;
+  --color-production-bg: #0b0f19;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #020617;

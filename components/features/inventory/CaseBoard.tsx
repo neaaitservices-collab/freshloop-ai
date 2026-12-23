@@ -25,6 +25,7 @@ import { fieldMatchesNeedle } from "@/lib/utils/searchNeedle";
 import { AdminInventoryWorkspace } from "@/components/features/inventory/AdminInventoryWorkspace";
 import { z } from "zod";
 import { numericInput } from "@/lib/security/numericInput";
+import { cn } from "@/lib/utils/cn";
 
 const casesOnHandInput = numericInput(z.number().finite().min(0).max(1_000_000));
 
@@ -47,9 +48,9 @@ function casesOnHandOrNull(raw: string): number | null {
 }
 
 function shelfTone(days: number): { dot: string; text: string } {
-  if (days < 2) return { dot: "bg-[#C4847A]", text: "text-[#C4847A]" };
-  if (days < 4) return { dot: "bg-[#C4A574]", text: "text-[#C4A574]" };
-  if (days > 7) return { dot: "bg-[#7F9A78]", text: "text-[#7F9A78]" };
+  if (days < 2) return { dot: "bg-shelf-urgent", text: "text-shelf-urgent" };
+  if (days < 4) return { dot: "bg-shelf-soon", text: "text-shelf-soon" };
+  if (days > 7) return { dot: "bg-shelf-fresh", text: "text-shelf-fresh" };
   return { dot: "bg-slate-500", text: "text-slate-400" };
 }
 
@@ -427,11 +428,12 @@ export function CaseBoard({
 
           {selected ? (
             <div
-              className={`mt-4 grid items-start gap-4 ${
+              className={cn(
+                "mt-4 grid items-start gap-4",
                 showReceipt
                   ? "xl:grid-cols-[minmax(260px,320px)_minmax(0,1fr)_300px]"
                   : "lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]"
-              }`}
+              )}
             >
               <nav className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50 backdrop-blur-md">
                 <p className="border-b border-slate-800 px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -448,17 +450,21 @@ export function CaseBoard({
                         <button
                           type="button"
                           onClick={() => setSelectedId(row.productId)}
-                          className={`block w-full px-4 py-3 text-left ${
+                          className={cn(
+                            "block w-full px-4 py-3 text-left",
                             active
                               ? "bg-slate-800 text-slate-50"
                               : "text-slate-200 hover:bg-slate-800/60"
-                          }`}
+                          )}
                         >
                           <span className="block text-sm font-black leading-snug">
                             {row.name}
                           </span>
                           <span
-                            className={`mt-0.5 block text-[11px] font-semibold ${active ? "text-slate-300" : "text-slate-500"}`}
+                            className={cn(
+                              "mt-0.5 block text-[11px] font-semibold",
+                              active ? "text-slate-300" : "text-slate-500"
+                            )}
                           >
                             {row.supplier}
                           </span>
@@ -477,11 +483,12 @@ export function CaseBoard({
                             | Value: {formatCurrency(row.onHand * row.unitCost)}
                           </span>
                           <span
-                            className={`mt-1.5 flex items-center gap-1.5 text-[11px] font-bold ${shelf.text}`}
+                            className={cn(
+                              "mt-1.5 flex items-center gap-1.5 text-[11px] font-bold",
+                              shelf.text
+                            )}
                           >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${shelf.dot}`}
-                            />
+                            <span className={cn("h-1.5 w-1.5 rounded-full", shelf.dot)} />
                             {row.daysRemaining}{" "}
                             {row.daysRemaining === 1 ? "day" : "days"}
                           </span>
@@ -619,19 +626,23 @@ export function CaseBoard({
                     </div>
                   ) : null}
                   <div
-                    className={`mx-5 mb-5 rounded-2xl px-4 py-3 ${tone === "thin" ? "bg-orange-500/10" : "bg-emerald-500/10"}`}
+                    className={cn(
+                      "mx-5 mb-5 rounded-2xl px-4 py-3",
+                      tone === "thin" ? "bg-orange-500/10" : "bg-emerald-500/10"
+                    )}
                   >
                     <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                       Profit margin
                     </p>
                     <p
-                      className={`font-mono text-2xl font-black ${
+                      className={cn(
+                        "font-mono text-2xl font-black",
                         tone === "healthy"
                           ? "text-emerald-300"
                           : tone === "thin"
                             ? "text-orange-300"
                             : "text-zinc-400"
-                      }`}
+                      )}
                     >
                       {formatPercent(quote.currentMarginPct)}%
                     </p>
@@ -665,7 +676,7 @@ function StockOverride({
 }) {
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
-      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#6E8EAE]">
+      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-stock-label">
         Admin Override: Stock Level
       </p>
       <label className="mt-3 block text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -676,20 +687,20 @@ function StockOverride({
           step="0.01"
           value={casesOnHand}
           onChange={(event) => onCases(event.target.value)}
-          className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-50 outline-none focus:border-[#6E8EAE]"
+          className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-50 outline-none focus:border-stock-label"
         />
       </label>
       <p className="mt-2 text-[11px] text-slate-500">
         Units become cases × {formatUnits(packSize)} pack size.
       </p>
       {stockMessage ? (
-        <p className="mt-2 text-sm font-bold text-[#7F9A78]">{stockMessage}</p>
+        <p className="mt-2 text-sm font-bold text-shelf-fresh">{stockMessage}</p>
       ) : null}
       <button
         type="button"
         onClick={onUpdate}
         disabled={savingStock || casesOnHandOrNull(casesOnHand) === null}
-        className="mt-3 flex w-full items-center justify-center rounded-xl bg-[#3E5C78] px-4 py-2.5 text-sm font-black text-slate-50 transition hover:bg-[#4E7090] disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+        className="mt-3 flex w-full items-center justify-center rounded-xl bg-stock-action px-4 py-2.5 text-sm font-black text-slate-50 transition hover:bg-stock-action-hover disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
       >
         {savingStock ? "Updating…" : "Update Stock"}
       </button>
@@ -712,7 +723,10 @@ function ReceiptRow({
         {label}
       </dt>
       <dd
-        className={`text-right font-mono text-sm ${emphasis ? "text-base font-black text-emerald-300" : "font-bold text-white"}`}
+        className={cn(
+          "text-right font-mono text-sm",
+          emphasis ? "text-base font-black text-emerald-300" : "font-bold text-white"
+        )}
       >
         {value}
       </dd>
@@ -746,7 +760,7 @@ function ItemSearch({
             }
           }}
           placeholder="Search item or supplier"
-          className="w-full rounded-2xl border border-slate-700 bg-slate-950 py-2.5 pl-9 pr-3 text-sm text-slate-50 outline-none focus:border-[#6E8EAE]"
+          className="w-full rounded-2xl border border-slate-700 bg-slate-950 py-2.5 pl-9 pr-3 text-sm text-slate-50 outline-none focus:border-stock-label"
         />
       </label>
       {matches.length > 0 ? (
@@ -1011,19 +1025,23 @@ function ReceiptPanel({
         </div>
       ) : null}
       <div
-        className={`mx-5 mb-5 rounded-2xl px-4 py-3 ${tone === "thin" ? "bg-orange-500/10" : "bg-emerald-500/10"}`}
+        className={cn(
+          "mx-5 mb-5 rounded-2xl px-4 py-3",
+          tone === "thin" ? "bg-orange-500/10" : "bg-emerald-500/10"
+        )}
       >
         <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
           Profit margin
         </p>
         <p
-          className={`font-mono text-2xl font-black ${
+          className={cn(
+            "font-mono text-2xl font-black",
             tone === "healthy"
               ? "text-emerald-300"
               : tone === "thin"
                 ? "text-orange-300"
                 : "text-zinc-400"
-          }`}
+          )}
         >
           {formatPercent(marginPct)}%
         </p>
