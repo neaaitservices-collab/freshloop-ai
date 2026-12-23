@@ -1,5 +1,5 @@
 import { formatNetSalesUnits } from '@/lib/domains/stats/netSalesBreakdown';
-import { formatCadDigits, fromCents, toCents } from '@/lib/utils/money';
+import { formatCad, fromCents, toCents } from '@/lib/utils/money';
 
 export type StatsItemKind = 'discard' | 'scrap' | 'loss' | 'gain' | 'mixed';
 
@@ -35,6 +35,12 @@ function compareAbsAmountDesc(a: StatsItemRow, b: StatsItemRow): number {
   const absDiff = Math.abs(b.amount) - Math.abs(a.amount);
   if (absDiff !== 0) return absDiff;
   return compareAmountDesc(a, b);
+}
+
+function scrapBucketRowName(productName: string | null | undefined): string {
+  const trimmed = productName?.trim();
+  if (trimmed) return `${trimmed} (Scrap buckets)`;
+  return 'Scrap buckets';
 }
 
 function finalizeBreakdown(items: StatsItemRow[]): StatsItemBreakdown {
@@ -118,7 +124,7 @@ export function buildKnownWasteByItemBreakdown(
       if (row.productId) {
         items.push({
           id: `scrap-${row.productId}`,
-          name: 'Scrap buckets',
+          name: scrapBucketRowName(row.productName),
           unitType: null,
           qty: 0,
           unitCost: null,
@@ -229,17 +235,16 @@ export function formatStatsItemDetail(row: StatsItemRow, mode: 'cogs' | 'waste' 
   const qtyPart = `${formatStatsItemQty(row.qty, row.unitType)}`;
   if (mode === 'cogs' || mode === 'inventory') {
     const cost = row.unitCost != null && row.unitCost > 0 ? row.unitCost : null;
-    if (mode === 'cogs') return cost != null ? `${qtyPart} sold · $${cost.toFixed(2)}/unit` : `${qtyPart} sold`;
-    return cost != null ? `${qtyPart} on hand · $${cost.toFixed(2)}/unit` : `${qtyPart} on hand`;
+    if (mode === 'cogs') return cost != null ? `${qtyPart} sold · ${formatCad(cost)}/unit` : `${qtyPart} sold`;
+    return cost != null ? `${qtyPart} on hand · ${formatCad(cost)}/unit` : `${qtyPart} on hand`;
   }
   return qtyPart;
 }
 
 export function formatVarianceItemMoney(amount: number): string {
-  const magnitude = formatCadDigits(Math.abs(amount), 2);
-  if (amount > 0) return `+$${magnitude}`;
-  if (amount < 0) return `−$${magnitude}`;
-  return `$${magnitude}`;
+  if (amount > 0) return `+${formatCad(amount)}`;
+  if (amount < 0) return `−${formatCad(Math.abs(amount))}`;
+  return formatCad(amount);
 }
 
 function readItemRow(value: unknown): StatsItemRow | null {
