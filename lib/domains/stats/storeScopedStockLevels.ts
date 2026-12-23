@@ -62,12 +62,7 @@ export async function storeScopedStockLevels(
     const casePack = row.casePackSize && row.casePackSize > 0 ? row.casePackSize : 1;
     const parCases = resolveParCases(row.parCases, defaultParCases);
     const onHand = Number(row.onHand) || 0;
-    const unitCost =
-      row.receiveCaseCost && row.receiveCaseCost > 0
-        ? row.receiveCaseCost / casePack
-        : row.standardCost && row.standardCost > 0
-          ? row.standardCost
-          : 0;
+    const unitCost = row.standardCost && row.standardCost > 0 ? row.standardCost : 0;
     const level = buildStockLevel({
       productId: row.productId,
       name: row.name,

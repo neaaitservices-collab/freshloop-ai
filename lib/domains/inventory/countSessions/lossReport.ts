@@ -131,8 +131,11 @@ export async function unexplainedLossSinceLastApprovedCount(
     select: { id: true, approvedAt: true },
   });
   if (!last?.approvedAt) return 0;
-  return loadCountLossForLatestApprovedSession({
-    sessionId: last.id,
-    approvedAt: last.approvedAt,
-  });
+  return loadCountLossForLatestApprovedSession(
+    {
+      sessionId: last.id,
+      approvedAt: last.approvedAt,
+    },
+    storeScope
+  );
 }

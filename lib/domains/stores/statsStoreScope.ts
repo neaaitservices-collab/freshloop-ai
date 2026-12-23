@@ -152,7 +152,12 @@ async function loadScopeContext(): Promise<{
 
 async function resolveStatsStoreScopeForRequestImpl(): Promise<StatsStoreScope> {
   const { stores, defaultStoreId } = await loadScopeContext();
-  const sessionUser = await getSessionUser();
+  let sessionUser: Awaited<ReturnType<typeof getSessionUser>> = null;
+  try {
+    sessionUser = await getSessionUser();
+  } catch {
+    sessionUser = null;
+  }
   if (!sessionUser) {
     return resolveStatsStoreScope({
       role: 'STORE_MANAGER',
@@ -194,11 +199,7 @@ async function resolveStatsStoreScopeForRequestImpl(): Promise<StatsStoreScope> 
 const cachedStatsScope = cache(resolveStatsStoreScopeForRequestImpl);
 
 export async function getStatsStoreScopeForRequest(): Promise<StatsStoreScope> {
-  try {
-    return await cachedStatsScope();
-  } catch {
-    return { kind: 'all' };
-  }
+  return cachedStatsScope();
 }
 
 export { ACTIVE_STORE_COOKIE };

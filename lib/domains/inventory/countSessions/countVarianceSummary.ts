@@ -11,24 +11,27 @@ export function netCountVariance(lossDollars: number, gainDollars: number): numb
   return Number((gainDollars - lossDollars).toFixed(2));
 }
 
-export async function loadCountLossForLatestApprovedSession(input: {
-  sessionId: string;
-  approvedAt: Date;
-}): Promise<number> {
-  const rows = await prisma.$queryRaw<Array<{ loss: number }>>`
+export async function loadCountLossForLatestApprovedSession(
+  input: {
+    sessionId: string;
+    approvedAt: Date;
+  },
+  storeScope?: StatsStoreScope
+): Promise<number> {
+  const rows = await prisma.$queryRaw<Array<{ loss: number }>>(Prisma.sql`
     SELECT COALESCE(SUM(ABS(t."Qty_Change") * t."Unit_Cost_At_Time"), 0)::float8 AS loss
     FROM "Inventory_Transactions" t
     WHERE t."Transaction_Type" = 'COUNT_LOSS'::"TransactionType"
       AND t."Qty_Change" < 0
       AND (
-        t."timestamp" >= ${input.approvedAt}
+        (t."timestamp" >= ${input.approvedAt} ${statsStoreSql(storeScope, 't')})
         OR t."Reference_ID" IN (
           SELECT 'COUNT-LINE-' || cl.id
           FROM count_lines cl
           WHERE cl.session_id = ${input.sessionId}
         )
       )
-  `;
+  `);
   return Number((rows[0]?.loss ?? 0).toFixed(2));
 }
 

@@ -11,7 +11,7 @@ import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 const hasDb = canRunDbIntegrationTests();
 
 function sumRollupSales(values: Array<number | null>): number {
-  return values.reduce((sum, v) => sum + (v ?? 0), 0);
+  return values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
 }
 
 test('rollup per-store rows sum to total for additive sales', { skip: !hasDb }, async (t) => {
