@@ -1,4 +1,6 @@
 import { getStockLevels } from '@/lib/domains/inventory/stock';
+import { getOperationalStockLevels } from '@/lib/domains/stores/operationalStockLevels';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import type { InventoryLocation } from '@prisma/client';
 import { addCalendarDays, torontoToday, torontoYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
@@ -8,7 +10,6 @@ import {
   getStoreSettingsForStore,
   touchCycleCountSettingsForStore,
 } from '@/lib/domains/stores/storeSettingsForStore';
-import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import {
   fiscalCountRequestDue,
   formatFiscalCountDueLabel,
@@ -124,7 +125,10 @@ export async function touchCycleCountTimestampsOnApprove(
 export async function topCycleCountSkus(limit = 20): Promise<Array<{ productId: string; name: string; value: number }>> {
   const storeId = await countStoreIdForRequest();
   const topN = await getCycleCountTopNForStore(storeId);
-  const levels = await getStockLevels();
+  const scope = await getOperationalStoreForRequest();
+  const levels = scope.multiStore
+    ? await getOperationalStockLevels(scope)
+    : await getStockLevels();
   return levels
     .map((row) => ({
       productId: row.productId,

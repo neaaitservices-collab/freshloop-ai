@@ -54,6 +54,8 @@ export async function recordProductSale(input: {
   db?: Prisma.TransactionClient;
   /** Allow POS sales to drive ledger on-hand negative when stock has not been received yet. */
   allowNegativeStock?: boolean;
+  /** When set, stamps ledger rows instead of storeIdForWrite(). */
+  storeId?: string | null;
 }): Promise<RecordSaleResult> {
   const qty = Number(input.quantity);
   if (!Number.isFinite(qty) || qty <= 0) {
@@ -131,9 +133,13 @@ export async function recordProductSale(input: {
         skipLock: true,
       });
     }
+    const stampedStoreId =
+      input.storeId !== undefined
+        ? (input.storeId ?? undefined)
+        : ((await storeIdForWrite()) ?? undefined);
     return db.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: stampedStoreId,
         productId: product.id,
         staffId: input.staffId.trim() || 'staff-pos',
         qtyChange: -Math.abs(qty),
