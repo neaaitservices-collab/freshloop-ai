@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
-import { prisma } from '@/lib/db/prisma';
+import {
+  posSquareOAuthStoreCookie,
+  posStoreIdForAdminRequest,
+} from '@/lib/domains/pos/operationalPosStore';
 import { upsertPendingSquareConnection } from '@/lib/domains/pos/connections';
 import {
   createSquareOAuthState,
@@ -20,7 +22,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     await requireAdminStaff();
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     await upsertPendingSquareConnection(storeId);
     const state = createSquareOAuthState();
     const origin = process.env.NEXTAUTH_URL?.trim() || req.nextUrl.origin;
@@ -36,6 +38,13 @@ export async function GET(req: NextRequest) {
       sameSite: 'lax',
       path: '/',
       maxAge: squareOAuthStateCookie.maxAgeSec,
+    });
+    response.cookies.set(posSquareOAuthStoreCookie.name, storeId, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: posSquareOAuthStoreCookie.maxAgeSec,
     });
     return response;
   } catch (error) {

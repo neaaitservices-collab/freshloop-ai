@@ -45,8 +45,10 @@ export async function saveFreshloopMonthlyCostUsd(
 }
 
 async function findLatestStoreSettingWithFreshloopCost() {
-  return prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
+  const row = await findLatestStoreSetting();
+  if (!row) return null;
+  return prisma.storeSetting.findUnique({
+    where: { id: row.id },
     select: { freshloopMonthlyCostCents: true },
   });
 }

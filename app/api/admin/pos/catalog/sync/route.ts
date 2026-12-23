@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { prisma } from '@/lib/db/prisma';
 import { syncPosCatalogForStore } from '@/lib/domains/pos/catalogSync';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     const limited = assertMutationRateLimit(actor.id, 'pos-catalog-sync', 12);
     if (limited) return limited;
     const body = await parseJsonBody(req, posCatalogSyncBodySchema);
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     const result = await syncPosCatalogForStore({
       storeId,
       dryRun: body.dryRun === true,

@@ -28,20 +28,42 @@ export function invalidateStoreSettingCache(): void {
   cachedSetting = null;
 }
 
+async function findLatestStoreSettingQuery(): Promise<StoreSettingSafe | null> {
+  const storeCount = await prisma.store.count();
+  if (storeCount < 2) {
+    return prisma.storeSetting.findFirst({
+      orderBy: { updatedAt: 'desc' },
+      select: storeSettingSafeSelect,
+    });
+  }
+  const defaultStore = await prisma.store.findFirst({
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+  if (!defaultStore) {
+    return prisma.storeSetting.findFirst({
+      orderBy: { updatedAt: 'desc' },
+      select: storeSettingSafeSelect,
+    });
+  }
+  return prisma.storeSetting.findFirst({
+    where: {
+      OR: [{ storeId: defaultStore.id }, { storeId: { equals: null } }],
+    },
+    orderBy: { updatedAt: 'desc' },
+    select: storeSettingSafeSelect,
+  });
+}
+
 export function findLatestStoreSetting(): Promise<StoreSettingSafe | null> {
   const now = Date.now();
   if (cachedSetting && now - cachedSetting.at < SETTING_CACHE_MS) {
     return cachedSetting.value;
   }
-  const value = prisma.storeSetting
-    .findFirst({
-      orderBy: { updatedAt: 'desc' },
-      select: storeSettingSafeSelect,
-    })
-    .catch((error: unknown) => {
-      cachedSetting = null;
-      throw error;
-    });
+  const value = findLatestStoreSettingQuery().catch((error: unknown) => {
+    cachedSetting = null;
+    throw error;
+  });
   cachedSetting = { at: now, value };
   return value;
 }

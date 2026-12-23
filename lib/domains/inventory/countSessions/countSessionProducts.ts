@@ -7,15 +7,21 @@ import {
 import { loadCountDepartmentRefs } from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
 import type { CountQueueProduct } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { productSellableBaseUnit } from '@/lib/domains/inventory/countSessions/countUnitConversion';
+import {
+  assertCountSessionInStore,
+  getCountStoreScope,
+} from '@/lib/domains/stores/countStoreScope';
 
 async function loadSessionScopeCode(sessionId: string): Promise<string | null> {
   const session = await prisma.countSession.findUnique({
     where: { id: sessionId },
-    select: { scopeDepartment: true, scopeDepartmentCode: true },
+    select: { scopeDepartment: true, scopeDepartmentCode: true, storeId: true },
   });
   if (!session) {
     throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
   }
+  const scope = await getCountStoreScope();
+  assertCountSessionInStore(session.storeId, scope);
   return effectiveScopeDepartment(session);
 }
 

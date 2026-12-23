@@ -1,4 +1,5 @@
 import { prisma, prismaErrorCode } from '@/lib/db/prisma';
+import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 
 /** Used when the store has no settings row yet. */
 export const DEFAULT_PRICE_CHANGE_THRESHOLD_PCT = 8;
@@ -20,10 +21,13 @@ export function isMissingPriceChangeColumn(error: unknown): boolean {
 type ThresholdRow = { priceChangeThresholdPct?: number | null } | null;
 
 async function readStoredPriceChangeThreshold(): Promise<ThresholdRow> {
-  return prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
+  const row = await findLatestStoreSetting();
+  if (!row) return null;
+  const full = await prisma.storeSetting.findUnique({
+    where: { id: row.id },
     select: { priceChangeThresholdPct: true },
   });
+  return full;
 }
 
 /**

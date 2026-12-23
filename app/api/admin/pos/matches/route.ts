@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 import { prisma } from '@/lib/db/prisma';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
+import { getDefaultParCasesForStore } from '@/lib/domains/stores/storeSettingsForStore';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
 import { handleApiRouteError, logServerError } from '@/lib/domains/ai/apiError';
 import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
@@ -24,7 +25,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Square is not connected.' }, { status: 400 });
     }
     const body = await parseJsonBody(req, posItemMatchBodySchema);
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     const match = await prisma.posItemMatch.findFirst({
       where: { id: body.matchId, connectionId: connection.id },
     });
@@ -96,9 +97,8 @@ export async function POST(req: NextRequest) {
     if (!match) {
       return NextResponse.json({ success: false, error: 'Match not found.' }, { status: 404 });
     }
-    const storeDefaultPar =
-      (await prisma.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultParCases: true } }))
-        ?.defaultParCases ?? 2;
+    const storeId = await posStoreIdForAdminRequest();
+    const storeDefaultPar = await getDefaultParCasesForStore(storeId);
     const productId = await createCatalogProductFromPosItem({
       connectionId: connection.id,
       externalItemId: match.externalItemId,

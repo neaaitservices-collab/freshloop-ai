@@ -1,9 +1,14 @@
-import { prisma } from '@/lib/db/prisma';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
 import type { InventoryLocation } from '@prisma/client';
 import { addCalendarDays, torontoToday, torontoYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { countStoreIdForRequest } from '@/lib/domains/stores/countStoreScope';
+import {
+  getCycleCountTopNForStore,
+  getStoreSettingsForStore,
+  touchCycleCountSettingsForStore,
+} from '@/lib/domains/stores/storeSettingsForStore';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import {
   fiscalCountRequestDue,
   formatFiscalCountDueLabel,
@@ -41,15 +46,8 @@ export function isFullCountSession(input: {
 }
 
 export async function loadCycleCountDue(now = new Date()): Promise<CycleCountDue> {
-  const setting = await prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
-    select: {
-      weeklyCycleCountEnabled: true,
-      monthlyFullCountEnabled: true,
-      lastWeeklyCycleCountAt: true,
-      lastMonthlyFullCountAt: true,
-    },
-  });
+  const scope = await getOperationalStoreForRequest();
+  const setting = await getStoreSettingsForStore(scope.storeId, scope);
   const today = torontoToday(now);
   const weeklyDue =
     setting?.weeklyCycleCountEnabled !== false &&
@@ -58,7 +56,7 @@ export async function loadCycleCountDue(now = new Date()): Promise<CycleCountDue
     setting?.monthlyFullCountEnabled !== false &&
     isCycleCountDue(setting?.lastMonthlyFullCountAt, MONTHLY_FULL_COUNT_CALENDAR_DAYS, today);
 
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const fiscalRows = await listDueFiscalCountRequests(storeId, today);
   const fiscalLabels = fiscalRows
     .filter((row) => fiscalCountRequestDue(row.dueDateYmd, today, row.status))
@@ -95,13 +93,18 @@ export async function touchCycleCountTimestampsOnApprove(
     approvedAt: Date;
     scopeLocation: InventoryLocation | null;
     scopeDepartment: string | null;
-  }
+  },
+  sessionStoreId?: string
 ): Promise<void> {
   const data: { lastWeeklyCycleCountAt: Date; lastMonthlyFullCountAt?: Date } = {
     lastWeeklyCycleCountAt: input.approvedAt,
   };
   if (isFullCountSession(input)) {
     data.lastMonthlyFullCountAt = input.approvedAt;
+  }
+  if (sessionStoreId) {
+    await touchCycleCountSettingsForStore(tx, sessionStoreId, data);
+    return;
   }
   const setting = await tx.storeSetting.findFirst({
     orderBy: { updatedAt: 'desc' },
@@ -119,11 +122,8 @@ export async function touchCycleCountTimestampsOnApprove(
 
 /** Top-N catalog SKUs by on-hand × unit cost for weekly cycle prompts. */
 export async function topCycleCountSkus(limit = 20): Promise<Array<{ productId: string; name: string; value: number }>> {
-  const setting = await prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
-    select: { cycleCountTopN: true },
-  });
-  const topN = setting?.cycleCountTopN ?? 20;
+  const storeId = await countStoreIdForRequest();
+  const topN = await getCycleCountTopNForStore(storeId);
   const levels = await getStockLevels();
   return levels
     .map((row) => ({

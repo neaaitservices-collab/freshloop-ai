@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { draftStoreIdForWrite } from '@/lib/domains/receiving/invoiceDraftStoreScope';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
@@ -363,9 +364,11 @@ export async function saveInvoiceOcrDraft(
   payload: OcrDraftPayload,
   ttlMs: number = OCR_DRAFT_TTL_MS
 ) {
+  const storeId = await draftStoreIdForWrite();
   return prisma.invoiceOcrDraft.create({
     data: {
       staffId,
+      storeId,
       payload: payload as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + ttlMs),
     },

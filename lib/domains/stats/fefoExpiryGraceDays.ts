@@ -1,4 +1,6 @@
 import { prisma, prismaErrorCode } from '@/lib/db/prisma';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { getOperationalStoreSettings } from '@/lib/domains/stores/storeSettingsForStore';
 
 export const DEFAULT_FEFO_EXPIRY_GRACE_DAYS = 2;
 export const MIN_FEFO_EXPIRY_GRACE_DAYS = 0;
@@ -31,10 +33,18 @@ async function readStoredFefoExpiryGraceDays(): Promise<FefoExpiryGraceDaysRow> 
 }
 
 export async function getFefoExpiryGraceDays(
-  read: () => Promise<FefoExpiryGraceDaysRow> = readStoredFefoExpiryGraceDays
+  read: () => Promise<FefoExpiryGraceDaysRow> = readStoredFefoExpiryGraceDays,
+  operationalScope?: OperationalStoreScope
 ): Promise<number> {
+  const readFn =
+    operationalScope?.multiStore === true
+      ? async (): Promise<FefoExpiryGraceDaysRow> => {
+          const row = await getOperationalStoreSettings(operationalScope);
+          return row ? { fefoExpiryGraceDays: row.fefoExpiryGraceDays } : null;
+        }
+      : read;
   try {
-    const row = await read();
+    const row = await readFn();
     return normalizeFefoExpiryGraceDays(row?.fefoExpiryGraceDays);
   } catch (error) {
     if (isMissingFefoExpiryGraceDaysColumn(error)) return DEFAULT_FEFO_EXPIRY_GRACE_DAYS;

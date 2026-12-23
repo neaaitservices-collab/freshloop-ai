@@ -1,4 +1,6 @@
 import { prisma, prismaErrorCode } from '@/lib/db/prisma';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { getOperationalStoreSettings } from '@/lib/domains/stores/storeSettingsForStore';
 import { normalizeCountReportEmailInput } from '@/lib/domains/stats/countReportEmailInput';
 
 export function isMissingCountReportEmailColumn(error: unknown): boolean {
@@ -18,10 +20,18 @@ async function readStoredCountReportEmail(): Promise<CountReportEmailRow> {
 }
 
 export async function getCountReportEmail(
-  read: () => Promise<CountReportEmailRow> = readStoredCountReportEmail
+  read: () => Promise<CountReportEmailRow> = readStoredCountReportEmail,
+  operationalScope?: OperationalStoreScope
 ): Promise<string | null> {
+  const readFn =
+    operationalScope?.multiStore === true
+      ? async (): Promise<CountReportEmailRow> => {
+          const row = await getOperationalStoreSettings(operationalScope);
+          return row ? { countReportEmail: row.countReportEmail } : null;
+        }
+      : read;
   try {
-    const row = await read();
+    const row = await readFn();
     const stored = row?.countReportEmail ?? null;
     const normalized = normalizeCountReportEmailInput(stored);
     return normalized.ok ? normalized.value : null;

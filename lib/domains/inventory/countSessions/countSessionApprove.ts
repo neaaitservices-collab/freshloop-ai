@@ -21,6 +21,11 @@ import { touchCountRequestOnApprove } from '@/lib/domains/inventory/countSession
 import { postDepartmentWideCountVariances } from '@/lib/domains/inventory/countSessions/countAllLocationsPosting';
 import type { CountLineView } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
+import {
+  assertCountSessionInStore,
+  getCountStoreScope,
+} from '@/lib/domains/stores/countStoreScope';
+import { getCountVarianceThresholdsForStore } from '@/lib/domains/stores/storeSettingsForStore';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
 
@@ -172,11 +177,14 @@ export async function approveCountSession(input: {
 }): Promise<{ approved: boolean; idempotent: boolean }> {
   const peek = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, storeId: true },
   });
   if (!peek) {
     throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
   }
+  const scope = await getCountStoreScope();
+  assertCountSessionInStore(peek.storeId, scope);
+
   if (peek.status === 'APPROVED') {
     return { approved: true, idempotent: true };
   }
@@ -191,12 +199,7 @@ export async function approveCountSession(input: {
     return { approved: true, idempotent: true };
   }
 
-  const setting = await prisma.storeSetting.findFirst({
-    orderBy: { updatedAt: 'desc' },
-    select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
-  });
-  const thresholdPct = setting?.countVarianceThresholdPct ?? 10;
-  const thresholdCad = setting?.countVarianceThresholdCad ?? 25;
+  const { thresholdPct, thresholdCad } = await getCountVarianceThresholdsForStore(peek.storeId);
 
   let idempotent = false;
 
@@ -300,11 +303,15 @@ export async function approveCountSession(input: {
         approvedAt,
       },
     });
-    await touchCycleCountTimestampsOnApprove(tx, {
-      approvedAt,
-      scopeLocation: session.scopeLocation,
-      scopeDepartment: effectiveScopeDepartment(session),
-    });
+    await touchCycleCountTimestampsOnApprove(
+      tx,
+      {
+        approvedAt,
+        scopeLocation: session.scopeLocation,
+        scopeDepartment: effectiveScopeDepartment(session),
+      },
+      scope.multiStore ? session.storeId : undefined
+    );
     await touchCountRequestOnApprove(tx, {
       sessionId: session.id,
       countRequestId: session.countRequestId,

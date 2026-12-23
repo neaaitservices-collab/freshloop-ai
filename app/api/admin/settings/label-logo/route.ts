@@ -3,6 +3,7 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireAdminStaff } from '@/lib/auth/guardRoute';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { resolveInventoryStoreId } from '@/lib/domains/manufacturing/prepIngredientOptions';
 import { validateLogoUpload } from '@/lib/domains/labels/logoValidation';
 import { deleteStoreLogo } from '@/lib/domains/labels/storeLogoStorage';
@@ -20,7 +21,8 @@ export async function POST(req: NextRequest) {
     const limited = assertMutationRateLimit(actor.id, 'label-logo-upload', 10);
     if (limited) return limited;
 
-    const storeId = await resolveInventoryStoreId();
+    const scope = await getOperationalStoreForRequest();
+    const storeId = scope.multiStore ? scope.storeId : await resolveInventoryStoreId();
     if (!storeId) {
       return NextResponse.json({ success: false, error: 'Store is not configured.' }, { status: 400 });
     }

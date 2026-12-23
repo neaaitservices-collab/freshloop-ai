@@ -26,6 +26,10 @@ import {
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
 import { gateStoredOcrDraft } from '@/lib/domains/receiving/sampleReceivingGuard';
+import {
+  draftVisibleInOperationalStore,
+  loadOperationalDraftScope,
+} from '@/lib/domains/receiving/invoiceDraftStoreScope';
 import { loadProductCatalog } from '@/lib/domains/catalog/productCatalog';
 import {
   applySupplierMatchWrites,
@@ -511,11 +515,18 @@ async function reapplyChosenSupplierLinks(
 }
 
 const defaultDeps: InvoiceOcrReceiveDeps = {
-  findDraft: async (id) =>
-    prisma.invoiceOcrDraft.findUnique({
+  findDraft: async (id) => {
+    const row = await prisma.invoiceOcrDraft.findUnique({
       where: { id },
-      select: { id: true, staffId: true, payload: true, expiresAt: true, consumedAt: true },
-    }),
+      select: { id: true, staffId: true, payload: true, expiresAt: true, consumedAt: true, storeId: true },
+    });
+    if (!row) return null;
+    const scope = await loadOperationalDraftScope();
+    if (!draftVisibleInOperationalStore(row.storeId, scope)) return null;
+    const { storeId: _storeId, ...rest } = row;
+    void _storeId;
+    return rest;
+  },
   postLines: postDraftLines,
   loadSupplierLinks: loadActiveSupplierProductLinks,
   loadCatalog: loadProductCatalog,
