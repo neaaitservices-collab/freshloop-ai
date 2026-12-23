@@ -1,4 +1,6 @@
 import { Prisma } from '@prisma/client';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsStoreSql } from '@/lib/domains/stores/statsStoreScope';
 import { prisma } from '@/lib/db/prisma';
 import { namesMapFromRefs, resolveDepartmentName } from '@/lib/domains/catalog/departmentLabels';
 import { departmentBucket } from '@/lib/domains/executive/roiMath';
@@ -52,7 +54,8 @@ export function foldSalesMarginByDepartment(
 }
 
 export async function loadAdminSalesMarginByDepartment(
-  range: StoreInstantRange
+  range: StoreInstantRange,
+  storeScope?: StatsStoreScope
 ): Promise<Array<{ id: string; label: string; sales: number; marginSales: number; cogs: number }>> {
   const groups = await prisma.$queryRaw<SalesMarginGroup[]>(Prisma.sql`
     SELECT
@@ -103,6 +106,7 @@ export async function loadAdminSalesMarginByDepartment(
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
     GROUP BY COALESCE(ref.code, p.department::text), 2
   `);
   const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });

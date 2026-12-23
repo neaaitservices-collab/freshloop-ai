@@ -8,6 +8,8 @@ import {
 } from '@/lib/domains/stats/storeTime';
 import { loadCountLossForLatestApprovedSession } from '@/lib/domains/inventory/countSessions/countVarianceSummary';
 import { loadOpenVendorCreditsSummary } from '@/lib/domains/inventory/countSessions/openCreditsTotal';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsCountSessionWhere } from '@/lib/domains/stores/statsStoreScope';
 
 export type LossReportRangeKey = 'today' | '7d' | '30d' | '90d' | 'mtd' | 'custom';
 
@@ -117,15 +119,23 @@ export async function loadUnexplainedLossReport(range: StoreInstantRange) {
   };
 }
 
-export async function unexplainedLossSinceLastApprovedCount(): Promise<number> {
+export async function unexplainedLossSinceLastApprovedCount(
+  storeScope?: StatsStoreScope
+): Promise<number> {
+  const sessionWhere = statsCountSessionWhere(storeScope);
   const last = await prisma.countSession.findFirst({
-    where: { status: 'APPROVED' },
+    where: sessionWhere
+      ? { AND: [{ status: 'APPROVED' }, sessionWhere] }
+      : { status: 'APPROVED' },
     orderBy: { approvedAt: 'desc' },
     select: { id: true, approvedAt: true },
   });
   if (!last?.approvedAt) return 0;
-  return loadCountLossForLatestApprovedSession({
-    sessionId: last.id,
-    approvedAt: last.approvedAt,
-  });
+  return loadCountLossForLatestApprovedSession(
+    {
+      sessionId: last.id,
+      approvedAt: last.approvedAt,
+    },
+    storeScope
+  );
 }
