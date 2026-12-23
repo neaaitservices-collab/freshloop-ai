@@ -124,7 +124,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.match(stats, /<details/);
 
   assert.match(semaphore, /WasteSalesGoalCard/);
-  assert.match(stats, /MarginHeadlineCard/);
+  assert.equal(stats.includes('MarginHeadlineCard'), false);
   assert.match(figures, /<details/);
   assert.match(semaphore, /Waste vs sales/);
   assert.match(semaphore, /targetWastePct/);
