@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { listReceivingDeliveryLogs } from '@/lib/domains/receiving/receivingDeliveries';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import {
   assertReceivingDepartmentsChosen,
@@ -31,7 +32,11 @@ const receivingLogRequestSchema = z.record(z.string(), z.unknown());
 export async function GET() {
   try {
     await requireReceivingStaff();
-    const result = await listReceivingDeliveryLogs();
+    const scope = await getOperationalStoreForRequest();
+    const result = await listReceivingDeliveryLogs(
+      undefined,
+      scope.multiStore ? scope : undefined
+    );
     return NextResponse.json(result);
   } catch (error) {
     const authRes = authErrorResponse(error);

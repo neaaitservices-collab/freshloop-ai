@@ -1,4 +1,6 @@
 import { getStockLevels } from '@/lib/domains/inventory/stock';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { getOperationalStockLevels } from '@/lib/domains/stores/operationalStockLevels';
 
 export interface MarkdownSuggestion {
   productId: string;
@@ -19,8 +21,14 @@ function suggestDiscount(daysRemaining: number, pullDays: number): number {
   return 15;
 }
 
-export async function listMarkdownSuggestions(limit = 12): Promise<MarkdownSuggestion[]> {
-  const levels = await getStockLevels();
+export async function listMarkdownSuggestions(
+  limit = 12,
+  operationalScope?: OperationalStoreScope
+): Promise<MarkdownSuggestion[]> {
+  const levels =
+    operationalScope?.multiStore
+      ? await getOperationalStockLevels(operationalScope)
+      : await getStockLevels();
 
   const candidates = levels
     .filter((row) => row.onHand > 0 && row.daysRemaining <= row.pullDays + 2)

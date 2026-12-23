@@ -38,10 +38,14 @@ export function StaffRosterCards({
   users,
   activeUserId,
   onOpen,
+  multiStore = false,
+  storeNamesById,
 }: {
   users: StaffUser[];
   activeUserId?: string;
   onOpen: (user: StaffUser) => void;
+  multiStore?: boolean;
+  storeNamesById?: Map<string, string>;
 }) {
   if (users.length === 0) {
     return (
@@ -82,6 +86,9 @@ export function StaffRosterCards({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex flex-wrap items-center gap-2">
                   <Badge variant={roleBadgeVariant(user.role)}>{ROLE_LABELS[user.role]}</Badge>
+                  {multiStore && user.storeName ? (
+                    <Badge variant="neutral">{user.storeName}</Badge>
+                  ) : null}
                   {inactive ? <Badge variant="destructive">Inactive</Badge> : null}
                 </span>
                 <span className="shrink-0 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-slate-100">

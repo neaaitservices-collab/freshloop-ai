@@ -19,6 +19,13 @@ import {
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
 import { getPlatformSettings, type PlatformSettings } from '@/lib/domains/stats/platformSettings';
 import type { RecipeFusionResult } from '@/lib/types';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { getOperationalStockLevels } from '@/lib/domains/stores/operationalStockLevels';
+import {
+  mergeInventoryTransactionWhere,
+  statsScopeCacheKey,
+  type StatsStoreScope,
+} from '@/lib/domains/stores/statsStoreScope';
 
 export interface ProductionBootstrapData {
   recipes: RecipeFusionResult[];
@@ -42,7 +49,8 @@ async function loadBootstrapRecipes(): Promise<RecipeApiListRow[]> {
  */
 async function snapshotsForActiveRecipes(
   levels: StockLevel[],
-  recipes: RecipeApiListRow[]
+  recipes: RecipeApiListRow[],
+  scope?: OperationalStoreScope
 ) {
   const snapshots = ingredientSnapshotsFromLevels(levels);
   const missing = new Set<string>();
@@ -61,13 +69,18 @@ async function snapshotsForActiveRecipes(
     }),
     prisma.inventoryTransaction.groupBy({
       by: ['productId'],
-      where: {
-        productId: { in: ids },
-        OR: [
-          { toLocation: InventoryLocation.Kitchen_Prep, qtyChange: { gt: 0 } },
-          { fromLocation: InventoryLocation.Kitchen_Prep, qtyChange: { lt: 0 } },
-        ],
-      },
+      where: mergeInventoryTransactionWhere(
+        {
+          productId: { in: ids },
+          OR: [
+            { toLocation: InventoryLocation.Kitchen_Prep, qtyChange: { gt: 0 } },
+            { fromLocation: InventoryLocation.Kitchen_Prep, qtyChange: { lt: 0 } },
+          ],
+        },
+        scope?.multiStore
+          ? { kind: 'store', storeId: scope.storeId, isDefaultStore: scope.isDefaultStore }
+          : undefined
+      ),
       _sum: { qtyChange: true },
     }),
   ]);
@@ -88,20 +101,38 @@ const bootstrapCache = new Map<
   { at: number; gen: number; value: Promise<ProductionBootstrapData> }
 >();
 
+function operationalWasteScope(scope?: OperationalStoreScope): StatsStoreScope | undefined {
+  if (!scope?.multiStore) return undefined;
+  return { kind: 'store', storeId: scope.storeId, isDefaultStore: scope.isDefaultStore };
+}
+
 async function loadProductionBootstrapDataUncached(
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  operationalScope?: OperationalStoreScope
 ): Promise<ProductionBootstrapData> {
   const storeSettingsPromise = getPlatformSettings(options);
+  const wasteScope = operationalWasteScope(operationalScope);
+
+  const levelsPromise =
+    operationalScope?.multiStore
+      ? getOperationalStockLevels(operationalScope, options).then((levels) =>
+          filterLevelsWithAnyStock(levels)
+        )
+      : loadProductionInStockLevels();
 
   const [storeSettings, dbRecipes, wasteKpi, rawLevels] = await Promise.all([
     storeSettingsPromise,
     loadBootstrapRecipes(),
-    getCachedRealTimeWastePct(options),
-    loadProductionInStockLevels(),
+    getCachedRealTimeWastePct(options, wasteScope),
+    levelsPromise,
   ]);
 
   const activeBomRecipes = dbRecipes.filter((r) => r.status !== 'COMPLETED');
-  const snapshots = await snapshotsForActiveRecipes(rawLevels, activeBomRecipes);
+  const snapshots = await snapshotsForActiveRecipes(
+    rawLevels,
+    activeBomRecipes,
+    operationalScope
+  );
   const manufacturingRecipes = await buildManufacturingRecipeCatalog({
     ingredientSnapshots: snapshots,
     recipeSource: activeBomRecipes as RecipeWithBom[],
@@ -122,13 +153,18 @@ async function loadProductionBootstrapDataUncached(
 
 /** Single initial payload for `/production` (recipes, BOM catalog, waste KPI, settings, stock levels). */
 export function loadProductionBootstrapData(
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  operationalScope?: OperationalStoreScope
 ): Promise<ProductionBootstrapData> {
+  const cacheKey =
+    operationalScope?.multiStore
+      ? `production-bootstrap|${statsScopeCacheKey(operationalWasteScope(operationalScope))}`
+      : 'production-bootstrap';
   return rememberLedgerRead(
     bootstrapCache,
-    'production-bootstrap',
+    cacheKey,
     BOOTSTRAP_CACHE_MS,
-    () => loadProductionBootstrapDataUncached(options),
+    () => loadProductionBootstrapDataUncached(options, operationalScope),
     options
   );
 }

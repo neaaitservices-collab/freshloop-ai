@@ -17,6 +17,7 @@ import {
   floorBundlePromoQuerySchema,
 } from '@/lib/security/schemas/floorBundlePromo';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,13 +30,15 @@ export async function GET(req: NextRequest) {
       await requireOwnerOrStoreManagerForBundles();
     }
     const query = floorBundlePromoQuerySchema.parse({ productId });
+    const scope = await getOperationalStoreForRequest();
+    const readScope = scope.multiStore ? scope : undefined;
 
     if (query.productId) {
-      const promo = await getFloorBundlePromoForProduct(query.productId);
+      const promo = await getFloorBundlePromoForProduct(query.productId, readScope);
       return NextResponse.json({ success: true, promo });
     }
 
-    const promos = await listFloorBundlePromos(true);
+    const promos = await listFloorBundlePromos(true, readScope);
     return NextResponse.json({ success: true, promos });
   } catch (error) {
     const auth = authErrorResponse(error);
@@ -73,7 +76,8 @@ export async function DELETE(req: NextRequest) {
     if (!id) {
       return apiError('id query parameter is required.', 400);
     }
-    await deactivateFloorBundlePromo(id);
+    const scope = await getOperationalStoreForRequest();
+    await deactivateFloorBundlePromo(id, scope.multiStore ? scope : undefined);
     return NextResponse.json({ success: true });
   } catch (error) {
     const auth = authErrorResponse(error);

@@ -1,0 +1,1 @@
+ALTER FUNCTION freshloop_stamp_row_store_id() SET search_path = public;

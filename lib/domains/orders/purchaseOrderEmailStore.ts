@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/db/prisma';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreSql } from '@/lib/domains/stores/operationalStorePredicate';
 import { PURCHASE_ORDER_OPEN_WINDOW_MS, purchaseOrderCycleIsOpen } from '@/components/features/orders/supplierMail';
 import {
   coveredApprovedOrderIds,
@@ -420,9 +422,13 @@ type HistoryRow = {
 };
 
 /** At most 50 newest rows per supplier. One indexed lookup on (supplier_id, updated_at) per id. Repeated ids are ignored. */
-export async function listPurchaseOrders(supplierIds: readonly string[]): Promise<PurchaseOrderHistoryEntry[]> {
+export async function listPurchaseOrders(
+  supplierIds: readonly string[],
+  scope?: OperationalStoreScope
+): Promise<PurchaseOrderHistoryEntry[]> {
   const ids = dedupeSupplierIds(supplierIds);
   if (ids.length === 0) return [];
+  const storeSql = operationalStoreSql(scope, 'po');
   const rows = await prisma.$queryRaw<HistoryRow[]>`
     SELECT
       po.id,
@@ -448,9 +454,10 @@ export async function listPurchaseOrders(supplierIds: readonly string[]): Promis
         product_ids,
         created_at,
         updated_at
-      FROM purchase_order_emails
-      WHERE supplier_id = requested.supplier_id
-      ORDER BY updated_at DESC
+      FROM purchase_order_emails po
+      WHERE po.supplier_id = requested.supplier_id
+        ${storeSql}
+      ORDER BY po.updated_at DESC
       LIMIT ${PURCHASE_ORDER_HISTORY_LIMIT}
     ) AS po
   `;

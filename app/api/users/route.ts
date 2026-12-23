@@ -22,6 +22,16 @@ import { roleAtOrAbove, type StaffUser } from '@/lib/utils/roles';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
+import { getActiveStoreForRequest, getDefaultStoreId } from '@/lib/domains/stores/activeStore';
+import { listStores } from '@/lib/domains/stores/storeAdmin';
+import { isKnownStoreId } from '@/lib/domains/stores/activeStoreCookie';
+import {
+  attachStaffStores,
+  isStaffInOperationalStore,
+  loadStaffStoreIds,
+  resolveStaffStoreForCreate,
+} from '@/lib/domains/stores/staffStoreAssignment';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -73,11 +83,27 @@ export async function GET(req: NextRequest) {
     }
     const includeInactive = new URL(req.url).searchParams.get('includeInactive') === '1';
     const users = await getStaffDirectory(includeInactive, { bypassCache: true });
-    const visible = users.filter((u) => canViewOrManageHiddenAdmin(sessionUser, u));
+    let visible = users.filter((u) => canViewOrManageHiddenAdmin(sessionUser, u));
+    const stores = await listStores();
+    const multiStore = stores.length >= 2;
+    if (multiStore && sessionUser.role !== 'ADMIN') {
+      const scope = await getOperationalStoreForRequest();
+      const knownIds = new Set(stores.map((s) => s.id));
+      const storeByUser = await loadStaffStoreIds(visible.map((u) => u.id));
+      visible = visible.filter((u) =>
+        isStaffInOperationalStore(
+          { id: u.id, storeId: storeByUser.get(u.id) ?? null, role: u.role },
+          scope,
+          knownIds
+        )
+      );
+    }
+    const storeByUser = await loadStaffStoreIds(visible.map((u) => u.id));
+    const enriched = attachStaffStores(visible, storeByUser, stores, multiStore);
     return NextResponse.json(
       {
         success: true,
-        users: visible,
+        users: enriched,
       },
       { headers: NO_STORE_HEADERS }
     );
@@ -121,6 +147,44 @@ export async function POST(req: NextRequest) {
       const storeSetting = await findLatestStoreSetting();
       hourlyRate = Number((storeSetting?.defaultLaborRatePerHour ?? 17.6).toFixed(2));
     }
+    const stores = await listStores();
+    const defaultStoreId =
+      (await getActiveStoreForRequest()).defaultStoreId ?? (await getDefaultStoreId(prisma));
+  const actorStaff = await prisma.user.findUnique({
+      where: { id: actor.id },
+      select: { storeId: true },
+    });
+    if (
+      stores.length >= 2 &&
+      actor.role === 'ADMIN' &&
+      body.storeId !== undefined &&
+      body.storeId !== null &&
+      !isKnownStoreId(body.storeId, new Set(stores.map((s) => s.id)))
+    ) {
+      return NextResponse.json(
+        { success: false, error: 'That store was not found.' },
+        { status: 400 }
+      );
+    }
+    const resolvedStoreId = resolveStaffStoreForCreate({
+      actorRole: actor.role,
+      bodyStoreId: body.storeId,
+      actorStaffStoreId: actorStaff?.storeId ?? null,
+      knownStores: stores,
+      defaultStoreId: defaultStoreId ?? stores[0]?.id ?? '',
+    });
+    let createStoreId: string | null | undefined;
+    if (stores.length >= 2) {
+      if (actor.role !== 'ADMIN') {
+        createStoreId = resolvedStoreId;
+      } else if (body.storeId !== undefined) {
+        createStoreId = body.storeId;
+      } else if (assigned.role === 'ADMIN') {
+        createStoreId = null;
+      } else {
+        createStoreId = defaultStoreId ?? stores[0]?.id ?? null;
+      }
+    }
     const passwordHash = await hashPassword(randomBytes(24).toString('base64url'));
     const user = await prisma.user.create({
       data: {
@@ -129,6 +193,7 @@ export async function POST(req: NextRequest) {
         position: assigned.label,
         role: assigned.role,
         passwordHash,
+        ...(createStoreId !== undefined ? { storeId: createStoreId } : {}),
       },
       select: staffCoreSelect,
     });
@@ -141,9 +206,17 @@ export async function POST(req: NextRequest) {
       setupEmailSent = emailResult.sent;
     }
     invalidateReferenceDataCaches();
+    const multiStore = stores.length >= 2;
+    const storeByUser = await loadStaffStoreIds([user.id]);
+    const [staffUser] = attachStaffStores(
+      [toStaffUser(user, savedRate)],
+      storeByUser,
+      stores,
+      multiStore
+    );
     return NextResponse.json({
       success: true,
-      user: toStaffUser(user, savedRate),
+      user: staffUser,
       ...(setupUrl ? { setupUrl, setupEmailSent } : {}),
     });
   } catch (error) {

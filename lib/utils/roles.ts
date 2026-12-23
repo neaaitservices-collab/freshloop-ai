@@ -35,6 +35,8 @@ export interface StaffUser {
   hourlyRate?: number | null;
   /** ISO time set while the employee is deactivated. Null or absent means active. */
   deactivatedAt?: string | null;
+  storeId?: string | null;
+  storeName?: string | null;
 }
 
 export function isRoleName(value: string): value is RoleName {

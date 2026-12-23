@@ -63,7 +63,14 @@ export async function GET(req: NextRequest) {
     if (!parsed.success) {
       return apiError('A supplier id is required.', 400);
     }
-    const orders = await listPurchaseOrders(parsed.data);
+    const { getOperationalStoreForRequest } = await import(
+      '@/lib/domains/stores/operationalStoreScope'
+    );
+    const scope = await getOperationalStoreForRequest();
+    const orders = await listPurchaseOrders(
+      parsed.data,
+      scope.multiStore ? scope : undefined
+    );
     return NextResponse.json({ success: true, orders });
   } catch (error) {
     const authRes = authErrorResponse(error);

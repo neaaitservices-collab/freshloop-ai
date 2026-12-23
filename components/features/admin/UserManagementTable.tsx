@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { readApiError } from '@/lib/api/readApiError';
@@ -29,6 +29,7 @@ const EMPTY_FORM: StaffEmployeeFormValues = {
   role: 'FLOOR_STAFF',
   hourlyRate: hourlyRateInputString(DEFAULT_HOURLY),
   currentPassword: '',
+  storeId: undefined,
 };
 
 function StaffRoster({
@@ -40,6 +41,10 @@ function StaffRoster({
 }) {
   const { users, activeUser, loading, refresh, rosterError, applyStaffUser } = useRole();
   const canManage = Boolean(activeUser && canManageStaff(activeUser.role));
+  const isAdmin = activeUser?.role === 'ADMIN';
+  const [staffStores, setStaffStores] = useState<{ id: string; name: string }[]>([]);
+  const multiStore = staffStores.length >= 2;
+  const defaultStoreId = staffStores[0]?.id;
   const canRemove = Boolean(activeUser && canRemoveStaff(activeUser.role));
   const canAssignRole = canRemove;
   const canManageWage = canManage;
@@ -58,6 +63,31 @@ function StaffRoster({
   const [setupEmailSent, setSetupEmailSent] = useState<boolean | null>(null);
   const [generatingSetupLink, setGeneratingSetupLink] = useState(false);
   const confirmTitleId = useId();
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    void fetch('/api/admin/stores', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((json) => {
+        if (cancelled || !json?.success || !Array.isArray(json.stores)) return;
+        setStaffStores(
+          json.stores.map((store: { id: string; name: string }) => ({
+            id: store.id,
+            name: store.name,
+          }))
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
+  const storeNamesById = useMemo(
+    () => new Map(staffStores.map((store) => [store.id, store.name])),
+    [staffStores]
+  );
 
   const closeModal = useCallback(() => {
     setModalMode('closed');
@@ -105,7 +135,10 @@ function StaffRoster({
 
   const openAdd = () => {
     setEditingId(null);
-    setForm(EMPTY_FORM);
+    setForm({
+      ...EMPTY_FORM,
+      storeId: multiStore && defaultStoreId ? defaultStoreId : undefined,
+    });
     setError(null);
     setSetupUrl(null);
     setSetupEmailSent(null);
@@ -123,6 +156,7 @@ function StaffRoster({
       role: user.role,
       hourlyRate: hourlyRateInputString(user.hourlyRate),
       currentPassword: '',
+      storeId: user.storeId ?? defaultStoreId,
     });
     setError(null);
     setModalMode('edit');
@@ -164,6 +198,16 @@ function StaffRoster({
       }
       if (form.currentPassword.trim()) {
         payload.currentPassword = form.currentPassword;
+      }
+      if (isAdmin && multiStore) {
+        const priorStoreId = editing?.storeId ?? defaultStoreId;
+        const nextStoreId = form.storeId ?? defaultStoreId ?? null;
+        if (modalMode === 'add' || nextStoreId !== priorStoreId) {
+          payload.storeId =
+            form.role === 'ADMIN' && form.storeId === undefined && modalMode === 'add'
+              ? undefined
+              : nextStoreId;
+        }
       }
       const response = await fetch(editingId ? `/api/users/${editingId}` : '/api/users', {
         method: editingId ? 'PATCH' : 'POST',
@@ -372,6 +416,8 @@ function StaffRoster({
           users={visible}
           activeUserId={activeUser?.id}
           onOpen={openEdit}
+          multiStore={multiStore}
+          storeNamesById={storeNamesById}
         />
       ) : null}
 
@@ -405,6 +451,9 @@ function StaffRoster({
         setupEmailSent={setupEmailSent}
         onGenerateSetupLink={modalMode === 'edit' && editingId ? () => void generateSetupLink() : undefined}
         generatingSetupLink={generatingSetupLink}
+        stores={staffStores}
+        multiStore={multiStore}
+        storeSelectAdmin={isAdmin}
       />
 
       <ModalShell

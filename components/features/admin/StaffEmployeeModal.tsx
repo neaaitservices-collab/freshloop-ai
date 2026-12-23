@@ -16,6 +16,7 @@ export type StaffEmployeeFormValues = {
   /** Dollar amount per hour as typed in the modal (parsed on save). */
   hourlyRate: string;
   currentPassword: string;
+  storeId?: string;
 };
 
 type StaffEmployeeModalProps = {
@@ -42,6 +43,9 @@ type StaffEmployeeModalProps = {
   setupEmailSent?: boolean | null;
   onGenerateSetupLink?: () => void;
   generatingSetupLink?: boolean;
+  stores?: { id: string; name: string }[];
+  multiStore?: boolean;
+  storeSelectAdmin?: boolean;
 };
 
 export function StaffEmployeeModal({
@@ -68,6 +72,9 @@ export function StaffEmployeeModal({
   setupEmailSent = null,
   onGenerateSetupLink,
   generatingSetupLink = false,
+  stores = [],
+  multiStore = false,
+  storeSelectAdmin = false,
 }: StaffEmployeeModalProps) {
   const titleId = useId();
   const [copied, setCopied] = useState(false);
@@ -156,6 +163,30 @@ export function StaffEmployeeModal({
               <p className="mt-1.5 break-words text-sm font-semibold text-white">{department}</p>
             </div>
           </div>
+          {multiStore && storeSelectAdmin && stores.length > 0 ? (
+            <label className="block text-xs font-bold text-slate-400">
+              Store
+              <Select
+                required={values.role !== 'ADMIN'}
+                disabled={fieldsReadOnly}
+                aria-label="Store"
+                value={values.storeId ?? ''}
+                onChange={(e) =>
+                  onChange({ storeId: e.target.value || undefined })
+                }
+                className="mt-1.5"
+              >
+                {values.role === 'ADMIN' ? (
+                  <option value="">No store (owner)</option>
+                ) : null}
+                {stores.map((store) => (
+                  <option key={store.id} value={store.id}>
+                    {store.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          ) : null}
           <div>
             <p className="text-xs font-bold text-slate-400">Role</p>
             {roleEditable ? (

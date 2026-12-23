@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { lookupOnHand } from '@/lib/domains/inventory/stock';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { lookupOperationalOnHand } from '@/lib/domains/stores/operationalStockLevels';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
@@ -14,7 +16,10 @@ export async function GET(req: NextRequest) {
 
   try {
     await requireOperationalStaff();
-    const stock = await lookupOnHand(name);
+    const scope = await getOperationalStoreForRequest();
+    const stock = scope.multiStore
+      ? await lookupOperationalOnHand(scope, name)
+      : await lookupOnHand(name);
     return NextResponse.json({ success: true, ...stock });
   } catch (error) {
     const authRes = authErrorResponse(error);

@@ -35,12 +35,19 @@ import {
   removeProductFromCatalog,
 } from '@/lib/domains/inventory/stock';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import {
+  getOperationalStockLevel,
+  getOperationalStockLevels,
+  getOperationalStockLevelsWithPosSales,
+} from '@/lib/domains/stores/operationalStockLevels';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
     await requireOperationalStaff();
+    const opScope = await getOperationalStoreForRequest();
     const auditProductId = req.nextUrl.searchParams.get('auditProductId')?.trim();
     if (auditProductId) {
       const audit = await getLastStockOverrideAudit(auditProductId);
@@ -48,15 +55,21 @@ export async function GET(req: NextRequest) {
     }
     const singleProductId = req.nextUrl.searchParams.get('productId')?.trim();
     if (singleProductId) {
-      const level = await getStockLevel(singleProductId);
+      const level = opScope.multiStore
+        ? await getOperationalStockLevel(opScope, singleProductId)
+        : await getStockLevel(singleProductId);
       return NextResponse.json({ success: true, level });
     }
     const inStockOnly = req.nextUrl.searchParams.get('inStockOnly') === '1';
     const includePosSales = req.nextUrl.searchParams.get('includePosSales') === '1';
     const salesDays = parsePosSalesDaysParam(req.nextUrl.searchParams.get('salesDays'));
     let levels = includePosSales
-      ? await getStockLevelsWithPosSales(salesDays, { bypassCache: true })
-      : await getStockLevels({ bypassCache: true });
+      ? opScope.multiStore
+        ? await getOperationalStockLevelsWithPosSales(opScope, salesDays, { bypassCache: true })
+        : await getStockLevelsWithPosSales(salesDays, { bypassCache: true })
+      : opScope.multiStore
+        ? await getOperationalStockLevels(opScope, { bypassCache: true })
+        : await getStockLevels({ bypassCache: true });
     if (inStockOnly) {
       levels = filterLevelsWithAnyStock(levels);
     }

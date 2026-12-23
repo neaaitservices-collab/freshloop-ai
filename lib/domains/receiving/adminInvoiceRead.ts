@@ -15,6 +15,8 @@ import {
   type AdminInvoiceListLookup,
   type AdminInvoiceNormalizedKey,
 } from '@/lib/domains/receiving/adminInvoiceQuery';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { adminInvoiceDocumentInOperationalStore } from '@/lib/domains/receiving/adminInvoiceStoreScope';
 
 /**
  * Read-only admin invoice directory.
@@ -186,7 +188,24 @@ export async function listAdminInvoices(
     throw error;
   }
 
-  const page = rows.slice(0, ADMIN_INVOICE_PAGE_SIZE);
+  let page = rows.slice(0, ADMIN_INVOICE_PAGE_SIZE);
+  const scope = await getOperationalStoreForRequest();
+  if (scope.multiStore) {
+    const filtered: ListRow[] = [];
+    for (const row of page) {
+      const lines = await prisma.supplierInvoiceLine.findMany({
+        where: { documentId: row.id },
+        select: { id: true },
+      });
+      const ok = await adminInvoiceDocumentInOperationalStore(
+        row.id,
+        lines.map((l) => l.id),
+        scope
+      );
+      if (ok) filtered.push(row);
+    }
+    page = filtered;
+  }
   const last = page[page.length - 1];
   return {
     ok: true,
@@ -209,6 +228,16 @@ export async function getAdminInvoiceDetail(
 
   const document = await reader.findDocument(documentId);
   if (!document) return { ok: true, invoice: null };
+
+  const scope = await getOperationalStoreForRequest();
+  if (scope.multiStore) {
+    const ok = await adminInvoiceDocumentInOperationalStore(
+      document.id,
+      document.lines.map((line) => line.id),
+      scope
+    );
+    if (!ok) return { ok: true, invoice: null };
+  }
 
   const deliveries =
     document.lines.length > 0

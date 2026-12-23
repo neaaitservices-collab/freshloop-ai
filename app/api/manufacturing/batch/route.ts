@@ -23,6 +23,8 @@ import {
 import { manufacturingBatchPostActionSchema } from '@/lib/security/schemas/manufacturing';
 import { optionalSafeText, productIdSchema } from '@/lib/security/schemas/common';
 import { ReceiveUnitMismatchError } from '@/lib/domains/receiving/receiveUnitMath';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
 
 const lifecycleBodySchema = z.discriminatedUnion('action', [
   z
@@ -64,8 +66,11 @@ const lifecycleBodySchema = z.discriminatedUnion('action', [
 export async function GET() {
   try {
     await requireRoles(MANUFACTURING_ROLES);
+    const scope = await getOperationalStoreForRequest();
+    const storeWhere = operationalStoreWhere(scope.multiStore ? scope : undefined);
     const rows = await prisma.manufacturingOperation.findMany({
       where: {
+        ...(storeWhere ?? {}),
         status: {
           in: [
             ManufacturingOperationStatus.draft,

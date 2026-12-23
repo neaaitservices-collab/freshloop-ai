@@ -1,5 +1,8 @@
 import { prisma } from '@/lib/db/prisma';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
 import { computeBundleDealEconomics } from '@/lib/domains/pricing/bundleDealEconomics';
 import type { FloorBundlePromoView } from '@/lib/domains/pricing/floorBundlePromoTypes';
 
@@ -47,9 +50,41 @@ const productSelect = {
   regularRetailPrice: true,
 } as const;
 
-export async function listFloorBundlePromos(activeOnly = true): Promise<FloorBundlePromoView[]> {
+async function writeStoreDeactivateWhere(productId: string) {
+  const storeCount = await prisma.store.count();
+  const base = { productId, isActive: true as const };
+  if (storeCount < 2) return base;
+  const defaultStoreId = (await getDefaultStoreId(prisma)) ?? '';
+  const writeId = (await storeIdForWrite()) ?? defaultStoreId;
+  const scope: OperationalStoreScope = {
+    storeId: writeId,
+    defaultStoreId,
+    isDefaultStore: writeId === defaultStoreId,
+    multiStore: true,
+  };
+  const storeWhere = operationalStoreWhere(scope);
+  return { ...base, ...(storeWhere ?? {}) };
+}
+
+function promoMatchesScope(
+  promoStoreId: string | null,
+  scope: OperationalStoreScope
+): boolean {
+  if (!scope.multiStore) return true;
+  if (promoStoreId == null) return scope.isDefaultStore;
+  return promoStoreId === scope.storeId;
+}
+
+export async function listFloorBundlePromos(
+  activeOnly = true,
+  scope?: OperationalStoreScope
+): Promise<FloorBundlePromoView[]> {
+  const storeWhere = operationalStoreWhere(scope);
   const rows = await prisma.floorBundlePromo.findMany({
-    where: activeOnly ? { isActive: true } : undefined,
+    where: {
+      ...(activeOnly ? { isActive: true } : {}),
+      ...(storeWhere ?? {}),
+    },
     include: { product: { select: productSelect } },
     orderBy: { updatedAt: 'desc' },
   });
@@ -57,10 +92,12 @@ export async function listFloorBundlePromos(activeOnly = true): Promise<FloorBun
 }
 
 export async function getFloorBundlePromoForProduct(
-  productId: string
+  productId: string,
+  scope?: OperationalStoreScope
 ): Promise<FloorBundlePromoView | null> {
+  const storeWhere = operationalStoreWhere(scope);
   const row = await prisma.floorBundlePromo.findFirst({
-    where: { productId, isActive: true },
+    where: { productId, isActive: true, ...(storeWhere ?? {}) },
     orderBy: { updatedAt: 'desc' },
     include: { product: { select: productSelect } },
   });
@@ -89,7 +126,7 @@ export async function upsertFloorBundlePromo(input: {
   const defaultLabel = `${minUnits} for $${bundlePrice.toFixed(2)}`;
 
   await prisma.floorBundlePromo.updateMany({
-    where: { productId: input.productId, isActive: true },
+    where: await writeStoreDeactivateWhere(input.productId),
     data: { isActive: false },
   });
 
@@ -109,7 +146,17 @@ export async function upsertFloorBundlePromo(input: {
   return toView(row);
 }
 
-export async function deactivateFloorBundlePromo(id: string): Promise<void> {
+export async function deactivateFloorBundlePromo(
+  id: string,
+  scope?: OperationalStoreScope
+): Promise<void> {
+  const storeCount = await prisma.store.count();
+  if (storeCount >= 2 && scope?.multiStore) {
+    const existing = await prisma.floorBundlePromo.findFirst({ where: { id } });
+    if (!existing || !promoMatchesScope(existing.storeId, scope)) {
+      return;
+    }
+  }
   await prisma.floorBundlePromo.updateMany({
     where: { id },
     data: { isActive: false },
