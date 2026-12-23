@@ -10,6 +10,9 @@ import { loadCountLossForLatestApprovedSession } from '@/lib/domains/inventory/c
 import { loadOpenVendorCreditsSummary } from '@/lib/domains/inventory/countSessions/openCreditsTotal';
 import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
 import { statsCountSessionWhere } from '@/lib/domains/stores/statsStoreScope';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import { Prisma } from '@prisma/client';
 
 export type LossReportRangeKey = 'today' | '7d' | '30d' | '90d' | 'mtd' | 'custom';
 
@@ -29,12 +32,17 @@ export function lossReportRange(key: LossReportRangeKey, custom?: StoreInstantRa
   return torontoRange(from, today);
 }
 
-export async function loadUnexplainedLossReport(range: StoreInstantRange) {
+export async function loadUnexplainedLossReport(
+  range: StoreInstantRange,
+  operationalScope?: OperationalStoreScope
+) {
+  const storeFilter = operationalStoreWhere(operationalScope);
   const rows = await prisma.inventoryTransaction.findMany({
     where: {
       transactionType: TransactionType.COUNT_LOSS,
       qtyChange: { lt: 0 },
       timestamp: { gte: range.startUtc, lt: range.endUtc },
+      ...(storeFilter ?? {}),
     },
     select: {
       qtyChange: true,
@@ -81,6 +89,11 @@ export async function loadUnexplainedLossReport(range: StoreInstantRange) {
 
   const openCredits = await loadOpenVendorCreditsSummary();
 
+  const sessionStoreSql =
+    operationalScope?.multiStore === true
+      ? Prisma.sql`AND cs.store_id = ${operationalScope.storeId}`
+      : Prisma.empty;
+
   const lossRows = await prisma.$queryRaw<
     Array<{ session_id: string; approved_at: Date; loss_dollars: number }>
   >`
@@ -94,6 +107,7 @@ export async function loadUnexplainedLossReport(range: StoreInstantRange) {
     WHERE cs.status = 'APPROVED'
       AND cs.approved_at >= ${range.startUtc}
       AND cs.approved_at < ${range.endUtc}
+      ${sessionStoreSql}
     GROUP BY cs.id, cs.approved_at
     ORDER BY cs.approved_at ASC
   `;

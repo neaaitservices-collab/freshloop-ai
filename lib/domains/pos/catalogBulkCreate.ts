@@ -10,6 +10,7 @@ import { pickExternalName } from '@/lib/domains/pos/externalName';
 import { planPosCatalogItemSync } from '@/lib/domains/pos/catalogSync';
 import { POS_NAME_SUGGEST_THRESHOLD, rankCatalogNameSuggestions } from '@/lib/domains/pos/nameSuggest';
 import { createSquareAdapter } from '@/lib/domains/pos/square/adapter';
+import { getDefaultParCasesForStore } from '@/lib/domains/stores/storeSettingsForStore';
 import { mapSquareCategoryToDepartment } from '@/lib/domains/pos/squareCategoryDepartment';
 import {
   loadDepartmentWriteRefs,
@@ -289,9 +290,7 @@ export async function bulkCreatePosCatalogForStore(input: {
   const barcodeReservedIndex = buildBarcodeReservedIndex(indexes.barcodeIndex, inactiveBarcodeRows);
   const catalogNames = products.map((row) => ({ id: row.id, name: row.name }));
 
-  const storeDefaultPar =
-    (await prisma.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultParCases: true } }))
-      ?.defaultParCases ?? 2;
+  const storeDefaultPar = await getDefaultParCasesForStore(input.storeId);
 
   let skippedSuggested = 0;
   let skippedLinked = 0;

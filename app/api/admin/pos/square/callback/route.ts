@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import {
+  posSquareOAuthStoreCookie,
+  resolvePosOAuthStoreId,
+} from '@/lib/domains/pos/operationalPosStore';
 import { saveSquareTokens, upsertPendingSquareConnection } from '@/lib/domains/pos/connections';
 import { squareOAuthRequest } from '@/lib/domains/pos/square/http';
 import { squareRedirectUri } from '@/lib/domains/pos/square/config';
@@ -24,9 +27,8 @@ export async function GET(req: NextRequest) {
     if (!code) {
       return NextResponse.json({ success: false, error: 'Missing OAuth code.' }, { status: 400 });
     }
-    const storeId = await callerStoreId(
-      (await import('@/lib/db/prisma')).prisma
-    );
+    const oauthStoreCookie = req.cookies.get(posSquareOAuthStoreCookie.name)?.value ?? null;
+    const storeId = await resolvePosOAuthStoreId(oauthStoreCookie);
     await upsertPendingSquareConnection(storeId);
     const origin = process.env.NEXTAUTH_URL?.trim() || req.nextUrl.origin;
     const payload = await squareOAuthRequest<{
@@ -53,6 +55,7 @@ export async function GET(req: NextRequest) {
     settings.searchParams.set('pos', 'connected');
     const response = NextResponse.redirect(settings.toString());
     response.cookies.delete(squareOAuthStateCookie.name);
+    response.cookies.delete(posSquareOAuthStoreCookie.name);
     return response;
   } catch (error) {
     return handleApiRouteError(

@@ -2,6 +2,7 @@ import { PosConnectionStatus, PosProvider, type Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { decryptPosSecret, encryptPosSecret } from '@/lib/domains/pos/tokenCrypto';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 
 export async function getStoreSquareConnection(storeId: string) {
   return prisma.posConnection.findUnique({
@@ -10,7 +11,8 @@ export async function getStoreSquareConnection(storeId: string) {
 }
 
 export async function getCallerSquareConnection(db: typeof prisma = prisma) {
-  const storeId = await callerStoreId(db);
+  const scope = await getOperationalStoreForRequest();
+  const storeId = scope.multiStore ? scope.storeId : await callerStoreId(db);
   return getStoreSquareConnection(storeId);
 }
 

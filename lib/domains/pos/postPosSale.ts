@@ -44,6 +44,7 @@ async function recordPosRefund(input: {
   referenceId: string;
   idempotencyKey: string;
   db: Prisma.TransactionClient;
+  storeId?: string | null;
 }): Promise<'posted' | 'duplicate'> {
   const qty = Math.abs(input.quantity);
   const product = await input.db.product.findUnique({ where: { id: input.productId } });
@@ -61,6 +62,7 @@ async function recordPosRefund(input: {
   await lockProductInventory(input.db, product.id);
   await input.db.inventoryTransaction.create({
     data: {
+      storeId: input.storeId !== undefined ? (input.storeId ?? undefined) : undefined,
       productId: product.id,
       staffId: input.staffId,
       qtyChange: qty,
@@ -125,6 +127,7 @@ async function postOnePosLine(
   input: {
     connectionId: string;
     provider: 'SQUARE';
+    storeId: string;
     staffId: string;
     sale: PosSale;
     allowNegativeStock?: boolean;
@@ -214,6 +217,7 @@ async function postOnePosLine(
         referenceId: ledgerKey,
         idempotencyKey: ledgerKey,
         db: tx,
+        storeId: input.storeId,
       });
       if (result === 'duplicate') return 'duplicate';
       try {
@@ -241,6 +245,7 @@ async function postOnePosLine(
       referenceId: ledgerKey,
       idempotencyKey: ledgerKey,
       allowNegativeStock: input.allowNegativeStock,
+      storeId: input.storeId,
       db: tx,
     });
     if (recorded.idempotent) return 'duplicate';
@@ -284,6 +289,7 @@ export async function postPosSales(input: {
       const outcome = await postOnePosLine(client, {
         connectionId: input.connectionId,
         provider: input.provider,
+        storeId: input.storeId,
         staffId: input.staffId,
         sale,
         allowNegativeStock: input.allowNegativeStock,

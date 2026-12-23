@@ -9,6 +9,10 @@ import {
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { draftPostingBlockers } from '@/lib/domains/receiving/invoiceOcrDraft';
 import { PENDING_INVOICE_TTL_MS } from '@/lib/domains/receiving/pendingInvoiceQueue';
+import {
+  draftStoreWhere,
+  loadOperationalDraftScope,
+} from '@/lib/domains/receiving/invoiceDraftStoreScope';
 import { selectInvoiceHeaderTotal } from '@/lib/domains/receiving/invoiceHeaderTotal';
 import {
   beginPageReread,
@@ -128,9 +132,17 @@ async function persist(id: string, payload: OcrDraftPayload): Promise<void> {
   });
 }
 
+async function draftScopeWhere() {
+  const scope = await loadOperationalDraftScope();
+  return { scope, storeFilter: draftStoreWhere(scope) };
+}
+
 async function loadOwned(staffId: string, draftId: string) {
+  const { storeFilter } = await draftScopeWhere();
   const row = await prisma.invoiceOcrDraft.findFirst({
-    where: { id: draftId, staffId },
+    where: storeFilter
+      ? { id: draftId, staffId, AND: [storeFilter] }
+      : { id: draftId, staffId },
     select: { id: true, payload: true, consumedAt: true, expiresAt: true },
   });
   return row;
@@ -138,8 +150,9 @@ async function loadOwned(staffId: string, draftId: string) {
 
 /** Queue drafts are shared by every receiving staff member. */
 async function loadShared(draftId: string) {
+  const { storeFilter } = await draftScopeWhere();
   const row = await prisma.invoiceOcrDraft.findFirst({
-    where: { id: draftId },
+    where: storeFilter ? { id: draftId, AND: [storeFilter] } : { id: draftId },
     select: { id: true, payload: true, consumedAt: true, expiresAt: true },
   });
   return row;
@@ -490,8 +503,9 @@ async function undoScan(runner: InvoicePageScanRunner, now: Date): Promise<ScanR
 }
 
 async function findByClientScan(staffId: string, clientScanId: string, now: Date) {
+  const { storeFilter } = await draftScopeWhere();
   const rows = await prisma.invoiceOcrDraft.findMany({
-    where: { staffId },
+    where: storeFilter ? { staffId, AND: [storeFilter] } : { staffId },
     orderBy: { createdAt: 'desc' },
     take: 12,
     select: { id: true, payload: true, consumedAt: true, expiresAt: true },

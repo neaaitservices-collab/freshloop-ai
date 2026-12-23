@@ -3,7 +3,7 @@ import { requireAdminStaff } from '@/lib/auth/guardRoute';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
 import { serializePosStatus } from '@/lib/domains/pos/statusDto';
 import { prisma } from '@/lib/db/prisma';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { loadPosMatchSuggestions } from '@/lib/domains/pos/posMatchSuggestions';
 
@@ -13,7 +13,7 @@ export async function GET() {
   try {
     await requireAdminStaff();
     const connection = await getCallerSquareConnection();
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     const activeProducts = await prisma.product.count({
       where: { catalogActive: true, mergedIntoId: null },
     });

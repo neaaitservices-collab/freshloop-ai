@@ -8,14 +8,23 @@ import {
   PENDING_INVOICE_QUEUE_LIMIT,
   type PendingInvoiceQueueItem,
 } from '@/lib/domains/receiving/pendingInvoiceQueue';
+import {
+  draftStoreWhere,
+  draftVisibleInOperationalStore,
+  loadOperationalDraftScope,
+} from '@/lib/domains/receiving/invoiceDraftStoreScope';
 
 export async function loadPendingInvoiceQueue(
   viewerId: string,
   now = new Date()
 ): Promise<PendingInvoiceQueueItem[]> {
   try {
+    const scope = await loadOperationalDraftScope();
+    const storeFilter = draftStoreWhere(scope);
     const rows = await prisma.invoiceOcrDraft.findMany({
-      where: { consumedAt: null },
+      where: storeFilter
+        ? { consumedAt: null, AND: [storeFilter] }
+        : { consumedAt: null },
       orderBy: { createdAt: 'desc' },
       take: PENDING_INVOICE_QUEUE_LIMIT * 2,
       select: {
@@ -56,8 +65,12 @@ export async function loadPendingInvoiceScan(
   const id = draftId.trim();
   if (!id) return null;
   try {
+    const scope = await loadOperationalDraftScope();
+    const storeFilter = draftStoreWhere(scope);
     const row = await prisma.invoiceOcrDraft.findFirst({
-      where: { id, consumedAt: null },
+      where: storeFilter
+        ? { id, consumedAt: null, AND: [storeFilter] }
+        : { id, consumedAt: null },
       select: { id: true, payload: true },
     });
     if (!row) return null;
@@ -80,8 +93,12 @@ export async function discardPendingInvoiceDraft(
   const id = draftId.trim();
   if (!id) return { ok: false, status: 404 };
   try {
+    const scope = await loadOperationalDraftScope();
+    const storeFilter = draftStoreWhere(scope);
     const marked = await prisma.invoiceOcrDraft.updateMany({
-      where: { id, consumedAt: null },
+      where: storeFilter
+        ? { id, consumedAt: null, AND: [storeFilter] }
+        : { id, consumedAt: null },
       data: {
         consumedAt: now,
         result: discardedDraftResult(actorId, now) as Prisma.InputJsonValue,
@@ -90,9 +107,13 @@ export async function discardPendingInvoiceDraft(
     if (marked.count === 0) {
       const existing = await prisma.invoiceOcrDraft.findFirst({
         where: { id },
-        select: { id: true },
+        select: { id: true, storeId: true, consumedAt: true },
       });
-      return existing ? { ok: false, status: 409 } : { ok: false, status: 404 };
+      if (!existing) return { ok: false, status: 404 };
+      if (!draftVisibleInOperationalStore(existing.storeId, scope)) {
+        return { ok: false, status: 404 };
+      }
+      return { ok: false, status: 409 };
     }
     return { ok: true };
   } catch (error) {

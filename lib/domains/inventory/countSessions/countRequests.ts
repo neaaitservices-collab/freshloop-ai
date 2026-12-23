@@ -19,7 +19,7 @@ import {
   loadCountDepartmentRefs,
 } from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
 import { prisma } from '@/lib/db/prisma';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { countStoreIdForRequest } from '@/lib/domains/stores/countStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { torontoToday, isValidYmd } from '@/lib/domains/stats/storeTime';
 import type { LotTx } from '@/lib/domains/inventory/lots';
@@ -177,7 +177,7 @@ export async function createCountRequest(input: {
     }
   }
   const assignedStaffIds = await validateAssignedStaffIds(input.assignedStaffIds);
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const row = await prisma.$transaction(async (tx) => {
     const refs =
       input.scope === 'DEPARTMENTS'
@@ -205,7 +205,7 @@ export async function createCountRequest(input: {
 }
 
 export async function listCountRequests(limit = 40): Promise<CountRequestSummary[]> {
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const rows = await prisma.countRequest.findMany({
     where: {
       storeId,
@@ -342,7 +342,7 @@ export async function startCountFromRequest(input: {
   requestId: string;
   scopeDepartment?: string | null;
 }): Promise<CountSessionSummary> {
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const todayYmd = torontoToday();
   const peek = await prisma.countRequest.findFirst({
     where: { id: input.requestId, storeId },
@@ -441,7 +441,7 @@ export async function cancelCountRequest(input: {
   actorId: string;
 }): Promise<CountRequestSummary> {
   void input.actorId;
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const existing = await prisma.countRequest.findFirst({
     where: { id: input.requestId, storeId },
   });

@@ -3,6 +3,7 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { loadUnexplainedLossReport, lossReportRange } from '@/lib/domains/inventory/countSessions/lossReport';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { torontoRange } from '@/lib/domains/stats/storeTime';
 import { z } from 'zod';
 
@@ -27,7 +28,8 @@ export async function GET(req: NextRequest) {
       key === 'custom' && parsed.from && parsed.to
         ? torontoRange(parsed.from, parsed.to)
         : lossReportRange(key);
-    const report = await loadUnexplainedLossReport(range);
+    const operationalScope = await getOperationalStoreForRequest();
+    const report = await loadUnexplainedLossReport(range, operationalScope);
     return NextResponse.json({ success: true, report });
   } catch (error) {
     const authRes = authErrorResponse(error);

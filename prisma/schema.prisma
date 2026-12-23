@@ -367,6 +367,7 @@ model Store {
   purchaseOrderEmails   PurchaseOrderEmail[]
   floorBundlePromos     FloorBundlePromo[]
   staffUsers            User[]
+  invoiceOcrDrafts      InvoiceOcrDraft[]
 
   @@map("stores")
 }
@@ -1090,12 +1091,15 @@ model ReceivingDisposition {
 model InvoiceOcrDraft {
   id         String    @id @default(uuid())
   staffId    String    @map("staff_id")
+  storeId    String?   @map("store_id")
+  store      Store?    @relation(fields: [storeId], references: [id], onDelete: SetNull)
   payload    Json
   result     Json?
   expiresAt  DateTime  @map("expires_at")
   consumedAt DateTime? @map("consumed_at")
   createdAt  DateTime  @default(now()) @map("created_at")
 
+  @@index([storeId])
   @@index([expiresAt])
   // Open-scan partial index (staff_id, created_at DESC) WHERE consumed_at IS NULL
   // lives only in migration 20261209183000_platform_page_load_indexes.

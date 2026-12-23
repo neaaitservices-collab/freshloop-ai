@@ -13,6 +13,8 @@ import { excludeVolumetricScrapFromStock, InventoryLedgerError } from '@/lib/dom
 import { planBatchReceiptLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { getDefaultParCasesForStore } from '@/lib/domains/stores/storeSettingsForStore';
 import { DEFAULT_PAR_CASES, normalizeParCases } from '@/lib/domains/inventory/parLevel';
 import {
   normalizeProductNameForMatch,
@@ -297,10 +299,12 @@ export async function postInvoiceReceiptBatch(
 
   const skus = [...new Set(work.map((line) => skuOf(line.post)).filter((sku): sku is string => Boolean(sku)))];
   const supplierId = actor.supplierId?.trim() ?? '';
-  const [catalogRows, departmentRefs, setting, codeLinks] = await Promise.all([
+  const defaultParCases = await getDefaultParCasesForStore(
+    (await getOperationalStoreForRequest()).storeId
+  );
+  const [catalogRows, departmentRefs, codeLinks] = await Promise.all([
     tx.product.findMany({ where: { isManufactured: false }, select: { id: true, name: true } }),
     loadDepartmentWriteRefs(tx),
-    tx.storeSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultParCases: true } }),
     supplierId && skus.length
       ? tx.supplierProductMatch
           .findMany({
@@ -318,7 +322,7 @@ export async function postInvoiceReceiptBatch(
   for (const link of codeLinks) {
     if (purchasable.has(link.productId)) byCode.set(link.matchKey, link.productId);
   }
-  const parCases = normalizeParCases(setting?.defaultParCases ?? DEFAULT_PAR_CASES);
+  const parCases = normalizeParCases(defaultParCases ?? DEFAULT_PAR_CASES);
   const label = supplierLabel(actor.supplierName);
   const knownDepartmentCodes = activeReceivingDepartmentCodes(departmentRefs);
   const creates = new Map<string, Prisma.ProductCreateManyInput>();

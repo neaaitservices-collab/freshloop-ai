@@ -1,7 +1,7 @@
 import { Department } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { prisma } from '@/lib/db/prisma';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
 import { bulkCreatePosCatalogForStore } from '@/lib/domains/pos/catalogBulkCreate';
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
     if (!connection) {
       return NextResponse.json({ success: false, error: 'Square is not connected.' }, { status: 400 });
     }
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     const fallbackDepartment = body.fallbackDepartment ?? Department.UNCATEGORIZED;
 
     const activeProducts = await prisma.product.count({

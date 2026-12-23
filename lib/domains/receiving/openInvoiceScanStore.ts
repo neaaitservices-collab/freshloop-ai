@@ -5,6 +5,11 @@ import {
   pickOpenInvoiceScan,
   type RestoredInvoiceScan,
 } from '@/lib/domains/receiving/openInvoiceScan';
+import {
+  draftStoreWhere,
+  draftVisibleInOperationalStore,
+  loadOperationalDraftScope,
+} from '@/lib/domains/receiving/invoiceDraftStoreScope';
 
 /** Open scan for this clerk, or null when the table cannot be read. */
 export async function loadOpenInvoiceScan(
@@ -12,8 +17,12 @@ export async function loadOpenInvoiceScan(
   now = new Date()
 ): Promise<RestoredInvoiceScan | null> {
   try {
+    const scope = await loadOperationalDraftScope();
+    const storeFilter = draftStoreWhere(scope);
     const rows = await prisma.invoiceOcrDraft.findMany({
-      where: { staffId, consumedAt: null },
+      where: storeFilter
+        ? { staffId, consumedAt: null, AND: [storeFilter] }
+        : { staffId, consumedAt: null },
       orderBy: { createdAt: 'desc' },
       take: 1,
       select: {
@@ -43,16 +52,24 @@ export async function discardOpenInvoiceScan(
 ): Promise<DiscardOpenScanResult> {
   const id = draftId.trim();
   if (!id) return { ok: false, status: 404 };
+  const scope = await loadOperationalDraftScope();
+  const storeFilter = draftStoreWhere(scope);
   const marked = await prisma.invoiceOcrDraft.updateMany({
-    where: { id, staffId, consumedAt: null },
+    where: storeFilter
+      ? { id, staffId, consumedAt: null, AND: [storeFilter] }
+      : { id, staffId, consumedAt: null },
     data: { consumedAt: now },
   });
   if (marked.count === 0) {
     const existing = await prisma.invoiceOcrDraft.findFirst({
       where: { id, staffId },
-      select: { id: true },
+      select: { id: true, storeId: true, consumedAt: true },
     });
-    return existing ? { ok: false, status: 409 } : { ok: false, status: 404 };
+    if (!existing) return { ok: false, status: 404 };
+    if (!draftVisibleInOperationalStore(existing.storeId, scope)) {
+      return { ok: false, status: 404 };
+    }
+    return { ok: false, status: 409 };
   }
   return { ok: true };
 }

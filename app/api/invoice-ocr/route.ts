@@ -36,6 +36,10 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingStaff } from '@/lib/auth/guardRoute';
 import { gateStoredOcrDraft } from '@/lib/domains/receiving/sampleReceivingGuard';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import {
+  draftVisibleInOperationalStore,
+  loadOperationalDraftScope,
+} from '@/lib/domains/receiving/invoiceDraftStoreScope';
 import { fuzzyCandidatesNeedCheck } from '@/lib/domains/receiving/invoiceLineReview';
 import {
   loadActiveSupplierProductLinksForVendor,
@@ -947,17 +951,26 @@ export async function POST(req: NextRequest) {
       const resolveBody = invoiceOcrResolveBodySchema.parse(rawBody);
       actorId = actor.id;
       const actorIsManager = canPostReceiving(actor.role);
+      const draftScope = await loadOperationalDraftScope();
       const saved = await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<
-          Array<{ id: string; payload: OcrDraftPayload; expires_at: Date; consumed_at: Date | null }>
+          Array<{
+            id: string;
+            store_id: string | null;
+            payload: OcrDraftPayload;
+            expires_at: Date;
+            consumed_at: Date | null;
+          }>
         >`
-          SELECT id, payload, expires_at, consumed_at
+          SELECT id, store_id, payload, expires_at, consumed_at
           FROM invoice_ocr_drafts
           WHERE id = ${resolveBody.draftId}
           FOR UPDATE
         `;
         const row = rows[0];
-        if (!row) return { kind: 'missing' as const };
+        if (!row || !draftVisibleInOperationalStore(row.store_id, draftScope)) {
+          return { kind: 'missing' as const };
+        }
         if (row.consumed_at) return { kind: 'consumed' as const };
         const next = applyOcrDraftResolutions(row.payload, resolveBody.resolutions, {
           actorIsManager,
@@ -1007,16 +1020,19 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
+      const draftScope = await loadOperationalDraftScope();
       const draft = await prisma.invoiceOcrDraft.findUnique({ where: { id: commitBody.draftId } });
+      const draftAllowed =
+        draft && draftVisibleInOperationalStore(draft.storeId, draftScope) ? draft : null;
       const gate = gateStoredOcrDraft(
-        draft
+        draftAllowed
           ? {
-              expiresAt: draft.expiresAt,
-              payload: draft.payload as unknown as OcrDraftPayload,
+              expiresAt: draftAllowed.expiresAt,
+              payload: draftAllowed.payload as unknown as OcrDraftPayload,
             }
           : null
       );
-      if (!gate.ok || !draft) {
+      if (!gate.ok || !draftAllowed) {
         return NextResponse.json(
           {
             success: false,
@@ -1027,7 +1043,7 @@ export async function POST(req: NextRequest) {
       }
       const actorIsManager = canPostReceiving(actor.role);
       const managerPriceOverride = actorIsManager && commitBody.manualReviewOverride === true;
-      const storedPayload = draft.payload as unknown as OcrDraftPayload;
+      const storedPayload = draftAllowed.payload as unknown as OcrDraftPayload;
       const payload = commitBody.resolutions
         ? applyOcrDraftResolutions(storedPayload, commitBody.resolutions, {
             actorIsManager,
@@ -1040,7 +1056,7 @@ export async function POST(req: NextRequest) {
       });
       if (blockers.length > 0) {
         await prisma.invoiceOcrDraft.update({
-          where: { id: draft.id },
+          where: { id: draftAllowed.id },
           data: { payload: payload as unknown as Prisma.InputJsonValue },
         });
         return NextResponse.json(
@@ -1049,12 +1065,12 @@ export async function POST(req: NextRequest) {
         );
       }
       referenceId = payload.invoiceNumber;
-      if (draft.consumedAt) {
+      if (draftAllowed.consumedAt) {
         return NextResponse.json({
           success: true,
           committed: true,
           idempotent: true,
-          result: draft.result,
+          result: draftAllowed.result,
           timestamp: new Date().toISOString(),
         });
       }
@@ -1096,7 +1112,7 @@ export async function POST(req: NextRequest) {
           ...(managerPriceOverride
             ? { priceOverrideAuditNote: commitBody.priceOverrideAuditNote }
             : {}),
-          draftId: draft.id,
+          draftId: draftAllowed.id,
         });
       } catch (error) {
         if (error instanceof InventoryLedgerError) {

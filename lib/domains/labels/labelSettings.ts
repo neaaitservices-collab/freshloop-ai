@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db/prisma';
 import { resolveInventoryStoreId } from '@/lib/domains/manufacturing/prepIngredientOptions';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import {
   DEFAULT_STORE_LABEL_SETTINGS,
   type StoreLabelSettings,
@@ -14,6 +15,14 @@ let cached: { at: number; storeId: string; value: Promise<StoreLabelSettings> } 
 
 export function invalidateLabelSettingsCache(): void {
   cached = null;
+}
+
+async function resolveLabelStoreId(): Promise<string | null> {
+  const scope = await getOperationalStoreForRequest();
+  if (!scope.multiStore) {
+    return resolveInventoryStoreId();
+  }
+  return scope.storeId || null;
 }
 
 async function loadForStore(storeId: string): Promise<StoreLabelSettings> {
@@ -42,7 +51,7 @@ export async function getStoreLabelSettingsForClient(): Promise<StoreLabelSettin
 }
 
 export async function getStoreLabelSettings(): Promise<StoreLabelSettings | null> {
-  const storeId = await resolveInventoryStoreId();
+  const storeId = await resolveLabelStoreId();
   if (!storeId) return null;
 
   const now = Date.now();
@@ -57,7 +66,7 @@ export async function getStoreLabelSettings(): Promise<StoreLabelSettings | null
 export async function saveStoreLabelSettings(
   patch: StoreLabelSettings
 ): Promise<StoreLabelSettingsResponse | null> {
-  const storeId = await resolveInventoryStoreId();
+  const storeId = await resolveLabelStoreId();
   if (!storeId) return null;
 
   const existing = await prisma.labelSetting.findUnique({
@@ -96,7 +105,7 @@ export async function saveStoreLabelSettings(
 export async function updateStoreLogoPath(
   logoPath: string | null
 ): Promise<StoreLabelSettingsResponse | null> {
-  const storeId = await resolveInventoryStoreId();
+  const storeId = await resolveLabelStoreId();
   if (!storeId) return null;
 
   await prisma.labelSetting.upsert({

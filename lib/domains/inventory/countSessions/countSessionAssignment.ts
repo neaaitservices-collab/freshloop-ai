@@ -1,7 +1,12 @@
 import type { InventoryLocation } from '@prisma/client';
 import { effectiveScopeDepartment } from '@/lib/domains/inventory/countSessions/countDepartmentScope';
 import { prisma } from '@/lib/db/prisma';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import {
+  assertCountAssigneesInStore,
+  assertCountSessionInStore,
+  countStoreIdForRequest,
+  getCountStoreScope,
+} from '@/lib/domains/stores/countStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
@@ -34,9 +39,11 @@ export async function validateAssignedStaffIds(ids?: readonly string[]): Promise
   }
   if (normalized.length === 0) return [];
 
+  const scope = await getCountStoreScope();
+
   const rows = await prisma.user.findMany({
     where: { id: { in: normalized } },
-    select: { id: true, role: true, deactivatedAt: true },
+    select: { id: true, role: true, deactivatedAt: true, storeId: true },
   });
   const byId = new Map(rows.map((row) => [row.id, row]));
   for (const id of normalized) {
@@ -53,6 +60,7 @@ export async function validateAssignedStaffIds(ids?: readonly string[]): Promise
       );
     }
   }
+  await assertCountAssigneesInStore(normalized, scope);
   return normalized;
 }
 
@@ -83,14 +91,16 @@ export async function assertCountSessionAccessById(input: {
   actorId: string;
   role: RoleName;
 }): Promise<void> {
-  if (canManageInventory(input.role)) return;
   const row = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
-    select: { assignedStaffIds: true },
+    select: { assignedStaffIds: true, storeId: true },
   });
   if (!row) {
     throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
   }
+  const scope = await getCountStoreScope();
+  assertCountSessionInStore(row.storeId, scope);
+  if (canManageInventory(input.role)) return;
   assertCountSessionAccess({
     role: input.role,
     actorId: input.actorId,
@@ -116,7 +126,7 @@ export async function assignCountSessionStaff(input: {
   assignedStaffIds?: readonly string[];
 }): Promise<CountSessionSummary> {
   const validated = await validateAssignedStaffIds(input.assignedStaffIds);
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const existing = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
     include: { _count: { select: { lines: true } } },
@@ -165,7 +175,7 @@ export async function listAssignedDraftSessions(input: {
   actorId: string;
   role: RoleName;
 }): Promise<AssignedDraftSession[]> {
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const where = canManageInventory(input.role)
     ? { storeId, status: 'DRAFT' as const }
   : {

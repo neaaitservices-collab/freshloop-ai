@@ -1,7 +1,7 @@
 import { CountSessionStatus, InventoryLocation } from '@prisma/client';
 import { effectiveScopeDepartment } from '@/lib/domains/inventory/countSessions/countDepartmentScope';
 import { prisma } from '@/lib/db/prisma';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { countStoreIdForRequest, getCountStoreScope } from '@/lib/domains/stores/countStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 
@@ -43,7 +43,8 @@ export async function reopenCountSession(input: {
   actorId: string;
 }): Promise<CountSessionSummary> {
   void input.actorId;
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
+  const scope = await getCountStoreScope();
   return prisma.$transaction(async (tx) => {
     const session = await tx.countSession.findUnique({
       where: { id: input.sessionId },
@@ -53,6 +54,9 @@ export async function reopenCountSession(input: {
       throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
     }
     if (session.storeId !== storeId) {
+      if (scope.multiStore) {
+        throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
+      }
       throw new InventoryLedgerError('That count session is outside this store.', 'STORE_SCOPE', 403);
     }
     if (session.status !== 'SUBMITTED') {

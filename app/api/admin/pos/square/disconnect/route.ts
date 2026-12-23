@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAdminStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { prisma } from '@/lib/db/prisma';
 import {
   clearSquareConnection,
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
 export async function POST() {
   try {
     await requireAdminStaff();
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     const connection = await getStoreSquareConnection(storeId);
     if (connection?.encryptedAccessToken) {
       try {

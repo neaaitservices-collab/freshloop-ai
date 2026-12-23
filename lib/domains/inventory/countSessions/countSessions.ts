@@ -9,7 +9,12 @@ import {
   loadCountDepartmentRefs,
 } from '@/lib/domains/inventory/countSessions/countDepartmentScopeDb';
 import { prisma } from '@/lib/db/prisma';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import {
+  assertCountSessionInStore,
+  countStoreIdForRequest,
+  getCountStoreScope,
+} from '@/lib/domains/stores/countStoreScope';
+import { getCountVarianceThresholdsForStore } from '@/lib/domains/stores/storeSettingsForStore';
 import {
   getMovingAverageCost,
   InventoryLedgerError,
@@ -127,6 +132,8 @@ async function loadSessionOrThrow(sessionId: string) {
   if (!session) {
     throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
   }
+  const scope = await getCountStoreScope();
+  assertCountSessionInStore(session.storeId, scope);
   return session;
 }
 
@@ -201,7 +208,7 @@ export async function createCountSession(input: {
   }
   if (input.scopeLocation) assertCountLocation(input.scopeLocation);
   const assignedStaffIds = await validateAssignedStaffIds(input.assignedStaffIds);
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const scopeDepartment = input.scopeDepartment ?? null;
   const match = await findLinkableCountRequest({ storeId, scopeDepartment: scopeDepartment });
   if (match && !input.scopeLocation && Boolean(scopeDepartment)) {
@@ -251,7 +258,7 @@ export async function listCountSessions(
   limit = 40,
   viewer?: { actorId: string; role: RoleName }
 ): Promise<CountSessionSummary[]> {
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
   const staffFilter =
     viewer && !canManageInventory(viewer.role)
       ? {
@@ -386,17 +393,8 @@ export async function getCountSessionReview(sessionId: string): Promise<{
   session: CountSessionSummary;
   lines: CountReviewLine[];
 }> {
-  const [detail, setting] = await Promise.all([
-    getCountSessionDetail({ sessionId, hideExpected: false }),
-    prisma.storeSetting.findFirst({
-      orderBy: { updatedAt: 'desc' },
-      select: { countVarianceThresholdPct: true, countVarianceThresholdCad: true },
-    }),
-  ]);
-  const thresholds = {
-    thresholdPct: setting?.countVarianceThresholdPct ?? 10,
-    thresholdCad: setting?.countVarianceThresholdCad ?? 25,
-  };
+  const detail = await getCountSessionDetail({ sessionId, hideExpected: false });
+  const thresholds = await getCountVarianceThresholdsForStore(detail.session.storeId);
   const lineViews = detail.lines as CountLineView[];
   const lines =
     detail.session.scopeLocation == null
@@ -467,7 +465,8 @@ export async function deleteCountSession(input: {
   actorId: string;
 }): Promise<void> {
   void input.actorId;
-  const storeId = await callerStoreId(prisma);
+  const storeId = await countStoreIdForRequest();
+  const scope = await getCountStoreScope();
   await prisma.$transaction(async (tx) => {
     const session = await tx.countSession.findUnique({
       where: { id: input.sessionId },
@@ -477,6 +476,9 @@ export async function deleteCountSession(input: {
       throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
     }
     if (session.storeId !== storeId) {
+      if (scope.multiStore) {
+        throw new InventoryLedgerError('Count session not found.', 'COUNT_SESSION_NOT_FOUND', 404);
+      }
       throw new InventoryLedgerError(
         'That count session is outside this store.',
         'STORE_SCOPE',

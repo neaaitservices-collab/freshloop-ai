@@ -17,6 +17,11 @@ import {
 } from '@/lib/domains/suppliers/priceChangeThreshold';
 import { getCountReportEmail, saveCountReportEmail } from '@/lib/domains/stats/countReportEmail';
 import { getFefoExpiryGraceDays, saveFefoExpiryGraceDays } from '@/lib/domains/stats/fefoExpiryGraceDays';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import {
+  getOperationalStoreSettings,
+  upsertStoreSettingForStore,
+} from '@/lib/domains/stores/storeSettingsForStore';
 
 export type { PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
 export { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettingsDefaults';
@@ -92,11 +97,16 @@ const platformSettingsCache = new Map<
 const PLATFORM_SETTINGS_CACHE_MS = 30_000;
 
 async function loadPlatformSettings(): Promise<PlatformSettings> {
+  const scope = await getOperationalStoreForRequest();
+  const settingsRow =
+    scope.multiStore && !scope.isDefaultStore
+      ? getOperationalStoreSettings(scope)
+      : findLatestStoreSetting();
   const [row, priceChangeThresholdPct, countReportEmail, fefoExpiryGraceDays] = await Promise.all([
-    findLatestStoreSetting(),
+    settingsRow,
     getPriceChangeThresholdPct(),
-    getCountReportEmail(),
-    getFefoExpiryGraceDays(),
+    getCountReportEmail(undefined, scope),
+    getFefoExpiryGraceDays(undefined, scope),
   ]);
   if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct, countReportEmail, fefoExpiryGraceDays };
   return {
@@ -115,10 +125,12 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
   };
 }
 
-export function getPlatformSettings(options?: LedgerReadOptions): Promise<PlatformSettings> {
+export async function getPlatformSettings(options?: LedgerReadOptions): Promise<PlatformSettings> {
+  const scope = await getOperationalStoreForRequest();
+  const cacheKey = scope.multiStore ? `platform-settings:${scope.storeId}` : 'platform-settings';
   return rememberLedgerRead(
     platformSettingsCache,
-    'platform-settings',
+    cacheKey,
     PLATFORM_SETTINGS_CACHE_MS,
     loadPlatformSettings,
     options
@@ -126,7 +138,11 @@ export function getPlatformSettings(options?: LedgerReadOptions): Promise<Platfo
 }
 
 export async function savePlatformSettings(settings: PlatformSettings): Promise<PlatformSettings> {
-  const existing = await findLatestStoreSetting();
+  const scope = await getOperationalStoreForRequest();
+  const existing =
+    scope.multiStore && !scope.isDefaultStore
+      ? await getOperationalStoreSettings(scope)
+      : await findLatestStoreSetting();
   const previousDefaultParCases =
     existing?.defaultParCases ?? PLATFORM_DEFAULTS.defaultParCases;
   const nextDefaultParCases = Math.round(settings.defaultParCases);
@@ -145,23 +161,33 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     ...data,
     priceChangeThresholdPct: settings.priceChangeThresholdPct,
   };
-  const write = (payload: typeof data | typeof withThreshold) =>
-    existing
-      ? prisma.storeSetting.update({
-          where: { id: existing.id },
-          data: payload,
-          select: storeSettingSafeSelect,
-        })
-      : prisma.storeSetting.create({ data: payload, select: storeSettingSafeSelect });
   let saved;
-  try {
-    saved = await write(withThreshold);
-  } catch (error) {
-    if (!isMissingPriceChangeColumn(error)) throw error;
-    saved = await write(data);
+  if (scope.multiStore && !scope.isDefaultStore) {
+    try {
+      saved = await upsertStoreSettingForStore(scope.storeId, withThreshold, scope);
+    } catch (error) {
+      if (!isMissingPriceChangeColumn(error)) throw error;
+      saved = await upsertStoreSettingForStore(scope.storeId, data, scope);
+    }
+  } else {
+    const write = (payload: typeof data | typeof withThreshold) =>
+      existing
+        ? prisma.storeSetting.update({
+            where: { id: existing.id },
+            data: payload,
+            select: storeSettingSafeSelect,
+          })
+        : prisma.storeSetting.create({ data: payload, select: storeSettingSafeSelect });
+    try {
+      saved = await write(withThreshold);
+    } catch (error) {
+      if (!isMissingPriceChangeColumn(error)) throw error;
+      saved = await write(data);
+    }
   }
 
-  if (nextDefaultParCases !== previousDefaultParCases) {
+  const mayRewriteParCases = !scope.multiStore || scope.isDefaultStore;
+  if (mayRewriteParCases && nextDefaultParCases !== previousDefaultParCases) {
     await prisma.product.updateMany({
       where: {
         isManufactured: false,
@@ -192,7 +218,7 @@ export async function savePlatformSettings(settings: PlatformSettings): Promise<
     costGuardrailVariancePct: saved.costGuardrailVariancePct,
     priceChangeThresholdPct: await getPriceChangeThresholdPct(),
     defaultParCases: saved.defaultParCases,
-    countReportEmail: await getCountReportEmail(),
-    fefoExpiryGraceDays: await getFefoExpiryGraceDays(),
+    countReportEmail: await getCountReportEmail(undefined, scope),
+    fefoExpiryGraceDays: await getFefoExpiryGraceDays(undefined, scope),
   };
 }
