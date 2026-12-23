@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
@@ -1119,6 +1120,7 @@ export async function commitInvoiceOcrReceipts(input: {
           } else {
             const invoice = await tx.vendorInvoice.create({
               data: {
+                storeId: (await storeIdForWrite()) ?? undefined,
                 vendorName: meta.vendorName,
                 supplierId,
                 invoiceNumber: duplicate.storedInvoiceNumber,

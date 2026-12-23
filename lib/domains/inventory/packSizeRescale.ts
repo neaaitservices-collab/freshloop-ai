@@ -1,3 +1,4 @@
+import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
 import { InventoryLocation, Prisma, TransactionType } from '@prisma/client';
 import { getCurrentStock } from '@/lib/domains/inventory/ledger';
 import type { LotTx } from '@/lib/domains/inventory/lots';
@@ -123,6 +124,7 @@ export async function rescaleOnHandForPackChange(
   if (delta > 0) {
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         ...shared,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation: InventoryLocation.Retail_Floor,
@@ -131,6 +133,7 @@ export async function rescaleOnHandForPackChange(
   } else {
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         ...shared,
         fromLocation: InventoryLocation.Retail_Floor,
         toLocation: InventoryLocation.Waste_Bin,

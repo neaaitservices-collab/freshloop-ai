@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { computeBundleDealEconomics } from '@/lib/domains/pricing/bundleDealEconomics';
 import type { FloorBundlePromoView } from '@/lib/domains/pricing/floorBundlePromoTypes';
 
@@ -94,6 +95,7 @@ export async function upsertFloorBundlePromo(input: {
 
   const row = await prisma.floorBundlePromo.create({
     data: {
+      storeId: (await storeIdForWrite()) ?? undefined,
       productId: input.productId,
       minUnits,
       bundlePrice,

@@ -12,6 +12,7 @@ import {
 import { excludeVolumetricScrapFromStock, InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { planBatchReceiptLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import type { LotTx } from '@/lib/domains/inventory/lots';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { DEFAULT_PAR_CASES, normalizeParCases } from '@/lib/domains/inventory/parLevel';
 import {
   normalizeProductNameForMatch,
@@ -457,6 +458,7 @@ export async function postInvoiceReceiptBatch(
 
   const staffId = actor.staffId.trim() || 'staff-receiver-01';
   const now = Date.now();
+  const stampedStoreId = (await storeIdForWrite()) ?? undefined;
   const transactionRows = work.map((line) => {
     const product = productFor(line.index);
     const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
@@ -467,6 +469,7 @@ export async function postInvoiceReceiptBatch(
     });
     const casesReceived = Number(line.post.casesReceived.toFixed(6));
     return {
+      storeId: stampedStoreId,
       productId: product.id,
       staffId,
       qtyChange: line.unitsAdded,
@@ -545,6 +548,7 @@ export async function postInvoiceReceiptBatch(
             ? Number((casesReceived * (lotQtyRemaining / line.unitsAdded)).toFixed(6))
             : 0;
       return {
+        storeId: stampedStoreId,
         productId: product.id,
         location: InventoryLocation.Retail_Floor,
         qtyRemaining: lotQtyRemaining,
@@ -564,6 +568,7 @@ export async function postInvoiceReceiptBatch(
           const product = productFor(line.index);
           const referenceId = `recv:${line.deliveryId}`;
           return {
+            storeId: stampedStoreId,
             id: line.deliveryId,
             payloadHash: line.hash,
             itemName: line.post.itemName,

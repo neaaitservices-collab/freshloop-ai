@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/db/prisma';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { PURCHASE_ORDER_OPEN_WINDOW_MS, purchaseOrderCycleIsOpen } from '@/components/features/orders/supplierMail';
 import {
   coveredApprovedOrderIds,
@@ -166,7 +167,7 @@ export async function findOpenPurchaseOrder(
 /** Insert unless this supplier and lineKey already exist. A conflict does not throw. */
 async function insertLine(db: OrderTx, data: Prisma.PurchaseOrderEmailCreateManyInput): Promise<boolean> {
   const created = await db.purchaseOrderEmail.createMany({
-    data: [data],
+    data: [{ ...data, storeId: (await storeIdForWrite()) ?? data.storeId ?? undefined }],
     skipDuplicates: true,
   });
   return created.count === 1;

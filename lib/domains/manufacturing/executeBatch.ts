@@ -1,3 +1,4 @@
+import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
 import type { Department, InventoryTransaction, Prisma, TransactionType, UnitType } from '@prisma/client';
 import { InventoryLocation, ManufacturingOperationStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
@@ -715,7 +716,8 @@ export async function executeManufacturingBatch(
         }
       } else {
         await tx.manufacturingOperation.create({
-          data: { id: operationId, ...operationWrite },
+          data: {
+            storeId: (await storeIdForWrite()) ?? undefined, id: operationId, ...operationWrite },
         });
       }
 
@@ -770,6 +772,7 @@ export async function executeManufacturingBatch(
         ingredientRows.push(
           await tx.inventoryTransaction.create({
             data: {
+              storeId: (await storeIdForWrite()) ?? undefined,
               productId: item.ingredientProductId,
               staffId,
               qtyChange: -sellableQty,
@@ -821,6 +824,7 @@ export async function executeManufacturingBatch(
       );
       const outputRow = await tx.inventoryTransaction.create({
         data: {
+          storeId: (await storeIdForWrite()) ?? undefined,
           productId: recipeForBatch.outputProductId,
           staffId,
           qtyChange: outputSellableQty,

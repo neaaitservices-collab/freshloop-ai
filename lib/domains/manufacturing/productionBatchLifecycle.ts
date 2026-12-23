@@ -1,3 +1,4 @@
+import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
 import { ManufacturingOperationStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -36,6 +37,7 @@ export async function startProductionBatch(input: {
   try {
     const row = await prisma.manufacturingOperation.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         id: operationId,
         payloadHash: '',
         batchReferenceId,
@@ -168,13 +170,30 @@ export async function voidProductionBatch(operationId: string, staffId: string):
         referenceId,
         transactionType: { in: ['Production_Consume', 'Production_Output'] },
       },
+      select: {
+        productId: true,
+        qtyChange: true,
+        qtyCases: true,
+        snapshotPackSize: true,
+        snapshotPackUnit: true,
+        snapshotYieldMultiplier: true,
+        snapshotSplitFactor: true,
+        snapshotSellablePerCase: true,
+        transactionType: true,
+        fromLocation: true,
+        toLocation: true,
+        unitCostAtTime: true,
+        storeId: true,
+      },
     });
     if (originals.length === 0) {
       throw new InventoryLedgerError('Batch ledger rows were not found.', 'MFG_VOID_FAILED', 409);
     }
+    const fallbackStoreId = (await storeIdForWrite()) ?? undefined;
     for (const line of originals) {
       await tx.inventoryTransaction.create({
         data: {
+          storeId: line.storeId ?? fallbackStoreId,
           productId: line.productId,
           staffId: staffId.trim(),
           qtyChange: -line.qtyChange,

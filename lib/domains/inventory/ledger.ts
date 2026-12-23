@@ -1,3 +1,4 @@
+import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
 import {
   Prisma,
   PrismaClient,
@@ -681,6 +682,7 @@ export async function executeBundleSale(
         rows.push(
           await tx.inventoryTransaction.create({
             data: {
+              storeId: (await storeIdForWrite()) ?? undefined,
               productId: plan.productId,
               staffId,
               qtyChange: -Math.abs(plan.qtyToDeduct),
@@ -1067,6 +1069,7 @@ export async function transferOnHandForCatalogMerge(
 
     const outTx = await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: input.sourceProductId,
         staffId: input.staffId,
         qtyChange: -sliceQty,
@@ -1094,6 +1097,7 @@ export async function transferOnHandForCatalogMerge(
 
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: input.primaryProductId,
         staffId: input.staffId,
         qtyChange: sliceQty,
