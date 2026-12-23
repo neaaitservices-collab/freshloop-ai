@@ -132,7 +132,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         productId: item.productId,
         quantity: item.quantity,
         unit: parsedUnit,
-        yieldPctOverride: item.yieldPctOverride ?? null,
+        yieldPctOverride: item.yieldPctOverride,
       };
     });
 
