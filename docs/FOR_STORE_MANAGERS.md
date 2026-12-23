@@ -24,7 +24,7 @@ Everything important is tied to an **inventory ledger**: each receive, move, sal
 |---------------|-----------|-------------|-----------------------------|
 | **ADMIN** | Admin | `/admin` | Receive, Suppliers, Inventory, Production, Orders, Admin |
 | **STORE_MANAGER** | Admin | `/admin` | Same as Admin (dashboard); some actions are Admin-only (see below) |
-| **INVENTORY_MANAGER** | Profile | `/inventory` | Receive, Inventory (as **Stock**), Orders, Profile |
+| **INVENTORY_MANAGER** | Profile | `/inventory` | Receive, Inventory, Orders, Profile |
 | **RECEIVING_CLERK** | Profile | `/receive` | Receive, Inventory (as **Stock**), Profile |
 | **FLOOR_STAFF** | Profile | `/inventory/floor` | Floor, Profile |
 | **DELI_CHEF** | Profile | `/production` | Production, Profile |
@@ -68,7 +68,7 @@ Use **Admin → Store settings** (`/admin/settings`) as the control panel. Store
 ### Catalog & item settings
 
 - Item master on **Inventory** — barcode, department, yield %, pricing, lots/FEFO dates, markdown, moves.
-- **Duplicate SKU workflow** — When the catalog flags duplicates: **Keep separate** or **Merge** (managers + inventory manager can merge; some dismissals are **Admin only**).
+- **Duplicate SKU workflow** — (**Admin only**: review, Keep separate, and Merge).
 
 ### Suppliers & price lists (`/admin/suppliers`)
 
@@ -142,11 +142,11 @@ Use **Admin → Store settings** (`/admin/settings`) as the control panel. Store
 
 ### INVENTORY_MANAGER — First login → Day 1 → Ongoing
 
-**First login:** Home is `/inventory` (**Stock** in nav). Confirm you can **post receiving** and open **Orders**.
+**First login:** Home is `/inventory` (**Inventory** in nav). Confirm you can **post receiving** and open **Orders**.
 
 **Day 1:** Pair with receiving: clerk stages scans, you **post** receipts. Learn blind **counts** for your departments.
 
-**Daily / weekly:** Post or audit receives; maintain stock levels and transfers on **Inventory**; run **buy list** on Orders; lead count **submit/approve**; merge catalog duplicates when flagged.
+**Daily / weekly:** Post or audit receives; maintain stock levels and transfers on **Inventory**; run **buy list** on Orders; lead count **submit/approve**.
 
 ---
 
@@ -257,4 +257,4 @@ AI drafts data; **people confirm** before ledger writes.
 | Orders | `/orders` |
 | Profile (non-managers) | `/profile` |
 
-Legacy paths **`/operations`** and **`/kitchen`** are not used; production lives at **`/production`**.
+Legacy URLs **`/operations`** and **`/kitchen`** still redirect to **`/production`**; use **Production** in navigation for day-to-day work.
