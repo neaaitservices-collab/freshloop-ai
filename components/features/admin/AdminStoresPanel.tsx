@@ -118,14 +118,6 @@ export function AdminStoresPanel() {
                 />
                 Has retail floor
               </label>
-              <label className="inline-flex min-h-9 items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={store.canTransferOut}
-                  onChange={(e) => void patchStore(store.id, { canTransferOut: e.target.checked })}
-                />
-                Can transfer out
-              </label>
             </div>
           </li>
         ))}
@@ -161,14 +153,6 @@ export function AdminStoresPanel() {
               onChange={(e) => setDraft((d) => ({ ...d, hasRetailFloor: e.target.checked }))}
             />
             Has retail floor
-          </label>
-          <label className="inline-flex min-h-9 items-center gap-2 text-slate-200">
-            <input
-              type="checkbox"
-              checked={draft.canTransferOut}
-              onChange={(e) => setDraft((d) => ({ ...d, canTransferOut: e.target.checked }))}
-            />
-            Can transfer out
           </label>
         </div>
         <button
