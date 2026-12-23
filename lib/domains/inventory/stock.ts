@@ -12,6 +12,7 @@ import {
 } from '@/lib/domains/inventory/ledger';
 import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
+import { normalizeYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 import {
   DEFAULT_PAR_CASES,
   normalizeParCases,
@@ -202,6 +203,8 @@ export interface StockLevel {
   yieldMultiplier?: number;
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
+  /** Catalog prep/trim yield for recipes. Floor counts stay AP. */
+  yieldPct?: number;
   unitCost: number;
   /** Shopper-facing units on `Retail_Floor`. */
   onHand: number;
@@ -487,6 +490,7 @@ export function buildStockLevel(input: {
   yieldMultiplier?: number | null;
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
+  yieldPct?: number | null;
   unitCost: number | null;
   onHand: number;
   /** Ignored for display; cases are derived from unit on-hand ÷ pack size. */
@@ -579,6 +583,10 @@ export function buildStockLevel(input: {
         : 1,
     packMeasureUnit: input.packMeasureUnit ?? null,
     yieldMeasureUnit: input.yieldMeasureUnit ?? null,
+    yieldPct:
+      input.yieldPct != null && Number.isFinite(input.yieldPct) && input.yieldPct > 0
+        ? input.yieldPct
+        : 100,
     unitCost,
     kitchenPrepQty,
     productionQty,
@@ -861,6 +869,7 @@ interface StockLevelRow {
   yieldMultiplier: number | null;
   packMeasureUnit: string | null;
   yieldMeasureUnit: string | null;
+  yieldPct: number | null;
   standardCost: number | null;
   receiveCaseCost: number | null;
   parCases: number | null;
@@ -939,6 +948,7 @@ function stockLevelFromRow(
       yieldMultiplier: row.yieldMultiplier,
       packMeasureUnit: row.packMeasureUnit,
       yieldMeasureUnit: row.yieldMeasureUnit,
+      yieldPct: row.yieldPct ?? 100,
       unitCost: row.standardCost,
       onHand,
       onHandCases: Number(row.onHandCases) || 0,
@@ -1125,6 +1135,7 @@ async function queryStockLevelRows(
         p."yield_multiplier"::float8 AS "yieldMultiplier",
         p."pack_measure_unit" AS "packMeasureUnit",
         p."yield_measure_unit" AS "yieldMeasureUnit",
+        p."yieldPct",
         p."standardCost",
         p."receive_case_cost" AS "receiveCaseCost",
         p."parCases",
@@ -1212,6 +1223,7 @@ async function queryStockLevelRows(
       p."yield_multiplier"::float8 AS "yieldMultiplier",
       p."pack_measure_unit" AS "packMeasureUnit",
       p."yield_measure_unit" AS "yieldMeasureUnit",
+      p."yieldPct",
       p."standardCost",
       p."receive_case_cost" AS "receiveCaseCost",
       p."parCases",
@@ -1316,6 +1328,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."yield_multiplier"::float8 AS "yieldMultiplier",
           p."pack_measure_unit" AS "packMeasureUnit",
           p."yield_measure_unit" AS "yieldMeasureUnit",
+          p."yieldPct",
           p."standardCost",
           p."receive_case_cost" AS "receiveCaseCost",
           p."parCases",
@@ -2002,6 +2015,7 @@ export async function updateCase(input: {
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
   confirmUnitCostChange?: boolean;
+  yieldPct?: number;
 }): Promise<StockLevel> {
   const existing = await prisma.product.findUnique({
     where: { id: input.productId },
@@ -2115,6 +2129,9 @@ export async function updateCase(input: {
         ...(standardCost !== undefined ? { standardCost } : {}),
         ...(input.caseCost !== undefined && Number.isFinite(input.caseCost) && input.caseCost >= 0
           ? { receiveCaseCost: Number(input.caseCost.toFixed(4)) }
+          : {}),
+        ...(input.yieldPct !== undefined && Number.isFinite(input.yieldPct)
+          ? { yieldPct: normalizeYieldPct(input.yieldPct) }
           : {}),
       },
     });

@@ -8,6 +8,7 @@ import {
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { isDatabaseUnreachableError } from '@/lib/domains/manufacturing/fallbackRecipes';
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
+import { normalizeYieldPct, resolveEffectiveYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 
 type IngredientSnapshot = { prepStock: number; unitCost: number };
@@ -59,6 +60,10 @@ function lineFromSnapshot(
   costSources?: {
     movingAverageCost?: number | null;
     standardCost?: number | null;
+  },
+  yieldFields?: {
+    catalogYieldPct?: number | null;
+    yieldPctOverride?: number | null;
   }
 ) {
   const snap = snapshots.get(ingredientProductId);
@@ -85,6 +90,12 @@ function lineFromSnapshot(
     availableKitchenStock: Number(stock.toFixed(2)),
     prepLocationName: prep.locationName,
     prepOnHand: prep.onHand,
+    catalogYieldPct: normalizeYieldPct(yieldFields?.catalogYieldPct),
+    yieldPctOverride: yieldFields?.yieldPctOverride ?? null,
+    effectiveYieldPct: resolveEffectiveYieldPct({
+      catalogYieldPct: yieldFields?.catalogYieldPct,
+      lineYieldPctOverride: yieldFields?.yieldPctOverride,
+    }),
   };
 }
 
@@ -175,6 +186,10 @@ function mapDbRecipesToKitchenDefinitions(
               bi.ingredientProduct.standardCost == null
                 ? null
                 : Number(bi.ingredientProduct.standardCost),
+          },
+          {
+            catalogYieldPct: bi.ingredientProduct.yieldPct,
+            yieldPctOverride: bi.yieldPctOverride,
           }
         )
       );

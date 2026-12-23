@@ -14,6 +14,7 @@ import {
 import { pricePerMeasure, sellableMeasureLabel } from '@/lib/domains/receiving/units';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
+import { PrepTrimYieldPanel } from '@/components/ui/PrepTrimYieldPanel';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
 import { cn } from '@/lib/utils/cn';
 import { formatCad } from '@/lib/utils/money';
@@ -68,6 +69,10 @@ export type PricingYieldCardProps<U extends string = string> = {
   idPrefix?: string;
   className?: string;
   children?: React.ReactNode;
+  /** Catalog Item Settings only. Receive keeps the default false. */
+  showPrepTrimYield?: boolean;
+  yieldPct?: number;
+  onYieldPctChange?: (value: number) => void;
 };
 
 /** Shared yield, unit cost, case shelf, and margin controls (receive + catalog). */
@@ -134,6 +139,9 @@ export function PricingYieldCard<U extends string>({
   idPrefix = 'pricing-yield',
   className,
   children,
+  showPrepTrimYield = false,
+  yieldPct = 100,
+  onYieldPctChange,
 }: PricingYieldCardProps<U>) {
   const pack = toPositiveNumber(packSize);
   const split = toPositiveNumber(splitFactor);
@@ -308,6 +316,15 @@ export function PricingYieldCard<U extends string>({
             unitOptions={unitOptions}
           />
         </div>
+
+        {showPrepTrimYield ? (
+          <PrepTrimYieldPanel
+            yieldPct={yieldPct}
+            apUnitCost={unitCost !== null && unitCost > 0 ? unitCost : 0}
+            onYieldPctChange={onYieldPctChange ?? (() => {})}
+            idPrefix={`${idPrefix}-prep-trim`}
+          />
+        ) : null}
 
         <div
           className={cn(

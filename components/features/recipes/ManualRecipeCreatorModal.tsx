@@ -21,6 +21,13 @@ import {
   type IngredientLineIssue,
 } from '@/lib/domains/manufacturing/bomIngredientOptions';
 import { sellableUnitsPerCase } from '@/lib/domains/receiving/yieldPricing';
+import {
+  apLineCostFromEpQty,
+  apQtyFromEpQty,
+  normalizeYieldPct,
+  resolveEffectiveYieldPct,
+  trueEpUnitCost,
+} from '@/lib/domains/manufacturing/yieldMath';
 
 function readIngredientOptions(value: unknown): BomIngredientOption[] | null {
   if (!Array.isArray(value)) return null;
@@ -47,6 +54,7 @@ function isBomIngredientOption(value: unknown): value is BomIngredientOption {
     zeroPrep?: unknown;
     inactive?: unknown;
     filtered?: unknown;
+    yieldPct?: unknown;
   };
   return (
     typeof row.id === 'string' &&
@@ -60,7 +68,8 @@ function isBomIngredientOption(value: unknown): value is BomIngredientOption {
     typeof row.inPrepStock === 'boolean' &&
     typeof row.zeroPrep === 'boolean' &&
     typeof row.inactive === 'boolean' &&
-    typeof row.filtered === 'boolean'
+    typeof row.filtered === 'boolean' &&
+    (row.yieldPct === undefined || typeof row.yieldPct === 'number')
   );
 }
 
@@ -68,6 +77,7 @@ interface IngredientLine {
   productId: string;
   quantity: number | '';
   unit: string;
+  yieldPctOverride: number | null;
 }
 
 type DbRecipePayload = {
@@ -90,7 +100,8 @@ type DbRecipePayload = {
     ingredientProductId: string;
     quantityRequired: number;
     unit?: string;
-    ingredientProduct?: { unitType?: string };
+    yieldPctOverride?: number | null;
+    ingredientProduct?: { unitType?: string; yieldPct?: number | null };
   }>;
 };
 
@@ -125,7 +136,7 @@ export function ManualRecipeCreatorModal({
   const [laborRate, setLaborRate] = useState<number | ''>(17.6);
   const [packagingCostPerUnit, setPackagingCostPerUnit] = useState<number | ''>(1);
   const [lines, setLines] = useState<IngredientLine[]>([
-    { productId: '', quantity: 1, unit: 'LBS' },
+    { productId: '', quantity: 1, unit: 'LBS', yieldPctOverride: null },
   ]);
   const linesRef = useRef(lines);
   linesRef.current = lines;
@@ -152,7 +163,12 @@ export function ManualRecipeCreatorModal({
     setProducts([]);
     setLoadingProducts(true);
 
-    const blankLine = (): IngredientLine => ({ productId: '', quantity: 1, unit: 'LBS' });
+    const blankLine = (): IngredientLine => ({
+      productId: '',
+      quantity: 1,
+      unit: 'LBS',
+      yieldPctOverride: null,
+    });
 
     if (!editRecipeId) {
       setRecipeName('');
@@ -206,6 +222,7 @@ export function ManualRecipeCreatorModal({
                     productId: line.ingredientProductId,
                     quantity: line.quantityRequired,
                     unit: line.unit ?? line.ingredientProduct?.unitType ?? 'LBS',
+                    yieldPctOverride: line.yieldPctOverride ?? null,
                   }))
                 : [blankLine()]
             );
@@ -286,7 +303,7 @@ export function ManualRecipeCreatorModal({
 
   const handleAddLine = () => {
     setQuantityIssues([]);
-    setLines((prev) => [...prev, { productId: '', quantity: 1, unit: 'LBS' }]);
+    setLines((prev) => [...prev, { productId: '', quantity: 1, unit: 'LBS', yieldPctOverride: null }]);
   };
 
   const handleRemoveLine = (index: number) => {
@@ -323,7 +340,11 @@ export function ManualRecipeCreatorModal({
     if (!line.productId || typeof line.quantity !== 'number') return acc;
     const prod = products.find((p) => p.id === line.productId);
     const unitCost = prod?.standardCost ?? 0;
-    return acc + unitCost * line.quantity;
+    const yieldPct = resolveEffectiveYieldPct({
+      catalogYieldPct: prod?.yieldPct,
+      lineYieldPctOverride: line.yieldPctOverride,
+    });
+    return acc + apLineCostFromEpQty({ epQty: line.quantity, apUnitCost: unitCost, yieldPct });
   }, 0);
 
   const yieldNum = typeof yieldPortions === 'number' ? yieldPortions : 0;
@@ -369,7 +390,12 @@ export function ManualRecipeCreatorModal({
     }
     setQuantityIssues([]);
 
-    const validIngredients: { productId: string; quantity: number; unit: string }[] = [];
+    const validIngredients: {
+      productId: string;
+      quantity: number;
+      unit: string;
+      yieldPctOverride: number | null;
+    }[] = [];
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
       const selected = optionView.lines[index];
@@ -381,6 +407,7 @@ export function ManualRecipeCreatorModal({
         productId: selected.productId,
         quantity: line.quantity,
         unit: line.unit,
+        yieldPctOverride: line.yieldPctOverride,
       });
     }
 
@@ -762,6 +789,84 @@ export function ManualRecipeCreatorModal({
                         <span className="text-xs font-bold text-slate-300">Unit</span>
                         <p className="flex min-h-11 items-center font-mono text-xs font-bold text-slate-200">
                           {chosen?.unitType ?? line.unit}
+                        </p>
+                      </div>
+
+                      <div className="sm:col-span-4 grid gap-2 rounded-lg border border-slate-800/80 bg-slate-900/40 p-2">
+                        <p className="text-xs font-semibold text-slate-400">
+                          Catalog yield: {normalizeYieldPct(chosen?.yieldPct)}%
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLines((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === index
+                                    ? {
+                                        ...row,
+                                        yieldPctOverride:
+                                          row.yieldPctOverride == null
+                                            ? normalizeYieldPct(chosen?.yieldPct)
+                                            : null,
+                                      }
+                                    : row
+                                )
+                              )
+                            }
+                            className="min-h-11 rounded-full border border-slate-700 px-3 text-xs font-bold text-slate-200"
+                          >
+                            {line.yieldPctOverride == null ? 'Override' : 'Clear override'}
+                          </button>
+                          {line.yieldPctOverride != null ? (
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              step={0.1}
+                              value={line.yieldPctOverride}
+                              aria-label={`Yield override ${index + 1}`}
+                              onChange={(event) => {
+                                const next = Number(event.target.value);
+                                setLines((prev) =>
+                                  prev.map((row, idx) =>
+                                    idx === index
+                                      ? {
+                                          ...row,
+                                          yieldPctOverride: Number.isFinite(next)
+                                            ? normalizeYieldPct(next)
+                                            : row.yieldPctOverride,
+                                        }
+                                      : row
+                                  )
+                                );
+                              }}
+                              className="min-h-11 w-24 rounded-lg border border-slate-800 bg-slate-950 px-2 font-mono text-xs tabular-nums text-slate-100"
+                            />
+                          ) : null}
+                        </div>
+                        {typeof line.quantity === 'number' && line.quantity > 0 ? (
+                          <p className="font-mono text-xs tabular-nums text-slate-300">
+                            Need {line.quantity} (EP) → Deducts{' '}
+                            {apQtyFromEpQty(
+                              line.quantity,
+                              resolveEffectiveYieldPct({
+                                catalogYieldPct: chosen?.yieldPct,
+                                lineYieldPctOverride: line.yieldPctOverride,
+                              })
+                            )}{' '}
+                            (AP)
+                          </p>
+                        ) : null}
+                        <p className="font-mono text-xs tabular-nums text-emerald-300">
+                          True EP Cost{' '}
+                          {trueEpUnitCost(
+                            chosen?.standardCost ?? 0,
+                            resolveEffectiveYieldPct({
+                              catalogYieldPct: chosen?.yieldPct,
+                              lineYieldPctOverride: line.yieldPctOverride,
+                            })
+                          ).toFixed(4)}
                         </p>
                       </div>
 

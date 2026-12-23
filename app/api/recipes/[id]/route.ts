@@ -15,6 +15,7 @@ import {
 } from '@/lib/domains/manufacturing/recipeCatalogProduct';
 import { UnitType } from '@prisma/client';
 import { bomLinesMatchSubmission, carryUnchangedBomFields } from '@/lib/domains/manufacturing/bomIngredientOptions';
+import { apLineCostFromEpQty, resolveEffectiveYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 import {
   isUnknownIngredientForeignKey,
   UNKNOWN_INGREDIENT_MESSAGE,
@@ -67,7 +68,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     const ingredientProducts = await prisma.product.findMany({
       where: { id: { in: validIngredients.map((i) => i.productId) } },
-      select: { id: true, unitType: true, standardCost: true },
+      select: { id: true, unitType: true, standardCost: true, yieldPct: true },
     });
     const ingredientById = new Map(
       ingredientProducts.map((p) => [p.id, p] as const)
@@ -76,7 +77,17 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const ingredientCost = validIngredients.reduce((sum, item) => {
       const prod = ingredientById.get(item.productId);
       const cost = prod?.standardCost && prod.standardCost > 0 ? prod.standardCost : 0;
-      return sum + cost * item.quantity;
+      return (
+        sum +
+        apLineCostFromEpQty({
+          epQty: item.quantity,
+          apUnitCost: cost,
+          yieldPct: resolveEffectiveYieldPct({
+            catalogYieldPct: prod?.yieldPct,
+            lineYieldPctOverride: item.yieldPctOverride,
+          }),
+        })
+      );
     }, 0);
 
     const laborHoursNum =
@@ -121,6 +132,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         productId: item.productId,
         quantity: item.quantity,
         unit: parsedUnit,
+        yieldPctOverride: item.yieldPctOverride ?? null,
       };
     });
 
@@ -146,6 +158,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
           unit: true,
           allowVariance: true,
           notes: true,
+          yieldPctOverride: true,
         },
       });
       const keepExistingBom = bomLinesMatchSubmission(existingBom, submittedIngredients);
@@ -174,6 +187,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
                     ingredientProductId: item.productId,
                     quantityRequired: item.quantity,
                     unit: item.unit,
+                    yieldPctOverride: item.yieldPctOverride ?? null,
                     ...(item.allowVariance !== undefined ? { allowVariance: item.allowVariance } : {}),
                     ...(item.notes !== undefined ? { notes: item.notes } : {}),
                   })),

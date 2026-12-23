@@ -170,6 +170,7 @@ export function ItemSettingsModal({
     caseRetailPrice?: number | null;
     caseCost: number;
     confirmUnitCostChange?: boolean;
+    yieldPct?: number;
   }) => Promise<StockLevel | void>;
   onUpdatePhysicalCount: (cases: number) => Promise<StockOverrideAudit | null>;
 }) {
@@ -234,6 +235,7 @@ export function ItemSettingsModal({
   const [caseCostEditing, setCaseCostEditing] = useState(false);
   const [caseCostInput, setCaseCostInput] = useState('');
   const [currentCaseFloor, setCurrentCaseFloor] = useState('');
+  const [yieldPct, setYieldPct] = useState(100);
 
   const departmentShelfName = row?.departmentName ?? departmentLabel(department);
   const departmentDefaultShelf = row?.departmentDefaultShelfLifeDays ?? null;
@@ -346,6 +348,7 @@ export function ItemSettingsModal({
     setMultiplier(String(storedMultiplier));
     setPackUnit(row.packMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType));
     setYieldUnit(row.yieldMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType));
+    setYieldPct(row.yieldPct ?? 100);
     const econ = resolvePricingEconomics({
       standardCost: row.unitCost,
       packSize: packVal,
@@ -1445,6 +1448,9 @@ export function ItemSettingsModal({
               onCustomMargin={() => {}}
               onRetailFloorPrice={onFloorPriceChange}
               idPrefix="catalog"
+              showPrepTrimYield
+              yieldPct={yieldPct}
+              onYieldPctChange={setYieldPct}
             >
               {saveBlock ? (
                 <p className="text-sm font-semibold text-amber-200" role="alert">
@@ -1459,6 +1465,7 @@ export function ItemSettingsModal({
                     setError(saveBlock);
                     return;
                   }
+                  if (!row) return;
                   const caseCostToSave =
                     caseCost > 0 ? caseCost : toNumber(caseCostInput);
                   const payload = {
@@ -1470,15 +1477,36 @@ export function ItemSettingsModal({
                     retailUnit: yieldUnit,
                     retailPrice: priceNumber,
                     caseCost: caseCostToSave,
+                    yieldPct,
                   };
                   setBusy('case');
                   setError(null);
                   void saveCatalogPricing({
-                    save: (confirmUnitCostChange) =>
-                      onSaveCase({
+                    save: async (confirmUnitCostChange) => {
+                      const saved = await onSaveCase({
                         ...payload,
                         ...(confirmUnitCostChange ? { confirmUnitCostChange: true } : {}),
-                      }),
+                      });
+                      const yieldRes = await fetch('/api/inventory/levels', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          productId: row.productId,
+                          packSize: pack,
+                          splitFactor: divisor,
+                          yieldPct,
+                        }),
+                      });
+                      const yieldJson = (await yieldRes.json()) as {
+                        success?: boolean;
+                        error?: string;
+                        level?: StockLevel;
+                      };
+                      if (!yieldRes.ok || !yieldJson.success) {
+                        throw new Error(yieldJson.error ?? 'Could not save prep / trim yield.');
+                      }
+                      return yieldJson.level ?? saved;
+                    },
                     confirm: (message) => window.confirm(message),
                   })
                     .then((saved) => {

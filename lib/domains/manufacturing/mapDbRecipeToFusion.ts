@@ -1,6 +1,7 @@
 import type { RecipeFusionResult } from '@/lib/types';
 import { computeRecipeBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import { parsePortionWeightGrams } from '@/lib/domains/labels/portionWeightGrams';
+import { apLineCostFromEpQty, resolveEffectiveYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 
 export type DbRecipeForCard = {
   id: string;
@@ -17,9 +18,26 @@ export type DbRecipeForCard = {
   outputProduct?: { department?: string | null } | null;
   bomLines?: Array<{
     quantityRequired: number;
-    ingredientProduct?: { name: string; standardCost?: number | null; department?: string | null };
+    yieldPctOverride?: number | null;
+    ingredientProduct?: {
+      name: string;
+      standardCost?: number | null;
+      department?: string | null;
+      yieldPct?: number | null;
+    };
   }>;
 };
+
+function fusionLineCost(line: NonNullable<DbRecipeForCard['bomLines']>[number]): number {
+  return apLineCostFromEpQty({
+    epQty: line.quantityRequired,
+    apUnitCost: Number(line.ingredientProduct?.standardCost ?? 0),
+    yieldPct: resolveEffectiveYieldPct({
+      catalogYieldPct: line.ingredientProduct?.yieldPct,
+      lineYieldPctOverride: line.yieldPctOverride,
+    }),
+  });
+}
 
 const FUSION_CATEGORIES: RecipeFusionResult['category'][] = [
   'Soup',
@@ -56,8 +74,7 @@ export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResul
   const marginInputs = recipeHasMarginInputs(r);
   const ingredientCost = marginInputs
     ? (r.bomLines ?? []).reduce(
-        (sum, line) =>
-          sum + line.quantityRequired * Number(line.ingredientProduct?.standardCost ?? 0),
+        (sum, line) => sum + fusionLineCost(line),
         0
       )
     : 0;
@@ -89,8 +106,7 @@ export function mapDbRecipeToFusionResult(r: DbRecipeForCard): RecipeFusionResul
       name: line.ingredientProduct?.name ?? 'Ingredient',
       quantity: String(line.quantityRequired),
       department: (line.ingredientProduct?.department as RecipeFusionResult['ingredientsUsed'][number]['department']) ?? 'PANTRY',
-      estimatedCost:
-        line.quantityRequired * Number(line.ingredientProduct?.standardCost ?? 0),
+      estimatedCost: fusionLineCost(line),
     })),
     portionSize,
     portionWeightGrams,

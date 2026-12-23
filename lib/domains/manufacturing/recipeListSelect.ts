@@ -32,9 +32,10 @@ export const RECIPE_API_LIST_SELECT = {
       id: true,
       quantityRequired: true,
       unit: true,
+      yieldPctOverride: true,
       ingredientProductId: true,
       ingredientProduct: {
-        select: { id: true, name: true, unitType: true, standardCost: true },
+        select: { id: true, name: true, unitType: true, standardCost: true, yieldPct: true },
       },
     },
   },

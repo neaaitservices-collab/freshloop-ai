@@ -577,6 +577,7 @@ model RecipeBOM {
   unit                UnitType
   allowVariance       Boolean  @default(true)
   notes               String?
+  yieldPctOverride    Float?   @map("yield_pct_override")
 
   @@unique([recipeId, ingredientProductId])
   @@index([recipeId])

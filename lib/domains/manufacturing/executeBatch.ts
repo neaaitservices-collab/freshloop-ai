@@ -43,6 +43,7 @@ import { manufacturingPayloadHash } from '@/lib/domains/manufacturing/manufactur
 import { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
 import { ProductionBatchStateError } from '@/lib/domains/manufacturing/productionBatchLifecycle';
 import { formatCadDigits } from '@/lib/utils/money';
+import { apQtyFromEpQty, resolveEffectiveYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 
 const LOC_DELI = 'Deli_Grab_N_Go' as InventoryLocation;
 const TX_PRODUCTION_CONSUME = 'Production_Consume' as TransactionType;
@@ -523,7 +524,15 @@ export async function executeManufacturingBatch(
 
   for (const bomItem of resolvedRecipe.bomItems) {
     const ingredientRow = ingredientById.get(bomItem.ingredientProductId);
-    const scaledStandardQty = Number((bomItem.requiredQty * batchScaleRatio).toFixed(4));
+    const bomLine = dbRecipe.bomLines.find(
+      (line) => line.ingredientProductId === bomItem.ingredientProductId
+    );
+    const scaledEpQty = Number((bomItem.requiredQty * batchScaleRatio).toFixed(4));
+    const effectiveYieldPct = resolveEffectiveYieldPct({
+      catalogYieldPct: ingredientRow?.yieldPct,
+      lineYieldPctOverride: bomLine?.yieldPctOverride,
+    });
+    const scaledStandardQty = apQtyFromEpQty(scaledEpQty, effectiveYieldPct);
     const hasOverride = overrideMap.has(bomItem.ingredientProductId);
     if (hasOverride && !bomItem.allowVariance) {
       throw new ManufacturingRequestError(

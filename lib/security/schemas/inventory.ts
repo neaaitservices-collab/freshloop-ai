@@ -111,6 +111,7 @@ export const inventoryLevelsPatchSchema = z
     retailPrice: z.number().finite().min(0).max(1_000_000).optional(),
     caseRetailPrice: z.union([z.number().finite().min(0).max(1_000_000), z.null()]).optional(),
     caseCost: z.number().finite().min(0).max(1_000_000).optional(),
+    yieldPct: z.number().finite().min(1).max(100).optional(),
     casesOnHand: numericInput(
       z.number().finite().min(0, { message: "Count can't be negative." }).max(1_000_000)
     ).optional(),
