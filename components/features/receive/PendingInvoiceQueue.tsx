@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
 import {
@@ -10,6 +11,10 @@ import {
   type PendingInvoiceQueueItem,
   type PendingInvoiceStatus,
 } from '@/lib/domains/receiving/pendingInvoiceQueue';
+import {
+  countPendingInvoicesWithStatus,
+  pendingInvoiceSummaryPillLabel,
+} from '@/lib/domains/ui/pendingInvoiceDropdown';
 
 function statusPillClass(status: PendingInvoiceStatus): string {
   if (status === 'ready') return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200';
@@ -50,108 +55,141 @@ export function PendingInvoiceQueue({
   canDiscard?: boolean;
 }) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const listId = useId();
 
   if (items.length === 0 && !error) return null;
+
+  const statuses = items.map((item) => item.status);
+  const readyCount = countPendingInvoicesWithStatus(statuses, 'ready');
+  const failedCount = countPendingInvoicesWithStatus(statuses, 'failed');
+  const summaryLabel = pendingInvoiceSummaryPillLabel(readyCount, failedCount);
+  const summaryStatus: PendingInvoiceStatus | null =
+    summaryLabel && readyCount > 0 ? 'ready' : summaryLabel ? 'failed' : null;
 
   return (
     <Card className="mt-4 border-slate-800 bg-slate-900/40">
       <CardBody className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className="flex min-h-11 w-full min-w-0 items-center gap-2 text-left"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          {open ? (
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+          ) : (
+            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+          )}
           <h2 className="text-base font-semibold text-slate-100">Pending invoices</h2>
           {items.length > 0 ? (
-            <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-mono text-slate-300">
+            <span className="shrink-0 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs font-mono text-slate-300">
               {items.length}
             </span>
           ) : null}
-        </div>
+          {!open && summaryLabel && summaryStatus ? (
+            <span
+              className={`ml-auto shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${statusPillClass(summaryStatus)}`}
+            >
+              {summaryLabel}
+            </span>
+          ) : null}
+        </button>
         <p className="text-xs text-slate-500">
-          Scanned invoices wait here until someone receives them. Any receiving staff can open one.
+          {open
+            ? 'Scanned invoices wait here until someone receives them.'
+            : canDiscard
+              ? 'Tap to review or discard scanned invoices'
+              : 'Tap to review scanned invoices'}
         </p>
         {error ? (
           <p className="text-xs text-amber-200" role="alert">
             {error}
           </p>
         ) : null}
-        <ul className="space-y-3" aria-live="polite">
-          {items.map((item) => {
-            const busyOpen = openingDraftId === item.draftId;
-            const busyDiscard = discardingDraftId === item.draftId;
-            const confirming = confirmingId === item.draftId;
-            const scanner =
-              item.ownedByViewer ? 'you' : item.scannedByName?.trim() || 'a teammate';
-            const meta = metaLine(item);
+        {open ? (
+          <ul id={listId} className="space-y-3" aria-live="polite">
+            {items.map((item) => {
+              const busyOpen = openingDraftId === item.draftId;
+              const busyDiscard = discardingDraftId === item.draftId;
+              const confirming = confirmingId === item.draftId;
+              const scanner =
+                item.ownedByViewer ? 'you' : item.scannedByName?.trim() || 'a teammate';
+              const meta = metaLine(item);
 
-            return (
-              <li
-                key={item.draftId}
-                className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-2"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-slate-100">{pendingInvoiceTitle(item)}</p>
-                    {meta ? <p className="mt-0.5 text-xs text-slate-400">{meta}</p> : null}
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Scanned by {scanner} · {pendingInvoiceAgeLabel(item.createdAt)}
-                    </p>
+              return (
+                <li
+                  key={item.draftId}
+                  className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-slate-100">{pendingInvoiceTitle(item)}</p>
+                      {meta ? <p className="mt-0.5 text-xs text-slate-400">{meta}</p> : null}
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Scanned by {scanner} · {pendingInvoiceAgeLabel(item.createdAt)}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${statusPillClass(item.status)}`}
+                    >
+                      {pendingInvoiceStatusLabel(item.status)}
+                    </span>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${statusPillClass(item.status)}`}
-                  >
-                    {pendingInvoiceStatusLabel(item.status)}
-                  </span>
-                </div>
-                {confirming && canDiscard ? (
-                  <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                    <p className="text-xs text-slate-300">
-                      Discard this invoice? It leaves the queue. Nothing posted is deleted.
-                    </p>
+                  {confirming && canDiscard ? (
+                    <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                      <p className="text-xs text-slate-300">
+                        Discard this invoice? It leaves the queue. Nothing posted is deleted.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="secondary"
+                          className="min-h-11 flex-1 text-xs"
+                          disabled={busyDiscard}
+                          onClick={() => {
+                            onDiscard(item);
+                            setConfirmingId(null);
+                          }}
+                        >
+                          Yes, discard
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          className="min-h-11 flex-1 text-xs"
+                          disabled={busyDiscard}
+                          onClick={() => setConfirmingId(null)}
+                        >
+                          Keep
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
                     <div className="flex gap-2">
                       <Button
-                        variant="secondary"
-                        className="min-h-11 flex-1 text-xs"
-                        disabled={busyDiscard}
-                        onClick={() => {
-                          onDiscard(item);
-                          setConfirmingId(null);
-                        }}
-                      >
-                        Yes, discard
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        className="min-h-11 flex-1 text-xs"
-                        disabled={busyDiscard}
-                        onClick={() => setConfirmingId(null)}
-                      >
-                        Keep
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex gap-2">
-                    <Button
-                      className="min-h-11 flex-1 bg-emerald-400 text-slate-950 hover:bg-emerald-300"
-                      disabled={busyOpen || busyDiscard}
-                      onClick={() => onOpen(item)}
-                    >
-                      {busyOpen ? 'Opening…' : openLabel(item.status)}
-                    </Button>
-                    {canDiscard ? (
-                      <Button
-                        variant="secondary"
-                        className="min-h-11 shrink-0"
+                        className="min-h-11 flex-1 bg-emerald-400 text-slate-950 hover:bg-emerald-300"
                         disabled={busyOpen || busyDiscard}
-                        onClick={() => setConfirmingId(item.draftId)}
+                        onClick={() => onOpen(item)}
                       >
-                        Discard
+                        {busyOpen ? 'Opening…' : openLabel(item.status)}
                       </Button>
-                    ) : null}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                      {canDiscard ? (
+                        <Button
+                          variant="secondary"
+                          className="min-h-11 shrink-0"
+                          disabled={busyOpen || busyDiscard}
+                          onClick={() => setConfirmingId(item.draftId)}
+                        >
+                          Discard
+                        </Button>
+                      ) : null}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </CardBody>
     </Card>
   );
