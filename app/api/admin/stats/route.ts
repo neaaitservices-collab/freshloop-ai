@@ -6,6 +6,7 @@ import { requireManagerStaff } from '@/lib/auth/guardRoute';
 import { statsRangeQuerySchema } from '@/lib/security/schemas/statsRange';
 import { presetRange, torontoRange } from '@/lib/domains/stats/storeTime';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
+import { getStatsStoreScopeForRequest } from '@/lib/domains/stores/statsStoreScope';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest) {
         { status: 400 }
       );
     }
+    const statsStoreScope = await getStatsStoreScopeForRequest();
     if (scope === 'period') {
       if (!range) {
         return NextResponse.json(
@@ -43,10 +45,10 @@ export async function GET(req: NextRequest) {
           { status: 400 }
         );
       }
-      const period = await getAdminPeriodFigures(range, { bypassCache: true });
+      const period = await getAdminPeriodFigures(range, { bypassCache: true }, statsStoreScope);
       return NextResponse.json({ success: true, period }, { headers: NO_STORE_HEADERS });
     }
-    const { stats, wasteKpi } = await getAdminStoreStatsBundle(range, { bypassCache: true });
+    const { stats, wasteKpi } = await getAdminStoreStatsBundle(range, { bypassCache: true }, statsStoreScope);
     return NextResponse.json(
       { success: true, stats, wasteKpi },
       { headers: NO_STORE_HEADERS }

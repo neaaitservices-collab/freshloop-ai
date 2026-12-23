@@ -4,6 +4,7 @@ import { getStockLevels } from '@/lib/domains/inventory/stock';
 import { loadProductionBootstrapData } from '@/lib/domains/manufacturing/productionBootstrap';
 import { loadReceivePageBootstrap } from '@/lib/domains/receiving/receivePageBootstrap';
 import { getAdminStoreStatsBundle } from '@/lib/domains/stats/storeStats';
+import { getStatsStoreScopeForRequest } from '@/lib/domains/stores/statsStoreScope';
 import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 
@@ -20,16 +21,17 @@ export const loadReceivePageBootstrapRsc = cache((staffId: string) =>
   loadReceivePageBootstrap(staffId)
 );
 
-export const getAdminStoreStatsBundleRsc = cache((rangeKey: string) => {
-  if (rangeKey === 'default') return getAdminStoreStatsBundle(null);
+export const getAdminStoreStatsBundleRsc = cache(async (rangeKey: string) => {
+  const storeScope = await getStatsStoreScopeForRequest();
+  if (rangeKey === 'default') return getAdminStoreStatsBundle(null, undefined, storeScope);
   const [from, to, startIso, endIso] = rangeKey.split('|');
-  if (!from || !to || !startIso || !endIso) return getAdminStoreStatsBundle(null);
+  if (!from || !to || !startIso || !endIso) return getAdminStoreStatsBundle(null, undefined, storeScope);
   const startUtc = new Date(startIso);
   const endUtc = new Date(endIso);
   if (Number.isNaN(startUtc.getTime()) || Number.isNaN(endUtc.getTime())) {
-    return getAdminStoreStatsBundle(null);
+    return getAdminStoreStatsBundle(null, undefined, storeScope);
   }
-  return getAdminStoreStatsBundle({ from, to, startUtc, endUtc });
+  return getAdminStoreStatsBundle({ from, to, startUtc, endUtc }, undefined, storeScope);
 });
 
 export function adminStatsRangeCacheKey(transferRange: StoreInstantRange | null): string {

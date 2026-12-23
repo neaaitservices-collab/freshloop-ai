@@ -48,6 +48,13 @@ import {
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import { ledgerAmountWhenPresent } from '@/lib/domains/stats/wasteKpi';
 import { fromCents } from '@/lib/utils/money';
+import { storeScopedStockLevels } from '@/lib/domains/stats/storeScopedStockLevels';
+import {
+  mergeInventoryTransactionWhere,
+  statsScopeCacheKey,
+  statsStoreSql,
+  type StatsStoreScope,
+} from '@/lib/domains/stores/statsStoreScope';
 
 export type {
   AdminPeriodFigures,
@@ -88,12 +95,22 @@ interface RangeChartPage {
   totals: RangeDayTotal[];
 }
 
+function scopedRangeCacheKey(range: StoreInstantRange, storeScope?: StatsStoreScope): string {
+  return `${statsBoundsCacheKey(range)}|${statsScopeCacheKey(storeScope)}`;
+}
+
 /** Full-range sums by Toronto day. Day totals are SQL aggregates, not a capped row list. */
-export async function loadRangeChart(range: StoreInstantRange): Promise<RangeChartPage> {
-  const where = {
-    transactionType: { in: [TransactionType.Rescue, TransactionType.Waste] },
-    timestamp: { gte: range.startUtc, lt: range.endUtc },
-  };
+export async function loadRangeChart(
+  range: StoreInstantRange,
+  storeScope?: StatsStoreScope
+): Promise<RangeChartPage> {
+  const where = mergeInventoryTransactionWhere(
+    {
+      transactionType: { in: [TransactionType.Rescue, TransactionType.Waste] },
+      timestamp: { gte: range.startUtc, lt: range.endUtc },
+    },
+    storeScope
+  );
   const [totalCount, totals] = await Promise.all([
     prisma.inventoryTransaction.count({ where }),
     prisma.$queryRaw<
@@ -166,6 +183,7 @@ export async function loadRangeChart(range: StoreInstantRange): Promise<RangeCha
       WHERE t."timestamp" >= ${range.startUtc}
         AND t."timestamp" < ${range.endUtc}
         AND t."Transaction_Type" IN ('Rescue', 'Waste')
+        ${statsStoreSql(storeScope, 't')}
       GROUP BY 1
     `,
   ]);
@@ -196,25 +214,32 @@ export function invalidateStoreStats(): void {
 
 export function getStoreStats(
   transferRange?: StoreInstantRange | null,
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  storeScope?: StatsStoreScope
 ): Promise<StoreStats> {
   if (!transferRange) {
+    const cacheKey = statsScopeCacheKey(storeScope);
     const now = Date.now();
-    if (!options?.bypassCache && cachedStats && now - cachedStats.at < CACHE_MS) {
-      return cachedStats.value;
+    const hit =
+      cacheKey === 'all' ? cachedStats : rangedStatsCache.get(`default|${cacheKey}`);
+    if (!options?.bypassCache && hit && now - hit.at < CACHE_MS) {
+      return hit.value;
     }
-    const value = loadStoreStats().catch((error: unknown) => {
-      cachedStats = null;
+    const value = loadStoreStats(null, storeScope).catch((error: unknown) => {
+      if (cacheKey === 'all') cachedStats = null;
+      else rangedStatsCache.delete(`default|${cacheKey}`);
       throw error;
     });
-    cachedStats = { at: now, value };
+    const entry = { at: now, value };
+    if (cacheKey === 'all') cachedStats = entry;
+    else rangedStatsCache.set(`default|${cacheKey}`, entry);
     return value;
   }
-  const key = statsBoundsCacheKey(transferRange);
+  const key = `${scopedRangeCacheKey(transferRange, storeScope)}`;
   const now = Date.now();
   const hit = rangedStatsCache.get(key);
   if (!options?.bypassCache && hit && now - hit.at < CACHE_MS) return hit.value;
-  const value = loadStoreStats(transferRange).catch((error: unknown) => {
+  const value = loadStoreStats(transferRange, storeScope).catch((error: unknown) => {
     rangedStatsCache.delete(key);
     throw error;
   });
@@ -244,25 +269,27 @@ function wasteKpiOptions(transferRange?: StoreInstantRange | null) {
 
 function loadAdminWasteKpi(
   transferRange?: StoreInstantRange | null,
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  storeScope?: StatsStoreScope
 ) {
   const bounds = wasteKpiOptions(transferRange);
-  if (bounds) return getCachedRealTimeWastePctBounded(bounds, options);
-  return getCachedRealTimeWastePctBounded(null, options);
+  if (bounds) return getCachedRealTimeWastePctBounded(bounds, options, storeScope);
+  return getCachedRealTimeWastePctBounded(null, options, storeScope);
 }
 
 
 /** Admin dashboard: inventory/chart stats + live waste KPI in one round-trip. */
 export async function getAdminStoreStatsBundle(
   transferRange?: StoreInstantRange | null,
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  storeScope?: StatsStoreScope
 ): Promise<{
   stats: StoreStats;
   wasteKpi: WasteKpiReport;
 }> {
   const [baseStats, wasteKpi] = await Promise.all([
-    getStoreStats(transferRange, options),
-    loadAdminWasteKpi(transferRange, options),
+    getStoreStats(transferRange, options, storeScope),
+    loadAdminWasteKpi(transferRange, options, storeScope),
   ]);
   return { stats: applyWasteKpiToStoreStats(baseStats, wasteKpi), wasteKpi };
 }
@@ -274,13 +301,14 @@ export async function getAdminStoreStatsBundle(
  */
 export function getAdminPeriodFigures(
   range: StoreInstantRange,
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  storeScope?: StatsStoreScope
 ): Promise<AdminPeriodFigures> {
-  const key = statsBoundsCacheKey(range);
+  const key = scopedRangeCacheKey(range, storeScope);
   const now = Date.now();
   const hit = periodCache.get(key);
   if (!options?.bypassCache && hit && now - hit.at < PERIOD_CACHE_MS) return hit.value;
-  const value = loadAdminPeriodFigures(range).catch((error: unknown) => {
+  const value = loadAdminPeriodFigures(range, storeScope).catch((error: unknown) => {
     periodCache.delete(key);
     throw error;
   });
@@ -288,7 +316,7 @@ export function getAdminPeriodFigures(
   return value;
 }
 
-async function loadPeriodRescueTotals(range: StoreInstantRange) {
+async function loadPeriodRescueTotals(range: StoreInstantRange, storeScope?: StatsStoreScope) {
   const rows = await prisma.$queryRaw<
     Array<{
       recovered: number;
@@ -357,6 +385,7 @@ async function loadPeriodRescueTotals(range: StoreInstantRange) {
     WHERE t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
       AND t."Transaction_Type" IN ('Rescue', 'Waste')
+      ${statsStoreSql(storeScope, 't')}
   `;
   const row = rows[0];
   const rescued = Number(row?.recovered ?? 0);
@@ -372,7 +401,8 @@ async function loadPeriodRescueTotals(range: StoreInstantRange) {
 
 async function loadPeriodScrapTotals(
   range: StoreInstantRange,
-  scrapInputs: ReturnType<typeof scrapBucketInputsFromSettings>
+  scrapInputs: ReturnType<typeof scrapBucketInputsFromSettings>,
+  storeScope?: StatsStoreScope
 ): Promise<{ dollars: number; buckets: number }> {
   const rows = await prisma.$queryRaw<
     Array<{ scrapCents: number; fallbackBuckets: number }>
@@ -415,6 +445,7 @@ async function loadPeriodScrapTotals(
     WHERE t."Transaction_Type" = 'Waste'
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
   `);
   const row = rows[0];
   const fallbackBuckets = Number(row?.fallbackBuckets ?? 0);
@@ -427,8 +458,11 @@ async function loadPeriodScrapTotals(
   return { dollars, buckets: fallbackBuckets };
 }
 
-async function loadPeriodSales(range: StoreInstantRange): Promise<number | null> {
-  const rows = await prisma.$queryRaw<Array<{ cents: number; priced: number }>>`
+async function loadPeriodSales(
+  range: StoreInstantRange,
+  storeScope?: StatsStoreScope
+): Promise<number | null> {
+  const rows = await prisma.$queryRaw<Array<{ cents: number; priced: number }>>(Prisma.sql`
     SELECT
       COALESCE(SUM(
         CASE
@@ -443,15 +477,19 @@ async function loadPeriodSales(range: StoreInstantRange): Promise<number | null>
         WHERE "Qty_Change" < 0
           AND "realized_line_revenue" IS NOT NULL
       )::int AS priced
-    FROM "Inventory_Transactions"
-    WHERE "timestamp" >= ${range.startUtc}
-      AND "timestamp" < ${range.endUtc}
-      AND "Transaction_Type" IN ('Sale', 'POS_Sale')
-  `;
+    FROM "Inventory_Transactions" t
+    WHERE t."timestamp" >= ${range.startUtc}
+      AND t."timestamp" < ${range.endUtc}
+      AND t."Transaction_Type" IN ('Sale', 'POS_Sale')
+      ${statsStoreSql(storeScope, 't')}
+  `);
   return ledgerAmountWhenPresent(fromCents(Number(rows[0]?.cents ?? 0)), Number(rows[0]?.priced ?? 0));
 }
 
-async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPeriodFigures> {
+async function loadAdminPeriodFigures(
+  range: StoreInstantRange,
+  storeScope?: StatsStoreScope
+): Promise<AdminPeriodFigures> {
   const setting = await findLatestStoreSetting();
   const scrapInputs = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
@@ -474,43 +512,43 @@ async function loadAdminPeriodFigures(range: StoreInstantRange): Promise<AdminPe
     countVarianceByItem,
     inventoryByItem,
   ] = await Promise.all([
-    loadPeriodRescueTotals(range),
-    loadPeriodScrapTotals(range, scrapInputs),
-    loadPeriodSales(range),
-    loadProductionTransfersAtCost(range),
-    loadAdminWasteByDepartment(range).then((rows) =>
+    loadPeriodRescueTotals(range, storeScope),
+    loadPeriodScrapTotals(range, scrapInputs, storeScope),
+    loadPeriodSales(range, storeScope),
+    loadProductionTransfersAtCost(range, storeScope),
+    loadAdminWasteByDepartment(range, storeScope).then((rows) =>
       rows.map((row) => ({ id: row.id, label: row.label, dollars: row.amount }))
     ),
-    loadAdminSalesMargin(range),
-    loadApprovedCountVarianceForRange(range).catch((error: unknown) => {
+    loadAdminSalesMargin(range, storeScope),
+    loadApprovedCountVarianceForRange(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-count-variance', error);
       return null;
     }),
-    loadAdminSalesMarginByDepartment(range).catch((error: unknown) => {
+    loadAdminSalesMarginByDepartment(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-dept-sales', error);
       return null;
     }),
-    loadAdminWasteSplitByDepartment(range).catch((error: unknown) => {
+    loadAdminWasteSplitByDepartment(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-dept-waste-split', error);
       return null;
     }),
-    loadNetSalesBreakdown(range).catch((error: unknown) => {
+    loadNetSalesBreakdown(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-net-sales-breakdown', error);
       return null;
     }),
-    loadCogsByItem(range).catch((error: unknown) => {
+    loadCogsByItem(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-cogs-by-item', error);
       return null;
     }),
-    loadKnownWasteByItemWithSettings(range).catch((error: unknown) => {
+    loadKnownWasteByItemWithSettings(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-known-waste-by-item', error);
       return null;
     }),
-    loadCountVarianceByItem(range).catch((error: unknown) => {
+    loadCountVarianceByItem(range, storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-count-variance-by-item', error);
       return null;
     }),
-    loadInventoryByItem().catch((error: unknown) => {
+    loadInventoryByItem(storeScope).catch((error: unknown) => {
       logServerError('store-stats.period-inventory-by-item', error);
       return null;
     }),
@@ -573,33 +611,38 @@ async function loadStatProducts(tableReady: boolean) {
   }
 }
 
-async function loadStoreStats(transferRange?: StoreInstantRange | null): Promise<StoreStats> {
+async function loadStoreStats(
+  transferRange?: StoreInstantRange | null,
+  storeScope?: StatsStoreScope
+): Promise<StoreStats> {
   const now = new Date();
   const rolling = last30StoreDays(now);
   const cardBounds = transferRange ?? torontoRange(rolling.from, rolling.to);
   const departmentState = await loadDepartmentRefState();
+  const scopedStore = storeScope?.kind === 'store' ? storeScope : undefined;
 
   const [products, stockLevels, expirations, setting, pendingCredits, rescueTotals, unexplainedLossLastCount] =
     await Promise.all([
     loadStatProducts(departmentState.ready),
-    getStockLevels(),
-    prisma.$queryRaw<Array<{ productId: string; expirationDate: Date }>>`
-      SELECT DISTINCT ON ("Product_ID")
-        "Product_ID" AS "productId",
-        "expirationDate"
-      FROM "Inventory_Transactions"
-      WHERE "expirationDate" IS NOT NULL
-      ORDER BY "Product_ID", "timestamp" DESC
-    `,
+    scopedStore ? storeScopedStockLevels(scopedStore) : getStockLevels(),
+    prisma.$queryRaw<Array<{ productId: string; expirationDate: Date }>>(Prisma.sql`
+      SELECT DISTINCT ON (t."Product_ID")
+        t."Product_ID" AS "productId",
+        t."expirationDate"
+      FROM "Inventory_Transactions" t
+      WHERE t."expirationDate" IS NOT NULL
+        ${statsStoreSql(storeScope, 't')}
+      ORDER BY t."Product_ID", t."timestamp" DESC
+    `),
     findLatestStoreSetting(),
     loadSafeOverviewCount('store-stats.pending-approvals', () =>
       prisma.receivingDisposition.count({
         where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
       })
     ),
-    loadPeriodRescueTotals(cardBounds),
+    loadPeriodRescueTotals(cardBounds, storeScope),
     loadSafeOverviewCount('store-stats.unexplained-loss-last-count', () =>
-      unexplainedLossSinceLastApprovedCount()
+      unexplainedLossSinceLastApprovedCount(storeScope)
     ),
   ]);
 

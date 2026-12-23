@@ -42,6 +42,8 @@ import { formatAdminRangeLabel, presetRange } from '@/lib/domains/stats/storeTim
 import { countReportDateTimeLabel } from '@/lib/domains/inventory/countSessions/countReportText';
 import { cn } from '@/lib/utils/cn';
 import { formatCadDigits } from '@/lib/utils/money';
+import { useRole } from '@/components/auth/RoleProvider';
+import { AllStoresStatsPanel } from '@/components/features/admin/AllStoresStatsPanel';
 
 /**
  * A null waste percent on a loaded KPI is intentional (sales under the floor).
@@ -463,6 +465,9 @@ function AdminStatsLive({
   wasteRangeId?: string | null;
   inventoryValue?: number | null;
 }) {
+  const { activeUser } = useRole();
+  const [adminStatsScope, setAdminStatsScope] = useState<'all' | string | null>(null);
+  const [adminStoreCount, setAdminStoreCount] = useState(0);
   const params = useSearchParams();
   const presetParam = params.get('preset');
   const fromParam = params.get('from');
@@ -561,6 +566,33 @@ function AdminStatsLive({
       loader.abort();
     };
   }, [loadPreset, loader]);
+
+  useEffect(() => {
+    if (activeUser?.role !== 'ADMIN') {
+      setAdminStatsScope(null);
+      setAdminStoreCount(0);
+      return;
+    }
+    let cancelled = false;
+    void fetch('/api/admin/stores/active', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json() as Promise<{
+          success?: boolean;
+          statsScope?: string;
+          stores?: { id: string }[];
+        }>;
+      })
+      .then((json) => {
+        if (cancelled || !json?.success) return;
+        setAdminStoreCount(json.stores?.length ?? 0);
+        setAdminStatsScope(json.statsScope === 'all' ? 'all' : (json.statsScope ?? null));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUser?.role]);
 
   useEffect(() => {
     let cancelled = false;
@@ -709,6 +741,9 @@ function AdminStatsLive({
         />
       </DashboardCard>
       <DashboardCard className="p-4" aria-label="Stats">
+        {activeUser?.role === 'ADMIN' && adminStatsScope === 'all' && adminStoreCount >= 2 ? (
+          <AllStoresStatsPanel request={request} />
+        ) : null}
         <header className="flex items-start justify-between gap-3 pb-1">
           <div className="min-w-0 flex-1">
             <h2 className="m-0">

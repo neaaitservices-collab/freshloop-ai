@@ -1,4 +1,6 @@
 import { Prisma } from '@prisma/client';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsStoreSql } from '@/lib/domains/stores/statsStoreScope';
 import { namesMapFromRefs } from '@/lib/domains/catalog/departmentLabels';
 import {
   buildNetSalesBreakdown,
@@ -8,7 +10,7 @@ import {
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import { prisma } from '@/lib/db/prisma';
 
-export async function loadNetSalesBreakdown(range: StoreInstantRange): Promise<NetSalesBreakdown> {
+export async function loadNetSalesBreakdown(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<NetSalesBreakdown> {
   const rows = await prisma.$queryRaw<NetSalesRawRow[]>(Prisma.sql`
     SELECT
       COALESCE(ref.code, p.department::text) AS department,
@@ -24,6 +26,7 @@ export async function loadNetSalesBreakdown(range: StoreInstantRange): Promise<N
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
       AND t."Qty_Change" < 0
       AND t.realized_line_revenue IS NOT NULL
       AND t.realized_line_revenue >= 0

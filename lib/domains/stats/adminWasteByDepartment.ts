@@ -11,6 +11,8 @@ import {
 } from '@/lib/domains/stats/scrapBucketEconomics';
 import { fromCents, toCents } from '@/lib/utils/money';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsStoreSql } from '@/lib/domains/stores/statsStoreScope';
 
 type WasteDeptGroup = {
   department: string;
@@ -25,7 +27,7 @@ function num(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-async function loadWasteDeptGroups(range: StoreInstantRange): Promise<WasteDeptGroup[]> {
+async function loadWasteDeptGroups(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<WasteDeptGroup[]> {
   return prisma.$queryRaw<WasteDeptGroup[]>(Prisma.sql`
     SELECT
       COALESCE(ref.code, p.department::text) AS department,
@@ -82,6 +84,7 @@ async function loadWasteDeptGroups(range: StoreInstantRange): Promise<WasteDeptG
     WHERE t."Transaction_Type" = 'Waste'
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
     GROUP BY COALESCE(ref.code, p.department::text), 2
   `);
 }
@@ -149,7 +152,7 @@ export function foldWasteSplitByDepartment(
   return byDept;
 }
 
-export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange) {
+export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange, storeScope?: StatsStoreScope) {
   const setting = await findLatestStoreSetting();
   const pricing = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
@@ -158,7 +161,7 @@ export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange) 
   });
   const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });
   const names = namesMapFromRefs(refs);
-  const groups = await loadWasteDeptGroups(range);
+  const groups = await loadWasteDeptGroups(range, storeScope);
   const byDept = foldWasteSplitByDepartment(groups, pricing, names);
   const totalsForOrder = new Map(
     [...byDept.entries()].map(([id, entry]) => [id, { label: entry.label, cents: entry.cents }])
@@ -177,7 +180,7 @@ export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange) 
     });
 }
 
-export async function loadAdminWasteByDepartment(range: StoreInstantRange) {
+export async function loadAdminWasteByDepartment(range: StoreInstantRange, storeScope?: StatsStoreScope) {
   const setting = await findLatestStoreSetting();
   const pricing = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
@@ -186,12 +189,12 @@ export async function loadAdminWasteByDepartment(range: StoreInstantRange) {
   });
   const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });
   const names = namesMapFromRefs(refs);
-  const groups = await loadWasteDeptGroups(range);
+  const groups = await loadWasteDeptGroups(range, storeScope);
   const byDept = foldWasteByDepartment(groups, pricing, names);
   return orderedDepartmentTotals(byDept).filter((row) => row.amount > 0);
 }
 
-export async function loadProductionTransfersAtCost(range: StoreInstantRange): Promise<number> {
+export async function loadProductionTransfersAtCost(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<number> {
   const rows = await prisma.$queryRaw<Array<{ cents: number }>>(Prisma.sql`
     SELECT COALESCE(SUM(
       CASE
@@ -206,6 +209,7 @@ export async function loadProductionTransfersAtCost(range: StoreInstantRange): P
     FROM "Inventory_Transactions" t
     WHERE t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
   `);
   return fromCents(num(rows[0]?.cents));
 }

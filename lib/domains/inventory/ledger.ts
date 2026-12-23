@@ -30,6 +30,12 @@ import {
 import { fromCents } from '@/lib/utils/money';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import {
+  mergeInventoryTransactionWhere,
+  statsScopeCacheKey,
+  statsStoreSql,
+  type StatsStoreScope,
+} from '@/lib/domains/stores/statsStoreScope';
+import {
   describeWasteFormulaBreakdown,
   scrapBucketInputsFromSettings,
   scrapDollarsPerBucket,
@@ -854,7 +860,8 @@ export function wasteKpiFromLedgerTotals(input: {
  *   shelf price. `MarkdownEvent.revenueImpact` is not part of this ratio.
  */
 export async function calculateRealTimeWastePct(
-  options?: WasteCalculationOptions
+  options?: WasteCalculationOptions,
+  storeScope?: StatsStoreScope
 ): Promise<WasteKpiReport> {
   try {
     const defaultRange = kpiLookbackRange();
@@ -919,15 +926,19 @@ export async function calculateRealTimeWastePct(
         ) buckets ON true
         WHERE t."Transaction_Type" = 'Waste'
         ${wasteTimeSql}
+        ${statsStoreSql(storeScope, 't')}
       `),
       prisma.inventoryTransaction.findMany({
-        where: {
-          transactionType: { in: [TransactionType.Sale, TransactionType.POS_Sale] },
-          qtyChange: { lt: 0 },
-          timestamp: endExclusive
-            ? { gte: startDate, lt: endDate }
-            : { gte: startDate, lte: endDate },
-        },
+        where: mergeInventoryTransactionWhere(
+          {
+            transactionType: { in: [TransactionType.Sale, TransactionType.POS_Sale] },
+            qtyChange: { lt: 0 },
+            timestamp: endExclusive
+              ? { gte: startDate, lt: endDate }
+              : { gte: startDate, lte: endDate },
+          },
+          storeScope
+        ),
         select: {
           transactionType: true,
           qtyChange: true,
@@ -995,12 +1006,15 @@ const wasteKpiCache = new Map<
 const WASTE_KPI_CACHE_MS = 30_000;
 
 /** Default KPI window only — custom date ranges bypass cache. */
-export function getCachedRealTimeWastePct(options?: LedgerReadOptions): Promise<WasteKpiReport> {
+export function getCachedRealTimeWastePct(
+  options?: LedgerReadOptions,
+  storeScope?: StatsStoreScope
+): Promise<WasteKpiReport> {
   return rememberLedgerRead(
     wasteKpiCache,
-    'waste-kpi-default',
+    `waste-kpi-default|${statsScopeCacheKey(storeScope)}`,
     WASTE_KPI_CACHE_MS,
-    () => calculateRealTimeWastePct(),
+    () => calculateRealTimeWastePct(undefined, storeScope),
     options
   );
 }
@@ -1010,15 +1024,16 @@ type WasteKpiBounds = { startDate: Date; endDate: Date; endExclusive: true };
 /** Bounded waste KPI (30s TTL per half-open window). Omit bounds for the default lookback. */
 export function getCachedRealTimeWastePctBounded(
   bounds?: WasteKpiBounds | null,
-  options?: LedgerReadOptions
+  options?: LedgerReadOptions,
+  storeScope?: StatsStoreScope
 ): Promise<WasteKpiReport> {
-  if (!bounds) return getCachedRealTimeWastePct(options);
-  const key = `waste-kpi-${bounds.startDate.toISOString()}-${bounds.endDate.toISOString()}`;
+  if (!bounds) return getCachedRealTimeWastePct(options, storeScope);
+  const key = `waste-kpi-${bounds.startDate.toISOString()}-${bounds.endDate.toISOString()}|${statsScopeCacheKey(storeScope)}`;
   return rememberLedgerRead(
     wasteKpiCache,
     key,
     WASTE_KPI_CACHE_MS,
-    () => calculateRealTimeWastePct(bounds),
+    () => calculateRealTimeWastePct(bounds, storeScope),
     options
   );
 }

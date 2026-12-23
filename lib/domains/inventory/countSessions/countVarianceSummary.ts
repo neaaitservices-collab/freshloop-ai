@@ -1,5 +1,11 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
+import {
+  statsCountSessionSql,
+  statsStoreSql,
+  type StatsStoreScope,
+} from '@/lib/domains/stores/statsStoreScope';
 
 export function netCountVariance(lossDollars: number, gainDollars: number): number {
   return Number((gainDollars - lossDollars).toFixed(2));
@@ -27,11 +33,12 @@ export async function loadCountLossForLatestApprovedSession(input: {
 }
 
 export async function loadApprovedCountVarianceForRange(
-  range: StoreInstantRange
+  range: StoreInstantRange,
+  storeScope?: StatsStoreScope
 ): Promise<{ lossDollars: number; gainDollars: number; sessionCount: number }> {
   const rows = await prisma.$queryRaw<
     Array<{ loss: number; gain: number; sessions: number }>
-  >`
+  >(Prisma.sql`
     SELECT
       COALESCE(
         SUM(ABS(t."Qty_Change") * t."Unit_Cost_At_Time")
@@ -50,7 +57,9 @@ export async function loadApprovedCountVarianceForRange(
     WHERE cs.status = 'APPROVED'::"CountSessionStatus"
       AND cs.approved_at >= ${range.startUtc}
       AND cs.approved_at < ${range.endUtc}
-  `;
+      ${statsCountSessionSql(storeScope, 'cs')}
+      ${statsStoreSql(storeScope, 't')}
+  `);
   const row = rows[0];
   return {
     lossDollars: Number((row?.loss ?? 0).toFixed(2)),

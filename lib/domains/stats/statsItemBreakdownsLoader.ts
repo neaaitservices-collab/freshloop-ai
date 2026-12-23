@@ -20,8 +20,11 @@ import {
 } from '@/lib/domains/stats/scrapBucketEconomics';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsCountSessionSql, statsStoreSql } from '@/lib/domains/stores/statsStoreScope';
+import { storeScopedStockLevels } from '@/lib/domains/stats/storeScopedStockLevels';
 
-export async function loadCogsByItem(range: StoreInstantRange): Promise<StatsItemBreakdown> {
+export async function loadCogsByItem(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<StatsItemBreakdown> {
   const rows = await prisma.$queryRaw<CogsByItemRawRow[]>(Prisma.sql`
     SELECT
       t."Product_ID" AS "productId",
@@ -62,12 +65,13 @@ export async function loadCogsByItem(range: StoreInstantRange): Promise<StatsIte
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
     GROUP BY t."Product_ID", p.name, p."unitType"
   `);
   return buildCogsByItemBreakdown(rows);
 }
 
-async function loadKnownWasteByItemRaw(range: StoreInstantRange): Promise<KnownWasteByItemRawRow[]> {
+async function loadKnownWasteByItemRaw(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<KnownWasteByItemRawRow[]> {
   return prisma.$queryRaw<KnownWasteByItemRawRow[]>(Prisma.sql`
     SELECT
       t."Product_ID" AS "productId",
@@ -134,6 +138,7 @@ async function loadKnownWasteByItemRaw(range: StoreInstantRange): Promise<KnownW
     WHERE t."Transaction_Type" = 'Waste'
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
     GROUP BY t."Product_ID", p.name, p."unitType"
   `);
 }
@@ -145,13 +150,14 @@ function fallbackDollarsPerBucket(pricing: ScrapBucketInputs): number {
 
 export async function loadKnownWasteByItem(
   range: StoreInstantRange,
-  pricing: ScrapBucketInputs
+  pricing: ScrapBucketInputs,
+  storeScope?: StatsStoreScope
 ): Promise<StatsItemBreakdown> {
-  const rows = await loadKnownWasteByItemRaw(range);
+  const rows = await loadKnownWasteByItemRaw(range, storeScope);
   return buildKnownWasteByItemBreakdown(rows, fallbackDollarsPerBucket(pricing));
 }
 
-export async function loadCountVarianceByItem(range: StoreInstantRange): Promise<StatsItemBreakdown> {
+export async function loadCountVarianceByItem(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<StatsItemBreakdown> {
   const rows = await prisma.$queryRaw<CountVarianceByItemRawRow[]>(Prisma.sql`
     SELECT
       t."Product_ID" AS "productId",
@@ -174,17 +180,22 @@ export async function loadCountVarianceByItem(range: StoreInstantRange): Promise
     WHERE cs.status = 'APPROVED'::"CountSessionStatus"
       AND cs.approved_at >= ${range.startUtc}
       AND cs.approved_at < ${range.endUtc}
+      ${statsCountSessionSql(storeScope, 'cs')}
+      ${statsStoreSql(storeScope, 't')}
     GROUP BY t."Product_ID", p.name, p."unitType"
   `);
   return buildCountVarianceByItemBreakdown(rows);
 }
 
-export async function loadInventoryByItem(): Promise<StatsItemBreakdown> {
+export async function loadInventoryByItem(storeScope?: StatsStoreScope): Promise<StatsItemBreakdown> {
   const products = await prisma.product.findMany({
     where: { isManufactured: false, catalogActive: true },
     select: { id: true, name: true, unitType: true, standardCost: true },
   });
-  const stockLevels = await getStockLevels();
+  const stockLevels =
+    storeScope?.kind === 'store'
+      ? await storeScopedStockLevels(storeScope)
+      : await getStockLevels();
   const levelById = new Map(stockLevels.map((row) => [row.productId, row]));
   const rows: InventoryByItemRawRow[] = [];
   for (const product of products) {
@@ -208,7 +219,8 @@ export async function loadInventoryByItem(): Promise<StatsItemBreakdown> {
 }
 
 export async function loadKnownWasteByItemWithSettings(
-  range: StoreInstantRange
+  range: StoreInstantRange,
+  storeScope?: StatsStoreScope
 ): Promise<StatsItemBreakdown> {
   const setting = await findLatestStoreSetting();
   const pricing = scrapBucketInputsFromSettings({
@@ -216,5 +228,5 @@ export async function loadKnownWasteByItemWithSettings(
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
     defaultScrapCostPerKg: setting?.defaultScrapCostPerKg ?? 3.5,
   });
-  return loadKnownWasteByItem(range, pricing);
+  return loadKnownWasteByItem(range, pricing, storeScope);
 }

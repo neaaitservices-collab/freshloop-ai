@@ -1,4 +1,6 @@
 import { Prisma } from '@prisma/client';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsStoreSql } from '@/lib/domains/stores/statsStoreScope';
 import { prisma } from '@/lib/db/prisma';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import { fromCents } from '@/lib/utils/money';
@@ -21,7 +23,7 @@ export type AdminSalesMargin = {
   omitted: number;
 };
 
-export async function loadAdminSalesMargin(range: StoreInstantRange): Promise<AdminSalesMargin> {
+export async function loadAdminSalesMargin(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<AdminSalesMargin> {
   const rows = await prisma.$queryRaw<SaleTotals[]>(Prisma.sql`
     SELECT
       COALESCE(SUM(
@@ -68,6 +70,7 @@ export async function loadAdminSalesMargin(range: StoreInstantRange): Promise<Ad
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
+      ${statsStoreSql(storeScope, 't')}
   `);
   const marginRevenue = fromCents(num(rows[0]?.margin_cents));
   const cogs = fromCents(num(rows[0]?.cogs_cents));

@@ -15,6 +15,7 @@ export function AdminStoreSwitcher() {
   const router = useRouter();
   const [stores, setStores] = useState<StoreRow[] | null>(null);
   const [activeStoreId, setActiveStoreId] = useState<string | null>(null);
+  const [statsScope, setStatsScope] = useState<string | 'all'>('all');
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -27,10 +28,16 @@ export function AdminStoreSwitcher() {
       success?: boolean;
       stores?: StoreRow[];
       activeStoreId?: string | null;
+      statsScope?: string;
     };
     if (!json.success || !json.stores) return;
     setStores(json.stores);
-    setActiveStoreId(json.activeStoreId ?? json.stores[0]?.id ?? null);
+    const scope =
+      json.statsScope === 'all'
+        ? 'all'
+        : (json.statsScope ?? json.activeStoreId ?? json.stores[0]?.id ?? 'all');
+    setStatsScope(scope);
+    setActiveStoreId(scope === 'all' ? null : scope);
   }, []);
 
   useEffect(() => {
@@ -49,8 +56,11 @@ export function AdminStoreSwitcher() {
 
   if (loading || !isAdmin || !stores?.length) return null;
 
+  const showAllStores = stores.length >= 2;
   const activeName =
-    stores.find((store) => store.id === activeStoreId)?.name ?? stores[0]?.name ?? 'Store';
+    statsScope === 'all'
+      ? 'All stores'
+      : (stores.find((store) => store.id === activeStoreId)?.name ?? stores[0]?.name ?? 'Store');
 
   const switchStore = async (storeId: string) => {
     setOpen(false);
@@ -60,7 +70,13 @@ export function AdminStoreSwitcher() {
       body: JSON.stringify({ storeId }),
     });
     if (!res.ok) return;
-    setActiveStoreId(storeId);
+    if (storeId === 'all') {
+      setStatsScope('all');
+      setActiveStoreId(null);
+    } else {
+      setStatsScope(storeId);
+      setActiveStoreId(storeId);
+    }
     router.refresh();
   };
 
@@ -81,12 +97,25 @@ export function AdminStoreSwitcher() {
           role="listbox"
           className="absolute right-0 z-50 mt-1 min-w-[12rem] rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-lg"
         >
+          {showAllStores ? (
+            <li key="all-stores">
+              <button
+                type="button"
+                role="option"
+                aria-selected={statsScope === 'all'}
+                className="block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800"
+                onClick={() => void switchStore('all')}
+              >
+                All stores
+              </button>
+            </li>
+          ) : null}
           {stores.map((store) => (
             <li key={store.id}>
               <button
                 type="button"
                 role="option"
-                aria-selected={store.id === activeStoreId}
+                aria-selected={statsScope === store.id}
                 className="block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800"
                 onClick={() => void switchStore(store.id)}
               >
