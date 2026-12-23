@@ -20,6 +20,7 @@ import { touchCycleCountTimestampsOnApprove } from '@/lib/domains/inventory/coun
 import { touchCountRequestOnApprove } from '@/lib/domains/inventory/countSessions/countRequests';
 import { postDepartmentWideCountVariances } from '@/lib/domains/inventory/countSessions/countAllLocationsPosting';
 import type { CountLineView } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
 
@@ -33,8 +34,10 @@ export async function postCountLossPair(
     unitCost: number;
     referenceId: string;
     countLineId: string;
+    storeId?: string | null;
   }
 ): Promise<void> {
+  const stampedStoreId = input.storeId ?? (await storeIdForWrite()) ?? undefined;
   const product = await tx.product.findUnique({
     where: { id: input.productId },
     select: {
@@ -67,6 +70,7 @@ export async function postCountLossPair(
   await tx.inventoryTransaction.create({
     data: {
       ...shared,
+      storeId: stampedStoreId,
       qtyChange: -input.qty,
       ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
       transactionType: TransactionType.COUNT_LOSS,
@@ -75,6 +79,7 @@ export async function postCountLossPair(
   await tx.inventoryTransaction.create({
     data: {
       ...shared,
+      storeId: stampedStoreId,
       qtyChange: input.qty,
       ...ledgerQtyCasesFields(
         signedCaseDeltaFromSellableQty(input.qty, pack, packUnit).qtyCases,
@@ -95,8 +100,10 @@ export async function postCountGainPair(
     unitCost: number;
     referenceId: string;
     countLineId: string;
+    storeId?: string | null;
   }
 ): Promise<void> {
+  const stampedStoreId = input.storeId ?? (await storeIdForWrite()) ?? undefined;
   const product = await tx.product.findUnique({
     where: { id: input.productId },
     select: {
@@ -116,6 +123,7 @@ export async function postCountGainPair(
   const priorOnHand = await getCurrentStock(input.productId, input.location, tx);
   const created = await tx.inventoryTransaction.create({
     data: {
+      storeId: stampedStoreId,
       productId: input.productId,
       staffId: input.staffId,
       qtyChange: -input.qty,
@@ -140,6 +148,7 @@ export async function postCountGainPair(
   });
   await tx.inventoryTransaction.create({
     data: {
+      storeId: stampedStoreId,
       productId: input.productId,
       staffId: input.staffId,
       qtyChange: input.qty,
@@ -238,14 +247,17 @@ export async function approveCountSession(input: {
     }));
 
     await tx.ledgerIdempotencyKey.create({ data: { key: idempotencyKey } });
+    const sessionStoreId = session.storeId;
     if (session.scopeLocation == null) {
       await postDepartmentWideCountVariances(tx, {
         lines: lineViews,
         actorId: input.actorId,
         thresholdPct,
         thresholdCad,
-        postCountLossPair,
-        postCountGainPair,
+        postCountLossPair: (lotTx, pairInput) =>
+          postCountLossPair(lotTx, { ...pairInput, storeId: sessionStoreId }),
+        postCountGainPair: (lotTx, pairInput) =>
+          postCountGainPair(lotTx, { ...pairInput, storeId: sessionStoreId }),
       });
     } else {
       const reviewLines = buildCountReviewLines(lineViews, { thresholdPct, thresholdCad });
@@ -263,6 +275,7 @@ export async function approveCountSession(input: {
             unitCost: line.unitCostAtCount,
             referenceId,
             countLineId: line.id,
+            storeId: sessionStoreId,
           });
         } else {
           await postCountGainPair(tx, {
@@ -273,6 +286,7 @@ export async function approveCountSession(input: {
             unitCost: line.unitCostAtCount,
             referenceId,
             countLineId: line.id,
+            storeId: sessionStoreId,
           });
         }
       }

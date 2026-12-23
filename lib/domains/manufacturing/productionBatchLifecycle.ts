@@ -1,3 +1,4 @@
+import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
 import { ManufacturingOperationStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -36,6 +37,7 @@ export async function startProductionBatch(input: {
   try {
     const row = await prisma.manufacturingOperation.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         id: operationId,
         payloadHash: '',
         batchReferenceId,
@@ -175,6 +177,7 @@ export async function voidProductionBatch(operationId: string, staffId: string):
     for (const line of originals) {
       await tx.inventoryTransaction.create({
         data: {
+          storeId: (await storeIdForWrite()) ?? undefined,
           productId: line.productId,
           staffId: staffId.trim(),
           qtyChange: -line.qtyChange,

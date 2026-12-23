@@ -276,7 +276,10 @@ model InventoryLot {
   expirationDate       DateTime?         @map("expiration_date")
   receiveReferenceId   String?           @map("receive_reference_id")
   receiveTransactionId String?           @map("receive_transaction_id")
+  storeId              String?           @map("store_id")
+  store                Store?            @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([productId, location, expirationDate, receivedAt])
   @@map("inventory_lots")
 }
@@ -294,7 +297,10 @@ model MarkdownEvent {
   revenueImpact Float    @map("revenue_impact")
   referenceId   String?  @map("reference_id")
   createdAt     DateTime @default(now()) @map("created_at")
+  storeId       String?  @map("store_id")
+  store         Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([productId, createdAt])
   @@map("markdown_events")
 }
@@ -311,7 +317,10 @@ model FloorBundlePromo {
   isActive    Boolean  @default(true) @map("is_active")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
+  storeId     String?  @map("store_id")
+  store       Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([productId, isActive])
   @@index([isActive, updatedAt])
   @@map("floor_bundle_promos")
@@ -336,6 +345,8 @@ model Store {
   slug      String   @unique
   name      String
   timezone  String   @default("America/Toronto")
+  hasRetailFloor Boolean @default(true) @map("has_retail_floor")
+  canTransferOut Boolean @default(false) @map("can_transfer_out")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -346,6 +357,16 @@ model Store {
   countRequests CountRequest[]
   supplierPriceLists SupplierPriceList[]
   posConnections     PosConnection[]
+  inventoryTransactions InventoryTransaction[]
+  inventoryLots         InventoryLot[]
+  inventoryItems        InventoryItem[]
+  receivingDeliveries   ReceivingDelivery[]
+  manufacturingOperations ManufacturingOperation[]
+  markdownEvents        MarkdownEvent[]
+  vendorInvoices        VendorInvoice[]
+  purchaseOrderEmails   PurchaseOrderEmail[]
+  floorBundlePromos     FloorBundlePromo[]
+  staffUsers            User[]
 
   @@map("stores")
 }
@@ -394,7 +415,10 @@ model InventoryTransaction {
   extendedRevenue Float?            @map("extended_revenue")
   /// Volumetric scrap bucket count. Qty_Change stays 0 so the anchor SKU on-hand does not move.
   scrapBucketCount Float?           @map("scrap_bucket_count")
+  storeId         String?           @map("store_id")
+  store           Store?            @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([productId, timestamp])
   @@index([productId, transactionType, timestamp])
   @@index([transactionType, timestamp])
@@ -486,12 +510,15 @@ model User {
   credentialVersion Int   @default(0) @map("credential_version")
   /// Null while the employee can sign in. Set to deactivate without deleting ledger attribution.
   deactivatedAt DateTime? @map("deactivated_at")
+  storeId       String?   @map("store_id")
+  store         Store?    @relation(fields: [storeId], references: [id], onDelete: SetNull)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   accounts Account[]
   sessions Session[]
 
+  @@index([storeId])
   @@index([role, name])
   @@index([role])
   @@index([deactivatedAt])
@@ -802,7 +829,10 @@ model PurchaseOrderEmail {
   error        String?
   createdAt    DateTime                 @default(now()) @map("created_at")
   updatedAt    DateTime                 @default(now()) @updatedAt @map("updated_at")
+  storeId      String?                  @map("store_id")
+  store        Store?                   @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@unique([supplierId, lineKey, cycleKey])
   @@index([supplierId, createdAt])
   @@index([supplierId, updatedAt])
@@ -826,7 +856,10 @@ model VendorInvoice {
   invoiceLineItems    InvoiceLineItem[]
   priceVarianceLogs   PriceVarianceLog[]
   supplierActivities  SupplierActivity[]
+  storeId             String?         @map("store_id")
+  store               Store?          @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([supplierId])
   @@index([supplierId, createdAt])
   @@map("vendor_invoices")
@@ -1002,7 +1035,10 @@ model InventoryItem {
   productId        String?
   product          Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
   invoiceLineItems InvoiceLineItem[]
+  storeId          String?         @map("store_id")
+  store            Store?          @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([status])
   @@index([department])
   @@index([departmentId])
@@ -1202,7 +1238,10 @@ model ReceivingDelivery {
   catalogProductId String?  @map("catalog_product_id")
   productName      String   @map("product_name")
   createdAt        DateTime @default(now()) @map("created_at")
+  storeId          String?  @map("store_id")
+  store            Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([createdAt(sort: Desc)], map: "receiving_deliveries_created_at_idx")
   @@map("receiving_deliveries")
 }
@@ -1295,7 +1334,10 @@ model ManufacturingOperation {
   status           ManufacturingOperationStatus  @default(draft)
   staffId          String?                       @map("staff_id")
   createdAt        DateTime                      @default(now()) @map("created_at")
+  storeId          String?                       @map("store_id")
+  store            Store?                        @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
+  @@index([storeId])
   @@index([recipeId, status, createdAt])
   @@index([outputProductId, status])
   @@map("manufacturing_operations")

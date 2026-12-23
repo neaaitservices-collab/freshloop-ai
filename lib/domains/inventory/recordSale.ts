@@ -2,6 +2,7 @@ import { InventoryLocation, Prisma, TransactionType } from '@prisma/client';
 import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { consumeLotsFifo, lockProductInventory } from '@/lib/domains/inventory/lots';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { planNegativeSaleLotConsumption } from '@/lib/domains/inventory/negativeStockReconcile';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import { priceImportedLine, priceProductSale } from '@/lib/domains/inventory/saleRevenue';
@@ -132,6 +133,7 @@ export async function recordProductSale(input: {
     }
     return db.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: product.id,
         staffId: input.staffId.trim() || 'staff-pos',
         qtyChange: -Math.abs(qty),

@@ -6,6 +6,7 @@ import { UserManagementTable } from '@/components/features/admin/UserManagementT
 import { LabelSettingsEntryCard } from '@/components/features/admin/LabelSettingsEntryCard';
 import { PosConnectionEntryCard } from '@/components/features/admin/PosConnectionEntryCard';
 import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
+import { AdminStoresPanel } from '@/components/features/admin/AdminStoresPanel';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -78,6 +79,18 @@ export default async function AdminStoreSettingsPage() {
       >
         <UnitsCatalogPanel />
       </CollapsibleSection>
+
+      {isAdmin(user.role) ? (
+        <CollapsibleSection
+          title="Stores"
+          description="Pilot locations, retail floor, and transfer capability."
+          keepMounted
+          sectionId="stores"
+          className="mt-4 [&_[aria-label='Stores']]:border-0 [&_[aria-label='Stores']]:bg-transparent [&_[aria-label='Stores']]:p-0 [&_[aria-label='Stores']]:shadow-none"
+        >
+          <AdminStoresPanel />
+        </CollapsibleSection>
+      ) : null}
 
       <div id="staff" className="mt-4 scroll-mt-24">
         <CollapsibleSection

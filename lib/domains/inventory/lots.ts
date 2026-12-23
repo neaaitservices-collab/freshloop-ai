@@ -19,6 +19,7 @@ import {
   planTransferLotReconciliation,
   reconcileArrivingLotQty,
 } from '@/lib/domains/inventory/negativeStockReconcile';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 
 export type LotTx = Prisma.TransactionClient;
 
@@ -154,6 +155,7 @@ export async function alignLotsToLedger(
     const unitCost = input.unitCost ?? (await catalogUnitCost(tx, input.productId));
     await tx.inventoryLot.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: input.productId,
         location: input.location,
         qtyRemaining: gap,
@@ -222,6 +224,7 @@ export async function createLotOnReceive(
       : qty;
   return tx.inventoryLot.create({
     data: {
+      storeId: (await storeIdForWrite()) ?? undefined,
       productId: input.productId,
       location: input.location,
       qtyRemaining,

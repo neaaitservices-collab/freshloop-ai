@@ -31,6 +31,7 @@ import {
   transferLotsFifo,
   type LotTx,
 } from '@/lib/domains/inventory/lots';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { markdownRevenueImpact } from '@/lib/utils/money';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
 import { pricingUnitsIssue, resolveStoredCatalogUnit } from '@/lib/domains/receiving/pricingUnits';
@@ -1531,6 +1532,7 @@ export async function applyRetailMarkdown(
   await prisma.$transaction(async (tx) => {
     await tx.markdownEvent.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId,
         staffId: actor,
         quantityUnits: floorQty,
@@ -1580,6 +1582,7 @@ async function applyAdminShelfLocationDelta(
     const priorOnHand = await getCurrentStock(input.productId, input.location, tx);
     const created = await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: input.productId,
         staffId: input.staffId,
         qtyChange: delta,
@@ -1620,6 +1623,7 @@ async function applyAdminShelfLocationDelta(
   });
   await tx.inventoryTransaction.create({
     data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
       productId: input.productId,
       staffId: input.staffId,
       qtyChange: delta,
@@ -2369,6 +2373,7 @@ export async function postReceipt(input: {
     );
     const created = await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: product.id,
         staffId: input.staffId?.trim() || 'staff-receiver-01',
         qtyChange: lineUnits,
@@ -2396,6 +2401,7 @@ export async function postReceipt(input: {
     if (deliveryId && payloadHash) {
       await tx.receivingDelivery.create({
         data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
           id: deliveryId,
           payloadHash,
           itemName: input.itemName,
@@ -2538,6 +2544,7 @@ export async function postProductReceipt(
     const priorOnHand = await getCurrentStock(productId, toLocation, tx);
     const row = await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId,
         staffId: actor,
         qtyChange: unitsAdded,
@@ -2694,6 +2701,7 @@ export async function moveRetailStock(
       const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
           ...shared,
           qtyChange: -qty,
           ...ledgerQtyCasesFields(caseDelta.qtyCases, caseDelta.snapshot),
@@ -2717,6 +2725,7 @@ export async function moveRetailStock(
   const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         ...shared,
         qtyChange: -qty,
         ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
@@ -2727,6 +2736,7 @@ export async function moveRetailStock(
     });
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         ...shared,
         qtyChange: qty,
         ...ledgerQtyCasesFields(inCase.qtyCases, inCase.snapshot),
@@ -2788,6 +2798,7 @@ export async function moveKitchenPrepToWaste(
     const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId,
         staffId: staffId.trim() || 'staff-kitchen',
         qtyChange: -qty,
@@ -2865,6 +2876,7 @@ export async function moveProductionToFloor(
       const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
           productId,
           staffId: actor,
           qtyChange: -qty,
@@ -2879,6 +2891,7 @@ export async function moveProductionToFloor(
       });
       await tx.inventoryTransaction.create({
         data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
           productId,
           staffId: actor,
           qtyChange: qty,
@@ -2960,6 +2973,7 @@ export async function moveProductionToWaste(
       const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
           productId,
           staffId: actor,
           qtyChange: -qty,
@@ -3016,6 +3030,7 @@ export async function logVolumetricScrapBuckets(
   await prisma.$transaction(async (tx) => {
     await tx.inventoryTransaction.create({
       data: {
+        storeId: (await storeIdForWrite()) ?? undefined,
         productId: anchor.id,
         staffId: staffId.trim() || 'staff-kitchen',
         qtyChange: 0,
