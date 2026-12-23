@@ -33,8 +33,9 @@ export function foldSalesMarginByDepartment(
       department: group.department ?? '',
     });
     const liveLabel = resolveDepartmentName(group.department, names);
+    const label = bucket.id === 'kitchen' ? bucket.label : liveLabel || bucket.label;
     const current = byBucket.get(bucket.id) ?? {
-      label: liveLabel || bucket.label,
+      label,
       salesCents: 0,
       marginCents: 0,
       cogsCents: 0,

@@ -71,7 +71,7 @@ export function buildNetSalesBreakdown(
       department: row.department ?? '',
     });
     const liveLabel = resolveDepartmentName(row.department ?? '', names);
-    const label = liveLabel || bucket.label;
+    const label = bucket.id === 'kitchen' ? bucket.label : liveLabel || bucket.label;
 
     const productId = row.productId ?? 'unmapped';
     const itemName = row.productName?.trim() || 'Unmapped POS sales';

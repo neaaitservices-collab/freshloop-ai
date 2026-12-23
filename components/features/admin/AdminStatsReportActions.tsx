@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
+import { cn } from '@/lib/utils/cn';
 import { buildCountReportCompose, COUNT_REPORT_TRUNCATED_NOTE } from '@/lib/domains/inventory/countSessions/countReportMail';
 import {
   buildStatsReportCsv,
@@ -113,17 +114,33 @@ export function AdminStatsReportActions({
     <>
       <style>{PRINT_STYLE}</style>
       <div className="no-print flex flex-col gap-2 pb-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-          <Button type="button" variant="secondary" className="min-h-11 w-full sm:w-auto" onClick={() => window.print()}>
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
+          <Button
+            type="button"
+            variant="secondary"
+            className={cn(
+              'min-h-11 w-full border border-slate-800 bg-transparent text-slate-300 hover:bg-slate-800/50 sm:w-auto'
+            )}
+            onClick={() => window.print()}
+          >
             Print / PDF
           </Button>
-          <Button type="button" variant="secondary" className="min-h-11 w-full sm:w-auto" onClick={downloadCsv}>
+          <Button
+            type="button"
+            variant="secondary"
+            className={cn(
+              'min-h-11 w-full border border-slate-800 bg-transparent text-slate-300 hover:bg-slate-800/50 sm:w-auto'
+            )}
+            onClick={downloadCsv}
+          >
             CSV
           </Button>
           <Button
             type="button"
             variant="secondary"
-            className="min-h-11 w-full sm:w-auto"
+            className={cn(
+              'min-h-11 w-full border border-slate-800 bg-transparent text-slate-300 hover:bg-slate-800/50 sm:w-auto'
+            )}
             onClick={() => setEmailOpen((open) => !open)}
           >
             Email

@@ -25,6 +25,22 @@ const CHIP_LABELS: Record<AdminDatePreset, string> = {
   mtd: 'Month to date',
 };
 
+/** Short chip text; MTD uses aria-label="Month to date" via CHIP_ARIA_LABELS. */
+const CHIP_VISIBLE_LABELS: Record<AdminDatePreset, string> = {
+  today: 'Today',
+  last7: '7d',
+  last30: '30d',
+  last90: '90d',
+  mtd: 'MTD',
+};
+
+const CHIP_ARIA_LABELS: Partial<Record<AdminDatePreset, string>> = {
+  last7: '7 days',
+  last30: '30 days',
+  last90: '90 days',
+  mtd: 'Month to date',
+};
+
 type DateChipSelection = AdminDatePreset | 'custom';
 
 function isAdminChipPreset(
@@ -123,7 +139,7 @@ function StatsDateFilter() {
   return (
     <div className="mt-3 space-y-2">
       <div
-        className="flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-950 p-0.5"
+        className="flex flex-nowrap gap-1 rounded-xl border border-slate-800 bg-slate-950 p-0.5"
         role="group"
         aria-label="Stats range"
         aria-busy={chipGroupBusy}
@@ -136,13 +152,14 @@ function StatsDateFilter() {
               key={id}
               type="button"
               aria-pressed={active}
+              aria-label={CHIP_ARIA_LABELS[id]}
               onClick={() => selectPreset(id)}
               className={cn(
-                'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-black',
+                'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-black sm:flex-none sm:px-3',
                 active ? 'bg-blue-900/70 text-blue-50' : 'text-slate-300 hover:bg-slate-800'
               )}
             >
-              {CHIP_LABELS[id]}
+              {CHIP_VISIBLE_LABELS[id]}
               {showSpinner ? (
                 <Loader2 className="size-3.5 shrink-0 animate-spin opacity-80" aria-hidden />
               ) : null}
@@ -154,7 +171,7 @@ function StatsDateFilter() {
           aria-pressed={displayedSelection === 'custom'}
           onClick={selectCustom}
           className={cn(
-            'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-black',
+            'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-black sm:flex-none sm:px-3',
             displayedSelection === 'custom'
               ? 'bg-blue-900/70 text-blue-50'
               : 'text-slate-300 hover:bg-slate-800'

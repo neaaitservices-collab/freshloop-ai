@@ -104,7 +104,12 @@ export function AdminStatsByDepartment({
           ) : rows.length === 0 ? (
             <p className="text-sm text-slate-400">No department activity in this range.</p>
           ) : (
-            <ul role="list" className="divide-y divide-slate-800">
+            <>
+              <div className="flex items-center justify-between gap-3 px-3 pb-1">
+                <span className="sr-only">Department</span>
+                <p className="ml-auto text-xs font-bold uppercase tracking-wide text-slate-500">After waste</p>
+              </div>
+              <ul role="list" className="divide-y divide-slate-800">
               {listRows.map((row) => (
                 <li key={row.id}>
                   <button
@@ -120,17 +125,14 @@ export function AdminStatsByDepartment({
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <div className="text-right">
-                        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">After waste</p>
-                        <p
-                          className={cn(
-                            'text-lg font-black tabular-nums',
-                            row.afterWasteProfit < 0 ? 'text-rose-300' : 'text-slate-50'
-                          )}
-                        >
-                          {departmentListHeadline(row, unit, departmentSalesAvailable)}
-                        </p>
-                      </div>
+                      <p
+                        className={cn(
+                          'text-lg font-black tabular-nums',
+                          row.afterWasteProfit < 0 ? 'text-rose-300' : 'text-slate-50'
+                        )}
+                      >
+                        {departmentListHeadline(row, unit, departmentSalesAvailable)}
+                      </p>
                       <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden />
                     </div>
                   </button>
@@ -151,23 +153,21 @@ export function AdminStatsByDepartment({
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <div className="text-right">
-                        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">After waste</p>
-                        <p
-                          className={cn(
-                            'text-lg font-black tabular-nums',
-                            storeTotal.afterWasteProfit < 0 ? 'text-rose-300' : 'text-slate-50'
-                          )}
-                        >
-                          {departmentListHeadline(storeTotal, unit, departmentSalesAvailable)}
-                        </p>
-                      </div>
+                      <p
+                        className={cn(
+                          'text-lg font-black tabular-nums',
+                          storeTotal.afterWasteProfit < 0 ? 'text-rose-300' : 'text-slate-50'
+                        )}
+                      >
+                        {departmentListHeadline(storeTotal, unit, departmentSalesAvailable)}
+                      </p>
                       <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden />
                     </div>
                   </button>
                 </li>
               ) : null}
             </ul>
+            </>
           )}
           <p className="pt-3 text-xs font-semibold text-slate-400">{STATS_REPORT_DEPARTMENT_NOTE}</p>
           <p className="pt-3 text-xs font-semibold text-slate-500">
