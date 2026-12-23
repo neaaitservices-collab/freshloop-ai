@@ -159,6 +159,7 @@ export async function PATCH(req: NextRequest) {
       body.clearShelfLifeOverride !== undefined ||
       body.shelfLifeDays !== undefined ||
       body.pluCode !== undefined ||
+      body.yieldPct !== undefined ||
       typeof body.supplier === 'string';
 
     if (isPricingOrCatalogPatch && !canManageInventory(actor.role)) {
@@ -326,6 +327,18 @@ export async function PATCH(req: NextRequest) {
         ...(retailPrice !== undefined ? { retailPrice } : {}),
         ...(caseRetailPrice !== undefined ? { caseRetailPrice } : {}),
         ...(caseCost !== undefined ? { caseCost } : {}),
+        ...(body.yieldPct !== undefined ? { yieldPct: body.yieldPct } : {}),
+      });
+      return NextResponse.json({ success: true, level });
+    }
+    if (body.yieldPct !== undefined) {
+      const current = await getStockLevel(productId);
+      const level = await updateCase({
+        productId,
+        packSize: current.receivePackSize > 0 ? current.receivePackSize : current.casePackSize,
+        splitFactor: current.splitFactor > 0 ? current.splitFactor : 1,
+        retailUnit: current.unitType || 'units',
+        yieldPct: body.yieldPct,
       });
       return NextResponse.json({ success: true, level });
     }

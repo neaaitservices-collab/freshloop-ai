@@ -14,6 +14,9 @@ export interface KitchenRecipeBOMIngredient {
   movingAverageCost?: number | null;
   /** Catalog standardCost. Null when the product has no cost on file. */
   catalogStandardCost?: number | null;
+  catalogYieldPct?: number;
+  yieldPctOverride?: number | null;
+  effectiveYieldPct?: number;
 }
 
 export interface KitchenRecipeDefinition {

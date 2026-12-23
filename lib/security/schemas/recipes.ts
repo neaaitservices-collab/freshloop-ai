@@ -7,6 +7,7 @@ const recipeIngredientSchema = z
     productId: productIdSchema,
     quantity: z.number().finite().positive().max(1_000_000),
     unit: optionalSafeText(32),
+    yieldPctOverride: z.number().finite().min(1).max(100).nullable().optional(),
   })
   .strict();
 

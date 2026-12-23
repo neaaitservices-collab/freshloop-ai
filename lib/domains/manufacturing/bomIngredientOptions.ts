@@ -17,6 +17,8 @@ export type BomIngredientOption = {
   inactive: boolean;
   /** Not in the prep-stock list; included only because a line already uses it. */
   filtered: boolean;
+  /** Catalog prep/trim yield. Omitted callers treat this as 100. */
+  yieldPct?: number;
 };
 
 export type BomLineSelection = {
@@ -87,25 +89,28 @@ export type StoredBomLine = {
   ingredientProductId: string;
   quantityRequired: number;
   unit: string;
+  yieldPctOverride?: number | null;
 };
 
 export type SubmittedBomIngredient = {
   productId: string;
   quantity: number;
   unit: string;
+  yieldPctOverride?: number | null;
 };
 
 export type PreservedBomLine = {
   ingredientProductId: string;
   allowVariance: boolean;
   notes: string | null;
+  yieldPctOverride?: number | null;
 };
 
 /**
  * When a BOM is rewritten, keep notes and allowVariance on lines whose product
  * did not change. A new product gets the schema defaults.
  */
-export function carryUnchangedBomFields<T extends { productId: string }>(
+export function carryUnchangedBomFields<T extends { productId: string; yieldPctOverride?: number | null }>(
   existing: readonly PreservedBomLine[],
   submitted: readonly T[],
 ): Array<T & { allowVariance?: boolean; notes?: string | null }> {
@@ -117,6 +122,9 @@ export function carryUnchangedBomFields<T extends { productId: string }>(
       ...item,
       allowVariance: prior.allowVariance,
       notes: prior.notes,
+      ...(item.yieldPctOverride === undefined && prior.yieldPctOverride !== undefined
+        ? { yieldPctOverride: prior.yieldPctOverride }
+        : {}),
     };
   });
 }
@@ -170,6 +178,11 @@ export function bomLinesMatchSubmission(
     if (!line) return false;
     if (line.unit !== item.unit) return false;
     if (line.quantityRequired !== item.quantity) return false;
+    if (item.yieldPctOverride !== undefined) {
+      const stored = line.yieldPctOverride ?? null;
+      const submitted = item.yieldPctOverride ?? null;
+      if (stored !== submitted) return false;
+    }
   }
   return true;
 }

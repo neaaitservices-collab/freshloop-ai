@@ -11,6 +11,12 @@ import type { RoleName } from '@/lib/utils/roles';
 import { batchActionLabel } from '@/lib/domains/manufacturing/batchActionLabel';
 import { formatBomIngredientNeedLine } from '@/lib/domains/manufacturing/bomPrepLine';
 import {
+  apQtyFromEpQty,
+  normalizeYieldPct,
+  resolveEffectiveYieldPct,
+  trueEpUnitCost,
+} from '@/lib/domains/manufacturing/yieldMath';
+import {
   STANDARD_COST_FALLBACK_NOTE,
   computeScaledBatchCost,
   type StandardCostFallbackFlag,
@@ -238,12 +244,16 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
       const scaledStandardQty = Number(
         (ing.standardQtyPerBatch * scaleRatio).toFixed(2)
       );
+      const effectiveYieldPct = resolveEffectiveYieldPct({
+        catalogYieldPct: ing.catalogYieldPct,
+        lineYieldPctOverride: ing.yieldPctOverride,
+      });
+      const scaledApQty = apQtyFromEpQty(scaledStandardQty, effectiveYieldPct);
       const customVal = customWeights[ing.ingredientProductId];
-      const actualQty =
-        varianceEnabled && ing.allowVariance && customVal !== undefined
-          ? customVal
-          : scaledStandardQty;
-      const varianceDelta = Number((actualQty - scaledStandardQty).toFixed(2));
+      const hasCustomWeight =
+        varianceEnabled && ing.allowVariance && customVal !== undefined;
+      const actualQty = hasCustomWeight ? customVal : scaledApQty;
+      const varianceDelta = Number((actualQty - scaledApQty).toFixed(2));
       const lineCost = Number(
         (actualQty * ing.movingAvgUnitCost).toFixed(2)
       );
@@ -253,15 +263,21 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
         locationName: ing.prepLocationName,
         onHand: ing.prepOnHand,
         unitCost: ing.movingAvgUnitCost,
+        epQty: scaledStandardQty,
+        effectiveYieldPct,
       });
 
       return {
         ...ing,
         scaledStandardQty,
+        scaledApQty,
         actualQty,
         varianceDelta,
         lineCost,
         needLine,
+        effectiveYieldPct,
+        catalogYieldPct: normalizeYieldPct(ing.catalogYieldPct),
+        trueEpCost: trueEpUnitCost(ing.movingAvgUnitCost, effectiveYieldPct),
       };
     });
   }, [selectedRecipe, scaleRatio, varianceEnabled, customWeights]);
@@ -596,6 +612,11 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                   <li key={row.ingredientProductId} className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3">
                     <p className="text-sm font-bold text-white">{row.name}</p>
                     <p className="mt-1 text-xs text-zinc-300">{row.needLine}</p>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Catalog yield: {row.catalogYieldPct}%
+                      {row.yieldPctOverride != null ? ` · Override ${row.yieldPctOverride}%` : ''}
+                      {` · True EP Cost $${row.trueEpCost.toFixed(4)}`}
+                    </p>
                     <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
                       <div>
                         <dt className="font-bold text-zinc-400">Standard</dt>
@@ -670,6 +691,11 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                         <td className="py-3 px-4">
                           <div className="font-bold text-white">{row.name}</div>
                           <div className="text-xs text-zinc-300 font-mono">{row.needLine}</div>
+                          <div className="text-xs text-zinc-400">
+                            Catalog yield: {row.catalogYieldPct}%
+                            {row.yieldPctOverride != null ? ` · Override ${row.yieldPctOverride}%` : ''}
+                            {` · True EP Cost $${row.trueEpCost.toFixed(4)}`}
+                          </div>
                         </td>
 
                         <td className="py-3 px-3 text-right font-mono text-zinc-300">

@@ -20,6 +20,7 @@ import {
   UNKNOWN_INGREDIENT_MESSAGE,
 } from '@/lib/domains/manufacturing/recipeIngredientError';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
+import { apLineCostFromEpQty, resolveEffectiveYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 
 export const dynamic = 'force-dynamic';
 
@@ -75,7 +76,7 @@ export async function POST(req: NextRequest) {
 
     const ingredientProducts = await prisma.product.findMany({
       where: { id: { in: validIngredients.map((i) => i.productId) } },
-      select: { id: true, unitType: true, standardCost: true },
+      select: { id: true, unitType: true, standardCost: true, yieldPct: true },
     });
     const ingredientById = new Map(
       ingredientProducts.map((p) => [p.id, p] as const)
@@ -84,7 +85,17 @@ export async function POST(req: NextRequest) {
     const ingredientCost = validIngredients.reduce((sum, item) => {
       const prod = ingredientById.get(item.productId);
       const cost = prod?.standardCost && prod.standardCost > 0 ? prod.standardCost : 0;
-      return sum + cost * item.quantity;
+      return (
+        sum +
+        apLineCostFromEpQty({
+          epQty: item.quantity,
+          apUnitCost: cost,
+          yieldPct: resolveEffectiveYieldPct({
+            catalogYieldPct: prod?.yieldPct,
+            lineYieldPctOverride: item.yieldPctOverride,
+          }),
+        })
+      );
     }, 0);
 
     const unitTypeEnum = (
@@ -152,6 +163,7 @@ export async function POST(req: NextRequest) {
                 ingredientProductId: item.productId,
                 quantityRequired: item.quantity,
                 unit: parsedUnit,
+                yieldPctOverride: item.yieldPctOverride ?? null,
               };
             }),
           },

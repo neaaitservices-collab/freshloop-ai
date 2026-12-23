@@ -10,6 +10,7 @@ import {
   departmentPrepAvailability,
 } from '@/lib/domains/manufacturing/departmentStockLocation';
 import { normalizeRecipeDepartment } from '@/lib/domains/manufacturing/recipeDepartmentPricing';
+import { normalizeYieldPct } from '@/lib/domains/manufacturing/yieldMath';
 
 export type PrepIngredientOptions = {
   storeId: string | null;
@@ -115,6 +116,7 @@ export async function loadPrepIngredientOptions(input: {
       standardCost: true,
       retailPrice: true,
       catalogActive: true,
+      yieldPct: true,
     },
     orderBy: { name: 'asc' },
   });
@@ -138,6 +140,7 @@ export async function loadPrepIngredientOptions(input: {
       zeroPrep: !stocked,
       inactive: !product.catalogActive,
       filtered: !stocked,
+      yieldPct: normalizeYieldPct(product.yieldPct),
     };
   });
 
