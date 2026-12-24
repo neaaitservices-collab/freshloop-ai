@@ -39,7 +39,7 @@ async function loadWasteDeptGroups(range: StoreInstantRange, storeScope?: StatsS
         CASE
           WHEN ${volumetricScrapSqlPredicate('t')} THEN 0
           WHEN t."Unit_Cost_At_Time" >= 0 THEN
-            ROUND(ROUND((t."Unit_Cost_At_Time" * 100)::numeric) * ABS(t."Qty_Change"))
+            ROUND(((t."Unit_Cost_At_Time" * 100)::numeric) * ABS(t."Qty_Change"))
           ELSE 0
         END
       ), 0)::float8 AS discard_cents,
@@ -155,7 +155,7 @@ export function foldWasteSplitByDepartment(
 }
 
 export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange, storeScope?: StatsStoreScope) {
-  const setting = await findLatestStoreSetting();
+  const setting = await findLatestStoreSetting(storeScope);
   const pricing = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
@@ -183,7 +183,7 @@ export async function loadAdminWasteSplitByDepartment(range: StoreInstantRange, 
 }
 
 export async function loadAdminWasteByDepartment(range: StoreInstantRange, storeScope?: StatsStoreScope) {
-  const setting = await findLatestStoreSetting();
+  const setting = await findLatestStoreSetting(storeScope);
   const pricing = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,

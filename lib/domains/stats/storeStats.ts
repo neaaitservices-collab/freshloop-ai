@@ -11,9 +11,10 @@ import type { LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
 import { belowParSkus, isBelowPar, outOfStockSkus } from '@/lib/domains/inventory/lowStock';
 import { countsAsShortDatedAlert } from '@/lib/domains/orders/orderAlertLink';
-import { getStockLevels } from '@/lib/domains/inventory/stock';
+import { allStoresFlooredStockLevels } from '@/lib/domains/stats/allStoresStockLevels';
 import type { AdminPeriodFigures, DepartmentAlert, StoreStats } from '@/lib/domains/stats/storeStatsTypes';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import { signedSaleRevenueSql } from '@/lib/domains/stats/cogsLotSql';
 import { logServerError } from '@/lib/domains/ai/apiError';
 import { loadApprovedCountVarianceForRange } from '@/lib/domains/inventory/countSessions/countVarianceSummary';
 import { unexplainedLossSinceLastApprovedCount } from '@/lib/domains/inventory/countSessions/lossReport';
@@ -405,7 +406,7 @@ async function loadPeriodScrapTotals(
   storeScope?: StatsStoreScope
 ): Promise<{ dollars: number; buckets: number }> {
   const rows = await prisma.$queryRaw<
-    Array<{ scrapCents: number; fallbackBuckets: number }>
+    Array<{ scrapCents: number; fallbackBuckets: number; totalBuckets: number }>
   >(Prisma.sql`
     SELECT
       COALESCE(SUM(
@@ -424,7 +425,13 @@ async function loadPeriodScrapTotals(
           THEN buckets.n
           ELSE 0
         END
-      ), 0)::float8 AS "fallbackBuckets"
+      ), 0)::float8 AS "fallbackBuckets",
+      COALESCE(SUM(
+        CASE
+          WHEN ${volumetricScrapSqlPredicate('t')} THEN buckets.n
+          ELSE 0
+        END
+      ), 0)::float8 AS "totalBuckets"
     FROM "Inventory_Transactions" t
     LEFT JOIN LATERAL (
       SELECT
@@ -439,7 +446,9 @@ async function loadPeriodScrapTotals(
         CASE
           WHEN t."scrap_bucket_count" IS NOT NULL AND t."scrap_bucket_count" >= 0 THEN t."scrap_bucket_count"
           WHEN ABS(t."Qty_Change") > 0 THEN ABS(t."Qty_Change")
-          ELSE 0
+          WHEN left(btrim(COALESCE(t.notes, '')), 1) = '{'
+          THEN COALESCE((regexp_match(t.notes, '"buckets"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)'))[1]::float8, 0)
+          ELSE COALESCE((regexp_match(COALESCE(t.notes, ''), '([0-9]+(?:\\.[0-9]+)?)'))[1]::float8, 0)
         END AS n
     ) buckets ON true
     WHERE t."Transaction_Type" = 'Waste'
@@ -455,27 +464,26 @@ async function loadPeriodScrapTotals(
       scrapTotalsForBucketCount(fallbackBuckets, scrapInputs).totalDollars
     ).toFixed(2)
   );
-  return { dollars, buckets: fallbackBuckets };
+  const totalBuckets = Number(row?.totalBuckets ?? 0);
+  return { dollars, buckets: totalBuckets };
 }
 
 async function loadPeriodSales(
   range: StoreInstantRange,
   storeScope?: StatsStoreScope
 ): Promise<number | null> {
+  const signed = signedSaleRevenueSql('t');
   const rows = await prisma.$queryRaw<Array<{ cents: number; priced: number }>>(Prisma.sql`
     SELECT
       COALESCE(SUM(
         CASE
-          WHEN "Qty_Change" < 0
-            AND "realized_line_revenue" IS NOT NULL
-            AND "realized_line_revenue" >= 0
-          THEN ROUND(("realized_line_revenue" * 100)::numeric)
+          WHEN ${signed}
+          THEN ROUND((t."realized_line_revenue" * 100)::numeric)
           ELSE 0
         END
       ), 0)::float8 AS cents,
       COUNT(*) FILTER (
-        WHERE "Qty_Change" < 0
-          AND "realized_line_revenue" IS NOT NULL
+        WHERE ${signed}
       )::int AS priced
     FROM "Inventory_Transactions" t
     WHERE t."timestamp" >= ${range.startUtc}
@@ -490,7 +498,7 @@ async function loadAdminPeriodFigures(
   range: StoreInstantRange,
   storeScope?: StatsStoreScope
 ): Promise<AdminPeriodFigures> {
-  const setting = await findLatestStoreSetting();
+  const setting = await findLatestStoreSetting(storeScope);
   const scrapInputs = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,
@@ -624,7 +632,7 @@ async function loadStoreStats(
   const [products, stockLevels, expirations, setting, pendingCredits, rescueTotals, unexplainedLossLastCount] =
     await Promise.all([
     loadStatProducts(departmentState.ready),
-    scopedStore ? storeScopedStockLevels(scopedStore) : getStockLevels(),
+    scopedStore ? storeScopedStockLevels(scopedStore) : allStoresFlooredStockLevels(),
     prisma.$queryRaw<Array<{ productId: string; expirationDate: Date }>>(Prisma.sql`
       SELECT DISTINCT ON (t."Product_ID")
         t."Product_ID" AS "productId",
@@ -634,7 +642,7 @@ async function loadStoreStats(
         ${statsStoreSql(storeScope, 't')}
       ORDER BY t."Product_ID", t."timestamp" DESC
     `),
-    findLatestStoreSetting(),
+    findLatestStoreSetting(storeScope),
     loadSafeOverviewCount('store-stats.pending-approvals', () =>
       prisma.receivingDisposition.count({
         where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },

@@ -9,8 +9,10 @@ import {
 } from '@/lib/domains/stats/netSalesBreakdown';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import { prisma } from '@/lib/db/prisma';
+import { signedSaleRevenueSql } from '@/lib/domains/stats/cogsLotSql';
 
 export async function loadNetSalesBreakdown(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<NetSalesBreakdown> {
+  const signed = signedSaleRevenueSql('t');
   const rows = await prisma.$queryRaw<NetSalesRawRow[]>(Prisma.sql`
     SELECT
       COALESCE(ref.code, p.department::text) AS department,
@@ -19,7 +21,7 @@ export async function loadNetSalesBreakdown(range: StoreInstantRange, storeScope
       p.name AS "productName",
       p."unitType"::text AS "unitType",
       COALESCE(SUM(ROUND((t.realized_line_revenue * 100)::numeric)), 0)::float8 AS "salesCents",
-      COALESCE(SUM(ABS(t."Qty_Change")), 0)::float8 AS units
+      COALESCE(SUM(-t."Qty_Change"), 0)::float8 AS units
     FROM "Inventory_Transactions" t
     LEFT JOIN products p ON p.id = t."Product_ID"
     LEFT JOIN department_refs ref ON ref.id = p.department_id
@@ -27,9 +29,7 @@ export async function loadNetSalesBreakdown(range: StoreInstantRange, storeScope
       AND t."timestamp" >= ${range.startUtc}
       AND t."timestamp" < ${range.endUtc}
       ${statsStoreSql(storeScope, 't')}
-      AND t."Qty_Change" < 0
-      AND t.realized_line_revenue IS NOT NULL
-      AND t.realized_line_revenue >= 0
+      AND ${signed}
     GROUP BY COALESCE(ref.code, p.department::text), 2, t."Product_ID", p.name, p."unitType"
   `);
   const refs = await prisma.departmentRef.findMany({ select: { code: true, name: true } });
