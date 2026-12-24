@@ -20,6 +20,7 @@ import {
 } from '@/lib/domains/receiving/receivingLogPost';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { matchPrintedSlots } from '@/lib/domains/receiving/invoiceReceiveSave';
+import { draftStoreIdForWrite } from '@/lib/domains/receiving/invoiceDraftStoreScope';
 
 export const INVOICE_NUMBER_REQUIRED_ERROR =
   'This scan has no invoice number, so it was not given a delivery id. Enter the number from the paper and scan again.';
@@ -160,16 +161,47 @@ async function legacyReceipts(db: Tx | typeof prisma, supplierName: string, invo
   });
 }
 
-async function loadCandidates(tx: Tx, supplierId: string, invoiceKeys: string[], compacts: string[]) {
+type InvoiceStoreWriteScope = {
+  writeStoreId: string | null;
+  documentStoreFilter: Prisma.SupplierInvoiceDocumentWhereInput | undefined;
+};
+
+async function resolveInvoiceStoreWriteScope(inputStoreId?: string | null): Promise<InvoiceStoreWriteScope> {
+  const defaultStore = await prisma.store.findFirst({
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+  const defaultStoreId = defaultStore?.id ?? null;
+  const explicit = inputStoreId?.trim() || null;
+  const writeStoreId = explicit ?? (await draftStoreIdForWrite());
+  if (!writeStoreId) {
+    return { writeStoreId: null, documentStoreFilter: undefined };
+  }
+  const documentStoreFilter =
+    defaultStoreId && writeStoreId === defaultStoreId
+      ? { OR: [{ storeId: writeStoreId }, { storeId: null }] }
+      : { storeId: writeStoreId };
+  return { writeStoreId, documentStoreFilter };
+}
+
+async function loadCandidates(
+  tx: Tx,
+  supplierId: string,
+  invoiceKeys: string[],
+  compacts: string[],
+  documentStoreFilter?: Prisma.SupplierInvoiceDocumentWhereInput
+) {
+  const keyClause: Prisma.SupplierInvoiceDocumentWhereInput = {
+    supplierId,
+    OR: [
+      { invoiceKey: { in: invoiceKeys } },
+      { invoiceKeyCompact: { in: compacts } },
+      { keyAliases: { some: { invoiceKey: { in: invoiceKeys } } } },
+    ],
+  };
+  const where = documentStoreFilter ? { AND: [keyClause, documentStoreFilter] } : keyClause;
   return tx.supplierInvoiceDocument.findMany({
-    where: {
-      supplierId,
-      OR: [
-        { invoiceKey: { in: invoiceKeys } },
-        { invoiceKeyCompact: { in: compacts } },
-        { keyAliases: { some: { invoiceKey: { in: invoiceKeys } } } },
-      ],
-    },
+    where,
     include: { lines: true, dateLinks: true, keyAliases: true, lineAliases: true },
   });
 }
@@ -248,6 +280,7 @@ export async function resolveSupplierInvoice(input: {
   invoiceNumber?: string | null;
   invoiceDate?: string | null;
   lines: InvoiceIdentityLineInput[];
+  storeId?: string | null;
 }): Promise<ResolveSupplierInvoiceResult> {
   const supplierId = input.supplierId?.trim() ?? '';
   if (!supplierId) return fail('SUPPLIER_REQUIRED', SUPPLIER_REQUIRED_ERROR);
@@ -264,6 +297,7 @@ export async function resolveSupplierInvoice(input: {
   }
 
   const compact = compactInvoiceNumber(invoiceKey);
+  const storeScope = await resolveInvoiceStoreWriteScope(input.storeId);
 
   try {
     return await writeResolved(
@@ -274,7 +308,8 @@ export async function resolveSupplierInvoice(input: {
       dateKey,
       storedInvoiceNumber,
       input.invoiceDate ?? dateKey,
-      slots
+      slots,
+      storeScope
     );
   } catch (error) {
     const unique =
@@ -288,7 +323,8 @@ export async function resolveSupplierInvoice(input: {
       dateKey,
       storedInvoiceNumber,
       input.invoiceDate ?? dateKey,
-      slots
+      slots,
+      storeScope
     );
   }
 }
@@ -301,12 +337,19 @@ async function writeResolved(
   dateKey: string,
   invoiceNumber: string,
   invoiceDate: string,
-  slots: { printedKey: string; occurrence: number }[]
+  slots: { printedKey: string; occurrence: number }[],
+  storeScope: InvoiceStoreWriteScope
 ): Promise<ResolveSupplierInvoiceResult> {
   return prisma.$transaction(async (tx) => {
     const legacy = await legacyReceipts(tx, supplierName, invoiceNumber);
     const lookup = pageInvoiceDuplicateKeys(invoiceNumber);
-    const candidates = await loadCandidates(tx, supplierId, lookup.invoiceKeys, lookup.compacts);
+    const candidates = await loadCandidates(
+      tx,
+      supplierId,
+      lookup.invoiceKeys,
+      lookup.compacts,
+      storeScope.documentStoreFilter
+    );
     const exact = candidates.filter(
       (document) => documentMatchesKeys(document, lookup.invoiceKeys) && documentMatchesDate(document, dateKey)
     );
@@ -334,6 +377,7 @@ async function writeResolved(
 
     const created = await tx.supplierInvoiceDocument.create({
       data: {
+        storeId: storeScope.writeStoreId ?? undefined,
         supplierId,
         invoiceKey,
         invoiceKeyCompact: compact,
@@ -400,6 +444,7 @@ export async function reconcileSupplierInvoice(input: {
   legacyKey?: string | null;
   fromLineId?: string | null;
   mappedPrintedName?: string | null;
+  storeId?: string | null;
 }): Promise<ResolveSupplierInvoiceResult> {
   const supplierId = input.supplierId?.trim() ?? '';
   if (!supplierId) return fail('SUPPLIER_REQUIRED', SUPPLIER_REQUIRED_ERROR);
@@ -424,9 +469,16 @@ export async function reconcileSupplierInvoice(input: {
   const compact = compactInvoiceNumber(invoiceKey);
   const lookup = pageInvoiceDuplicateKeys(storedInvoiceNumber);
   const actorId = input.actorId.trim() || 'staff';
+  const storeScope = await resolveInvoiceStoreWriteScope(input.storeId);
 
   const run = () => prisma.$transaction(async (tx) => {
-    const candidates = await loadCandidates(tx, supplierId, lookup.invoiceKeys, lookup.compacts);
+    const candidates = await loadCandidates(
+      tx,
+      supplierId,
+      lookup.invoiceKeys,
+      lookup.compacts,
+      storeScope.documentStoreFilter
+    );
     const exact = candidates.filter(
       (document) => documentMatchesKeys(document, lookup.invoiceKeys) && documentMatchesDate(document, dateKey)
     );
@@ -446,6 +498,7 @@ export async function reconcileSupplierInvoice(input: {
         if (exact.length > 1) return fail('AMBIGUOUS_DOCUMENT', AMBIGUOUS_DOCUMENT_ERROR);
         document = await tx.supplierInvoiceDocument.create({
           data: {
+            storeId: storeScope.writeStoreId ?? undefined,
             supplierId,
             invoiceKey,
             invoiceKeyCompact: compact,
@@ -527,6 +580,7 @@ export async function reconcileSupplierInvoice(input: {
       if (exact.length === 1) return toLines(exact[0]!, slots ?? []);
       const created = await tx.supplierInvoiceDocument.create({
         data: {
+          storeId: storeScope.writeStoreId ?? undefined,
           supplierId,
           invoiceKey,
           invoiceKeyCompact: compact,
@@ -601,6 +655,7 @@ export async function reconcileSupplierInvoice(input: {
       }
       const created = await tx.supplierInvoiceDocument.create({
         data: {
+          storeId: storeScope.writeStoreId ?? undefined,
           supplierId,
           invoiceKey,
           invoiceKeyCompact: compact,

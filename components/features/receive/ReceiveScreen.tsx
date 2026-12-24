@@ -635,9 +635,13 @@ export function ReceiveScreen({
           setLiveScan(null);
           void refreshPending();
         }}
-        onReceived={(vendorName) => {
+        onReceived={(vendorName, result) => {
           setLiveScan(null);
-          setScanNote(vendorName ? `${vendorName} was received.` : 'Invoice received.');
+          if (result?.transactionsCreated === 0) {
+            setScanNote('Already received — no stock added.');
+          } else {
+            setScanNote(vendorName ? `${vendorName} was received.` : 'Invoice received.');
+          }
           void refreshPending();
         }}
         onSaveForLater={() => {

@@ -368,6 +368,7 @@ model Store {
   floorBundlePromos     FloorBundlePromo[]
   staffUsers            User[]
   invoiceOcrDrafts      InvoiceOcrDraft[]
+  supplierInvoiceDocuments SupplierInvoiceDocument[]
 
   @@map("stores")
 }
@@ -1119,6 +1120,8 @@ model LedgerIdempotencyKey {
 /// One document per saved supplier, invoice number, and exact invoice date.
 model SupplierInvoiceDocument {
   id                 String   @id @default(cuid())
+  storeId            String?  @map("store_id")
+  store              Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
   supplierId         String   @map("supplier_id")
   supplier           Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   invoiceKey         String   @map("invoice_key")
@@ -1139,7 +1142,8 @@ model SupplierInvoiceDocument {
   lineAliases        SupplierInvoiceLineAlias[]
   events             SupplierInvoiceEvent[]
 
-  @@unique([supplierId, invoiceKey, invoiceDateKey], map: "supplier_invoice_documents_supplier_id_invoice_key_invoice_date")
+  @@unique([storeId, supplierId, invoiceKey, invoiceDateKey], map: "supplier_invoice_documents_store_id_supplier_id_invoice_key_inv")
+  @@index([storeId])
   @@index([supplierId, invoiceKeyCompact])
   @@index([supplierId])
   @@map("supplier_invoice_documents")

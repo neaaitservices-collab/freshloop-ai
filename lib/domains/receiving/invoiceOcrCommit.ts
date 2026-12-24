@@ -187,6 +187,19 @@ export function vendorInvoiceDuplicateKey(input: {
   };
 }
 
+async function vendorInvoiceOperationalStoreWhere(): Promise<Prisma.VendorInvoiceWhereInput | undefined> {
+  const defaultStore = await prisma.store.findFirst({
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+  const writeStore = await draftStoreIdForWrite();
+  if (!writeStore) return undefined;
+  if (defaultStore?.id && writeStore === defaultStore.id) {
+    return { OR: [{ storeId: writeStore }, { storeId: { equals: null } }] };
+  }
+  return { storeId: writeStore };
+}
+
 export interface OcrInvoiceMeta {
   vendorName: string;
   supplierId?: string | null;
@@ -1110,11 +1123,13 @@ export async function commitInvoiceOcrReceipts(input: {
             invoiceNumber: meta.invoiceNumber,
             invoiceDate: headerAt,
           });
+          const vendorStoreFilter = await vendorInvoiceOperationalStoreWhere();
           const existingHeader = await tx.vendorInvoice.findFirst({
             where: {
               supplierId: duplicate.supplierId,
               invoiceDate: duplicate.invoiceDate,
               invoiceNumber: { in: duplicate.invoiceNumbers },
+              ...(vendorStoreFilter ?? {}),
             },
             select: { id: true },
           });

@@ -164,7 +164,7 @@ export function InvoicePageScanSheet({
   suppliers: SupplierRecord[];
   resume?: RestoredInvoiceScan | null;
   onDiscarded?: (draftId: string) => void;
-  onReceived?: (vendorName: string) => void;
+  onReceived?: (vendorName: string, result?: { transactionsCreated?: number }) => void;
   onSupplierCreated?: (supplier: SupplierRecord) => void;
   onSaveForLater?: (draftId: string) => void;
   onScanAnother?: (draftId: string) => void;
@@ -738,7 +738,10 @@ export function InvoicePageScanSheet({
         throw new Error(typeof json.error === 'string' ? json.error : 'The invoice was not received.');
       }
       window.dispatchEvent(new Event('freshloop-inventory-updated'));
-      onReceived?.(view.vendorName);
+      onReceived?.(view.vendorName, {
+        transactionsCreated:
+          typeof json.transactionsCreated === 'number' ? json.transactionsCreated : undefined,
+      });
       router.refresh();
       resetLocal();
       onClose();
