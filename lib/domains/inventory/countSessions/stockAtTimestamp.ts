@@ -1,5 +1,7 @@
 import type { InventoryLocation, Prisma, PrismaClient } from '@prisma/client';
 import { excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -8,12 +10,15 @@ export async function getStockAtTimestamp(
   productId: string,
   location: InventoryLocation,
   at: Date,
-  client: Db
+  client: Db,
+  storeScope?: OperationalStoreScope
 ): Promise<number> {
+  const storeFilter = operationalStoreWhere(storeScope);
   const aggregation = await client.inventoryTransaction.aggregate({
     where: {
       AND: [
         excludeVolumetricScrapFromStock(),
+        ...(storeFilter ? [storeFilter] : []),
         {
           productId: productId.trim(),
           timestamp: { lte: at },

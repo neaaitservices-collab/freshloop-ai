@@ -107,7 +107,7 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
 
   return (
     <nav
-      className="-mx-3 overflow-x-auto border-b border-slate-800 px-3 sm:mx-0 sm:px-0"
+      className="overflow-x-auto border-b border-slate-800 sm:mx-0"
       aria-label="Admin views"
       aria-busy={navBusy}
     >

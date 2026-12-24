@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { VOLUMETRIC_SCRAP_REF_PREFIX } from '@/lib/domains/inventory/ledger';
+import { operationalStoreSql } from '@/lib/domains/stores/operationalStorePredicate';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -10,7 +12,8 @@ const COUNT_LOCATION_SQL = Prisma.sql`('Main_Storage'::"InventoryLocation", 'Ret
  */
 export async function batchSumOnHandAllCountLocations(
   requests: ReadonlyArray<{ productId: string; at: Date }>,
-  client: Db
+  client: Db,
+  storeScope?: OperationalStoreScope
 ): Promise<Map<string, number>> {
   if (requests.length === 0) {
     return new Map();
@@ -54,6 +57,7 @@ export async function batchSumOnHandAllCountLocations(
             AND t."Qty_Change" < 0
           )
         )
+        ${operationalStoreSql(storeScope, 't')}
       GROUP BY req.product_id
     `
   );

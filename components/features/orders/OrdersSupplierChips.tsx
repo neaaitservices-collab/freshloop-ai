@@ -19,7 +19,11 @@ export function OrdersSupplierChips({
 }) {
   if (chips.length === 0) return null;
   return (
-    <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Suppliers">
+    <div
+      className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      role="tablist"
+      aria-label="Suppliers"
+    >
       {chips.map((chip) => {
         const selected = chip.id === selectedId;
         return (

@@ -25,6 +25,8 @@ import {
   assertCountSessionInStore,
   getCountStoreScope,
 } from '@/lib/domains/stores/countStoreScope';
+import { scopeForStoreId } from '@/lib/domains/stores/ledgerStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { getCountVarianceThresholdsForStore } from '@/lib/domains/stores/storeSettingsForStore';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
@@ -56,11 +58,17 @@ export async function postCountLossPair(
   if (!product) return;
   const pack = normalizeProductPackFields(product);
   const packUnit = product.yieldMeasureUnit ?? product.packMeasureUnit ?? 'units';
+  const baseScope = await getOperationalStoreForRequest();
+  const lotStoreScope =
+    input.storeId && baseScope.multiStore
+      ? scopeForStoreId(input.storeId, baseScope)
+      : undefined;
   await consumeLotsFifo(tx, {
     productId: input.productId,
     location: input.location,
     qty: input.qty,
     unitCost: input.unitCost,
+    storeScope: lotStoreScope,
   });
   const outCase = signedCaseDeltaFromSellableQty(-input.qty, pack, packUnit);
   const shared = {
@@ -251,12 +259,14 @@ export async function approveCountSession(input: {
 
     await tx.ledgerIdempotencyKey.create({ data: { key: idempotencyKey } });
     const sessionStoreId = session.storeId;
+    const sessionStoreScope = scopeForStoreId(session.storeId, scope);
     if (session.scopeLocation == null) {
       await postDepartmentWideCountVariances(tx, {
         lines: lineViews,
         actorId: input.actorId,
         thresholdPct,
         thresholdCad,
+        storeScope: scope.multiStore ? sessionStoreScope : undefined,
         postCountLossPair: (lotTx, pairInput) =>
           postCountLossPair(lotTx, { ...pairInput, storeId: sessionStoreId }),
         postCountGainPair: (lotTx, pairInput) =>
