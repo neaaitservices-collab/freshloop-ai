@@ -19,6 +19,8 @@ import {
   planTransferLotReconciliation,
   reconcileArrivingLotQty,
 } from '@/lib/domains/inventory/negativeStockReconcile';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 
 export type LotTx = Prisma.TransactionClient;
@@ -54,12 +56,15 @@ export async function lockProductInventory(
 export async function readLocationOnHand(
   tx: LotTx,
   productId: string,
-  location: InventoryLocation
+  location: InventoryLocation,
+  storeScope?: OperationalStoreScope
 ): Promise<number> {
+  const storeFilter = operationalStoreWhere(storeScope);
   const aggregation = await tx.inventoryTransaction.aggregate({
     where: {
       AND: [
         excludeVolumetricScrapFromStock(),
+        ...(storeFilter ? [storeFilter] : []),
         {
           productId,
           OR: [
@@ -74,20 +79,39 @@ export async function readLocationOnHand(
   return Number((aggregation._sum.qtyChange ?? 0).toFixed(4));
 }
 
-async function openLotQty(tx: LotTx, productId: string, location: InventoryLocation): Promise<number> {
+async function openLotQty(
+  tx: LotTx,
+  productId: string,
+  location: InventoryLocation,
+  storeScope?: OperationalStoreScope
+): Promise<number> {
+  const storeFilter = operationalStoreWhere(storeScope);
   const aggregation = await tx.inventoryLot.aggregate({
-    where: { productId, location, qtyRemaining: { gt: 0 } },
+    where: {
+      AND: [
+        ...(storeFilter ? [storeFilter] : []),
+        { productId, location, qtyRemaining: { gt: 0 } },
+      ],
+    },
     _sum: { qtyRemaining: true },
   });
   return Number((aggregation._sum.qtyRemaining ?? 0).toFixed(4));
 }
 
-/** One round-trip for ledger on-hand + open lot qty at a location (inside a tx). */
+/** Ledger on-hand + open lot qty at a location (inside a tx). */
 async function readLocationStockSnapshot(
   tx: LotTx,
   productId: string,
-  location: InventoryLocation
+  location: InventoryLocation,
+  storeScope?: OperationalStoreScope
 ): Promise<{ onHand: number; lotQty: number }> {
+  if (storeScope?.multiStore) {
+    const [onHand, lotQty] = await Promise.all([
+      readLocationOnHand(tx, productId, location, storeScope),
+      openLotQty(tx, productId, location, storeScope),
+    ]);
+    return { onHand, lotQty };
+  }
   const rows = await tx.$queryRaw<Array<{ onHand: number; lotQty: number }>>`
     SELECT
       COALESCE((
@@ -141,21 +165,31 @@ export async function alignLotsToLedger(
     receiveTransactionId?: string | null;
     /** Caller already row-locked this product (e.g. consumeLotsFifo). */
     skipLock?: boolean;
+    storeScope?: OperationalStoreScope;
+    /** Stamp synthetic backfill lots when store-scoped alignment runs. */
+    backfillStoreId?: string | null;
   }
 ): Promise<void> {
   if (!input.skipLock) {
     await lockProductInventory(tx, input.productId, input.location);
   }
-  const target = Math.max(0, await readLocationOnHand(tx, input.productId, input.location));
-  const covered = await openLotQty(tx, input.productId, input.location);
+  const target = Math.max(
+    0,
+    await readLocationOnHand(tx, input.productId, input.location, input.storeScope)
+  );
+  const covered = await openLotQty(tx, input.productId, input.location, input.storeScope);
   const gap = Number((target - covered).toFixed(4));
   if (Math.abs(gap) <= 0.0001) return;
 
   if (gap > 0) {
     const unitCost = input.unitCost ?? (await catalogUnitCost(tx, input.productId));
+    const backfillStoreId =
+      input.backfillStoreId !== undefined
+        ? input.backfillStoreId
+        : (await storeIdForWrite()) ?? undefined;
     await tx.inventoryLot.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: backfillStoreId ?? undefined,
         productId: input.productId,
         location: input.location,
         qtyRemaining: gap,
@@ -169,11 +203,17 @@ export async function alignLotsToLedger(
   }
 
   let extra = Math.abs(gap);
+  const alignStoreFilter = operationalStoreWhere(input.storeScope);
   const lots = await tx.inventoryLot.findMany({
     where: {
-      productId: input.productId,
-      location: input.location,
-      qtyRemaining: { gt: 0 },
+      AND: [
+        ...(alignStoreFilter ? [alignStoreFilter] : []),
+        {
+          productId: input.productId,
+          location: input.location,
+          qtyRemaining: { gt: 0 },
+        },
+      ],
     },
     orderBy: OPEN_LOT_DB_ORDER,
   });
@@ -399,7 +439,8 @@ async function loadProductRotationModes(
  */
 export async function prefetchOpenLots(
   tx: LotTx,
-  keys: ReadonlyArray<{ productId: string; location: InventoryLocation }>
+  keys: ReadonlyArray<{ productId: string; location: InventoryLocation }>,
+  storeScope?: OperationalStoreScope
 ): Promise<Map<string, OpenLotRow[]>> {
   const buckets = new Map<string, OpenLotRow[]>();
   const unique: Array<{ productId: string; location: InventoryLocation }> = [];
@@ -412,10 +453,16 @@ export async function prefetchOpenLots(
   if (unique.length === 0) return buckets;
 
   fifoOpenLotReads += 1;
+  const prefetchStoreFilter = operationalStoreWhere(storeScope);
   const rows = await tx.inventoryLot.findMany({
     where: {
-      qtyRemaining: { gt: 0 },
-      OR: unique.map((key) => ({ productId: key.productId, location: key.location })),
+      AND: [
+        ...(prefetchStoreFilter ? [prefetchStoreFilter] : []),
+        {
+          qtyRemaining: { gt: 0 },
+          OR: unique.map((key) => ({ productId: key.productId, location: key.location })),
+        },
+      ],
     },
     orderBy: OPEN_LOT_DB_ORDER,
   });
@@ -459,6 +506,7 @@ export async function consumeLotsFifo(
      * Used when they still match the ledger. Alignment reloads this array in place.
      */
     prefetchedLots?: OpenLotRow[];
+    storeScope?: OperationalStoreScope;
   }
 ): Promise<Array<{ lotId: string; qty: number; unitCost: number; expirationDate: Date | null }>> {
   let need = Number(Math.abs(input.qty).toFixed(4));
@@ -467,7 +515,12 @@ export async function consumeLotsFifo(
   if (!input.skipLock) {
     await lockProductInventory(tx, input.productId, input.location);
   }
-  const snapshot = await readLocationStockSnapshot(tx, input.productId, input.location);
+  const snapshot = await readLocationStockSnapshot(
+    tx,
+    input.productId,
+    input.location,
+    input.storeScope
+  );
   const onHand = Math.max(0, snapshot.onHand);
   if (input.allowShort) {
     need = Number(Math.min(need, onHand).toFixed(4));
@@ -485,6 +538,7 @@ export async function consumeLotsFifo(
   const lotsMatchLedger = Math.abs(covered - onHand) <= 0.0001;
   const lotsCoverNeed = covered + 0.0001 >= need;
   const cached = input.prefetchedLots;
+  const consumeStoreFilter = operationalStoreWhere(input.storeScope);
   let lots: OpenLotRow[];
   if (!(lotsMatchLedger && lotsCoverNeed)) {
     await alignLotsToLedger(tx, {
@@ -492,13 +546,20 @@ export async function consumeLotsFifo(
       location: input.location,
       unitCost: input.unitCost,
       skipLock: true,
+      storeScope: input.storeScope,
+      backfillStoreId: input.storeScope?.multiStore ? input.storeScope.storeId : undefined,
     });
     fifoOpenLotReads += 1;
     const fresh = await tx.inventoryLot.findMany({
       where: {
-        productId: input.productId,
-        location: input.location,
-        qtyRemaining: { gt: 0 },
+        AND: [
+          ...(consumeStoreFilter ? [consumeStoreFilter] : []),
+          {
+            productId: input.productId,
+            location: input.location,
+            qtyRemaining: { gt: 0 },
+          },
+        ],
       },
       orderBy: OPEN_LOT_DB_ORDER,
     });
@@ -514,9 +575,14 @@ export async function consumeLotsFifo(
     fifoOpenLotReads += 1;
     lots = await tx.inventoryLot.findMany({
       where: {
-        productId: input.productId,
-        location: input.location,
-        qtyRemaining: { gt: 0 },
+        AND: [
+          ...(consumeStoreFilter ? [consumeStoreFilter] : []),
+          {
+            productId: input.productId,
+            location: input.location,
+            qtyRemaining: { gt: 0 },
+          },
+        ],
       },
       orderBy: OPEN_LOT_DB_ORDER,
     });

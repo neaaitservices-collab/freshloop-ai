@@ -26,6 +26,10 @@ import {
   SUPPLIER_REQUIRED_ERROR,
 } from '@/lib/domains/receiving/invoiceDeliveryId';
 import {
+  nextPendingDraftRefreshId,
+  shouldApplyPendingDraftRefresh,
+} from '@/lib/domains/receiving/pendingDraftRefreshSequencing';
+import {
   clearedInvoiceIdentity,
   firstRenamePair,
   identityHoldFromResponse,
@@ -103,12 +107,17 @@ export function ReceiveScreen({
   const [identityPhase, setIdentityPhase] = useState<InvoiceIdentityPhase>('idle');
   const [scanVendorName, setScanVendorName] = useState(restoredLogs.length ? openScan?.vendorName?.trim() ?? '' : '');
   const [dateDraft, setDateDraft] = useState('');
+  const pendingRefreshIdRef = useRef(0);
 
   const refreshPending = useCallback(() => {
+    const requestId = nextPendingDraftRefreshId(pendingRefreshIdRef.current);
+    pendingRefreshIdRef.current = requestId;
     void fetch('/api/receiving-invoices/pending-drafts', { cache: 'no-store' })
       .then(async (response) => {
+        if (!shouldApplyPendingDraftRefresh(pendingRefreshIdRef.current, requestId)) return;
         const json = (await response.json()) as { success?: boolean; pending?: unknown };
         if (!response.ok || !json.success) return;
+        if (!shouldApplyPendingDraftRefresh(pendingRefreshIdRef.current, requestId)) return;
         setPending(readPendingQueueResponse(json));
         setPendingError(null);
       })

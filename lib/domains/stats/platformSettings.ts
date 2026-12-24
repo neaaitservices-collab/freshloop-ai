@@ -17,10 +17,12 @@ import {
 } from '@/lib/domains/suppliers/priceChangeThreshold';
 import { getCountReportEmail, saveCountReportEmail } from '@/lib/domains/stats/countReportEmail';
 import { getFefoExpiryGraceDays, saveFefoExpiryGraceDays } from '@/lib/domains/stats/fefoExpiryGraceDays';
+import { applyAdminSettingsStoreIdentity } from '@/lib/domains/stats/adminSettingsStoreIdentity';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import {
   getOperationalStoreSettings,
   upsertStoreSettingForStore,
+  type StoreSettingFull,
 } from '@/lib/domains/stores/storeSettingsForStore';
 
 export type { PlatformSettings } from '@/lib/domains/stats/platformSettingsDefaults';
@@ -108,9 +110,24 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
     getCountReportEmail(undefined, scope),
     getFefoExpiryGraceDays(undefined, scope),
   ]);
-  if (!row) return { ...PLATFORM_DEFAULTS, priceChangeThresholdPct, countReportEmail, fefoExpiryGraceDays };
+  const identityRow: { storeId: string | null; storeName: string } | null =
+    scope.multiStore && !scope.isDefaultStore
+      ? ((row as StoreSettingFull | null) ?? null)
+      : row
+        ? { storeId: null, storeName: row.storeName }
+        : null;
+  const identity = await applyAdminSettingsStoreIdentity(scope, identityRow, countReportEmail);
+  if (!row) {
+    return {
+      ...PLATFORM_DEFAULTS,
+      storeName: identity.storeName,
+      priceChangeThresholdPct,
+      countReportEmail: identity.countReportEmail,
+      fefoExpiryGraceDays,
+    };
+  }
   return {
-    storeName: row.storeName,
+    storeName: identity.storeName,
     targetWastePct: row.targetWastePct,
     scrapBucketVolumeL: row.scrapBucketVolumeL,
     estimatedWeightPerLiterKg: row.estimatedWeightPerLiterKg,
@@ -120,7 +137,7 @@ async function loadPlatformSettings(): Promise<PlatformSettings> {
     costGuardrailVariancePct: row.costGuardrailVariancePct,
     priceChangeThresholdPct,
     defaultParCases: row.defaultParCases ?? PLATFORM_DEFAULTS.defaultParCases,
-    countReportEmail,
+    countReportEmail: identity.countReportEmail,
     fefoExpiryGraceDays,
   };
 }

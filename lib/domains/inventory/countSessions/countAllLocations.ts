@@ -4,6 +4,8 @@ import { COUNT_LOCATIONS } from '@/lib/domains/inventory/countSessions/countSess
 import type { CountLineView } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import { getStockAtTimestamp } from '@/lib/domains/inventory/countSessions/stockAtTimestamp';
 import { excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import {
   buildCountReviewLines,
   type CountReviewLine,
@@ -14,12 +16,15 @@ type Db = Prisma.TransactionClient | PrismaClient;
 export async function sumOnHandAllCountLocations(
   productId: string,
   at: Date,
-  client: Db
+  client: Db,
+  storeScope?: OperationalStoreScope
 ): Promise<number> {
+  const storeFilter = operationalStoreWhere(storeScope);
   const aggregation = await client.inventoryTransaction.aggregate({
     where: {
       AND: [
         excludeVolumetricScrapFromStock(),
+        ...(storeFilter ? [storeFilter] : []),
         {
           productId: productId.trim(),
           timestamp: { lte: at },
@@ -38,11 +43,12 @@ export async function sumOnHandAllCountLocations(
 export async function onHandByCountLocation(
   productId: string,
   at: Date,
-  client: Db
+  client: Db,
+  storeScope?: OperationalStoreScope
 ): Promise<Map<InventoryLocation, number>> {
   const map = new Map<InventoryLocation, number>();
   for (const location of COUNT_LOCATIONS) {
-    map.set(location, await getStockAtTimestamp(productId, location, at, client));
+    map.set(location, await getStockAtTimestamp(productId, location, at, client, storeScope));
   }
   return map;
 }
@@ -149,13 +155,14 @@ export function pickCountGainLocation(stockByLocation: Map<InventoryLocation, nu
 export async function buildAllLocationsCountReviewLines(
   lines: CountLineView[],
   thresholds: { thresholdPct: number; thresholdCad: number },
-  client: Db
+  client: Db,
+  storeScope?: OperationalStoreScope
 ): Promise<CountReviewLine[]> {
   const groups = groupCountLinesByProduct(lines);
   const requests = groups
     .filter((group) => !group.anyPendingVendorCredit)
     .map((group) => ({ productId: group.productId, at: group.countedAt }));
-  const expectedByProduct = await batchSumOnHandAllCountLocations(requests, client);
+  const expectedByProduct = await batchSumOnHandAllCountLocations(requests, client, storeScope);
   const merged: CountLineView[] = [];
   for (const group of groups) {
     const expectedQtyAtCount = group.anyPendingVendorCredit

@@ -31,6 +31,10 @@ import {
   transferLotsFifo,
   type LotTx,
 } from '@/lib/domains/inventory/lots';
+import {
+  readLockedWasteMoveQuantity,
+  resolveWasteWriteStoreContext,
+} from '@/lib/domains/inventory/wasteMoveStoreScope';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { markdownRevenueImpact } from '@/lib/utils/money';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
@@ -2712,18 +2716,30 @@ export async function moveRetailStock(
 
   let qty = 0;
   try {
-  await prisma.$transaction(async (tx) => {
-    if (clientMutationId?.trim()) {
-      await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
-    }
-    qty = await readLockedMoveQuantity(
-      tx,
-      productId,
-      InventoryLocation.Retail_Floor,
-      quantity,
-      'floor',
-      'Nothing is on the retail floor to move.'
-    );
+    await prisma.$transaction(async (tx) => {
+      if (clientMutationId?.trim()) {
+        await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
+      }
+      const wasteStore = action === 'waste' ? await resolveWasteWriteStoreContext() : undefined;
+      qty =
+      action === 'waste'
+        ? await readLockedWasteMoveQuantity(
+            tx,
+            productId,
+            InventoryLocation.Retail_Floor,
+            quantity,
+            'floor',
+            'Nothing is on the retail floor to move.',
+            wasteStore?.storeScope
+          )
+        : await readLockedMoveQuantity(
+            tx,
+            productId,
+            InventoryLocation.Retail_Floor,
+            quantity,
+            'floor',
+            'Nothing is on the retail floor to move.'
+          );
     const shared = {
       productId,
       staffId: actor,
@@ -2737,11 +2753,12 @@ export async function moveRetailStock(
         location: InventoryLocation.Retail_Floor,
         qty,
         unitCost: cost,
+        storeScope: wasteStore?.storeScope,
       });
       const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+          storeId: wasteStore?.storeId,
           ...shared,
           qtyChange: -qty,
           ...ledgerQtyCasesFields(caseDelta.qtyCases, caseDelta.snapshot),
@@ -2821,24 +2838,27 @@ export async function moveKitchenPrepToWaste(
   const packUnit = product.unitType === UnitType.LBS ? 'lbs' : 'units';
   let qty = 0;
   await prisma.$transaction(async (tx) => {
-    qty = await readLockedMoveQuantity(
+    const wasteStore = await resolveWasteWriteStoreContext();
+    qty = await readLockedWasteMoveQuantity(
       tx,
       productId,
       InventoryLocation.Kitchen_Prep,
       quantity,
       'production',
-      'Nothing is in production prep to discard.'
+      'Nothing is in production prep to discard.',
+      wasteStore.storeScope
     );
     await consumeLotsFifo(tx, {
       productId,
       location: InventoryLocation.Kitchen_Prep,
       qty,
       unitCost: cost,
+      storeScope: wasteStore.storeScope,
     });
     const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
     await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: wasteStore.storeId,
         productId,
         staffId: staffId.trim() || 'staff-kitchen',
         qtyChange: -qty,
@@ -2996,24 +3016,27 @@ export async function moveProductionToWaste(
       if (clientMutationId?.trim()) {
         await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
       }
-      qty = await readLockedMoveQuantity(
+      const wasteStore = await resolveWasteWriteStoreContext();
+      qty = await readLockedWasteMoveQuantity(
         tx,
         productId,
         InventoryLocation.Deli_Grab_N_Go,
         quantity,
         'production',
-        'Nothing is in production stock to discard.'
+        'Nothing is in production stock to discard.',
+        wasteStore.storeScope
       );
       await consumeLotsFifo(tx, {
         productId,
         location: InventoryLocation.Deli_Grab_N_Go,
         qty,
         unitCost: cost,
+        storeScope: wasteStore.storeScope,
       });
       const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+          storeId: wasteStore.storeId,
           productId,
           staffId: actor,
           qtyChange: -qty,

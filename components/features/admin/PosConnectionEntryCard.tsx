@@ -5,8 +5,10 @@ import { Plug } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { LazyPosConnectionModal } from '@/components/modals/lazyModals';
 
-export function PosConnectionEntryCard() {
+export function PosConnectionEntryCard({ squareConnected = false }: { squareConnected?: boolean }) {
   const [open, setOpen] = useState(false);
+  const heading = squareConnected ? 'Square POS connected' : 'Connect your POS';
+  const buttonLabel = squareConnected ? 'Manage POS' : 'Connect your POS';
 
   return (
     <>
@@ -20,7 +22,7 @@ export function PosConnectionEntryCard() {
               <Plug className="h-5 w-5" aria-hidden />
             </span>
             <div className="min-w-0">
-              <h2 className="text-lg font-black text-white">Connect your POS</h2>
+              <h2 className="text-lg font-black text-white">{heading}</h2>
               <p className="mt-1 text-sm text-slate-400">
                 Square sync for daily sales (Toronto, CAD).
               </p>
@@ -32,7 +34,7 @@ export function PosConnectionEntryCard() {
             className="w-full shrink-0 sm:w-auto"
             onClick={() => setOpen(true)}
           >
-            Connect your POS
+            {buttonLabel}
           </Button>
         </div>
       </section>

@@ -2,6 +2,8 @@ import { cache } from 'react';
 import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/buyListLevels';
 import { getStockLevels } from '@/lib/domains/inventory/stock';
 import { loadProductionBootstrapData } from '@/lib/domains/manufacturing/productionBootstrap';
+import { getOperationalStockLevels } from '@/lib/domains/stores/operationalStockLevels';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { loadReceivePageBootstrap } from '@/lib/domains/receiving/receivePageBootstrap';
 import { getAdminStoreStatsBundle } from '@/lib/domains/stats/storeStats';
 import { getStatsStoreScopeForRequest } from '@/lib/domains/stores/statsStoreScope';
@@ -9,11 +11,18 @@ import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 
 /** Request-scoped dedupe for RSC (pairs with in-process TTL caches in domain layers). */
-export const getStockLevelsRsc = cache(() => getStockLevels());
+export const getStockLevelsRsc = cache(async () => {
+  const scope = await getOperationalStoreForRequest();
+  if (scope.multiStore) return getOperationalStockLevels(scope);
+  return getStockLevels();
+});
 
 export const getBuyListLevelsRsc = cache(() => getBuyListLevelsWithForecast());
 
-export const loadProductionBootstrapRsc = cache(() => loadProductionBootstrapData());
+export const loadProductionBootstrapRsc = cache(async () => {
+  const scope = await getOperationalStoreForRequest();
+  return loadProductionBootstrapData({}, scope.multiStore ? scope : undefined);
+});
 
 export const getPlatformSettingsRsc = cache(() => getPlatformSettings());
 

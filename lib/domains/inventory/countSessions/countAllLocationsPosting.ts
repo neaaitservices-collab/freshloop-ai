@@ -1,6 +1,7 @@
 import type { InventoryLocation } from '@prisma/client';
 import type { LotTx } from '@/lib/domains/inventory/lots';
 import type { CountLineView } from '@/lib/domains/inventory/countSessions/countSessionTypes';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import {
   buildAllLocationsCountReviewLines,
   groupCountLinesByProduct,
@@ -44,6 +45,7 @@ export async function postDepartmentWideCountVariances(
     actorId: string;
     thresholdPct: number;
     thresholdCad: number;
+    storeScope?: OperationalStoreScope;
     postCountLossPair: PostLoss;
     postCountGainPair: PostGain;
   }
@@ -51,7 +53,7 @@ export async function postDepartmentWideCountVariances(
   const reviewLines = await buildAllLocationsCountReviewLines(input.lines, {
     thresholdPct: input.thresholdPct,
     thresholdCad: input.thresholdCad,
-  }, tx);
+  }, tx, input.storeScope);
   const reviewByProduct = new Map(reviewLines.map((line) => [line.productId, line]));
   const groups = groupCountLinesByProduct(input.lines);
 
@@ -64,7 +66,12 @@ export async function postDepartmentWideCountVariances(
     const qty = Math.abs(variance);
     const referenceId = `COUNT-LINE-${reviewLine.id}`;
     const countLineId = reviewLine.id;
-    const stockByLocation = await onHandByCountLocation(group.productId, group.countedAt, tx);
+    const stockByLocation = await onHandByCountLocation(
+      group.productId,
+      group.countedAt,
+      tx,
+      input.storeScope
+    );
 
     if (variance < 0) {
       const allocations = splitLossQtyAcrossLocations({

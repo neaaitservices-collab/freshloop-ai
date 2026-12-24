@@ -19,6 +19,9 @@ import {
   getMovingAverageCost,
   InventoryLedgerError,
 } from '@/lib/domains/inventory/ledger';
+import { getStoreScopedMovingAverageCost } from '@/lib/domains/inventory/countSessions/countStoreCost';
+import { operationalScopeForStoreId } from '@/lib/domains/stores/ledgerStoreScope';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import {
   convertCountedQtyToBase,
   productSellableBaseUnit,
@@ -185,12 +188,24 @@ async function resolveExpectedQty(input: {
   countedAt: Date;
   pendingVendorCredit: boolean;
   allLocations: boolean;
+  storeScope?: OperationalStoreScope;
 }): Promise<number | null> {
   if (input.pendingVendorCredit) return null;
   if (input.allLocations) {
-    return sumOnHandAllCountLocations(input.productId, input.countedAt, prisma);
+    return sumOnHandAllCountLocations(
+      input.productId,
+      input.countedAt,
+      prisma,
+      input.storeScope
+    );
   }
-  return getStockAtTimestamp(input.productId, input.location, input.countedAt, prisma);
+  return getStockAtTimestamp(
+    input.productId,
+    input.location,
+    input.countedAt,
+    prisma,
+    input.storeScope
+  );
 }
 
 export async function createCountSession(input: {
@@ -345,7 +360,11 @@ export async function upsertCountLine(input: {
     baseUnit,
   });
   const countedAt = new Date();
-  const unitCostAtCount = await getMovingAverageCost(product.id);
+  const sessionStoreScope = await operationalScopeForStoreId(session.storeId);
+  const countStockScope = sessionStoreScope.multiStore ? sessionStoreScope : undefined;
+  const unitCostAtCount = countStockScope
+    ? await getStoreScopedMovingAverageCost(product.id, countStockScope, prisma)
+    : await getMovingAverageCost(product.id);
   const pendingVendorCredit = input.pendingVendorCredit === true;
   const expectedQtyAtCount = await resolveExpectedQty({
     productId: product.id,
@@ -353,6 +372,7 @@ export async function upsertCountLine(input: {
     countedAt,
     pendingVendorCredit,
     allLocations: session.scopeLocation == null,
+    storeScope: countStockScope,
   });
 
   const row = await prisma.countLine.upsert({
@@ -396,9 +416,16 @@ export async function getCountSessionReview(sessionId: string): Promise<{
   const detail = await getCountSessionDetail({ sessionId, hideExpected: false });
   const thresholds = await getCountVarianceThresholdsForStore(detail.session.storeId);
   const lineViews = detail.lines as CountLineView[];
+  const sessionStoreScope = await operationalScopeForStoreId(detail.session.storeId);
+  const countStockScope = sessionStoreScope.multiStore ? sessionStoreScope : undefined;
   const lines =
     detail.session.scopeLocation == null
-      ? await buildAllLocationsCountReviewLines(lineViews, thresholds, prisma)
+      ? await buildAllLocationsCountReviewLines(
+          lineViews,
+          thresholds,
+          prisma,
+          countStockScope
+        )
       : buildCountReviewLines(lineViews, thresholds);
   return { session: detail.session, lines };
 }

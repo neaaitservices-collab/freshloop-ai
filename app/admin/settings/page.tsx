@@ -15,6 +15,8 @@ import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
+import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
+import { isSquarePosConnected } from '@/lib/domains/pos/posEntryCardStatus';
 import { isAdmin } from '@/lib/utils/roles';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +26,23 @@ async function LiveSettings() {
   const settings = await getPlatformSettings();
   return (
     <SettingsForm settings={settings} layout="page" canEditAdminOnly={isAdmin(user.role)} />
+  );
+}
+
+async function PosConnectionSection() {
+  const connection = await getCallerSquareConnection();
+  const squareConnected = isSquarePosConnected(connection);
+  const sectionTitle = squareConnected ? 'Square POS connected' : 'Connect your POS';
+  return (
+    <CollapsibleSection
+      title={sectionTitle}
+      description="Square sync for daily sales (Toronto, CAD)."
+      keepMounted
+      sectionId="pos"
+      className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+    >
+      <PosConnectionEntryCard squareConnected={squareConnected} />
+    </CollapsibleSection>
   );
 }
 
@@ -61,15 +80,21 @@ export default async function AdminStoreSettingsPage() {
         </CollapsibleSection>
       ) : null}
 
-      <CollapsibleSection
-        title="Connect your POS"
-        description="Square sync for daily sales (Toronto, CAD)."
-        keepMounted
-        sectionId="pos"
-        className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+      <Suspense
+        fallback={
+          <CollapsibleSection
+            title="Connect your POS"
+            description="Square sync for daily sales (Toronto, CAD)."
+            keepMounted
+            sectionId="pos"
+            className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+          >
+            <PosConnectionEntryCard />
+          </CollapsibleSection>
+        }
       >
-        <PosConnectionEntryCard />
-      </CollapsibleSection>
+        <PosConnectionSection />
+      </Suspense>
 
       <CollapsibleSection
         title="Unit catalog"
