@@ -1,15 +1,19 @@
 import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/db/prisma';
+import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
 import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
 
 /** Store-scoped, depletion-aware FIFO/FEFO lot pick for COGS lateral joins. */
-export function cogsLotLateralSql(
+export async function cogsLotLateralSql(
   storeScope: StatsStoreScope | undefined,
   txAlias = 't',
   lotAlias = 'l'
-): Prisma.Sql {
+): Promise<Prisma.Sql> {
   const t = Prisma.raw(`"${txAlias}"`);
   const l = Prisma.raw(`"${lotAlias}"`);
-  const storePredicate = cogsLotStorePredicate(storeScope, txAlias, lotAlias);
+  const defaultStoreId =
+    !storeScope || storeScope.kind === 'all' ? await getDefaultStoreId(prisma) : null;
+  const storePredicate = cogsLotStorePredicate(storeScope, txAlias, lotAlias, defaultStoreId);
   return Prisma.sql`
     SELECT ${l}.unit_cost_at_time AS unit_cost
     FROM inventory_lots ${l}
@@ -30,7 +34,8 @@ export function cogsLotLateralSql(
 function cogsLotStorePredicate(
   storeScope: StatsStoreScope | undefined,
   txAlias: string,
-  lotAlias: string
+  lotAlias: string,
+  defaultStoreId: string | null
 ): Prisma.Sql {
   const t = Prisma.raw(`"${txAlias}"`);
   const l = Prisma.raw(`"${lotAlias}"`);
@@ -39,6 +44,15 @@ function cogsLotStorePredicate(
   }
   if (storeScope?.kind === 'store' && storeScope.isDefaultStore) {
     return Prisma.sql`AND (${l}.store_id = ${storeScope.storeId} OR ${l}.store_id IS NULL)`;
+  }
+  if (defaultStoreId) {
+    return Prisma.sql`AND (
+      ${l}.store_id IS NOT DISTINCT FROM ${t}."store_id"
+      OR (
+        COALESCE(${t}."store_id", ${defaultStoreId}) = ${defaultStoreId}
+        AND (${l}.store_id IS NULL OR ${l}.store_id = ${defaultStoreId})
+      )
+    )`;
   }
   return Prisma.sql`AND ${l}.store_id IS NOT DISTINCT FROM ${t}."store_id"`;
 }

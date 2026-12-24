@@ -59,7 +59,7 @@ export async function loadAdminSalesMarginByDepartment(
   range: StoreInstantRange,
   storeScope?: StatsStoreScope
 ): Promise<Array<{ id: string; label: string; sales: number; marginSales: number; cogs: number }>> {
-  const lotSql = cogsLotLateralSql(storeScope, 't', 'l');
+  const lotSql = await cogsLotLateralSql(storeScope, 't', 'l');
   const signed = signedSaleRevenueSql('t');
   const groups = await prisma.$queryRaw<SalesMarginGroup[]>(Prisma.sql`
     SELECT

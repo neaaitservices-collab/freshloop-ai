@@ -5,6 +5,7 @@ import { Department, InventoryLocation, TransactionType } from '@prisma/client';
 import { prisma, VOLUMETRIC_SCRAP_REF_PREFIX } from '@/lib/domains/inventory/ledger';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import type { ReceivingLogPostInput } from '@/lib/domains/receiving/receivingLogPost';
+import { postReceipt } from '@/lib/domains/inventory/stock';
 import { loadAdminSalesMargin } from '@/lib/domains/stats/adminSalesMargin';
 import { loadAdminSalesMarginByDepartment } from '@/lib/domains/stats/adminSalesMarginByDepartment';
 import { loadCogsByItem, loadInventoryByItem } from '@/lib/domains/stats/statsItemBreakdownsLoader';
@@ -78,6 +79,96 @@ test('Critical #1: invoice receipt normalizes case cost to unit cost on multi-pa
   assert.equal(lot.unitCostAtTime, 2.8125);
   const refreshed = await prisma.product.findUnique({ where: { id: product.id } });
   assert.equal(refreshed?.casePackSize, 24);
+});
+
+test('receipt and invoice batch preserve yieldMultiplier on pack updates', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+  const stamp = `audit-yield-${Date.now()}`;
+  const receiptProduct = await prisma.product.create({
+    data: {
+      name: `YIELD RECEIPT ${stamp}`,
+      department: Department.PRODUCE,
+      standardCost: 2.8125,
+      receiveCaseCost: 67.5,
+      casePackSize: 24,
+      receivePackSize: 12,
+      splitFactor: 1,
+      yieldMultiplier: 2,
+      shelfLifeDays: 5,
+    },
+  });
+  const batchProduct = await prisma.product.create({
+    data: {
+      name: `YIELD BATCH ${stamp}`,
+      department: Department.PRODUCE,
+      standardCost: 2.8125,
+      receiveCaseCost: 67.5,
+      casePackSize: 24,
+      receivePackSize: 12,
+      splitFactor: 1,
+      yieldMultiplier: 2,
+      shelfLifeDays: 5,
+    },
+  });
+  t.after(async () => {
+    const productIds = [receiptProduct.id, batchProduct.id];
+    const deliveries = await prisma.receivingDelivery.findMany({
+      where: { catalogProductId: { in: productIds } },
+      select: { id: true },
+    });
+    const deliveryIds = deliveries.map((row) => row.id);
+    if (deliveryIds.length > 0) {
+      await prisma.ledgerIdempotencyKey.deleteMany({
+        where: { key: { in: deliveryIds.map((id) => `recv:${id}`) } },
+      });
+      await prisma.receivingDelivery.deleteMany({ where: { id: { in: deliveryIds } } });
+    }
+    await prisma.inventoryLot.deleteMany({ where: { productId: { in: productIds } } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: { in: productIds } } });
+    await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+  });
+
+  const receipt = await postReceipt({
+    itemName: receiptProduct.name,
+    productId: receiptProduct.id,
+    casesReceived: 1,
+    caseCost: 67.5,
+    packSize: 1,
+    splitFactor: 1,
+    retailPrice: 0,
+    staffId: 'audit-yield-receipt',
+    department: 'PRODUCE',
+    supplier: 'Produce Co',
+  });
+  assert.equal(receipt.posted, true);
+  const receiptReloaded = await prisma.product.findUnique({ where: { id: receiptProduct.id } });
+  assert.equal(Number(receiptReloaded?.yieldMultiplier), 2);
+  assert.equal(receiptReloaded?.casePackSize, 24);
+  assert.equal(receiptReloaded?.receivePackSize, 12);
+
+  const posted = await prisma.$transaction((tx) =>
+    postInvoiceReceiptBatch(
+      tx,
+      [
+        receivingLine({
+          itemName: batchProduct.name,
+          supplierCode: `Y${stamp.slice(-4)}`,
+          productId: batchProduct.id,
+        }),
+      ],
+      { staffId: 'audit-yield-batch', supplierName: 'Produce Co', supplierId: null }
+    )
+  );
+  assert.equal(posted.postedRows[0]?.stock.posted, true);
+  const batchReloaded = await prisma.product.findUnique({ where: { id: batchProduct.id } });
+  assert.equal(Number(batchReloaded?.yieldMultiplier), 2);
+  assert.equal(batchReloaded?.casePackSize, 24);
+  assert.equal(batchReloaded?.receivePackSize, 12);
 });
 
 test('Critical #2: COGS lot pick is store-scoped and depletion-aware', { skip: !hasDb }, async (t) => {
@@ -183,6 +274,109 @@ test('Critical #2: COGS lot pick is store-scoped and depletion-aware', { skip: !
   const cogsA = await loadCogsByItem(range, defaultScope);
   const rowA = cogsA.items.find((item) => item.id === product.id);
   assert.equal(rowA?.amount, 3);
+});
+
+test('all-stores COGS matches default-store and NULL legacy lot pairs', { skip: !hasDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+  const range = torontoRange('2033-12-14', '2033-12-14');
+  const stamp = `audit-null-lot-${Date.now()}`;
+  const defaultStoreId = await getDefaultStoreId(prisma);
+  assert.ok(defaultStoreId);
+  const productDefaultTx = await prisma.product.create({
+    data: {
+      name: `NULL lot default tx ${stamp}`,
+      department: Department.GROCERY,
+      standardCost: 4,
+      retailPrice: 9,
+      shelfLifeDays: 30,
+    },
+  });
+  const productNullTx = await prisma.product.create({
+    data: {
+      name: `Default lot null tx ${stamp}`,
+      department: Department.GROCERY,
+      standardCost: 6,
+      retailPrice: 11,
+      shelfLifeDays: 30,
+    },
+  });
+  const receivedAt = new Date(range.startUtc.getTime() - 60 * 60 * 1000);
+  const saleAt = new Date(range.startUtc.getTime() + 2 * 60 * 60 * 1000);
+  t.after(async () => {
+    const productIds = [productDefaultTx.id, productNullTx.id];
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: { in: productIds } } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: { in: productIds } } });
+    await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+    invalidateStoreStats();
+  });
+
+  await prisma.inventoryLot.create({
+    data: {
+      productId: productDefaultTx.id,
+      location: InventoryLocation.Retail_Floor,
+      qtyRemaining: 10,
+      unitCostAtTime: 4.25,
+      receivedAt,
+      storeId: null,
+    },
+  });
+  await prisma.inventoryTransaction.create({
+    data: {
+      productId: productDefaultTx.id,
+      staffId: 'audit-null-lot-a',
+      qtyChange: -2,
+      transactionType: TransactionType.Sale,
+      fromLocation: InventoryLocation.Retail_Floor,
+      toLocation: InventoryLocation.Customer_Out,
+      unitCostAtTime: 4.25,
+      realizedLineRevenue: 18,
+      timestamp: saleAt,
+      storeId: defaultStoreId,
+    },
+  });
+
+  await prisma.inventoryLot.create({
+    data: {
+      productId: productNullTx.id,
+      location: InventoryLocation.Retail_Floor,
+      qtyRemaining: 10,
+      unitCostAtTime: 6.5,
+      receivedAt,
+      storeId: defaultStoreId,
+    },
+  });
+  await prisma.inventoryTransaction.create({
+    data: {
+      productId: productNullTx.id,
+      staffId: 'audit-null-lot-b',
+      qtyChange: -2,
+      transactionType: TransactionType.Sale,
+      fromLocation: InventoryLocation.Retail_Floor,
+      toLocation: InventoryLocation.Customer_Out,
+      unitCostAtTime: 6.5,
+      realizedLineRevenue: 22,
+      timestamp: saleAt,
+      storeId: null,
+    },
+  });
+
+  const [margin, dept, cogs] = await Promise.all([
+    loadAdminSalesMargin(range, { kind: 'all' }),
+    loadAdminSalesMarginByDepartment(range, { kind: 'all' }),
+    loadCogsByItem(range, { kind: 'all' }),
+  ]);
+  const rowDefaultTx = cogs.items.find((item) => item.id === productDefaultTx.id);
+  const rowNullTx = cogs.items.find((item) => item.id === productNullTx.id);
+  assert.equal(rowDefaultTx?.amount, 8.5);
+  assert.equal(rowNullTx?.amount, 13);
+  assert.equal(cogs.total, 21.5);
+  assert.equal(dept.reduce((sum, row) => sum + row.cogs, 0), 21.5);
+  assert.equal(margin.marginSales, 40);
 });
 
 test('Moderate #3: multiply unit cost before rounding for COGS', { skip: !hasDb }, async (t) => {

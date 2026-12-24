@@ -25,7 +25,7 @@ export type AdminSalesMargin = {
 };
 
 export async function loadAdminSalesMargin(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<AdminSalesMargin> {
-  const lotSql = cogsLotLateralSql(storeScope, 't', 'l');
+  const lotSql = await cogsLotLateralSql(storeScope, 't', 'l');
   const signed = signedSaleRevenueSql('t');
   const rows = await prisma.$queryRaw<SaleTotals[]>(Prisma.sql`
     SELECT

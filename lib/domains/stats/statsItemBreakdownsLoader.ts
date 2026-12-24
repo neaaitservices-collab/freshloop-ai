@@ -26,7 +26,7 @@ import { statsCountSessionSql, statsStoreSql } from '@/lib/domains/stores/statsS
 import { storeScopedStockLevels } from '@/lib/domains/stats/storeScopedStockLevels';
 
 export async function loadCogsByItem(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<StatsItemBreakdown> {
-  const lotSql = cogsLotLateralSql(storeScope, 't', 'l');
+  const lotSql = await cogsLotLateralSql(storeScope, 't', 'l');
   const signed = signedSaleRevenueSql('t');
   const rows = await prisma.$queryRaw<CogsByItemRawRow[]>(Prisma.sql`
     SELECT

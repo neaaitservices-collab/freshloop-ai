@@ -68,3 +68,29 @@ test('guardLotUnitCost normalizes case cost on multi-pack SKU', () => {
   assert.equal(result.unitCost, 2.8125);
   assert.equal(result.normalizedFromCaseCost, true);
 });
+
+test('guardLotUnitCost leaves legitimate small-pack unit cost undivided', () => {
+  const result = guardLotUnitCost({
+    unitCost: 2.5,
+    existingStandardCost: 2.5,
+    existingCasePackSize: 4,
+    existingReceiveCaseCost: 2.8,
+  });
+  assert.equal(result.unitCost, 2.5);
+  assert.equal(result.normalizedFromCaseCost, false);
+  assert.equal(result.deviationFlagged, false);
+});
+
+test('resolveSafeReceivingUnitCost leaves legitimate small-pack unit cost undivided', () => {
+  const result = resolveSafeReceivingUnitCost({
+    caseCost: 2.5,
+    packSize: 1,
+    casePackSize: 1,
+    existingCasePackSize: 4,
+    existingStandardCost: 2.5,
+    existingReceiveCaseCost: 2.8,
+  });
+  assert.equal(result.unitCost, 2.5);
+  assert.equal(result.normalizedFromCaseCost, false);
+  assert.equal(result.deviationFlagged, false);
+});

@@ -39,13 +39,6 @@ function deviationAgainstStandard(
   return unitCost / existingStandardCost >= 5 || existingStandardCost / unitCost >= 5;
 }
 
-function matchesExistingCaseCost(caseCost: number, existingReceiveCaseCost: number | null | undefined): boolean {
-  if (existingReceiveCaseCost == null || !(existingReceiveCaseCost > 0) || !(caseCost > 0)) {
-    return false;
-  }
-  return Math.abs(caseCost - existingReceiveCaseCost) / existingReceiveCaseCost <= 0.35;
-}
-
 function matchesScaledStandardCost(
   caseCost: number,
   existingCasePackSize: number,
@@ -62,12 +55,21 @@ function matchesScaledStandardCost(
   return Math.abs(impliedUnit - existingStandardCost) / existingStandardCost <= 0.5;
 }
 
+function isAtLeastTripleStandard(
+  unitCost: number,
+  existingStandardCost: number | null | undefined
+): boolean {
+  if (existingStandardCost == null || !(existingStandardCost > 0) || !(unitCost > 0)) {
+    return false;
+  }
+  return unitCost >= 3 * existingStandardCost;
+}
+
 function shouldNormalizeCaseCostAsUnit(
   caseCost: number,
   packSize: number,
   existingCasePackSize: number | null | undefined,
-  existingStandardCost: number | null | undefined,
-  existingReceiveCaseCost: number | null | undefined
+  existingStandardCost: number | null | undefined
 ): { normalize: boolean; effectiveCasePackSize: number } {
   const incomingPack = packSize > 0 ? packSize : 1;
   if (incomingPack > 1 || caseCost <= 0) {
@@ -76,12 +78,11 @@ function shouldNormalizeCaseCostAsUnit(
   if (existingCasePackSize == null || !(existingCasePackSize > 1)) {
     return { normalize: false, effectiveCasePackSize: 1 };
   }
-  const fromReceive = matchesExistingCaseCost(caseCost, existingReceiveCaseCost);
   const fromStandard =
     existingStandardCost != null &&
     existingStandardCost > 0 &&
     matchesScaledStandardCost(caseCost, existingCasePackSize, existingStandardCost);
-  if (!fromReceive && !fromStandard) {
+  if (!fromStandard) {
     return { normalize: false, effectiveCasePackSize: 1 };
   }
   return { normalize: true, effectiveCasePackSize: existingCasePackSize };
@@ -102,8 +103,7 @@ export function resolveSafeReceivingUnitCost(
     caseCost,
     input.packSize,
     input.existingCasePackSize,
-    input.existingStandardCost,
-    input.existingReceiveCaseCost
+    input.existingStandardCost
   );
   if (detection.normalize) {
     effectiveCasePackSize = detection.effectiveCasePackSize;
@@ -132,14 +132,14 @@ export function guardLotUnitCost(input: GuardLotUnitCostInput): GuardLotUnitCost
   if (
     input.existingCasePackSize != null &&
     input.existingCasePackSize > 1 &&
-    unitCost > 0
+    unitCost > 0 &&
+    isAtLeastTripleStandard(unitCost, input.existingStandardCost)
   ) {
     const detection = shouldNormalizeCaseCostAsUnit(
       unitCost,
       1,
       input.existingCasePackSize,
-      input.existingStandardCost,
-      input.existingReceiveCaseCost
+      input.existingStandardCost
     );
     if (detection.normalize) {
       unitCost = unitCost / input.existingCasePackSize;

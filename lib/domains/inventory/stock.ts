@@ -2351,7 +2351,11 @@ export async function postReceipt(input: {
           ? storedPack.receivePackSize
           : storedPack.casePackSize ?? 1;
       const split = storedPack.splitFactor && storedPack.splitFactor > 0 ? storedPack.splitFactor : 1;
-      packForSave = productPackWriteData(packSizeForSave, split);
+      packForSave = packFieldsPreservingMultiplier({
+        packSize: packSizeForSave,
+        splitFactor: split,
+        storedMultiplier: storedPack.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
+      });
     }
     const lineUnits = Number((input.casesReceived * packForSave.casePackSize).toFixed(4));
     const lineUnitCost = guarded.normalizedFromCaseCost

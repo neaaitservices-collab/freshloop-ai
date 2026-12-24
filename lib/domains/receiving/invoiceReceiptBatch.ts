@@ -468,7 +468,11 @@ export async function postInvoiceReceiptBatch(
     if (guarded.normalizedFromCaseCost) {
       const packSizeForSave =
         existing.receivePackSize > 1 ? existing.receivePackSize : existing.casePackSize;
-      line.pack = productPackWriteData(packSizeForSave, existing.splitFactor);
+      line.pack = packFieldsPreservingMultiplier({
+        packSize: packSizeForSave,
+        splitFactor: existing.splitFactor,
+        storedMultiplier: existing.yieldMultiplier,
+      });
       line.unitsAdded = Number((line.post.casesReceived * line.pack.casePackSize).toFixed(4));
       line.unitCost = guarded.unitCost;
     } else if (guarded.deviationFlagged) {
