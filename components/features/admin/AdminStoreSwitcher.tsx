@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { FOCUS_RING } from '@/lib/ui/focusRing';
@@ -14,7 +13,6 @@ type StoreRow = {
 
 export function AdminStoreSwitcher() {
   const { activeUser, loading } = useRole();
-  const router = useRouter();
   const [stores, setStores] = useState<StoreRow[] | null>(null);
   const [activeStoreId, setActiveStoreId] = useState<string | null>(null);
   const [statsScope, setStatsScope] = useState<string | 'all'>('all');
@@ -79,7 +77,7 @@ export function AdminStoreSwitcher() {
       setStatsScope(storeId);
       setActiveStoreId(storeId);
     }
-    router.refresh();
+    window.location.reload();
   };
 
   return (
