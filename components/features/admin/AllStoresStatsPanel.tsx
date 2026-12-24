@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
 import type { AllStoresRollupRow } from '@/lib/domains/stats/allStoresRollup';
 import type { PeriodRangeRequest } from '@/lib/domains/stats/adminPeriodClient';
@@ -101,7 +100,6 @@ function StoreCard({
 }
 
 export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }) {
-  const router = useRouter();
   const query = useMemo(() => rollupQuery(request), [request]);
   const [loading, setLoading] = useState(true);
   const [stores, setStores] = useState<AllStoresRollupRow[] | null>(null);
@@ -149,12 +147,12 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
           body: JSON.stringify({ storeId }),
         });
         if (!res.ok) return;
-        router.refresh();
+        window.location.reload();
       } finally {
         setSwitchPending(false);
       }
     },
-    [router]
+    []
   );
 
   if (loading) {

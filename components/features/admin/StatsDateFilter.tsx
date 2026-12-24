@@ -17,14 +17,6 @@ import {
 import { statsRangeQuerySchema } from '@/lib/security/schemas/statsRange';
 import { cn } from '@/lib/utils/cn';
 
-const CHIP_LABELS: Record<AdminDatePreset, string> = {
-  today: 'Today',
-  last7: '7 days',
-  last30: '30 days',
-  last90: '90 days',
-  mtd: 'Month to date',
-};
-
 /** Short chip text; MTD uses aria-label="Month to date" via CHIP_ARIA_LABELS. */
 const CHIP_VISIBLE_LABELS: Record<AdminDatePreset, string> = {
   today: 'Today',
