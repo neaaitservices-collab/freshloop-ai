@@ -163,7 +163,13 @@ export async function loadCountVarianceByItem(range: StoreInstantRange, storeSco
       t."Product_ID" AS "productId",
       p.name AS "productName",
       p."unitType"::text AS "unitType",
-      COALESCE(SUM(t."Qty_Change"), 0)::float8 AS "varianceQty",
+      COALESCE(SUM(
+        CASE
+          WHEN t."Transaction_Type" = 'COUNT_LOSS'::"TransactionType" AND t."Qty_Change" < 0 THEN t."Qty_Change"
+          WHEN t."Transaction_Type" = 'COUNT_GAIN'::"TransactionType" AND t."Qty_Change" > 0 THEN t."Qty_Change"
+          ELSE 0
+        END
+      ), 0)::float8 AS "varianceQty",
       COALESCE(SUM(
         CASE
           WHEN t."Transaction_Type" = 'COUNT_GAIN'::"TransactionType" AND t."Qty_Change" > 0

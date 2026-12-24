@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import {
   statsReportBalanceMemoItems,
   statsReportPrintPnlRows,
@@ -176,50 +176,56 @@ export function AdminStatsReportView({
         );
       })}
 
-      <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3 sm:grid-cols-3">
+      <div className="mt-3 flex flex-col sm:grid sm:grid-cols-3 sm:gap-x-4">
         {balanceItems.map((item) => {
           if (item.key === 'inventory' && inventoryByItem) {
             return (
-              <AdminStatsInventoryBreakdownTile
-                key={item.key}
-                label={item.label}
-                caption={item.caption}
-                valueLabel={formatStatsMoney(item.usd)}
-                open={inventoryOpen}
-                onToggle={() => setInventoryOpen((v) => !v)}
-                panelId={inventoryPanelId}
-              />
+              <Fragment key={item.key}>
+                <div className="sm:col-span-3">
+                  <AdminStatsInventoryBreakdownTile
+                    label={item.label}
+                    caption={item.caption}
+                    valueLabel={formatStatsMoney(item.usd)}
+                    open={inventoryOpen}
+                    onToggle={() => setInventoryOpen((v) => !v)}
+                    panelId={inventoryPanelId}
+                  />
+                  {inventoryOpen ? (
+                    <AdminStatsItemBreakdownPanel
+                      panelId={inventoryPanelId}
+                      breakdown={inventoryByItem}
+                      unit={unit}
+                      netSalesUsd={netSalesUsd}
+                      detailMode="inventory"
+                      emptyMessage="No stock on hand."
+                      plain
+                      className="border-l-2 border-slate-700/60 pl-3"
+                    />
+                  ) : null}
+                </div>
+              </Fragment>
             );
           }
           return (
             <div
               key={item.key}
-              className="grid grid-cols-[1fr_auto] gap-x-3 border-t border-slate-800 pt-3 first:border-t-0 first:pt-0 sm:block sm:border-t-0 sm:pt-0"
+              className="flex items-start justify-between gap-3 border-t border-slate-800 py-3.5 first:border-t-0 sm:block sm:border-t sm:py-3"
             >
-              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
+              <div className="min-w-0">
+                <p className="text-[13px] font-bold text-slate-300">{item.label}</p>
+                <p className="pt-0.5 text-xs font-semibold text-slate-500">{item.caption}</p>
+              </div>
               <p
-                className={`col-start-2 row-start-1 row-span-2 self-center text-right text-lg font-black tabular-nums sm:text-left ${
+                className={`shrink-0 text-right text-lg font-black tabular-nums sm:text-left ${
                   item.key === 'rescued' ? 'text-emerald-400' : 'text-slate-50'
                 }`}
               >
                 {formatStatsMoney(item.usd)}
               </p>
-              <p className="text-xs font-semibold text-slate-500">{item.caption}</p>
             </div>
           );
         })}
       </div>
-      {inventoryByItem && inventoryOpen ? (
-        <AdminStatsItemBreakdownPanel
-          panelId={inventoryPanelId}
-          breakdown={inventoryByItem}
-          unit={unit}
-          netSalesUsd={netSalesUsd}
-          detailMode="inventory"
-          emptyMessage="No stock on hand."
-          className="mt-0"
-        />
-      ) : null}
     </div>
   );
 }

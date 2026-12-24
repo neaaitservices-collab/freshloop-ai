@@ -23,6 +23,7 @@ function ItemBreakdownPanel({
   detailMode,
   emptyMessage,
   useVarianceMoney,
+  plain,
 }: {
   id: string;
   breakdown: StatsItemBreakdown;
@@ -31,6 +32,7 @@ function ItemBreakdownPanel({
   detailMode: DetailMode;
   emptyMessage: string;
   useVarianceMoney?: boolean;
+  plain?: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
   const empty = breakdown.items.length === 0;
@@ -38,7 +40,14 @@ function ItemBreakdownPanel({
   const hiddenCount = breakdown.items.length - ITEMS_INITIAL;
 
   return (
-    <div id={id} className="mt-1 mb-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2">
+    <div
+      id={id}
+      className={
+        plain
+          ? 'mt-1 mb-3'
+          : 'mt-1 mb-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2'
+      }
+    >
       {empty ? (
         <p className="py-2 text-sm text-slate-400">{emptyMessage}</p>
       ) : (
@@ -197,12 +206,12 @@ export function AdminStatsInventoryBreakdownTile({
   panelId: string;
 }) {
   return (
-    <div className="grid grid-cols-[1fr_auto] gap-x-3 border-t border-slate-800 pt-3 first:border-t-0 first:pt-0 sm:block sm:border-t-0 sm:pt-0">
+    <div className="flex items-start justify-between gap-3 border-t border-slate-800 py-3.5 first:border-t-0">
       <button
         type="button"
-        className="flex min-h-11 min-w-0 items-start gap-2 text-left sm:col-span-2"
+        className="flex min-h-11 min-w-0 flex-1 items-start gap-2 text-left"
         aria-expanded={open}
-        aria-controls={panelId}
+        aria-controls={open ? panelId : undefined}
         onClick={onToggle}
       >
         {open ? (
@@ -211,13 +220,11 @@ export function AdminStatsInventoryBreakdownTile({
           <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
         )}
         <span className="min-w-0">
-          <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
-          <span className="block text-xs font-semibold text-slate-500">{caption}</span>
+          <span className="block text-[13px] font-bold text-slate-300">{label}</span>
+          <span className="block pt-0.5 text-xs font-semibold text-slate-500">{caption}</span>
         </span>
       </button>
-      <p className="col-start-2 row-start-1 row-span-2 self-center text-right text-lg font-black tabular-nums text-slate-50 sm:text-left">
-        {valueLabel}
-      </p>
+      <p className="shrink-0 text-right text-lg font-black tabular-nums text-slate-50">{valueLabel}</p>
     </div>
   );
 }
@@ -231,6 +238,7 @@ export function AdminStatsItemBreakdownPanel({
   emptyMessage,
   useVarianceMoney,
   className,
+  plain,
 }: {
   panelId: string;
   breakdown: StatsItemBreakdown;
@@ -240,6 +248,7 @@ export function AdminStatsItemBreakdownPanel({
   emptyMessage: string;
   useVarianceMoney?: boolean;
   className?: string;
+  plain?: boolean;
 }) {
   return (
     <div className={className}>
@@ -251,6 +260,7 @@ export function AdminStatsItemBreakdownPanel({
         detailMode={detailMode}
         emptyMessage={emptyMessage}
         useVarianceMoney={useVarianceMoney}
+        plain={plain}
       />
     </div>
   );

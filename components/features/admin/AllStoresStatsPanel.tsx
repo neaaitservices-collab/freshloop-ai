@@ -1,9 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import type { AllStoresRollupRow } from '@/lib/domains/stats/allStoresRollup';
 import type { PeriodRangeRequest } from '@/lib/domains/stats/adminPeriodClient';
-import { formatCad } from '@/lib/utils/money';
+import { FOCUS_RING } from '@/lib/ui/focusRing';
+import {
+  formatStoreMoney,
+  formatStoreVariance,
+  storeCardIsInactive,
+  storeTotalStripText,
+  storesCountLabel,
+} from '@/lib/domains/ui/adminStatsStoreCards';
+import { cn } from '@/lib/utils/cn';
 
 function rollupQuery(request: PeriodRangeRequest): string {
   if (typeof request === 'string') {
@@ -15,42 +24,78 @@ function rollupQuery(request: PeriodRangeRequest): string {
   return params.toString();
 }
 
-function moneyCell(value: number | null): string {
-  if (value == null) return '—';
-  return formatCad(value);
-}
+function StoreCard({
+  row,
+  onSelect,
+  pending,
+}: {
+  row: AllStoresRollupRow;
+  onSelect: (storeId: string) => void;
+  pending: boolean;
+}) {
+  const inactive = storeCardIsInactive(row);
+  const variance = formatStoreVariance(row.netCountVariance);
+  const varianceNegative = row.netCountVariance != null && row.netCountVariance < 0;
 
-function varianceCell(value: number | null): string {
-  if (value == null) return '—';
-  if (value === 0) return formatCad(0);
-  const magnitude = formatCad(Math.abs(value));
-  return value > 0 ? `+${magnitude}` : `−${magnitude}`;
-}
+  if (inactive) {
+    return (
+      <button
+        type="button"
+        disabled={pending}
+        aria-label={`View ${row.name}`}
+        className={cn(
+          'flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-left hover:bg-slate-800/40',
+          FOCUS_RING
+        )}
+        onClick={() => onSelect(row.storeId)}
+      >
+        <span className="font-bold text-slate-50">{row.name}</span>
+        <span className="flex items-center gap-1 text-sm font-semibold text-slate-500">
+          No activity
+          <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+        </span>
+      </button>
+    );
+  }
 
-function RollupRow({ row, bold }: { row: AllStoresRollupRow; bold?: boolean }) {
-  const rowClass = bold ? 'border-t-2 border-slate-600 font-black' : 'border-t border-slate-800';
   return (
-    <tr className={rowClass}>
-      <td className="py-3 pr-3 font-semibold text-slate-100">{row.name}</td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-slate-100">
-        {moneyCell(row.netSales)}
-      </td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-slate-100">
-        {moneyCell(row.cogs)}
-      </td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-slate-100">
-        {moneyCell(row.grossProfit)}
-      </td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-slate-100">
-        {moneyCell(row.knownWaste)}
-      </td>
-      <td className="py-3 pr-3 text-right font-mono text-sm tabular-nums text-slate-100">
-        {varianceCell(row.netCountVariance)}
-      </td>
-      <td className="py-3 text-right font-mono text-sm tabular-nums text-slate-100">
-        {moneyCell(row.inventoryOnHand)}
-      </td>
-    </tr>
+    <button
+      type="button"
+      disabled={pending}
+      aria-label={`View ${row.name}`}
+      className={cn(
+        'w-full rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-left hover:bg-slate-800/40',
+        FOCUS_RING
+      )}
+      onClick={() => onSelect(row.storeId)}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-bold text-slate-50">{row.name}</span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {(
+          [
+            { label: 'Sales', value: formatStoreMoney(row.netSales), className: 'text-slate-50' },
+            { label: 'Profit', value: formatStoreMoney(row.grossProfit), className: 'text-emerald-400' },
+            { label: 'Waste', value: formatStoreMoney(row.knownWaste), className: 'text-amber-300' },
+          ] as const
+        ).map((metric) => (
+          <div key={metric.label}>
+            <p className="text-xs text-slate-500">{metric.label}</p>
+            <p className={cn('text-lg font-black tabular-nums whitespace-nowrap', metric.className)}>
+              {metric.value}
+            </p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 border-t border-slate-800 pt-2 text-xs text-slate-500">
+        Count var.{' '}
+        <span className={varianceNegative ? 'text-rose-400' : 'text-slate-400'}>{variance}</span>
+        {' · '}
+        Stock {formatStoreMoney(row.inventoryOnHand)}
+      </p>
+    </button>
   );
 }
 
@@ -59,6 +104,7 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
   const [loading, setLoading] = useState(true);
   const [stores, setStores] = useState<AllStoresRollupRow[] | null>(null);
   const [total, setTotal] = useState<AllStoresRollupRow | null>(null);
+  const [switchPending, setSwitchPending] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +137,24 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
     };
   }, [query]);
 
+  const selectStore = useCallback(
+    async (storeId: string) => {
+      setSwitchPending(true);
+      try {
+        const res = await fetch('/api/admin/stores/active', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ storeId }),
+        });
+        if (!res.ok) return;
+        window.location.reload();
+      } finally {
+        setSwitchPending(false);
+      }
+    },
+    []
+  );
+
   if (loading) {
     return (
       <div className="mb-4 h-24 animate-pulse rounded-lg bg-slate-800" aria-busy="true" aria-label="All stores comparison" />
@@ -99,27 +163,22 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
   if (!stores?.length || !total) return null;
 
   return (
-    <div className="mb-4 overflow-x-auto rounded-xl border border-slate-700/80 bg-slate-900/40 p-3">
-      <p className="pb-2 text-xs font-bold uppercase tracking-wide text-slate-500">All stores</p>
-      <table className="w-full min-w-[36rem] text-left text-sm">
-        <thead>
-          <tr className="text-[11px] uppercase tracking-wider text-slate-500">
-            <th className="py-2 pr-3 font-bold">Store</th>
-            <th className="py-2 pr-3 text-right font-bold">Net sales</th>
-            <th className="py-2 pr-3 text-right font-bold">COGS</th>
-            <th className="py-2 pr-3 text-right font-bold">Gross profit</th>
-            <th className="py-2 pr-3 text-right font-bold">Known waste</th>
-            <th className="py-2 pr-3 text-right font-bold">Net count var.</th>
-            <th className="py-2 text-right font-bold">Inventory on hand</th>
-          </tr>
-        </thead>
-        <tbody>
-          {stores.map((row) => (
-            <RollupRow key={row.storeId} row={row} />
-          ))}
-          <RollupRow row={total} bold />
-        </tbody>
-      </table>
-    </div>
+    <section className="mb-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">STORES</p>
+        <p className="text-xs font-semibold text-slate-500">{storesCountLabel(stores.length)}</p>
+      </div>
+      <ul role="list" className="grid grid-cols-1 gap-2 md:grid-cols-2">
+        {stores.map((row) => (
+          <li key={row.storeId}>
+            <StoreCard row={row} onSelect={(id) => void selectStore(id)} pending={switchPending} />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex items-center justify-between gap-3 border-y border-slate-800 py-3 text-sm">
+        <span className="font-semibold text-slate-300">All stores</span>
+        <span className="tabular-nums text-slate-400">{storeTotalStripText(total)}</span>
+      </div>
+    </section>
   );
 }

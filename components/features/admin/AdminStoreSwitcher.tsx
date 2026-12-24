@@ -100,7 +100,7 @@ export function AdminStoreSwitcher() {
       {open ? (
         <ul
           role="listbox"
-          className="absolute right-0 z-50 mt-1 min-w-[12rem] rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-lg"
+          className="absolute left-0 z-50 mt-1 max-w-[calc(100vw-1.5rem)] min-w-[12rem] rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-lg sm:left-auto sm:right-0"
         >
           {showAllStores ? (
             <li key="all-stores">
@@ -109,7 +109,7 @@ export function AdminStoreSwitcher() {
                 role="option"
                 aria-selected={statsScope === 'all'}
                 className={cn(
-                  'block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800',
+                  'flex min-h-11 w-full items-center px-3 text-left text-xs font-bold text-slate-100 hover:bg-slate-800',
                   FOCUS_RING
                 )}
                 onClick={() => void switchStore('all')}
@@ -125,7 +125,7 @@ export function AdminStoreSwitcher() {
                 role="option"
                 aria-selected={statsScope === store.id}
                 className={cn(
-                  'block w-full px-3 py-2 text-left text-xs font-bold text-slate-100 hover:bg-slate-800',
+                  'flex min-h-11 w-full items-center px-3 text-left text-xs font-bold text-slate-100 hover:bg-slate-800',
                   FOCUS_RING
                 )}
                 onClick={() => void switchStore(store.id)}
@@ -138,7 +138,7 @@ export function AdminStoreSwitcher() {
             <a
               href="/admin/settings#stores"
               className={cn(
-                'block px-3 py-2 text-left text-xs font-bold text-emerald-400 hover:bg-slate-800',
+                'flex min-h-11 items-center px-3 text-left text-xs font-bold text-emerald-400 hover:bg-slate-800',
                 FOCUS_RING
               )}
               onClick={() => setOpen(false)}

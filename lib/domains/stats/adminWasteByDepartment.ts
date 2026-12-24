@@ -109,7 +109,8 @@ export function foldWasteByDepartment(
             department: group.department ?? '',
           });
     const liveLabel = resolveDepartmentName(group.department, names);
-    const current = byDept.get(bucket.id) ?? { label: liveLabel || bucket.label, cents: 0 };
+    const label = bucket.id === 'kitchen' ? bucket.label : liveLabel || bucket.label;
+    const current = byDept.get(bucket.id) ?? { label, cents: 0 };
     current.cents += groupCents;
     byDept.set(bucket.id, current);
   }
@@ -138,8 +139,9 @@ export function foldWasteSplitByDepartment(
             department: group.department ?? '',
           });
     const liveLabel = resolveDepartmentName(group.department, names);
+    const label = bucket.id === 'kitchen' ? bucket.label : liveLabel || bucket.label;
     const current = byDept.get(bucket.id) ?? {
-      label: liveLabel || bucket.label,
+      label,
       discardCents: 0,
       scrapCents: 0,
       cents: 0,
