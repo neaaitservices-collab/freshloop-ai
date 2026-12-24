@@ -44,6 +44,7 @@ import {
   type ReceivingLogPostResult,
 } from '@/lib/domains/receiving/receivingLogPost';
 import { resolveTargetMargin } from '@/lib/domains/receiving/yieldPricing';
+import { resolveSafeReceivingUnitCost } from '@/lib/domains/receiving/unitCostGuard';
 
 export interface InvoiceReceiptSlot {
   posted: boolean;
@@ -93,6 +94,8 @@ interface CatalogProduct {
   receivePackSize: number;
   splitFactor: number;
   yieldMultiplier: number;
+  standardCost: number | null;
+  receiveCaseCost: number | null;
 }
 
 const productSelect = {
@@ -105,6 +108,8 @@ const productSelect = {
   receivePackSize: true,
   splitFactor: true,
   yieldMultiplier: true,
+  standardCost: true,
+  receiveCaseCost: true,
 } as const;
 
 function unitTypeFor(retailUnit: string): UnitType {
@@ -353,6 +358,8 @@ export async function postInvoiceReceiptBatch(
         receivePackSize: pack.receivePackSize,
         splitFactor: pack.splitFactor,
         yieldMultiplier: 1,
+        standardCost: line.unitCost,
+        receiveCaseCost: line.post.caseCost,
       });
       assignment.set(line.index, { key: pendingName, existingId: null });
       creates.set(pendingName, economicsOf(line, label, parCases, department, departmentRefs, id));
@@ -398,6 +405,8 @@ export async function postInvoiceReceiptBatch(
       receivePackSize: pack.receivePackSize,
       splitFactor: pack.splitFactor,
       yieldMultiplier: 1,
+      standardCost: line.unitCost,
+      receiveCaseCost: line.post.caseCost,
     });
     assignment.set(line.index, { key, existingId: null });
     creates.set(key, economicsOf(line, label, parCases, department, departmentRefs, id));
@@ -436,15 +445,46 @@ export async function postInvoiceReceiptBatch(
     const assigned = assignment.get(line.index);
     if (!assigned?.existingId) continue;
     const existing = existingById.get(assigned.existingId);
-    if (!existing || !(existing.yieldMultiplier > 0) || existing.yieldMultiplier === 1) continue;
-    const pack = packFieldsPreservingMultiplier({
+    if (!existing) continue;
+    if (existing.yieldMultiplier > 0 && existing.yieldMultiplier !== 1) {
+      const pack = packFieldsPreservingMultiplier({
+        packSize: line.post.packSize,
+        splitFactor: line.post.splitFactor,
+        storedMultiplier: existing.yieldMultiplier,
+      });
+      line.pack = pack;
+      line.unitsAdded = Number((line.post.casesReceived * pack.casePackSize).toFixed(4));
+      line.unitCost =
+        pack.casePackSize > 0 ? line.post.caseCost / pack.casePackSize : line.post.caseCost;
+    }
+    const guarded = resolveSafeReceivingUnitCost({
+      caseCost: line.post.caseCost,
       packSize: line.post.packSize,
-      splitFactor: line.post.splitFactor,
-      storedMultiplier: existing.yieldMultiplier,
+      casePackSize: line.pack.casePackSize,
+      existingCasePackSize: existing.casePackSize,
+      existingStandardCost: existing.standardCost,
+      existingReceiveCaseCost: existing.receiveCaseCost,
     });
-    line.pack = pack;
-    line.unitsAdded = Number((line.post.casesReceived * pack.casePackSize).toFixed(4));
-    line.unitCost = pack.casePackSize > 0 ? line.post.caseCost / pack.casePackSize : line.post.caseCost;
+    if (guarded.normalizedFromCaseCost) {
+      const packSizeForSave =
+        existing.receivePackSize > 1 ? existing.receivePackSize : existing.casePackSize;
+      line.pack = packFieldsPreservingMultiplier({
+        packSize: packSizeForSave,
+        splitFactor: existing.splitFactor,
+        storedMultiplier: existing.yieldMultiplier,
+      });
+      line.unitsAdded = Number((line.post.casesReceived * line.pack.casePackSize).toFixed(4));
+      line.unitCost = guarded.unitCost;
+    } else if (guarded.deviationFlagged) {
+      console.warn(
+        JSON.stringify({
+          event: 'receiving_unit_cost_deviation',
+          productId: existing.id,
+          unitCost: guarded.unitCost,
+          existingStandardCost: existing.standardCost,
+        })
+      );
+    }
   }
 
   const products = new Map<string, CatalogProduct>();
@@ -674,6 +714,8 @@ function normalizeProduct(row: {
   receivePackSize: number | null;
   splitFactor: number | null;
   yieldMultiplier?: Prisma.Decimal | number | null;
+  standardCost: number | null;
+  receiveCaseCost: number | null;
 }): CatalogProduct {
   return {
     id: row.id,
@@ -686,6 +728,8 @@ function normalizeProduct(row: {
     splitFactor: row.splitFactor && row.splitFactor > 0 ? row.splitFactor : 1,
     yieldMultiplier:
       row.yieldMultiplier != null && Number(row.yieldMultiplier) > 0 ? Number(row.yieldMultiplier) : 1,
+    standardCost: row.standardCost,
+    receiveCaseCost: row.receiveCaseCost,
   };
 }
 

@@ -20,8 +20,10 @@ test('waste dollars come from SQL on Unit_Cost_At_Time; the loader does not pull
   assert.doesNotMatch(wasteQuery, /inventory_lots/);
   assert.match(aggregate, /inventory_lots/);
   const margin = readFileSync('lib/domains/stats/adminSalesMargin.ts', 'utf8');
+  const cogsLotSql = readFileSync('lib/domains/stats/cogsLotSql.ts', 'utf8');
   assert.doesNotMatch(margin, /findMany/);
-  assert.match(margin, /inventory_lots/);
+  assert.match(cogsLotSql, /inventory_lots/);
+  assert.match(margin, /cogsLotLateralSql/);
 });
 
 test('foldWaste prices discards from summed ledger cents, not lots', () => {

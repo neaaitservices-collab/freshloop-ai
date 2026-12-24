@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import type { StatsStoreScope } from '@/lib/domains/stores/statsStoreScope';
+import { statsScopeCacheKey } from '@/lib/domains/stores/statsStoreScope';
 
 /** Fields present before optional multi-store migration (excludes store_id). */
 export const storeSettingSafeSelect = {
@@ -22,13 +24,16 @@ export type StoreSettingSafe = Prisma.StoreSettingGetPayload<{
 }>;
 
 const SETTING_CACHE_MS = 30_000;
-let cachedSetting: { at: number; value: Promise<StoreSettingSafe | null> } | null = null;
+const cachedSettingByScope = new Map<
+  string,
+  { at: number; value: Promise<StoreSettingSafe | null> }
+>();
 
 export function invalidateStoreSettingCache(): void {
-  cachedSetting = null;
+  cachedSettingByScope.clear();
 }
 
-async function findLatestStoreSettingQuery(): Promise<StoreSettingSafe | null> {
+async function findLatestStoreSettingForDefaultScope(): Promise<StoreSettingSafe | null> {
   const storeCount = await prisma.store.count();
   if (storeCount < 2) {
     return prisma.storeSetting.findFirst({
@@ -55,15 +60,37 @@ async function findLatestStoreSettingQuery(): Promise<StoreSettingSafe | null> {
   });
 }
 
-export function findLatestStoreSetting(): Promise<StoreSettingSafe | null> {
-  const now = Date.now();
-  if (cachedSetting && now - cachedSetting.at < SETTING_CACHE_MS) {
-    return cachedSetting.value;
+async function findLatestStoreSettingQuery(storeScope?: StatsStoreScope): Promise<StoreSettingSafe | null> {
+  if (storeScope?.kind === 'store' && !storeScope.isDefaultStore) {
+    return prisma.storeSetting.findFirst({
+      where: { storeId: storeScope.storeId },
+      orderBy: { updatedAt: 'desc' },
+      select: storeSettingSafeSelect,
+    });
   }
-  const value = findLatestStoreSettingQuery().catch((error: unknown) => {
-    cachedSetting = null;
+  if (storeScope?.kind === 'store' && storeScope.isDefaultStore) {
+    return prisma.storeSetting.findFirst({
+      where: {
+        OR: [{ storeId: storeScope.storeId }, { storeId: { equals: null } }],
+      },
+      orderBy: { updatedAt: 'desc' },
+      select: storeSettingSafeSelect,
+    });
+  }
+  return findLatestStoreSettingForDefaultScope();
+}
+
+export function findLatestStoreSetting(storeScope?: StatsStoreScope): Promise<StoreSettingSafe | null> {
+  const cacheKey = statsScopeCacheKey(storeScope);
+  const now = Date.now();
+  const cached = cachedSettingByScope.get(cacheKey);
+  if (cached && now - cached.at < SETTING_CACHE_MS) {
+    return cached.value;
+  }
+  const value = findLatestStoreSettingQuery(storeScope).catch((error: unknown) => {
+    cachedSettingByScope.delete(cacheKey);
     throw error;
   });
-  cachedSetting = { at: now, value };
+  cachedSettingByScope.set(cacheKey, { at: now, value });
   return value;
 }

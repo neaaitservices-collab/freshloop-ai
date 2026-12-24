@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db/prisma';
 import type { StoreInstantRange } from '@/lib/domains/stats/storeTime';
 import { fromCents } from '@/lib/utils/money';
 import { MIN_GROSS_SALES_FOR_WASTE_RATIO } from '@/lib/domains/stats/wasteKpi';
+import { cogsLotLateralSql, signedSaleRevenueSql } from '@/lib/domains/stats/cogsLotSql';
 
 type SaleTotals = {
   margin_cents: number;
@@ -24,13 +25,13 @@ export type AdminSalesMargin = {
 };
 
 export async function loadAdminSalesMargin(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<AdminSalesMargin> {
+  const lotSql = await cogsLotLateralSql(storeScope, 't', 'l');
+  const signed = signedSaleRevenueSql('t');
   const rows = await prisma.$queryRaw<SaleTotals[]>(Prisma.sql`
     SELECT
       COALESCE(SUM(
         CASE
-          WHEN t."Qty_Change" < 0
-            AND t.realized_line_revenue IS NOT NULL
-            AND t.realized_line_revenue >= 0
+          WHEN ${signed}
             AND lot.unit_cost IS NOT NULL
           THEN ROUND((t.realized_line_revenue * 100)::numeric)
           ELSE 0
@@ -38,19 +39,20 @@ export async function loadAdminSalesMargin(range: StoreInstantRange, storeScope?
       ), 0)::float8 AS margin_cents,
       COALESCE(SUM(
         CASE
-          WHEN t."Qty_Change" < 0
-            AND t.realized_line_revenue IS NOT NULL
-            AND t.realized_line_revenue >= 0
+          WHEN ${signed}
             AND lot.unit_cost IS NOT NULL
-          THEN ROUND(ROUND((lot.unit_cost * 100)::numeric) * ABS(t."Qty_Change"))
+          THEN
+            CASE
+              WHEN t."Qty_Change" < 0
+              THEN ROUND(((lot.unit_cost * 100)::numeric) * ABS(t."Qty_Change"))
+              ELSE -ROUND(((lot.unit_cost * 100)::numeric) * ABS(t."Qty_Change"))
+            END
           ELSE 0
         END
       ), 0)::float8 AS cogs_cents,
       COALESCE(SUM(
         CASE
-          WHEN t."Qty_Change" < 0
-            AND t.realized_line_revenue IS NOT NULL
-            AND t.realized_line_revenue >= 0
+          WHEN ${signed}
             AND lot.unit_cost IS NULL
           THEN 1
           ELSE 0
@@ -58,14 +60,7 @@ export async function loadAdminSalesMargin(range: StoreInstantRange, storeScope?
       ), 0)::float8 AS omitted
     FROM "Inventory_Transactions" t
     LEFT JOIN LATERAL (
-      SELECT l.unit_cost_at_time AS unit_cost
-      FROM inventory_lots l
-      WHERE l.product_id = t."Product_ID"
-        AND l.location = t."From_Location"
-        AND l.received_at <= t."timestamp"
-        AND l.unit_cost_at_time >= 0
-      ORDER BY l.expiration_date ASC NULLS LAST, l.received_at ASC
-      LIMIT 1
+      ${lotSql}
     ) lot ON true
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}

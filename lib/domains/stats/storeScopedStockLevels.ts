@@ -49,7 +49,7 @@ export async function storeScopedStockLevels(
     GROUP BY p.id
   `);
 
-  const setting = await findLatestStoreSetting();
+  const setting = await findLatestStoreSetting(scope);
   const defaultParCases = setting?.defaultParCases ?? DEFAULT_PAR_CASES;
   const pullDays =
     setting?.pullSensitivityDays === 2 ||

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { getStockLevels } from '@/lib/domains/inventory/stock';
+import { allStoresFlooredStockLevels } from '@/lib/domains/stats/allStoresStockLevels';
+import { cogsLotLateralSql, signedSaleRevenueSql } from '@/lib/domains/stats/cogsLotSql';
 import { volumetricScrapSqlPredicate } from '@/lib/domains/inventory/volumetricScrapLedger';
 import {
   buildCogsByItemBreakdown,
@@ -25,6 +26,8 @@ import { statsCountSessionSql, statsStoreSql } from '@/lib/domains/stores/statsS
 import { storeScopedStockLevels } from '@/lib/domains/stats/storeScopedStockLevels';
 
 export async function loadCogsByItem(range: StoreInstantRange, storeScope?: StatsStoreScope): Promise<StatsItemBreakdown> {
+  const lotSql = await cogsLotLateralSql(storeScope, 't', 'l');
+  const signed = signedSaleRevenueSql('t');
   const rows = await prisma.$queryRaw<CogsByItemRawRow[]>(Prisma.sql`
     SELECT
       t."Product_ID" AS "productId",
@@ -32,35 +35,29 @@ export async function loadCogsByItem(range: StoreInstantRange, storeScope?: Stat
       p."unitType"::text AS "unitType",
       COALESCE(SUM(
         CASE
-          WHEN t."Qty_Change" < 0
-            AND t.realized_line_revenue IS NOT NULL
-            AND t.realized_line_revenue >= 0
+          WHEN ${signed}
             AND lot.unit_cost IS NOT NULL
-          THEN ABS(t."Qty_Change")
+          THEN -t."Qty_Change"
           ELSE 0
         END
       ), 0)::float8 AS qty,
       COALESCE(SUM(
         CASE
-          WHEN t."Qty_Change" < 0
-            AND t.realized_line_revenue IS NOT NULL
-            AND t.realized_line_revenue >= 0
+          WHEN ${signed}
             AND lot.unit_cost IS NOT NULL
-          THEN ROUND(ROUND((lot.unit_cost * 100)::numeric) * ABS(t."Qty_Change"))
+          THEN
+            CASE
+              WHEN t."Qty_Change" < 0
+              THEN ROUND(((lot.unit_cost * 100)::numeric) * ABS(t."Qty_Change"))
+              ELSE -ROUND(((lot.unit_cost * 100)::numeric) * ABS(t."Qty_Change"))
+            END
           ELSE 0
         END
       ), 0)::float8 AS "cogsCents"
     FROM "Inventory_Transactions" t
     JOIN products p ON p.id = t."Product_ID"
     LEFT JOIN LATERAL (
-      SELECT l.unit_cost_at_time AS unit_cost
-      FROM inventory_lots l
-      WHERE l.product_id = t."Product_ID"
-        AND l.location = t."From_Location"
-        AND l.received_at <= t."timestamp"
-        AND l.unit_cost_at_time >= 0
-      ORDER BY l.expiration_date ASC NULLS LAST, l.received_at ASC
-      LIMIT 1
+      ${lotSql}
     ) lot ON true
     WHERE t."Transaction_Type" IN ('Sale', 'POS_Sale')
       AND t."timestamp" >= ${range.startUtc}
@@ -88,7 +85,7 @@ async function loadKnownWasteByItemRaw(range: StoreInstantRange, storeScope?: St
         CASE
           WHEN ${volumetricScrapSqlPredicate('t')} THEN 0
           WHEN t."Unit_Cost_At_Time" >= 0 THEN
-            ROUND(ROUND((t."Unit_Cost_At_Time" * 100)::numeric) * ABS(t."Qty_Change"))
+            ROUND(((t."Unit_Cost_At_Time" * 100)::numeric) * ABS(t."Qty_Change"))
           ELSE 0
         END
       ), 0)::float8 AS "discardCents",
@@ -201,7 +198,7 @@ export async function loadInventoryByItem(storeScope?: StatsStoreScope): Promise
   const stockLevels =
     storeScope?.kind === 'store'
       ? await storeScopedStockLevels(storeScope)
-      : await getStockLevels();
+      : await allStoresFlooredStockLevels();
   const levelById = new Map(stockLevels.map((row) => [row.productId, row]));
   const rows: InventoryByItemRawRow[] = [];
   for (const product of products) {
@@ -228,7 +225,7 @@ export async function loadKnownWasteByItemWithSettings(
   range: StoreInstantRange,
   storeScope?: StatsStoreScope
 ): Promise<StatsItemBreakdown> {
-  const setting = await findLatestStoreSetting();
+  const setting = await findLatestStoreSetting(storeScope);
   const pricing = scrapBucketInputsFromSettings({
     scrapBucketVolumeL: setting?.scrapBucketVolumeL ?? 20,
     estimatedWeightPerLiterKg: setting?.estimatedWeightPerLiterKg ?? 0.65,

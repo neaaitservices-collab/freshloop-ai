@@ -43,6 +43,10 @@ import {
   validateYieldInputs,
 } from '@/lib/domains/receiving/units';
 import { findLatestStoreSetting } from '@/lib/domains/stats/storeSettingSelect';
+import {
+  guardLotUnitCost,
+  resolveSafeReceivingUnitCost,
+} from '@/lib/domains/receiving/unitCostGuard';
 import { torontoYmd } from '@/lib/domains/stats/storeTime';
 import {
   SUB_INVENTORY_STOCK_EPS,
@@ -2317,18 +2321,48 @@ export async function postReceipt(input: {
       });
     }
     const productId = ensured.id;
-    const storedYield = await tx.product.findUnique({
+    const storedPack = await tx.product.findUnique({
       where: { id: productId },
-      select: { yieldMultiplier: true },
+      select: {
+        yieldMultiplier: true,
+        casePackSize: true,
+        receivePackSize: true,
+        splitFactor: true,
+        standardCost: true,
+        receiveCaseCost: true,
+      },
     });
-    const packForSave = packFieldsPreservingMultiplier({
+    let packForSave = packFieldsPreservingMultiplier({
       packSize: input.packSize,
       splitFactor: input.splitFactor,
-      storedMultiplier: storedYield?.yieldMultiplier == null ? null : Number(storedYield.yieldMultiplier),
+      storedMultiplier: storedPack?.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
     });
+    const guarded = resolveSafeReceivingUnitCost({
+      caseCost: input.caseCost,
+      packSize: input.packSize,
+      casePackSize: packForSave.casePackSize,
+      existingCasePackSize: storedPack?.casePackSize,
+      existingStandardCost: storedPack?.standardCost,
+      existingReceiveCaseCost: storedPack?.receiveCaseCost,
+    });
+    if (guarded.normalizedFromCaseCost && storedPack) {
+      const packSizeForSave =
+        storedPack.receivePackSize != null && storedPack.receivePackSize > 1
+          ? storedPack.receivePackSize
+          : storedPack.casePackSize ?? 1;
+      const split = storedPack.splitFactor && storedPack.splitFactor > 0 ? storedPack.splitFactor : 1;
+      packForSave = packFieldsPreservingMultiplier({
+        packSize: packSizeForSave,
+        splitFactor: split,
+        storedMultiplier: storedPack.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
+      });
+    }
     const lineUnits = Number((input.casesReceived * packForSave.casePackSize).toFixed(4));
-    const lineUnitCost =
-      packForSave.casePackSize > 0 ? input.caseCost / packForSave.casePackSize : input.caseCost;
+    const lineUnitCost = guarded.normalizedFromCaseCost
+      ? guarded.unitCost
+      : packForSave.casePackSize > 0
+        ? input.caseCost / packForSave.casePackSize
+        : input.caseCost;
     committedUnits = lineUnits;
     const product = await tx.product.update({
       where: { id: productId },
@@ -2504,7 +2538,13 @@ export async function postProductReceipt(
   const product = await prisma.product.findUnique({ where: { id: productId } });
   if (!product) throw new Error('Product was not found.');
 
-  const unitCost = Number(Math.max(0, input.unitCostAtTime).toFixed(4));
+  const guardedUnit = guardLotUnitCost({
+    unitCost: input.unitCostAtTime,
+    existingStandardCost: product.standardCost,
+    existingCasePackSize: product.casePackSize,
+    existingReceiveCaseCost: product.receiveCaseCost,
+  });
+  const unitCost = Number(Math.max(0, guardedUnit.unitCost).toFixed(4));
   const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
   const actor = input.staffId.trim() || 'staff-receiver-01';
   const toLocation = input.toLocation ?? InventoryLocation.Retail_Floor;
