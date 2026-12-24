@@ -30,6 +30,10 @@ import {
   type StatsStoreScope,
 } from '@/lib/domains/stores/statsStoreScope';
 import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import {
+  applyScopedLotShelfFields,
+  loadOperationalLotShelfDates,
+} from '@/lib/domains/stores/operationalLotShelfScope';
 
 function toStatsStore(scope: OperationalStoreScope): Extract<StatsStoreScope, { kind: 'store' }> {
   return { kind: 'store', storeId: scope.storeId, isDefaultStore: scope.isDefaultStore };
@@ -146,7 +150,8 @@ function overlayScopedQuantities(
   const row: StockLevel = {
     ...base,
     onHand,
-    onHandCases: Number(scoped.onHandCases) || parRated.onHandCases,
+    onHandCases:
+      scoped.onHandCases == null ? parRated.onHandCases : Number(scoped.onHandCases),
     kitchenPrepQty: Number(scoped.kitchenPrepQty) || 0,
     productionQty: Number(scoped.productionQty) || 0,
     storageQty: Number(scoped.storageQty) || 0,
@@ -171,7 +176,7 @@ async function mergeScopedLevels(
   options?: LedgerReadOptions,
   posDays?: number
 ): Promise<StockLevel[]> {
-  const [baseLevels, scopedRows] = await Promise.all([
+  const [baseLevels, scopedRows, defaults] = await Promise.all([
     posDays !== undefined
       ? getStockLevelsWithPosSales(posDays, options)
       : getStockLevels(options),
@@ -184,7 +189,7 @@ async function mergeScopedLevels(
   ]);
   const qtyById = new Map(scopedRows.map((r) => [r.productId, r]));
   const salesDays = posDays !== undefined ? parsePosSalesDaysParam(String(posDays), 7) : undefined;
-  return baseLevels.map((level) => {
+  const overlaid = baseLevels.map((level) => {
     const scoped = qtyById.get(level.productId);
     if (!scoped) {
       return overlayScopedQuantities(
@@ -206,6 +211,13 @@ async function mergeScopedLevels(
     }
     return overlayScopedQuantities(level, scoped, salesDays);
   });
+  const shelfDates = await loadOperationalLotShelfDates(
+    scope,
+    overlaid.map((row) => row.productId)
+  );
+  return overlaid.map((level) =>
+    applyScopedLotShelfFields(level, shelfDates.get(level.productId), defaults.pullDays)
+  );
 }
 
 export async function getOperationalStockLevels(
@@ -230,25 +242,27 @@ export async function getOperationalStockLevel(
   productId: string
 ): Promise<StockLevel> {
   if (!scope.multiStore) return getStockLevel(productId);
-  const [base, scopedRows] = await Promise.all([
+  const [base, scopedRows, defaults] = await Promise.all([
     getStockLevel(productId),
     queryScopedQuantityRows(scope, productId),
+    loadStockDefaults(),
   ]);
   const scoped = scopedRows[0];
-  if (!scoped) {
-    return overlayScopedQuantities(base, {
-      productId,
-      name: base.name,
-      onHand: 0,
-      onHandCases: 0,
-      kitchenPrepQty: 0,
-      productionQty: 0,
-      storageQty: 0,
-      isManufactured: Boolean(base.isManufactured),
-      hasStockHistory: false,
-    });
-  }
-  return overlayScopedQuantities(base, scoped);
+  const overlaid = !scoped
+    ? overlayScopedQuantities(base, {
+        productId,
+        name: base.name,
+        onHand: 0,
+        onHandCases: 0,
+        kitchenPrepQty: 0,
+        productionQty: 0,
+        storageQty: 0,
+        isManufactured: Boolean(base.isManufactured),
+        hasStockHistory: false,
+      })
+    : overlayScopedQuantities(base, scoped);
+  const shelfDates = await loadOperationalLotShelfDates(scope, [productId]);
+  return applyScopedLotShelfFields(overlaid, shelfDates.get(productId), defaults.pullDays);
 }
 
 export async function lookupOperationalOnHand(
