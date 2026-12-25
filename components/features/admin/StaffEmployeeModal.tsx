@@ -167,7 +167,7 @@ export function StaffEmployeeModal({
             <label className="block text-xs font-bold text-slate-400">
               Store
               <Select
-                required={values.role !== 'ADMIN'}
+                required={values.role !== 'ADMIN' && values.role !== 'INVENTORY_MANAGER'}
                 disabled={fieldsReadOnly}
                 aria-label="Store"
                 value={values.storeId ?? ''}
@@ -178,6 +178,8 @@ export function StaffEmployeeModal({
               >
                 {values.role === 'ADMIN' ? (
                   <option value="">No store (owner)</option>
+                ) : values.role === 'INVENTORY_MANAGER' ? (
+                  <option value="">All stores</option>
                 ) : null}
                 {stores.map((store) => (
                   <option key={store.id} value={store.id}>

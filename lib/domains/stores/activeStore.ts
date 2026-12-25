@@ -70,6 +70,15 @@ export function resolveActiveStore(input: ResolveActiveStoreInput): string | nul
     ? input.staffStoreId!.trim()
     : null;
 
+  if (
+    input.role === 'INVENTORY_MANAGER' &&
+    staffValid === null &&
+    input.knownStores.length >= 2 &&
+    isKnownStoreId(input.cookieStoreId, knownIds)
+  ) {
+    return input.cookieStoreId!.trim();
+  }
+
   if (input.role !== 'ADMIN') {
     return staffValid ?? defaultId;
   }

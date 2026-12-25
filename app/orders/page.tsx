@@ -6,6 +6,8 @@ import { parseOrderAlertSearch } from '@/lib/domains/orders/orderAlertLink';
 import { getBuyListLevelsRsc } from '@/lib/domains/serverDataCache';
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import type { SupplierDirectoryEntry } from '@/components/features/orders/supplierMail';
+import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
+import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,7 +53,8 @@ export default async function OrdersPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await guardFreshPage('/orders');
+  const user = await guardFreshPage('/orders');
+  const storeSwitcher = await loadOperationalStoreSwitcherForUser(user);
   const raw = await searchParams;
   const alertFocus = parseOrderAlertSearch({
     department: oneParam(raw.department),
@@ -60,6 +63,12 @@ export default async function OrdersPage({
   });
   return (
     <PurchaseOrderErrorBoundary>
+      {storeSwitcher.show ? (
+        <OperationalStoreSwitcher
+          stores={storeSwitcher.stores}
+          activeStoreId={storeSwitcher.activeStoreId}
+        />
+      ) : null}
       <Suspense fallback={<BuyList levels={null} alertFocus={alertFocus} />}>
         <LiveOrders alertFocus={alertFocus} />
       </Suspense>

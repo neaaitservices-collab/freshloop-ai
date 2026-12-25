@@ -211,7 +211,7 @@ function InvoiceRowDetail({ row }: { row: AllStoresInvoiceRow }) {
       <p className="min-w-0 truncate text-sm font-semibold text-slate-400">
         {row.supplierName}
         {row.date ? ` · ${row.date}` : ''}
-        {row.kind === 'received' ? ` · ${row.lineCount} lines` : ''}
+        {row.kind === 'received' ? ` · ${row.lineCount} ${row.lineCount === 1 ? 'line' : 'lines'}` : ''}
       </p>
       <p className="shrink-0 font-mono text-sm font-black tabular-nums text-slate-50">{total}</p>
     </div>

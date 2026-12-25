@@ -35,7 +35,17 @@ function filterRows(
   });
 }
 
-export function AllStoresInventoryPanel() {
+export function AllStoresInventoryPanel({
+  apiPath = '/api/admin/inventory/all-stores',
+  canSwitchStore = false,
+  switchApiPath = '/api/stores/active',
+  onSelectStore,
+}: {
+  apiPath?: string;
+  canSwitchStore?: boolean;
+  switchApiPath?: string;
+  onSelectStore?: (storeId: string) => Promise<boolean>;
+} = {}) {
   const router = useRouter();
   const storeSwitch = useAdminStoreSwitch();
   const [payload, setPayload] = useState<Payload | null>(null);
@@ -52,7 +62,7 @@ export function AllStoresInventoryPanel() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/admin/inventory/all-stores', { cache: 'no-store' });
+        const res = await fetch(apiPath, { cache: 'no-store' });
         const json = (await res.json().catch(() => null)) as
           | ({ success?: boolean } & Payload)
           | { error?: string }
@@ -80,7 +90,7 @@ export function AllStoresInventoryPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [apiPath]);
 
   const departments = useMemo(() => {
     if (!payload) return [];
@@ -95,16 +105,38 @@ export function AllStoresInventoryPanel() {
 
   const onCellClick = useCallback(
     async (storeId: string, onHand: number) => {
-      if (onHand <= 0 || !storeSwitch || navBusy || storeSwitch.isSwitching) return;
+      if (onHand <= 0 || navBusy) return;
+      if (storeSwitch) {
+        if (storeSwitch.isSwitching) return;
+        setNavBusy(true);
+        storeSwitch.clearError();
+        const ok = await storeSwitch.switchStore(storeId);
+        setNavBusy(false);
+        if (ok === true) {
+          router.push('/inventory');
+        }
+        return;
+      }
+      if (!canSwitchStore) return;
       setNavBusy(true);
-      storeSwitch.clearError();
-      const ok = await storeSwitch.switchStore(storeId);
-      setNavBusy(false);
-      if (ok === true) {
-        router.push('/inventory');
+      try {
+        const res = await fetch(switchApiPath, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ storeId }),
+        });
+        const json = (await res.json().catch(() => null)) as { success?: boolean } | null;
+        const ok = res.ok && json?.success === true;
+        if (ok && onSelectStore) {
+          await onSelectStore(storeId);
+        } else if (ok) {
+          router.refresh();
+        }
+      } finally {
+        setNavBusy(false);
       }
     },
-    [navBusy, router, storeSwitch]
+    [canSwitchStore, navBusy, onSelectStore, router, storeSwitch, switchApiPath]
   );
 
   return (
@@ -161,22 +193,22 @@ export function AllStoresInventoryPanel() {
           <table className="w-full min-w-[20rem] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-xs font-bold uppercase tracking-wide text-slate-500">
-                <th className="sticky left-0 z-10 bg-slate-950 px-3 py-2.5">Product</th>
+                <th className="sticky left-0 z-10 bg-slate-950 px-3 py-2.5 max-sm:px-1.5">Product</th>
                 {payload?.stores.map((store) => (
-                  <th key={store.id} className="px-2 py-2.5 text-right">
-                    <span className="block max-w-[5.5rem] truncate" title={store.name}>
+                  <th key={store.id} className="px-2 py-2.5 text-right max-sm:px-1">
+                    <span className="block max-w-[5.5rem] truncate max-sm:max-w-[3.5rem]" title={store.name}>
                       {store.name}
                     </span>
                   </th>
                 ))}
-                <th className="px-3 py-2.5 text-right">Total</th>
+                <th className="px-3 py-2.5 text-right max-sm:px-1.5">Total</th>
               </tr>
             </thead>
             <tbody>
               {visibleRows.map((row) => (
                 <tr key={row.productId} className="border-b border-slate-800/80">
-                  <td className="sticky left-0 z-10 bg-slate-950 px-3 py-2.5">
-                    <div className="min-w-[8rem] max-w-[12rem]">
+                  <td className="sticky left-0 z-10 bg-slate-950 px-3 py-2.5 max-sm:px-1.5">
+                    <div className="min-w-[8rem] max-w-[12rem] max-sm:min-w-[6rem] max-sm:max-w-[7.5rem]">
                       <p className="truncate font-bold text-slate-100">{row.name}</p>
                       <p className="truncate text-xs font-semibold text-slate-500">{row.department}</p>
                       <ProductRowBadges row={row} />
@@ -184,35 +216,58 @@ export function AllStoresInventoryPanel() {
                   </td>
                   {payload?.stores.map((store) => {
                     const cell = row.cells[store.id] ?? { onHand: 0, low: false, expiring: false };
+                    const interactive = Boolean(storeSwitch) || canSwitchStore;
                     return (
-                      <td key={store.id} className="px-2 py-2.5 text-right">
-                        <button
-                          type="button"
-                          disabled={cell.onHand <= 0 || navBusy || storeSwitch?.isSwitching}
-                          onClick={() => void onCellClick(store.id, cell.onHand)}
-                          className={cn(
-                            'inline-flex min-h-11 min-w-[2.75rem] flex-col items-end justify-center rounded-lg px-1 font-mono text-sm font-bold tabular-nums',
-                            FOCUS_RING,
-                            cell.onHand > 0 ? 'text-slate-50 hover:bg-slate-900' : 'text-slate-600',
-                            cell.low && 'text-amber-300',
-                            cell.expiring && !cell.low && 'text-rose-300'
-                          )}
-                        >
-                          <span>{cell.onHand}</span>
-                          {cell.low ? (
-                            <span className="text-[10px] font-black uppercase tracking-wide text-amber-300/90">
-                              Low
-                            </span>
-                          ) : cell.expiring ? (
-                            <span className="text-[10px] font-black uppercase tracking-wide text-rose-300/90">
-                              Exp
-                            </span>
-                          ) : null}
-                        </button>
+                      <td key={store.id} className="px-2 py-2.5 text-right max-sm:px-1">
+                        {interactive ? (
+                          <button
+                            type="button"
+                            disabled={cell.onHand <= 0 || navBusy || storeSwitch?.isSwitching}
+                            onClick={() => void onCellClick(store.id, cell.onHand)}
+                            className={cn(
+                              'inline-flex min-h-11 min-w-[2.75rem] flex-col items-end justify-center rounded-lg px-1 font-mono text-sm font-bold tabular-nums max-sm:min-w-[2.25rem] max-sm:px-0.5',
+                              FOCUS_RING,
+                              cell.onHand > 0 ? 'text-slate-50 hover:bg-slate-900' : 'text-slate-600',
+                              cell.low && 'text-amber-300',
+                              cell.expiring && !cell.low && 'text-rose-300'
+                            )}
+                          >
+                            <span>{cell.onHand}</span>
+                            {cell.low ? (
+                              <span className="text-[10px] font-black uppercase tracking-wide text-amber-300/90">
+                                Low
+                              </span>
+                            ) : cell.expiring ? (
+                              <span className="text-[10px] font-black uppercase tracking-wide text-rose-300/90">
+                                Exp
+                              </span>
+                            ) : null}
+                          </button>
+                        ) : (
+                          <span
+                            className={cn(
+                              'inline-flex min-h-11 min-w-[2.75rem] flex-col items-end justify-center px-1 font-mono text-sm font-bold tabular-nums max-sm:min-w-[2.25rem] max-sm:px-0.5',
+                              cell.onHand > 0 ? 'text-slate-50' : 'text-slate-600',
+                              cell.low && 'text-amber-300',
+                              cell.expiring && !cell.low && 'text-rose-300'
+                            )}
+                          >
+                            <span>{cell.onHand}</span>
+                            {cell.low ? (
+                              <span className="text-[10px] font-black uppercase tracking-wide text-amber-300/90">
+                                Low
+                              </span>
+                            ) : cell.expiring ? (
+                              <span className="text-[10px] font-black uppercase tracking-wide text-rose-300/90">
+                                Exp
+                              </span>
+                            ) : null}
+                          </span>
+                        )}
                       </td>
                     );
                   })}
-                  <td className="px-3 py-2.5 text-right font-mono text-sm font-black tabular-nums text-slate-50">
+                  <td className="px-3 py-2.5 text-right font-mono text-sm font-black tabular-nums text-slate-50 max-sm:px-1.5">
                     {row.total}
                   </td>
                 </tr>

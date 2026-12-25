@@ -166,6 +166,21 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (
+      stores.length >= 2 &&
+      actor.role === 'ADMIN' &&
+      body.storeId === null &&
+      assigned.role !== 'ADMIN' &&
+      assigned.role !== 'INVENTORY_MANAGER'
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Only an owner or an inventory manager can be assigned to all stores.',
+        },
+        { status: 400 }
+      );
+    }
     const resolvedStoreId = resolveStaffStoreForCreate({
       actorRole: actor.role,
       bodyStoreId: body.storeId,

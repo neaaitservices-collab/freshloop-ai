@@ -29,6 +29,8 @@ import {
   setStaffStore,
 } from '@/lib/domains/stores/staffStoreAssignment';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
+import { prisma } from '@/lib/db/prisma';
 
 export const dynamic = 'force-dynamic';
 
@@ -165,6 +167,21 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
           { status: 400 }
         );
       }
+      const resultingRole = body.role ?? current.role;
+      if (
+        body.storeId === null &&
+        stores.length >= 2 &&
+        resultingRole !== 'ADMIN' &&
+        resultingRole !== 'INVENTORY_MANAGER'
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Only an owner or an inventory manager can be assigned to all stores.',
+          },
+          { status: 400 }
+        );
+      }
     }
 
     if (typeof body.position === 'string' && body.position.trim() && !isManager(actor.role)) {
@@ -207,10 +224,37 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       role: body.role,
     });
 
-    if (body.storeId !== undefined && actor.role === 'ADMIN') {
+    if (actor.role === 'ADMIN') {
       const stores = await listStores();
       if (stores.length >= 2) {
-        await setStaffStore(id, body.storeId);
+        if (body.storeId !== undefined) {
+          if (
+            body.storeId === null &&
+            saved.role !== 'ADMIN' &&
+            saved.role !== 'INVENTORY_MANAGER'
+          ) {
+            return NextResponse.json(
+              {
+                success: false,
+                error: 'Only an owner or an inventory manager can be assigned to all stores.',
+              },
+              { status: 400 }
+            );
+          }
+          await setStaffStore(id, body.storeId);
+        } else if (
+          saved.role !== current.role &&
+          saved.role !== 'ADMIN' &&
+          saved.role !== 'INVENTORY_MANAGER'
+        ) {
+          const stored = await loadStaffStoreIds([id]);
+          if ((stored.get(id) ?? null) === null) {
+            const defaultStoreId = stores[0]?.id ?? (await getDefaultStoreId(prisma));
+            if (defaultStoreId) {
+              await setStaffStore(id, defaultStoreId);
+            }
+          }
+        }
       }
     }
 
