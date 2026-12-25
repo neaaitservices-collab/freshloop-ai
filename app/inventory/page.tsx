@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Fragment, Suspense } from 'react';
 import { InventoryRoute } from '@/components/features/inventory/InventoryRoute';
 import { CaseBoard } from '@/components/features/inventory/CaseBoard';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
@@ -35,7 +35,7 @@ export default async function InventoryPage() {
   const settingsPromise = getPlatformSettingsRsc();
   const storeSwitcher = await loadOperationalStoreSwitcherForUser(user);
   return (
-    <>
+    <Fragment key={storeSwitcher?.activeStoreId ?? 'single'}>
       <FreshSessionSync user={user} />
       {storeSwitcher.show ? (
         <OperationalStoreSwitcher
@@ -60,6 +60,6 @@ export default async function InventoryPage() {
           <LiveInventory settingsPromise={settingsPromise} isManagerRole={canManageInventory(user.role)} />
         </Suspense>
       </InventoryStoreScopeToggle>
-    </>
+    </Fragment>
   );
 }

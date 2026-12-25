@@ -37,6 +37,15 @@ test('staff create and update reject all-stores assignment for other roles', () 
   const message = 'Only an owner or an inventory manager can be assigned to all stores.';
   assert.equal(post.includes(message), true);
   assert.equal(patch.includes(message), true);
+  assert.match(patch, /positionByLabel\(body\.position\)/);
+  assert.match(patch, /resultingStaffRole/);
+});
+
+test('operational pages remount when the active store changes', () => {
+  for (const file of ['app/inventory/page.tsx', 'app/receive/page.tsx', 'app/orders/page.tsx']) {
+    const page = readFileSync(file, 'utf8');
+    assert.match(page, /Fragment key=\{storeSwitcher\?\.activeStoreId \?\? 'single'\}/);
+  }
 });
 
 test('attachStaffStores keeps a null store for inventory managers', () => {

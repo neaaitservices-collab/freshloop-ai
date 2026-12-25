@@ -18,7 +18,8 @@ import { getStaffHourlyRate, setStaffHourlyRate } from '@/lib/auth/staffHourlyRa
 import { InvalidJsonBodyError } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffReactivateBodySchema, staffUpdateBodySchema } from '@/lib/security/schemas/staff';
-import { isManager, isRoleName, type StaffUser } from '@/lib/utils/roles';
+import { isManager, isRoleName, type RoleName, type StaffUser } from '@/lib/utils/roles';
+import { positionByLabel } from '@/lib/utils/positions';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
 import { listStores } from '@/lib/domains/stores/storeAdmin';
 import { isKnownStoreId } from '@/lib/domains/stores/activeStoreCookie';
@@ -63,6 +64,22 @@ async function readJson(req: NextRequest): Promise<unknown> {
 
 function bodyHasRole(raw: unknown): boolean {
   return Boolean(raw) && typeof raw === 'object' && raw !== null && 'role' in raw;
+}
+
+function resultingStaffRole(
+  body: { role?: RoleName; position?: string },
+  currentRole: RoleName
+): RoleName {
+  if (body.role) return body.role;
+  if (typeof body.position === 'string' && body.position.trim()) {
+    const assigned = positionByLabel(body.position);
+    if (assigned) return assigned.role;
+  }
+  return currentRole;
+}
+
+function roleMayHoldAllStores(role: RoleName): boolean {
+  return role === 'ADMIN' || role === 'INVENTORY_MANAGER';
 }
 
 function hiddenAdminGoneResponse() {
@@ -149,6 +166,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       return hiddenAdminGoneResponse();
     }
 
+    const resultingRole = resultingStaffRole(body, current.role);
+
     if (body.storeId !== undefined) {
       if (actor.role !== 'ADMIN') {
         return NextResponse.json(
@@ -167,13 +186,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
           { status: 400 }
         );
       }
-      const resultingRole = body.role ?? current.role;
-      if (
-        body.storeId === null &&
-        stores.length >= 2 &&
-        resultingRole !== 'ADMIN' &&
-        resultingRole !== 'INVENTORY_MANAGER'
-      ) {
+      if (body.storeId === null && stores.length >= 2 && !roleMayHoldAllStores(resultingRole)) {
         return NextResponse.json(
           {
             success: false,
@@ -224,15 +237,11 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       role: body.role,
     });
 
-    if (actor.role === 'ADMIN') {
+    {
       const stores = await listStores();
       if (stores.length >= 2) {
-        if (body.storeId !== undefined) {
-          if (
-            body.storeId === null &&
-            saved.role !== 'ADMIN' &&
-            saved.role !== 'INVENTORY_MANAGER'
-          ) {
+        if (body.storeId !== undefined && actor.role === 'ADMIN') {
+          if (body.storeId === null && !roleMayHoldAllStores(saved.role)) {
             return NextResponse.json(
               {
                 success: false,
@@ -242,11 +251,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
             );
           }
           await setStaffStore(id, body.storeId);
-        } else if (
-          saved.role !== current.role &&
-          saved.role !== 'ADMIN' &&
-          saved.role !== 'INVENTORY_MANAGER'
-        ) {
+        } else if (!roleMayHoldAllStores(saved.role)) {
           const stored = await loadStaffStoreIds([id]);
           if ((stored.get(id) ?? null) === null) {
             const defaultStoreId = stores[0]?.id ?? (await getDefaultStoreId(prisma));

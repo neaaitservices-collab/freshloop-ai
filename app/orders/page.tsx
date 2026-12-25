@@ -1,4 +1,4 @@
-import { cache, Suspense } from 'react';
+import { cache, Fragment, Suspense } from 'react';
 import { BuyList } from '@/components/features/orders/BuyList';
 import { PurchaseOrderErrorBoundary } from '@/components/features/orders/PurchaseOrderErrorBoundary';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -63,15 +63,17 @@ export default async function OrdersPage({
   });
   return (
     <PurchaseOrderErrorBoundary>
-      {storeSwitcher.show ? (
-        <OperationalStoreSwitcher
-          stores={storeSwitcher.stores}
-          activeStoreId={storeSwitcher.activeStoreId}
-        />
-      ) : null}
-      <Suspense fallback={<BuyList levels={null} alertFocus={alertFocus} />}>
-        <LiveOrders alertFocus={alertFocus} />
-      </Suspense>
+      <Fragment key={storeSwitcher?.activeStoreId ?? 'single'}>
+        {storeSwitcher.show ? (
+          <OperationalStoreSwitcher
+            stores={storeSwitcher.stores}
+            activeStoreId={storeSwitcher.activeStoreId}
+          />
+        ) : null}
+        <Suspense fallback={<BuyList levels={null} alertFocus={alertFocus} />}>
+          <LiveOrders alertFocus={alertFocus} />
+        </Suspense>
+      </Fragment>
     </PurchaseOrderErrorBoundary>
   );
 }

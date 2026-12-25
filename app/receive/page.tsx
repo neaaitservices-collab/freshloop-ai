@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Fragment, Suspense } from 'react';
 import { ReceiveScreen, ReceiveScreenSkeleton } from '@/components/features/receive/ReceiveScreen';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { loadReceivePageBootstrapRsc } from '@/lib/domains/serverDataCache';
@@ -20,7 +20,7 @@ export default async function ReceivePage() {
   const actor = await guardFreshPage('/receive');
   const storeSwitcher = await loadOperationalStoreSwitcherForUser(actor);
   return (
-    <>
+    <Fragment key={storeSwitcher?.activeStoreId ?? 'single'}>
       {storeSwitcher.show ? (
         <OperationalStoreSwitcher
           stores={storeSwitcher.stores}
@@ -30,6 +30,6 @@ export default async function ReceivePage() {
       <Suspense fallback={<ReceiveScreenSkeleton />}>
         <LiveReceive actorId={actor.id} />
       </Suspense>
-    </>
+    </Fragment>
   );
 }
