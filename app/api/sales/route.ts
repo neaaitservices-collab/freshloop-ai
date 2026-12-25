@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
     if (limited) return limited;
 
     const body = await parseJsonBody(req, salesPostBodySchema);
-    assertRequestedStore(await posStoreIdForAdminRequest(), body.storeId);
+    const storeId = await posStoreIdForAdminRequest();
+    assertRequestedStore(storeId, body.storeId);
     const idempotencyKey = staffSaleIdempotencyKey(body.clientMutationId);
 
     if (body.bundleId || body.bundleSku) {
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
       const result = await executeBundleSale(bundleId, body.externalRef, {
         staffId: actor.id,
         idempotencyKey,
+        storeId,
       });
       return NextResponse.json({
         success: true,
@@ -58,6 +60,7 @@ export async function POST(req: NextRequest) {
       location: body.location ?? 'floor',
       unitPriceOverride: body.unitPrice,
       idempotencyKey,
+      storeId,
     });
     const level = await getStockLevel(productId);
 

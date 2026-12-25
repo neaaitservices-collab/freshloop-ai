@@ -4,7 +4,6 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
 import { assertRequestedStore } from '@/lib/domains/inventory/saleStoreScope';
 import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
-import { prisma } from '@/lib/domains/inventory/ledger';
 import {
   loadCsvColumnMapping,
   saveCsvColumnMapping,
