@@ -95,7 +95,16 @@ async function seedFloorPair(
   return { recv, lot };
 }
 
-async function cleanupTag(tag: string, extra: { storeIds?: string[]; productIds?: string[] } = {}) {
+async function cleanupTag(
+  tag: string,
+  extra: {
+    storeIds?: string[];
+    productIds?: string[];
+    recipeIds?: string[];
+    manufacturingOpIds?: string[];
+    receivingDeliveryIds?: string[];
+  } = {}
+) {
   await prisma.inventoryLot.deleteMany({
     where: {
       OR: [
@@ -112,11 +121,31 @@ async function cleanupTag(tag: string, extra: { storeIds?: string[]; productIds?
       ],
     },
   });
-  await prisma.receivingDelivery.deleteMany({ where: { id: { startsWith: tag } } });
-  await prisma.manufacturingOperation.deleteMany({ where: { id: { startsWith: tag } } });
+  await prisma.receivingDelivery.deleteMany({
+    where: {
+      OR: [
+        { id: { startsWith: tag } },
+        ...(extra.receivingDeliveryIds?.length ? [{ id: { in: extra.receivingDeliveryIds } }] : []),
+      ],
+    },
+  });
+  await prisma.manufacturingOperation.deleteMany({
+    where: {
+      OR: [
+        { id: { startsWith: tag } },
+        ...(extra.manufacturingOpIds?.length ? [{ id: { in: extra.manufacturingOpIds } }] : []),
+      ],
+    },
+  });
   await prisma.bundleItem.deleteMany({ where: { bundle: { bundleSku: { startsWith: tag } } } });
   await prisma.bundle.deleteMany({ where: { bundleSku: { startsWith: tag } } });
   await prisma.pOSMapping.deleteMany({ where: { posSystem: { contains: tag } } });
+  if (extra.recipeIds?.length) {
+    await prisma.recipe.deleteMany({ where: { id: { in: extra.recipeIds } } });
+  }
+  if (extra.productIds?.length) {
+    await prisma.product.deleteMany({ where: { id: { in: extra.productIds } } });
+  }
   if (extra.storeIds?.length) {
     await prisma.store.deleteMany({ where: { id: { in: extra.storeIds } } });
   }
@@ -131,9 +160,20 @@ test('multi-store core writes isolate stock by store', async (t) => {
   const tag = `ms-writes-${Date.now()}`;
   const extraStoreIds: string[] = [];
   const extraProductIds: string[] = [];
+  const extraRecipeIds: string[] = [];
+  const extraMfgOpIds: string[] = [];
+  const extraReceivingDeliveryIds: string[] = [];
+
+  const cleanupOpts = () => ({
+    storeIds: extraStoreIds,
+    productIds: extraProductIds,
+    recipeIds: extraRecipeIds,
+    manufacturingOpIds: extraMfgOpIds,
+    receivingDeliveryIds: extraReceivingDeliveryIds,
+  });
 
   t.after(async () => {
-    await cleanupTag(tag, { storeIds: extraStoreIds, productIds: extraProductIds });
+    await cleanupTag(tag, cleanupOpts());
   });
 
   try {
@@ -199,14 +239,20 @@ test('multi-store core writes isolate stock by store', async (t) => {
     });
     assert.equal(lotBAfterShrink?.qtyRemaining, lotBBeforeShrink?.qtyRemaining);
 
-    const saleProduct = await prisma.product.findFirst({
-      where: { catalogActive: true, isManufactured: false },
-      select: { id: true, name: true },
+    const saleProduct = await prisma.product.create({
+      data: {
+        name: `MS sale ${tag}`,
+        department: 'PRODUCE',
+        standardCost: 2,
+        retailPrice: 4,
+        catalogActive: true,
+        isManufactured: false,
+      },
     });
-    assert.ok(saleProduct);
+    extraProductIds.push(saleProduct.id);
 
     const { lot: lotA } = await seedFloorPair(tag, saleProduct.id, staff.id, storeA.id, 20);
-    await seedFloorPair(tag, saleProduct.id, staff.id, storeB.id, 3);
+    const { lot: lotB } = await seedFloorPair(tag, saleProduct.id, staff.id, storeB.id, 3);
 
     await recordProductSale({
       productId: saleProduct.id,
@@ -220,6 +266,11 @@ test('multi-store core writes isolate stock by store', async (t) => {
       (await prisma.inventoryLot.findUnique({ where: { id: lotA.id }, select: { qtyRemaining: true } }))
         ?.qtyRemaining,
       20
+    );
+    assert.equal(
+      (await prisma.inventoryLot.findUnique({ where: { id: lotB.id }, select: { qtyRemaining: true } }))
+        ?.qtyRemaining,
+      1
     );
     await assert.rejects(
       () =>
@@ -392,6 +443,7 @@ test('multi-store core writes isolate stock by store', async (t) => {
       },
     });
     extraProductIds.push(fifoIngredient.id, fifoOutput.id);
+    extraRecipeIds.push(fifoRecipe.id);
 
     const lotInA = await prisma.inventoryLot.create({
       data: {
@@ -441,6 +493,7 @@ test('multi-store core writes isolate stock by store', async (t) => {
     });
 
     const mfgOpId = randomUUID();
+    extraMfgOpIds.push(mfgOpId);
     await startProductionBatch({
       operationId: mfgOpId,
       recipeId: fifoRecipe.id,
@@ -477,6 +530,7 @@ test('multi-store core writes isolate stock by store', async (t) => {
     assert.equal(outputLot?.storeId, storeA.id);
 
     const mfgOpStoreB = randomUUID();
+    extraMfgOpIds.push(mfgOpStoreB);
     await prisma.manufacturingOperation.create({
       data: {
         id: mfgOpStoreB,
@@ -621,6 +675,7 @@ test('multi-store core writes isolate stock by store', async (t) => {
     );
 
     const opOnB = `${tag}-batch-${randomUUID()}`;
+    extraMfgOpIds.push(opOnB);
     await prisma.manufacturingOperation.create({
       data: {
         id: opOnB,
@@ -647,6 +702,7 @@ test('multi-store core writes isolate stock by store', async (t) => {
     );
 
     const opOnA = randomUUID();
+    extraMfgOpIds.push(opOnA);
     await startProductionBatch({ operationId: opOnA, recipeId: fifoRecipe.id, staffId: staff.id });
     const replayStart = await startProductionBatch({
       operationId: opOnA,
@@ -686,6 +742,7 @@ test('multi-store core writes isolate stock by store', async (t) => {
     );
 
     const foreignDeliveryId = randomUUID();
+    extraReceivingDeliveryIds.push(foreignDeliveryId);
     await prisma.receivingDelivery.create({
       data: {
         id: foreignDeliveryId,
@@ -802,6 +859,6 @@ test('multi-store core writes isolate stock by store', async (t) => {
       })
     );
   } finally {
-    await cleanupTag(tag, { storeIds: extraStoreIds, productIds: extraProductIds });
+    await cleanupTag(tag, cleanupOpts());
   }
 });
