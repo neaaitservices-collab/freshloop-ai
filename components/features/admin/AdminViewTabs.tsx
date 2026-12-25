@@ -111,7 +111,7 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
       aria-label="Admin views"
       aria-busy={navBusy}
     >
-      <ul className="flex gap-1.5 max-sm:gap-0.5">
+      <ul className="flex gap-1.5 max-sm:w-full max-sm:justify-between max-sm:gap-0.5">
         {TABS.map((tab) => {
           const displayedHref = resolveDisplaySelection(committedHref, pendingHref);
           const active =
@@ -150,7 +150,7 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
             href={ADMIN_SETTINGS_TAB_HREF}
             aria-current={pathname.startsWith(ADMIN_SETTINGS_TAB_HREF) ? 'page' : undefined}
             className={cn(
-              'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 py-2 text-[13px] font-bold mr-2.5 max-sm:mr-1',
+              'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 py-2 text-[13px] font-bold mr-2.5 max-sm:mr-0',
               focusRing,
               pathname.startsWith(ADMIN_SETTINGS_TAB_HREF)
                 ? 'border-emerald-400 text-slate-50'
