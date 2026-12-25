@@ -1,6 +1,11 @@
 import { type InventoryLocation } from '@prisma/client';
 import { excludeVolumetricScrapFromStock, prisma } from '@/lib/domains/inventory/ledger';
 import {
+  getOperationalStoreForRequest,
+  type OperationalStoreScope,
+} from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import {
   callerStoreId,
   IMPLICIT_STORE_ID,
 } from '@/lib/domains/inventory/saleStoreScope';
@@ -40,21 +45,27 @@ export async function loadPrepIngredientOptions(input: {
   department: string;
   includeProductIds?: readonly string[];
   storeId: string | null;
+  operationalScope?: OperationalStoreScope;
 }): Promise<PrepIngredientOptions> {
   const department = normalizeRecipeDepartment(input.department);
   const location = batchConsumeLocationForDepartment(department);
   const locationName = departmentPrepAvailability(department, {}).locationName;
-  const activeStoreId = await resolveInventoryStoreId();
+  const scope = input.operationalScope ?? (await getOperationalStoreForRequest());
+  const activeStoreId = scope.multiStore
+    ? scope.storeId
+    : await resolveInventoryStoreId();
   if (input.storeId !== activeStoreId) {
     return { storeId: input.storeId, location, locationName, options: [] };
   }
 
+  const storeFilter = operationalStoreWhere(scope.multiStore ? scope : undefined);
   const [inflows, outflows, lots] = await Promise.all([
     prisma.inventoryTransaction.groupBy({
       by: ['productId'],
       where: {
         AND: [
           excludeVolumetricScrapFromStock(),
+          ...(storeFilter ? [storeFilter] : []),
           { toLocation: location, qtyChange: { gt: 0 } },
         ],
       },
@@ -65,6 +76,7 @@ export async function loadPrepIngredientOptions(input: {
       where: {
         AND: [
           excludeVolumetricScrapFromStock(),
+          ...(storeFilter ? [storeFilter] : []),
           { fromLocation: location, qtyChange: { lt: 0 } },
         ],
       },
@@ -72,7 +84,12 @@ export async function loadPrepIngredientOptions(input: {
     }),
     prisma.inventoryLot.groupBy({
       by: ['productId'],
-      where: { location, qtyRemaining: { gt: 0 } },
+      where: {
+        AND: [
+          ...(storeFilter ? [storeFilter] : []),
+          { location, qtyRemaining: { gt: 0 } },
+        ],
+      },
       _sum: { qtyRemaining: true },
     }),
   ]);

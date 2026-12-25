@@ -2,6 +2,13 @@ import { Department, InventoryLocation, type Prisma } from '@prisma/client';
 import { prisma, excludeVolumetricScrapFromStock } from '@/lib/domains/inventory/ledger';
 import { rememberLedgerRead } from '@/lib/domains/inventory/ledgerCache';
 import { getStockLevels, type StockLevel } from '@/lib/domains/inventory/stock';
+import { storeCacheKeyPart } from '@/lib/domains/stores/operationalAdminStoreScope';
+import {
+  getOperationalStoreForRequest,
+  type OperationalStoreScope,
+} from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import { getOperationalStockLevels } from '@/lib/domains/stores/operationalStockLevels';
 import {
   DEPARTMENT_PREP_LOCATIONS,
   departmentPrepAvailability,
@@ -42,8 +49,12 @@ export function ingredientSnapshotsFromLevels(
 
 async function loadIngredientSnapshots(options?: {
   bypassCache?: boolean;
+  scope?: OperationalStoreScope;
 }): Promise<Map<string, IngredientSnapshot>> {
-  const levels = await getStockLevels({ bypassCache: options?.bypassCache });
+  const scope = options?.scope ?? (await getOperationalStoreForRequest());
+  const levels = scope.multiStore
+    ? await getOperationalStockLevels(scope, { bypassCache: options?.bypassCache })
+    : await getStockLevels({ bypassCache: options?.bypassCache });
   return ingredientSnapshotsFromLevels(levels);
 }
 
@@ -101,7 +112,10 @@ function lineFromSnapshot(
 
 type PrepQtyByProduct = Map<string, Partial<Record<InventoryLocation, number>>>;
 
-async function loadPrepContext(productIds: string[]): Promise<{
+async function loadPrepContext(
+  productIds: string[],
+  scope?: OperationalStoreScope
+): Promise<{
   departments: Map<string, Department>;
   prepQty: PrepQtyByProduct;
 }> {
@@ -109,6 +123,7 @@ async function loadPrepContext(productIds: string[]): Promise<{
     return { departments: new Map(), prepQty: new Map() };
   }
   const locations = [...DEPARTMENT_PREP_LOCATIONS];
+  const storeFilter = operationalStoreWhere(scope?.multiStore ? scope : undefined);
   const [products, inflows, outflows] = await Promise.all([
     prisma.product.findMany({
       where: { id: { in: productIds } },
@@ -119,6 +134,7 @@ async function loadPrepContext(productIds: string[]): Promise<{
       where: {
         AND: [
           excludeVolumetricScrapFromStock(),
+          ...(storeFilter ? [storeFilter] : []),
           {
             productId: { in: productIds },
             qtyChange: { gt: 0 },
@@ -133,6 +149,7 @@ async function loadPrepContext(productIds: string[]): Promise<{
       where: {
         AND: [
           excludeVolumetricScrapFromStock(),
+          ...(storeFilter ? [storeFilter] : []),
           {
             productId: { in: productIds },
             qtyChange: { lt: 0 },
@@ -235,9 +252,10 @@ export function selectManufacturingCatalog(input: {
 async function buildManufacturingRecipeCatalogUncached(
   options?: BuildManufacturingCatalogOptions
 ): Promise<KitchenRecipeDefinition[]> {
+  const scope = await getOperationalStoreForRequest();
   const snapshots =
     options?.ingredientSnapshots ??
-    (await loadIngredientSnapshots({ bypassCache: options?.bypassCache }));
+    (await loadIngredientSnapshots({ bypassCache: options?.bypassCache, scope }));
   const storeSetting = await findLatestStoreSetting().catch((error: unknown) => {
     if (isDatabaseUnreachableError(error)) throw error;
     return null;
@@ -250,7 +268,7 @@ async function buildManufacturingRecipeCatalogUncached(
     const ingredientIds = [
       ...new Set(dbRecipes.flatMap((recipe) => recipe.bomLines.map((line) => line.ingredientProductId))),
     ];
-    const { departments, prepQty } = await loadPrepContext(ingredientIds);
+    const { departments, prepQty } = await loadPrepContext(ingredientIds, scope);
     mapDbRecipesToKitchenDefinitions(
       dbRecipes,
       snapshots,
@@ -298,11 +316,13 @@ export function buildManufacturingRecipeCatalog(
   if (options?.ingredientSnapshots || options?.recipeSource) {
     return buildManufacturingRecipeCatalogUncached(options);
   }
-  return rememberLedgerRead(
-    catalogCache,
-    'manufacturing-recipes',
-    CATALOG_CACHE_MS,
-    () => buildManufacturingRecipeCatalogUncached(options),
-    { bypassCache: options?.bypassCache }
+  return getOperationalStoreForRequest().then((scope) =>
+    rememberLedgerRead(
+      catalogCache,
+      `manufacturing-recipes${storeCacheKeyPart(scope)}`,
+      CATALOG_CACHE_MS,
+      () => buildManufacturingRecipeCatalogUncached(options),
+      { bypassCache: options?.bypassCache }
+    )
   );
 }

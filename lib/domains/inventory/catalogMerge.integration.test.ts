@@ -41,7 +41,12 @@ async function totalOnHand(productId: string): Promise<number> {
 
 async function countMergeReferenceRows(referenceIds: string[]): Promise<number> {
   return prisma.inventoryTransaction.count({
-    where: { referenceId: { in: referenceIds } },
+    where: {
+      OR: referenceIds.flatMap((ref) => [
+        { referenceId: ref },
+        { referenceId: { startsWith: `${ref}:` } },
+      ]),
+    },
   });
 }
 

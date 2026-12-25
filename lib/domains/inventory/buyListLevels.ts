@@ -1,5 +1,8 @@
 import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
 import { getStockLevelsWithPosSales, type StockLevel } from '@/lib/domains/inventory/stock';
+import { storeCacheKeyPart } from '@/lib/domains/stores/operationalAdminStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { getOperationalStockLevelsWithPosSales } from '@/lib/domains/stores/operationalStockLevels';
 import {
   applyBuyForecastBatch,
   resolveBuyForecastConfig,
@@ -17,8 +20,11 @@ async function loadBuyListLevelsWithForecast(
   options?: LedgerReadOptions
 ): Promise<StockLevel[]> {
   const config = resolveBuyForecastConfig(partialConfig);
+  const scope = await getOperationalStoreForRequest();
   const levels = (
-    await getStockLevelsWithPosSales(config.velocityLookbackDays, options)
+    scope.multiStore
+      ? await getOperationalStockLevelsWithPosSales(scope, config.velocityLookbackDays, options)
+      : await getStockLevelsWithPosSales(config.velocityLookbackDays, options)
   ).filter(
     (row) => !row.isManufactured
   );
@@ -32,10 +38,11 @@ async function loadBuyListLevelsWithForecast(
   );
 }
 
-function buyListCacheKey(partialConfig?: BuyForecastConfigInput): string {
+async function buyListCacheKey(partialConfig?: BuyForecastConfigInput): Promise<string> {
   const config = resolveBuyForecastConfig(partialConfig);
+  const scope = await getOperationalStoreForRequest();
   const seasonal = config.hooks.seasonalFactor ?? 1;
-  return `buy-${config.velocityLookbackDays}-${config.leadTimeDays}-${config.safetyStockDays}-${seasonal}`;
+  return `buy-${config.velocityLookbackDays}-${config.leadTimeDays}-${config.safetyStockDays}-${seasonal}${storeCacheKeyPart(scope)}`;
 }
 
 /** POS-enriched levels + in-memory forecast (cached per config fingerprint). */
@@ -46,11 +53,13 @@ export function getBuyListLevelsWithForecast(
   if (partialConfig) {
     return loadBuyListLevelsWithForecast(partialConfig, options);
   }
-  return rememberLedgerRead(
-    buyListCache,
-    buyListCacheKey(partialConfig),
-    BUY_LIST_CACHE_MS,
-    () => loadBuyListLevelsWithForecast(partialConfig, options),
-    options
+  return buyListCacheKey(partialConfig).then((cacheKey) =>
+    rememberLedgerRead(
+      buyListCache,
+      cacheKey,
+      BUY_LIST_CACHE_MS,
+      () => loadBuyListLevelsWithForecast(partialConfig, options),
+      options
+    )
   );
 }

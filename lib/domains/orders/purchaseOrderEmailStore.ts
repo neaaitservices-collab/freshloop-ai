@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/db/prisma';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
-import { operationalStoreSql } from '@/lib/domains/stores/operationalStorePredicate';
+import {
+  operationalStoreSql,
+  operationalStoreWhere,
+} from '@/lib/domains/stores/operationalStorePredicate';
+import { resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { PURCHASE_ORDER_OPEN_WINDOW_MS, purchaseOrderCycleIsOpen } from '@/components/features/orders/supplierMail';
 import {
   coveredApprovedOrderIds,
@@ -113,14 +117,21 @@ async function lockLine(db: OrderTx, supplierId: string, lineKey: string) {
 
 async function latestReceipts(
   db: OrderTx,
-  productIds: readonly string[]
+  productIds: readonly string[],
+  scope?: OperationalStoreScope
 ): Promise<Record<string, Date | null>> {
   const ids = [...new Set(productIds.map((id) => id.trim()).filter(Boolean))];
   const receipts: Record<string, Date | null> = {};
   if (ids.length === 0) return receipts;
+  const storeFilter = operationalStoreWhere(scope);
   const groups = await db.inventoryTransaction.groupBy({
     by: ['productId'],
-    where: { productId: { in: ids }, transactionType: 'Receive' },
+    where: {
+      AND: [
+        ...(storeFilter ? [storeFilter] : []),
+        { productId: { in: ids }, transactionType: 'Receive' },
+      ],
+    },
     _max: { timestamp: true },
   });
   for (const group of groups) receipts[group.productId] = group._max.timestamp;
@@ -132,17 +143,24 @@ async function findOpenCycle(
   supplierId: string,
   lineKey: string,
   productIds: readonly string[],
-  now: Date
+  now: Date,
+  scope?: OperationalStoreScope
 ): Promise<LineRow | null> {
+  const storeFilter = operationalStoreWhere(scope);
   const rows = await db.purchaseOrderEmail.findMany({
-    where: { supplierId, lineKey },
+    where: {
+      supplierId,
+      lineKey,
+      ...(storeFilter ?? {}),
+    },
     orderBy: { updatedAt: 'desc' },
     select: lineSelect,
   });
-  const receipts = await latestReceipts(db, [
-    ...productIds,
-    ...rows.flatMap((row) => row.productIds),
-  ]);
+  const receipts = await latestReceipts(
+    db,
+    [...productIds, ...rows.flatMap((row) => row.productIds)],
+    scope
+  );
   return (
     rows.find((row) =>
       purchaseOrderCycleIsOpen({
@@ -161,15 +179,23 @@ export async function findOpenPurchaseOrder(
   lineKey: string,
   productIds: readonly string[]
 ): Promise<{ id: string; createdAt: Date; status: StoredPurchaseOrderStatus } | null> {
-  const open = await findOpenCycle(prisma, supplierId, lineKey, productIds, new Date());
+  const { storeScope } = await resolveOperationalWriteStoreContext();
+  const scope = storeScope?.multiStore ? storeScope : undefined;
+  const open = await findOpenCycle(prisma, supplierId, lineKey, productIds, new Date(), scope);
   if (!open) return null;
   return { id: open.id, createdAt: open.createdAt, status: open.status };
 }
 
 /** Insert unless this supplier and lineKey already exist. A conflict does not throw. */
-async function insertLine(db: OrderTx, data: Prisma.PurchaseOrderEmailCreateManyInput): Promise<boolean> {
+async function insertLine(
+  db: OrderTx,
+  data: Prisma.PurchaseOrderEmailCreateManyInput,
+  writeStoreId?: string
+): Promise<boolean> {
+  const stamp =
+    writeStoreId ?? (await storeIdForWrite()) ?? data.storeId ?? undefined;
   const created = await db.purchaseOrderEmail.createMany({
-    data: [{ ...data, storeId: (await storeIdForWrite()) ?? data.storeId ?? undefined }],
+    data: [{ ...data, storeId: stamp }],
     skipDuplicates: true,
   });
   return created.count === 1;
@@ -186,10 +212,11 @@ function asLineRecord(row: LineRow): PurchaseOrderLineRecord {
 
 async function insertCycle(
   db: OrderTx,
-  data: Prisma.PurchaseOrderEmailCreateManyInput
+  data: Prisma.PurchaseOrderEmailCreateManyInput,
+  writeStoreId?: string
 ): Promise<LineRow> {
   const cycleKey = typeof data.cycleKey === 'string' ? data.cycleKey : randomUUID();
-  await insertLine(db, { ...data, cycleKey });
+  await insertLine(db, { ...data, cycleKey }, writeStoreId);
   const row = await db.purchaseOrderEmail.findFirst({
     where: { supplierId: data.supplierId, lineKey: data.lineKey, cycleKey },
     select: lineSelect,
@@ -205,12 +232,15 @@ export async function recordPurchaseOrderOpen(
 ): Promise<PurchaseOrderOpenResult> {
   const supplierId = requiredSupplierId(draft.supplierId);
   const data = openData(draft, supplierId);
+  const { storeId: writeStoreId, storeScope } = await resolveOperationalWriteStoreContext();
+  const scope = storeScope?.multiStore ? storeScope : undefined;
+  const stampStoreId = scope ? writeStoreId : undefined;
   return prisma.$transaction(async (tx) => {
     await lockLine(tx, supplierId, draft.lineKey);
     const now = new Date();
-    const existing = await findOpenCycle(tx, supplierId, draft.lineKey, data.productIds, now);
+    const existing = await findOpenCycle(tx, supplierId, draft.lineKey, data.productIds, now, scope);
     if (!existing) {
-      const row = await insertCycle(tx, data);
+      const row = await insertCycle(tx, data, stampStoreId);
       return { ok: true, id: row.id, openedAt: row.createdAt.toISOString() };
     }
     // Approved is saved, not mailed. The first mailto of this cycle is still the first open.
@@ -251,15 +281,18 @@ async function closeCoveredApproved(
   supplierId: string,
   sentProductIds: readonly string[],
   keepId: string,
-  now: Date
+  now: Date,
+  scope?: OperationalStoreScope
 ): Promise<string[]> {
   const windowStart = new Date(now.getTime() - PURCHASE_ORDER_OPEN_WINDOW_MS);
+  const storeFilter = operationalStoreWhere(scope);
   const approved = await db.purchaseOrderEmail.findMany({
     where: {
       supplierId,
       status: 'APPROVED',
       updatedAt: { gte: windowStart },
       id: { not: keepId },
+      ...(storeFilter ?? {}),
     },
     select: {
       id: true,
@@ -271,10 +304,7 @@ async function closeCoveredApproved(
       lineKey: true,
     },
   });
-  const receipts = await latestReceipts(
-    db,
-    approved.flatMap((row) => row.productIds)
-  );
+  const receipts = await latestReceipts(db, approved.flatMap((row) => row.productIds), scope);
   const stillOpen = approved.filter((row) =>
     purchaseOrderCycleIsOpen({
       updatedAt: row.updatedAt,
@@ -288,7 +318,12 @@ async function closeCoveredApproved(
   const closedIds: string[] = [];
   if (fullIds.length > 0) {
     await db.purchaseOrderEmail.updateMany({
-      where: { id: { in: fullIds }, status: 'APPROVED', updatedAt: { gte: windowStart } },
+      where: {
+        id: { in: fullIds },
+        status: 'APPROVED',
+        updatedAt: { gte: windowStart },
+        ...(storeFilter ?? {}),
+      },
       data: { status: 'SENT' },
     });
     closedIds.push(...fullIds);
@@ -315,12 +350,22 @@ async function closeCoveredApproved(
     if (alreadyOpen) {
       // The leftover products already have an open order. An empty Approved row would sit for the whole window.
       await db.purchaseOrderEmail.deleteMany({
-        where: { id: row.id, status: 'APPROVED', updatedAt: { gte: windowStart } },
+        where: {
+          id: row.id,
+          status: 'APPROVED',
+          updatedAt: { gte: windowStart },
+          ...(storeFilter ?? {}),
+        },
       });
       continue;
     }
     await db.purchaseOrderEmail.updateMany({
-      where: { id: row.id, status: 'APPROVED', updatedAt: { gte: windowStart } },
+      where: {
+        id: row.id,
+        status: 'APPROVED',
+        updatedAt: { gte: windowStart },
+        ...(storeFilter ?? {}),
+      },
       data: {
         productIds: trimmed.productIds,
         body: trimmed.body,
@@ -336,7 +381,8 @@ async function writePurchaseOrder(
   db: OrderTx,
   draft: PurchaseOrderSubmitDraft,
   supplierId: string,
-  existing: LineRow | null
+  existing: LineRow | null,
+  writeStoreId?: string
 ): Promise<PurchaseOrderSubmitResult> {
   const plan = planPurchaseOrderSubmit({
     requested: draft.status,
@@ -347,22 +393,26 @@ async function writePurchaseOrder(
   if (!plan.ok) return plan;
 
   if (!existing) {
-    const row = await insertCycle(db, {
-      supplierId,
-      supplierName: draft.supplierName,
-      toEmail: plan.decision.toEmail,
-      fromEmail: '',
-      replyTo: null,
-      subject: draft.subject,
-      body: draft.body,
-      lineKey: draft.lineKey,
-      productIds: plan.decision.productIds,
-      actorId: draft.actorId,
-      status: plan.decision.status ?? draft.status,
-      providerId: null,
-      error: null,
-      cycleKey: randomUUID(),
-    });
+    const row = await insertCycle(
+      db,
+      {
+        supplierId,
+        supplierName: draft.supplierName,
+        toEmail: plan.decision.toEmail,
+        fromEmail: '',
+        replyTo: null,
+        subject: draft.subject,
+        body: draft.body,
+        lineKey: draft.lineKey,
+        productIds: plan.decision.productIds,
+        actorId: draft.actorId,
+        status: plan.decision.status ?? draft.status,
+        providerId: null,
+        error: null,
+        cycleKey: randomUUID(),
+      },
+      writeStoreId
+    );
     return savedResult(row, draft.lineKey, false, []);
   }
 
@@ -397,13 +447,24 @@ export async function submitPurchaseOrder(
   const blocked = purchaseOrderRecipientBlock(draft.toEmail);
   if (blocked) return { ok: false, error: blocked };
 
+  const { storeId: writeStoreId, storeScope } = await resolveOperationalWriteStoreContext();
+  const scope = storeScope?.multiStore ? storeScope : undefined;
+  const stampStoreId = scope ? writeStoreId : undefined;
+
   return prisma.$transaction(async (tx) => {
     await lockLine(tx, supplierId, draft.lineKey);
     const now = new Date();
-    const existing = await findOpenCycle(tx, supplierId, draft.lineKey, draft.productIds, now);
-    const written = await writePurchaseOrder(tx, draft, supplierId, existing);
+    const existing = await findOpenCycle(tx, supplierId, draft.lineKey, draft.productIds, now, scope);
+    const written = await writePurchaseOrder(tx, draft, supplierId, existing, stampStoreId);
     if (!written.ok || written.status !== 'SENT') return written;
-    const closedIds = await closeCoveredApproved(tx, supplierId, written.productIds, written.id, now);
+    const closedIds = await closeCoveredApproved(
+      tx,
+      supplierId,
+      written.productIds,
+      written.id,
+      now,
+      scope
+    );
     return { ...written, closedIds };
   });
 }
@@ -428,7 +489,10 @@ export async function listPurchaseOrders(
 ): Promise<PurchaseOrderHistoryEntry[]> {
   const ids = dedupeSupplierIds(supplierIds);
   if (ids.length === 0) return [];
-  const storeSql = operationalStoreSql(scope, 'po');
+  const { storeScope: writeScope } = await resolveOperationalWriteStoreContext();
+  const effectiveScope =
+    scope?.multiStore ? scope : writeScope?.multiStore ? writeScope : undefined;
+  const storeSql = operationalStoreSql(effectiveScope, 'po');
   const rows = await prisma.$queryRaw<HistoryRow[]>`
     SELECT
       po.id,
@@ -464,7 +528,8 @@ export async function listPurchaseOrders(
   const now = new Date();
   const receipts = await latestReceipts(
     prisma,
-    rows.flatMap((row) => row.productIds)
+    rows.flatMap((row) => row.productIds),
+    effectiveScope
   );
   return rows.map((row) => ({
     id: row.id,

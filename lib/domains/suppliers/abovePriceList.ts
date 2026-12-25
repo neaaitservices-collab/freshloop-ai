@@ -1,5 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
+import {
+  getOperationalStoreForRequest,
+  type OperationalStoreScope,
+} from '@/lib/domains/stores/operationalStoreScope';
 import { convertUnitCostBetweenMeasures } from '@/lib/domains/inventory/countSessions/countUnitConversion';
 
 export const ABOVE_PRICE_LIST_NOTE = 'Above price list';
@@ -179,11 +183,14 @@ export function computeAbovePriceListAlerts(input: {
 
 export async function loadActivePriceListLines(
   db: Prisma.TransactionClient | typeof import('@/lib/db/prisma').prisma,
-  supplierId: string
+  supplierId: string,
+  storeScope?: OperationalStoreScope
 ): Promise<ListLine[]> {
   try {
+    const scope = storeScope ?? (await getOperationalStoreForRequest());
+    const storeIdFilter = scope.multiStore ? { storeId: scope.storeId } : {};
     const list = await db.supplierPriceList.findFirst({
-      where: { supplierId, status: 'ACTIVE' },
+      where: { supplierId, status: 'ACTIVE', ...storeIdFilter },
       include: {
         lines: {
           select: { productId: true, supplierSku: true, rawName: true, unitCost: true, unit: true },

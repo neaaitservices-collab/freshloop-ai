@@ -43,6 +43,7 @@ import {
   transferLotsFifoForStore,
 } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import { markdownRevenueImpact } from '@/lib/utils/money';
@@ -653,10 +654,14 @@ export interface StockOverrideAudit {
 }
 
 export async function getLastStockOverrideAudit(productId: string): Promise<StockOverrideAudit | null> {
+  const scope = await getOperationalStoreForRequest();
+  const storeFilter = operationalStoreWhere(scope.multiStore ? scope : undefined);
   const row = await prisma.inventoryTransaction.findFirst({
     where: {
-      productId,
-      notes: { contains: 'Admin stock override' },
+      AND: [
+        { productId, notes: { contains: 'Admin stock override' } },
+        ...(storeFilter ? [storeFilter] : []),
+      ],
     },
     orderBy: { timestamp: 'desc' },
     select: { timestamp: true, staffId: true, notes: true },
@@ -1517,7 +1522,15 @@ export async function applyRetailMarkdown(
   const product = await prisma.product.findUnique({ where: { id: productId } });
   if (!product) throw new Error('Item was not found.');
 
-  const floorQty = await getCurrentStock(productId, InventoryLocation.Retail_Floor);
+  const writeCtx = await resolveOperationalWriteStoreContext();
+  const floorQty = writeCtx.storeScope?.multiStore
+    ? await readScopedLocationOnHand(
+        prisma,
+        productId,
+        InventoryLocation.Retail_Floor,
+        writeCtx.storeScope
+      )
+    : await getCurrentStock(productId, InventoryLocation.Retail_Floor);
   if (!(floorQty > 0)) throw new Error('Nothing is on the retail floor to mark down.');
 
   const margin = product.targetMargin > 0 ? product.targetMargin : 0.4;

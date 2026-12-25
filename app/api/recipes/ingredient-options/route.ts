@@ -7,6 +7,7 @@ import {
   loadPrepIngredientOptions,
   resolveInventoryStoreId,
 } from '@/lib/domains/manufacturing/prepIngredientOptions';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { productIdSchema } from '@/lib/security/schemas/common';
 
 export const dynamic = 'force-dynamic';
@@ -37,11 +38,13 @@ export async function GET(req: NextRequest) {
     const include = includedProductIds(req.nextUrl.searchParams.get('include'));
     if (!Array.isArray(include)) return apiError(include.error, 400);
 
-    const storeId = await resolveInventoryStoreId();
+    const scope = await getOperationalStoreForRequest();
+    const storeId = scope.multiStore ? scope.storeId : await resolveInventoryStoreId();
     const result = await loadPrepIngredientOptions({
       department,
       includeProductIds: include,
       storeId,
+      operationalScope: scope,
     });
     return NextResponse.json({ success: true, ...result });
   } catch (error: unknown) {

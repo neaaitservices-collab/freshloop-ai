@@ -23,6 +23,8 @@ import {
   LotAllocationError,
 } from '@/lib/domains/inventory/lots';
 import { planTransferLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
+import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import {
   computeWastePct,
   kpiLookbackRange,
@@ -1057,25 +1059,32 @@ export async function transferOnHandForCatalogMerge(
     qty: number;
     unitCost: number;
     referenceId: string;
+    storeScope?: OperationalStoreScope;
+    storeId?: string;
   }
 ): Promise<void> {
   const qty = input.qty;
   if (!(qty > 0.0001)) return;
   const unitCost = input.unitCost;
+  const stampStoreId = input.storeId ?? (await storeIdForWrite()) ?? undefined;
 
   const allocations = await consumeLotsFifo(tx, {
     productId: input.sourceProductId,
     location: input.location,
     qty,
     unitCost,
+    storeScope: input.storeScope,
   });
 
   await lockProductInventory(tx, input.primaryProductId, input.location);
-  const priorPrimaryOnHand = await getCurrentStock(
-    input.primaryProductId,
-    input.location,
-    tx
-  );
+  const priorPrimaryOnHand = input.storeScope?.multiStore
+    ? await readScopedLocationOnHand(
+        tx,
+        input.primaryProductId,
+        input.location,
+        input.storeScope
+      )
+    : await getCurrentStock(input.primaryProductId, input.location, tx);
   const planned = planTransferLotReconciliation({
     allocations,
     priorToOnHand: priorPrimaryOnHand,
@@ -1090,7 +1099,7 @@ export async function transferOnHandForCatalogMerge(
 
     const outTx = await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: stampStoreId,
         productId: input.sourceProductId,
         staffId: input.staffId,
         qtyChange: -sliceQty,
@@ -1104,7 +1113,7 @@ export async function transferOnHandForCatalogMerge(
       },
     });
 
-    await createLotOnReceive(tx, {
+    const createdLot = await createLotOnReceive(tx, {
       productId: input.primaryProductId,
       location: input.location,
       qty: sliceQty,
@@ -1115,10 +1124,16 @@ export async function transferOnHandForCatalogMerge(
       receiveTransactionId: outTx.id,
       skipLock: true,
     });
+    if (input.storeScope?.multiStore && stampStoreId && createdLot.storeId !== stampStoreId) {
+      await tx.inventoryLot.update({
+        where: { id: createdLot.id },
+        data: { storeId: stampStoreId },
+      });
+    }
 
     await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: stampStoreId,
         productId: input.primaryProductId,
         staffId: input.staffId,
         qtyChange: sliceQty,

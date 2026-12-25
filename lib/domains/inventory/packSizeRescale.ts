@@ -1,7 +1,13 @@
-import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
 import { InventoryLocation, Prisma, TransactionType } from '@prisma/client';
 import { getCurrentStock } from '@/lib/domains/inventory/ledger';
 import type { LotTx } from '@/lib/domains/inventory/lots';
+import {
+  listStoresForCatalogWrite,
+  readScopedProductOnHand,
+} from '@/lib/domains/stores/operationalAdminStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 
 const PACK_RESCALE_STAFF_ID = 'PACK-SIZE-RESCALE';
 
@@ -34,15 +40,13 @@ function ledgerSnapshotForNewPack(newPack: number) {
   };
 }
 
-/**
- * When sellable units per case changes from P to Q, keep the same case count and rescale
- * on-hand units and open lots by Q/P. Writes a single Adjustment ledger row for the delta.
- */
-export async function rescaleOnHandForPackChange(
+async function rescaleOnHandForPackChangeInStore(
   tx: LotTx,
   productId: string,
   oldPack: number,
-  newPack: number
+  newPack: number,
+  storeScope: OperationalStoreScope | undefined,
+  stampStoreId: string | undefined
 ): Promise<void> {
   const p = Number(oldPack);
   const q = Number(newPack);
@@ -50,7 +54,9 @@ export async function rescaleOnHandForPackChange(
     return;
   }
 
-  const onHandBefore = roundQty(await getCurrentStock(productId, undefined, tx));
+  const onHandBefore = storeScope?.multiStore
+    ? roundQty(await readScopedProductOnHand(tx, productId, storeScope))
+    : roundQty(await getCurrentStock(productId, undefined, tx));
   if (Math.abs(onHandBefore) < 0.0001) {
     return;
   }
@@ -64,8 +70,14 @@ export async function rescaleOnHandForPackChange(
 
   const casesKept = roundQty(onHandBefore / p);
   let roundingNote = '';
+  const storeFilter = operationalStoreWhere(storeScope);
   const openLots = await tx.inventoryLot.findMany({
-    where: { productId, qtyRemaining: { gt: 0 } },
+    where: {
+      AND: [
+        ...(storeFilter ? [storeFilter] : []),
+        { productId, qtyRemaining: { gt: 0 } },
+      ],
+    },
     select: { id: true, qtyRemaining: true },
     orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
   });
@@ -102,8 +114,9 @@ export async function rescaleOnHandForPackChange(
   const note = `Pack size ${formatPack(p)}→${formatPack(q)}: kept ${formatUnits(casesKept)} cases (units ${formatUnits(onHandBefore)}→${formatUnits(onHandAfter)})${roundingNote}`;
   const referenceId = `PACK-RESIZE-${productId}-${Date.now()}`;
   const snapshot = ledgerSnapshotForNewPack(q);
-  const qtyCasesValue =
-    q > 0 ? Number((delta / q).toFixed(6)) : 0;
+  const qtyCasesValue = q > 0 ? Number((delta / q).toFixed(6)) : 0;
+
+  const writeStoreId = stampStoreId ?? (await storeIdForWrite()) ?? undefined;
 
   const shared = {
     productId,
@@ -124,7 +137,7 @@ export async function rescaleOnHandForPackChange(
   if (delta > 0) {
     await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: writeStoreId,
         ...shared,
         fromLocation: InventoryLocation.External_Vendor,
         toLocation: InventoryLocation.Retail_Floor,
@@ -133,11 +146,31 @@ export async function rescaleOnHandForPackChange(
   } else {
     await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: writeStoreId,
         ...shared,
         fromLocation: InventoryLocation.Retail_Floor,
         toLocation: InventoryLocation.Waste_Bin,
       },
     });
+  }
+}
+
+/**
+ * When sellable units per case changes from P to Q, keep the same case count and rescale
+ * on-hand units and open lots by Q/P. Writes a single Adjustment ledger row for the delta.
+ */
+export async function rescaleOnHandForPackChange(
+  tx: LotTx,
+  productId: string,
+  oldPack: number,
+  newPack: number
+): Promise<void> {
+  const storeRows = await listStoresForCatalogWrite(tx);
+  if (storeRows.length === 0) {
+    await rescaleOnHandForPackChangeInStore(tx, productId, oldPack, newPack, undefined, undefined);
+    return;
+  }
+  for (const { storeId, scope } of storeRows) {
+    await rescaleOnHandForPackChangeInStore(tx, productId, oldPack, newPack, scope, storeId);
   }
 }
