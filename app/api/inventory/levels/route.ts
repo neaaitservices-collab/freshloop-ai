@@ -150,12 +150,15 @@ export async function PATCH(req: NextRequest) {
       if (!body.lotId) {
         return NextResponse.json({ success: false, error: 'lotId is required.' }, { status: 400 });
       }
+      const opScope = await getOperationalStoreForRequest();
       await setInventoryLotExpiration({
         lotId: body.lotId,
         productId,
         expirationDate: body.lotExpirationDate ?? null,
       });
-      const level = await getStockLevel(productId);
+      const level = opScope.multiStore
+        ? await getOperationalStockLevel(opScope, productId)
+        : await getStockLevel(productId);
       return NextResponse.json({ success: true, level });
     }
 
@@ -232,6 +235,7 @@ export async function PATCH(req: NextRequest) {
           { status: 400 }
         );
       }
+      const opScope = await getOperationalStoreForRequest();
       const { level, audit } = await setStockCases(
         productId,
         casesOnHand,
@@ -239,7 +243,10 @@ export async function PATCH(req: NextRequest) {
         actor.name,
         body.clientMutationId
       );
-      return NextResponse.json({ success: true, level, audit });
+      const responseLevel = opScope.multiStore
+        ? await getOperationalStockLevel(opScope, productId)
+        : level;
+      return NextResponse.json({ success: true, level: responseLevel, audit });
     }
     if (
       body.name !== undefined ||

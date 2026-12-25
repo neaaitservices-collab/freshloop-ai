@@ -7,9 +7,15 @@ import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore'
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
 import {
   InventoryLedgerError,
-  getCurrentStock,
   getMovingAverageCostMap,
 } from '@/lib/domains/inventory/ledger';
+import {
+  assertProductionBatchInStore,
+  readScopedLocationOnHand,
+  resolveOperationalWriteStoreContext,
+} from '@/lib/domains/stores/operationalWriteStoreScope';
+import { scopeForStoreId } from '@/lib/domains/stores/ledgerStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import {
   ledgerQtyCasesFields,
@@ -257,13 +263,15 @@ async function loadUnspecifiedPostTarget(
   operationId: string,
   staffId: string
 ): Promise<LoadedPostTarget> {
+  const requestScope = await getOperationalStoreForRequest();
   const row = await prisma.manufacturingOperation.findUnique({
     where: { id: operationId },
-    select: { status: true, response: true },
+    select: { status: true, response: true, storeId: true },
   });
   if (!row) {
     throw new ProductionBatchStateError('Production batch was not found.', 'BATCH_NOT_FOUND', 404);
   }
+  assertProductionBatchInStore(row.storeId, requestScope);
   if (row.status === ManufacturingOperationStatus.void) {
     throw new ProductionBatchStateError('This batch was voided.', 'BATCH_VOID', 409);
   }
@@ -313,8 +321,10 @@ async function replayCompletedOperation(
   payloadHash: string,
   staffId: string
 ): Promise<ManufacturingBatchOutcome> {
+  const requestScope = await getOperationalStoreForRequest();
   const existing = await prisma.manufacturingOperation.findUnique({
     where: { id: operationId },
+    select: { payloadHash: true, response: true, storeId: true },
   });
   if (!existing) {
     throw new InventoryLedgerError(
@@ -323,6 +333,7 @@ async function replayCompletedOperation(
       500
     );
   }
+  assertProductionBatchInStore(existing.storeId, requestScope);
   if (existing.payloadHash !== payloadHash) {
     throw new ManufacturingOperationConflictError();
   }
@@ -624,6 +635,7 @@ export async function executeManufacturingBatch(
   // for the staff id stored on the original batch. A later recipe edit that fails
   // those checks does not return the stored result. Override order is part of the
   // payload hash, so a reordered override list is a different payload.
+  const initialWriteCtx = await resolveOperationalWriteStoreContext();
   let uniqueRetries = 0;
   for (;;) {
   try {
@@ -634,14 +646,25 @@ export async function executeManufacturingBatch(
           payload_hash: string;
           staff_id: string | null;
           response: unknown;
+          store_id: string | null;
         }>
       >`
-        SELECT status, payload_hash, staff_id, response
+        SELECT status, payload_hash, staff_id, response, store_id
         FROM manufacturing_operations
         WHERE id = ${operationId}
         FOR UPDATE
       `;
       const lockedOp = locked[0];
+      if (lockedOp) {
+        assertProductionBatchInStore(lockedOp.store_id, initialWriteCtx.requestScope);
+      }
+      let batchStoreId =
+        initialWriteCtx.storeId ?? ((await storeIdForWrite()) ?? undefined);
+      let batchStoreScope = initialWriteCtx.storeScope;
+      if (lockedOp?.store_id) {
+        batchStoreId = lockedOp.store_id;
+        batchStoreScope = scopeForStoreId(lockedOp.store_id, initialWriteCtx.requestScope);
+      }
       if (lockedOp?.status === ManufacturingOperationStatus.posted) {
         // A reload posts by operation id and does not resend the confirm payload.
         if (clientSuppliedPayload && lockedOp.payload_hash !== payloadHash) {
@@ -717,7 +740,7 @@ export async function executeManufacturingBatch(
       } else {
         await tx.manufacturingOperation.create({
           data: {
-            storeId: (await storeIdForWrite()) ?? undefined, id: operationId, ...operationWrite },
+            storeId: batchStoreId, id: operationId, ...operationWrite },
         });
       }
 
@@ -738,7 +761,7 @@ export async function executeManufacturingBatch(
       for (const key of lotKeys) {
         await lockProductInventory(tx, key.productId, key.location);
       }
-      const openLots = await prefetchOpenLots(tx, lotKeys);
+      const openLots = await prefetchOpenLots(tx, lotKeys, batchStoreScope);
       let fifoIngredientCost = 0;
       for (const item of orderedPlan) {
         const sellableQty = Number(Math.abs(item.actualSellableQty).toFixed(4));
@@ -750,6 +773,7 @@ export async function executeManufacturingBatch(
             qty: sellableQty,
             allowShort: false,
             skipLock: true,
+            storeScope: batchStoreScope,
             prefetchedLots: openLots.get(openLotKey(item.ingredientProductId, item.fromLocation)),
           });
           fifoUnit = weightedFifoUnitCost(allocations, item.unitMovingAvgCost);
@@ -772,7 +796,7 @@ export async function executeManufacturingBatch(
         ingredientRows.push(
           await tx.inventoryTransaction.create({
             data: {
-              storeId: (await storeIdForWrite()) ?? undefined,
+              storeId: batchStoreId,
               productId: item.ingredientProductId,
               staffId,
               qtyChange: -sellableQty,
@@ -817,14 +841,15 @@ export async function executeManufacturingBatch(
         packUnit: dbRecipe.outputProduct.yieldUnit?.abbreviation ?? 'each',
       });
       await lockProductInventory(tx, recipeForBatch.outputProductId, LOC_DELI);
-      const priorDeliOnHand = await getCurrentStock(
+      const priorDeliOnHand = await readScopedLocationOnHand(
+        tx,
         recipeForBatch.outputProductId,
         LOC_DELI,
-        tx
+        batchStoreScope
       );
       const outputRow = await tx.inventoryTransaction.create({
         data: {
-          storeId: (await storeIdForWrite()) ?? undefined,
+          storeId: batchStoreId,
           productId: recipeForBatch.outputProductId,
           staffId,
           qtyChange: outputSellableQty,

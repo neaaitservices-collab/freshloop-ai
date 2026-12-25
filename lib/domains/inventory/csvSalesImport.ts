@@ -189,6 +189,7 @@ export async function confirmCsvSales(input: {
         soldAt: new Date(row.soldAt),
         referenceId: row.idempotencyKey,
         idempotencyKey: row.idempotencyKey,
+        storeId: input.storeId,
       });
       if (sale.idempotent) alreadyPosted += 1;
       else posted += 1;

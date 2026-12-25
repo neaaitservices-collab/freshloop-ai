@@ -12,8 +12,13 @@ import {
 import { excludeVolumetricScrapFromStock, InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { planBatchReceiptLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import type { LotTx } from '@/lib/domains/inventory/lots';
-import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import {
+  assertReceivingDeliveryOwnedByWriteStore,
+  DELIVERY_ID_ALREADY_RECORDED_ERROR,
+  readScopedFloorOnHandByProduct,
+  resolveOperationalWriteStoreContext,
+} from '@/lib/domains/stores/operationalWriteStoreScope';
 import { getDefaultParCasesForStore } from '@/lib/domains/stores/storeSettingsForStore';
 import { DEFAULT_PAR_CASES, normalizeParCases } from '@/lib/domains/inventory/parLevel';
 import {
@@ -171,6 +176,7 @@ export async function postInvoiceReceiptBatch(
   const postedRows: ReceivingLogPostResult[] = [];
   const prepared: PreparedLine[] = [];
   const deliveryIds: string[] = [];
+  const writeCtx = await resolveOperationalWriteStoreContext();
 
   for (const [index, post] of posts.entries()) {
     if (isSkippedInvoiceReceipt(post)) continue;
@@ -254,6 +260,21 @@ export async function postInvoiceReceiptBatch(
     }
     const prior = existing.get(line.deliveryId);
     if (prior) {
+      if (writeCtx.storeScope?.multiStore) {
+        try {
+          assertReceivingDeliveryOwnedByWriteStore(prior.storeId, writeCtx.storeScope);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message === DELIVERY_ID_ALREADY_RECORDED_ERROR
+          ) {
+            throw new InventoryLedgerError(DELIVERY_ID_ALREADY_RECORDED_ERROR, 'DELIVERY_CONFLICT', 409, {
+              committed: false,
+            });
+          }
+          throw error;
+        }
+      }
       if (prior.payloadHash !== line.hash) {
         throw new InventoryLedgerError(DELIVERY_PAYLOAD_CONFLICT_ERROR, 'DELIVERY_CONFLICT', 409, {
           committed: false,
@@ -502,7 +523,7 @@ export async function postInvoiceReceiptBatch(
 
   const staffId = actor.staffId.trim() || 'staff-receiver-01';
   const now = Date.now();
-  const stampedStoreId = (await storeIdForWrite()) ?? undefined;
+  const stampedStoreId = writeCtx.storeId;
   const transactionRows = work.map((line) => {
     const product = productFor(line.index);
     const shelfDays = product.shelfLifeDays > 0 ? product.shelfLifeDays : 7;
@@ -527,28 +548,7 @@ export async function postInvoiceReceiptBatch(
       notes: `Received ${line.post.casesReceived} cases of ${line.post.itemName}`,
     };
   });
-  const priorFloorSums = await tx.inventoryTransaction.groupBy({
-    by: ['productId'],
-    where: {
-      AND: [
-        excludeVolumetricScrapFromStock(),
-        {
-          productId: { in: productIds },
-          OR: [
-            { toLocation: InventoryLocation.Retail_Floor, qtyChange: { gt: 0 } },
-            { fromLocation: InventoryLocation.Retail_Floor, qtyChange: { lt: 0 } },
-          ],
-        },
-      ],
-    },
-    _sum: { qtyChange: true },
-  });
-  const priorFloorOnHand = new Map(
-    priorFloorSums.map((row) => [
-      row.productId,
-      Number((row._sum.qtyChange ?? 0).toFixed(4)),
-    ])
-  );
+  const priorFloorOnHand = await readScopedFloorOnHandByProduct(tx, productIds, writeCtx.storeScope);
   const plannedLots = planBatchReceiptLotReconciliation(
     work.map((line) => ({
       productId: productFor(line.index).id,

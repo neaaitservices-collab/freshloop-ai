@@ -80,6 +80,7 @@ test('POS re-sync is idempotent', { skip: !hasDb }, async (t) => {
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-${stamp}`,
+      storeId: store.id,
     },
   });
   t.after(async () => {

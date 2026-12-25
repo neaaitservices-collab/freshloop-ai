@@ -28,14 +28,23 @@ import {
   consumeLotsFifo,
   createLotOnReceive,
   lockProductInventory,
-  transferLotsFifo,
   type LotTx,
 } from '@/lib/domains/inventory/lots';
 import {
   readLockedWasteMoveQuantity,
   resolveWasteWriteStoreContext,
 } from '@/lib/domains/inventory/wasteMoveStoreScope';
+import {
+  assertReceivingDeliveryOwnedByWriteStore,
+  operationalStoreOwnsRow,
+  readScopedLocationOnHand,
+  readScopedShelfOnHandPair,
+  resolveOperationalWriteStoreContext,
+  transferLotsFifoForStore,
+} from '@/lib/domains/stores/operationalWriteStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import { markdownRevenueImpact } from '@/lib/utils/money';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
 import { pricingUnitsIssue, resolveStoredCatalogUnit } from '@/lib/domains/receiving/pricingUnits';
@@ -1575,6 +1584,8 @@ async function applyAdminShelfLocationDelta(
     shelfLabel: 'floor' | 'deli';
     pack: ProductPackFields;
     packUnit: string;
+    storeScope?: OperationalStoreScope;
+    storeId?: string;
   }
 ): Promise<void> {
   const delta = Number(input.delta.toFixed(4));
@@ -1587,10 +1598,17 @@ async function applyAdminShelfLocationDelta(
 
   if (delta > 0) {
     await lockProductInventory(tx, input.productId, input.location);
-    const priorOnHand = await getCurrentStock(input.productId, input.location, tx);
+    const priorOnHand = await readScopedLocationOnHand(
+      tx,
+      input.productId,
+      input.location,
+      input.storeScope
+    );
+    const stampedStoreId =
+      input.storeId !== undefined ? input.storeId : ((await storeIdForWrite()) ?? undefined);
     const created = await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: stampedStoreId,
         productId: input.productId,
         staffId: input.staffId,
         qtyChange: delta,
@@ -1621,6 +1639,7 @@ async function applyAdminShelfLocationDelta(
     productId: input.productId,
     location: input.location,
     unitCost: input.unitCost,
+    storeScope: input.storeScope,
   });
   await consumeLotsFifo(tx, {
     productId: input.productId,
@@ -1628,10 +1647,13 @@ async function applyAdminShelfLocationDelta(
     qty,
     unitCost: input.unitCost,
     skipLock: true,
+    storeScope: input.storeScope,
   });
+  const stampedStoreId =
+    input.storeId !== undefined ? input.storeId : ((await storeIdForWrite()) ?? undefined);
   await tx.inventoryTransaction.create({
     data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: stampedStoreId,
       productId: input.productId,
       staffId: input.staffId,
       qtyChange: delta,
@@ -1674,9 +1696,10 @@ export async function setStockCases(
     throw new Error('Cases must be zero or greater.');
   }
   const actor = staffId.trim() || 'staff-admin';
+  const writeCtx = await resolveOperationalWriteStoreContext();
   const [product, shelf, storeDefaults] = await Promise.all([
     prisma.product.findUnique({ where: { id: productId } }),
-    readShelfOnHandPair(productId),
+    readScopedShelfOnHandPair(prisma, productId, writeCtx.storeScope),
     loadStoreStockDefaults(),
   ]);
   if (!product) throw new Error('Item was not found.');
@@ -1735,6 +1758,8 @@ export async function setStockCases(
         shelfLabel: 'floor',
         pack: packFields,
         packUnit,
+        storeScope: writeCtx.storeScope,
+        storeId: writeCtx.storeId,
       });
       await applyAdminShelfLocationDelta(tx, {
         productId,
@@ -1746,6 +1771,8 @@ export async function setStockCases(
         shelfLabel: 'deli',
         pack: packFields,
         packUnit,
+        storeScope: writeCtx.storeScope,
+        storeId: writeCtx.storeId,
       });
     }, LEDGER_WRITE_TX);
     audit = {
@@ -1958,11 +1985,14 @@ export async function setInventoryLotExpiration(input: {
   productId: string;
   expirationDate: string | null;
 }): Promise<void> {
+  const operationalStore = await getOperationalStoreForRequest();
   const lot = await prisma.inventoryLot.findFirst({
     where: { id: input.lotId, productId: input.productId },
-    select: { receivedAt: true },
+    select: { receivedAt: true, storeId: true },
   });
-  if (!lot) throw new Error('Lot not found.');
+  if (!lot || !operationalStoreOwnsRow(lot.storeId, operationalStore)) {
+    throw new Error('Lot not found.');
+  }
   const next =
     input.expirationDate === null || input.expirationDate === ''
       ? null
@@ -2267,9 +2297,11 @@ export async function postReceipt(input: {
     | { product: { id: string; name: string }; created: { id: string } }
     | { replay: { catalogProductId: string | null; productName: string; unitsAdded: number; transactionId: string | null } };
   const run = async (tx: LotTx) => {
+    const writeCtx = await resolveOperationalWriteStoreContext();
     if (deliveryId && payloadHash) {
       const existing = await tx.receivingDelivery.findUnique({ where: { id: deliveryId } });
       if (existing) {
+        assertReceivingDeliveryOwnedByWriteStore(existing.storeId, writeCtx.storeScope);
         if (existing.payloadHash !== payloadHash) throw new ReceivingDeliveryConflict();
         return {
           replay: {
@@ -2404,14 +2436,15 @@ export async function postReceipt(input: {
       ? `Received ${input.casesReceived} cases of ${input.itemName} Manager price override: ${overrideNote}`
       : `Received ${input.casesReceived} cases of ${input.itemName}`;
     await lockProductInventory(tx, product.id, InventoryLocation.Retail_Floor);
-    const priorOnHand = await getCurrentStock(
+    const priorOnHand = await readScopedLocationOnHand(
+      tx,
       product.id,
       InventoryLocation.Retail_Floor,
-      tx
+      writeCtx.storeScope
     );
     const created = await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: writeCtx.storeId,
         productId: product.id,
         staffId: input.staffId?.trim() || 'staff-receiver-01',
         qtyChange: lineUnits,
@@ -2439,7 +2472,7 @@ export async function postReceipt(input: {
     if (deliveryId && payloadHash) {
       await tx.receivingDelivery.create({
         data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: writeCtx.storeId,
           id: deliveryId,
           payloadHash,
           itemName: input.itemName,
@@ -2478,6 +2511,8 @@ export async function postReceipt(input: {
           'This delivery id is already recorded. Existing ledger history was not changed, and this post was not applied.'
         );
       }
+      const replayWriteCtx = await resolveOperationalWriteStoreContext();
+      assertReceivingDeliveryOwnedByWriteStore(existing.storeId, replayWriteCtx.storeScope);
       if (!payloadHash || existing.payloadHash !== payloadHash) {
         throw new ReceivingDeliveryConflict();
       }
@@ -2575,6 +2610,7 @@ export async function postProductReceipt(
       : 0;
 
   const write = async (tx: LotTx) => {
+    const writeCtx = await resolveOperationalWriteStoreContext();
     await tx.product.update({
       where: { id: productId },
       data: {
@@ -2585,10 +2621,10 @@ export async function postProductReceipt(
       },
     });
     await lockProductInventory(tx, productId, toLocation);
-    const priorOnHand = await getCurrentStock(productId, toLocation, tx);
+    const priorOnHand = await readScopedLocationOnHand(tx, productId, toLocation, writeCtx.storeScope);
     const row = await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: writeCtx.storeId,
         productId,
         staffId: actor,
         qtyChange: unitsAdded,
@@ -2672,10 +2708,11 @@ async function readLockedMoveQuantity(
   location: InventoryLocation,
   quantity: number,
   shelf: 'floor' | 'production',
-  emptyMessage: string
+  emptyMessage: string,
+  storeScope?: OperationalStoreScope
 ): Promise<number> {
   await lockProductInventory(tx, productId, location);
-  const onHand = await getCurrentStock(productId, location, tx);
+  const onHand = await readScopedLocationOnHand(tx, productId, location, storeScope);
   if (!(onHand > 0)) throw new Error(emptyMessage);
   return explicitMoveQuantity(quantity, onHand, shelf);
 }
@@ -2721,6 +2758,8 @@ export async function moveRetailStock(
         await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
       }
       const wasteStore = action === 'waste' ? await resolveWasteWriteStoreContext() : undefined;
+      const rescueStore =
+        action === 'rescue' ? await resolveWasteWriteStoreContext() : undefined;
       qty =
       action === 'waste'
         ? await readLockedWasteMoveQuantity(
@@ -2738,7 +2777,8 @@ export async function moveRetailStock(
             InventoryLocation.Retail_Floor,
             quantity,
             'floor',
-            'Nothing is on the retail floor to move.'
+            'Nothing is on the retail floor to move.',
+            rescueStore?.storeScope
           );
     const shared = {
       productId,
@@ -2770,19 +2810,27 @@ export async function moveRetailStock(
       return;
     }
 
-    await transferLotsFifo(tx, {
-      productId,
-      fromLocation: InventoryLocation.Retail_Floor,
-      toLocation: InventoryLocation.Kitchen_Prep,
-      qty,
-      receiveReferenceId: referenceId,
-      unitCost: cost,
-    });
+    const rescueStoreId =
+      rescueStore?.storeId !== undefined
+        ? rescueStore.storeId
+        : ((await storeIdForWrite()) ?? undefined);
+    await transferLotsFifoForStore(
+      tx,
+      {
+        productId,
+        fromLocation: InventoryLocation.Retail_Floor,
+        toLocation: InventoryLocation.Kitchen_Prep,
+        qty,
+        receiveReferenceId: referenceId,
+        unitCost: cost,
+      },
+      rescueStore?.storeScope
+    );
     const outCase = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
   const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
     await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: rescueStoreId,
         ...shared,
         qtyChange: -qty,
         ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
@@ -2793,7 +2841,7 @@ export async function moveRetailStock(
     });
     await tx.inventoryTransaction.create({
       data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: rescueStoreId,
         ...shared,
         qtyChange: qty,
         ...ledgerQtyCasesFields(inCase.qtyCases, inCase.snapshot),
@@ -2916,27 +2964,35 @@ export async function moveProductionToFloor(
       if (clientMutationId?.trim()) {
         await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
       }
+      const moveStore = await resolveWasteWriteStoreContext();
       qty = await readLockedMoveQuantity(
         tx,
         productId,
         InventoryLocation.Deli_Grab_N_Go,
         quantity,
         'production',
-        'Nothing is in production stock to move.'
+        'Nothing is in production stock to move.',
+        moveStore.storeScope
       );
-      await transferLotsFifo(tx, {
-        productId,
-        fromLocation: InventoryLocation.Deli_Grab_N_Go,
-        toLocation: InventoryLocation.Retail_Floor,
-        qty,
-        receiveReferenceId: referenceId,
-        unitCost: cost,
-      });
+      const moveStoreId =
+        moveStore.storeId !== undefined ? moveStore.storeId : ((await storeIdForWrite()) ?? undefined);
+      await transferLotsFifoForStore(
+        tx,
+        {
+          productId,
+          fromLocation: InventoryLocation.Deli_Grab_N_Go,
+          toLocation: InventoryLocation.Retail_Floor,
+          qty,
+          receiveReferenceId: referenceId,
+          unitCost: cost,
+        },
+        moveStore.storeScope
+      );
       const outCase = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
       await tx.inventoryTransaction.create({
         data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: moveStoreId,
           productId,
           staffId: actor,
           qtyChange: -qty,
@@ -2951,7 +3007,7 @@ export async function moveProductionToFloor(
       });
       await tx.inventoryTransaction.create({
         data: {
-        storeId: (await storeIdForWrite()) ?? undefined,
+        storeId: moveStoreId,
           productId,
           staffId: actor,
           qtyChange: qty,
