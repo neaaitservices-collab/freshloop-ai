@@ -12,6 +12,7 @@ import {
   storeTotalStripText,
   storesCountLabel,
 } from '@/lib/domains/ui/adminStatsStoreCards';
+import { useAdminStoreSwitch } from '@/components/features/admin/AdminStoreSwitchProvider';
 import { cn } from '@/lib/utils/cn';
 
 function rollupQuery(request: PeriodRangeRequest): string {
@@ -101,10 +102,12 @@ function StoreCard({
 
 export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }) {
   const query = useMemo(() => rollupQuery(request), [request]);
+  const adminStoreSwitch = useAdminStoreSwitch();
   const [loading, setLoading] = useState(true);
   const [stores, setStores] = useState<AllStoresRollupRow[] | null>(null);
   const [total, setTotal] = useState<AllStoresRollupRow | null>(null);
   const [switchPending, setSwitchPending] = useState(false);
+  const switchPendingCombined = switchPending || (adminStoreSwitch?.isSwitching ?? false);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,6 +142,10 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
 
   const selectStore = useCallback(
     async (storeId: string) => {
+      if (adminStoreSwitch) {
+        await adminStoreSwitch.switchStore(storeId);
+        return;
+      }
       setSwitchPending(true);
       try {
         const res = await fetch('/api/admin/stores/active', {
@@ -152,7 +159,7 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
         setSwitchPending(false);
       }
     },
-    []
+    [adminStoreSwitch]
   );
 
   if (loading) {
@@ -171,7 +178,11 @@ export function AllStoresStatsPanel({ request }: { request: PeriodRangeRequest }
       <ul role="list" className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {stores.map((row) => (
           <li key={row.storeId}>
-            <StoreCard row={row} onSelect={(id) => void selectStore(id)} pending={switchPending} />
+            <StoreCard
+              row={row}
+              onSelect={(id) => void selectStore(id)}
+              pending={switchPendingCombined}
+            />
           </li>
         ))}
       </ul>
