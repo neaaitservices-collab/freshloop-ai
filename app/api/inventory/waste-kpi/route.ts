@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { calculateRealTimeWastePct } from '@/lib/domains/inventory/ledger';
+import { statsScopeForOperational } from '@/lib/domains/stores/operationalAdminStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireRoles } from '@/lib/auth/session';
@@ -11,7 +13,8 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     await requireRoles(SCRAP_LOG_ROLES);
-    const wasteKpi = await calculateRealTimeWastePct();
+    const scope = await getOperationalStoreForRequest();
+    const wasteKpi = await calculateRealTimeWastePct(undefined, statsScopeForOperational(scope));
     return NextResponse.json({ success: true, wasteKpi });
   } catch (error) {
     const authRes = authErrorResponse(error);

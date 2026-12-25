@@ -4,6 +4,7 @@ import {
   listReceivingDeliveryLogs,
   type ReceivingDeliveryListResult,
 } from '@/lib/domains/receiving/receivingDeliveries';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 
 export interface ReceivePageBootstrap {
   initial: ReceivingDeliveryListResult;
@@ -12,8 +13,9 @@ export interface ReceivePageBootstrap {
 
 /** Posted delivery history + any open invoice scan for the clerk (one parallel round-trip). */
 export async function loadReceivePageBootstrap(staffId: string): Promise<ReceivePageBootstrap> {
+  const scope = await getOperationalStoreForRequest();
   const [initial, openScan] = await Promise.all([
-    listReceivingDeliveryLogs(),
+    listReceivingDeliveryLogs(undefined, scope.multiStore ? scope : undefined),
     loadOpenInvoiceScan(staffId),
   ]);
   return { initial, openScan };

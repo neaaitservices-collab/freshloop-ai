@@ -3,7 +3,12 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
 import { runWithAiScanContext } from '@/lib/domains/ai/aiScanContext';
 import { apiErrorFromUnknown, logServerError } from '@/lib/domains/ai/apiError';
-import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
+import {
+  getOperationalStoreForRequest,
+  type OperationalStoreScope,
+} from '@/lib/domains/stores/operationalStoreScope';
+import { operationalStoreOwnsRow } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { matchPriceListRows } from '@/lib/domains/suppliers/priceListMatch';
 import { parsePriceListUpload, type ParsedPriceListRow } from '@/lib/domains/suppliers/priceListParse';
@@ -149,14 +154,27 @@ function listErrorsForUpload(
   return csvUploadErrors(rows as ParsedPriceListRow[]);
 }
 
+function priceListVisibleToRequest(
+  list: { storeId: string },
+  scope: OperationalStoreScope
+): boolean {
+  if (!scope.multiStore) return true;
+  return operationalStoreOwnsRow(list.storeId, scope);
+}
+
+function storeFilterForLists(scope: OperationalStoreScope) {
+  return scope.multiStore ? { storeId: scope.storeId } : {};
+}
+
 export async function GET(req: NextRequest, { params }: RouteParams) {
   try {
     await requireManagerStaff();
+    const scope = await getOperationalStoreForRequest();
     const { id: supplierId } = await params;
     const listId = req.nextUrl.searchParams.get('listId')?.trim();
     if (listId) {
       const list = await prisma.supplierPriceList.findFirst({
-        where: { id: listId, supplierId },
+        where: { id: listId, supplierId, ...storeFilterForLists(scope) },
         include: {
           lines: {
             orderBy: { createdAt: 'asc' },
@@ -164,7 +182,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
           },
         },
       });
-      if (!list) {
+      if (!list || !priceListVisibleToRequest(list, scope)) {
         return NextResponse.json({ success: false, error: 'Price list was not found.' }, { status: 404 });
       }
       const errors = list.lines
@@ -182,7 +200,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       });
     }
     const rows = await prisma.supplierPriceList.findMany({
-      where: { supplierId },
+      where: { supplierId, ...storeFilterForLists(scope) },
       orderBy: { createdAt: 'desc' },
       take: 12,
       select: {
@@ -208,6 +226,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     return await runWithAiScanContext(
       { feature: 'price_list_ocr', userId: actor.id, pageCount: null },
       async () => {
+    const scope = await getOperationalStoreForRequest();
     const limited = assertMutationRateLimit(actor.id, 'supplier-price-list', 20);
     if (limited) return limited;
     const { id: supplierId } = await params;
@@ -219,10 +238,10 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
 
     if (json.action === 'delete' && json.listId) {
       const existing = await prisma.supplierPriceList.findFirst({
-        where: { id: json.listId, supplierId },
-        select: { id: true, status: true },
+        where: { id: json.listId, supplierId, ...storeFilterForLists(scope) },
+        select: { id: true, status: true, storeId: true },
       });
-      if (!existing) {
+      if (!existing || !priceListVisibleToRequest(existing, scope)) {
         return NextResponse.json({ success: false, error: 'Price list was not found.' }, { status: 404 });
       }
       if (existing.status !== 'DRAFT') {
@@ -287,14 +306,19 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       const sourceFileName = combineSourceFileNames(parsedChunks.map((chunk) => chunk.fileName));
       const matches = await matchPriceListRows(prisma, supplierId, combinedRows);
       const matchByLine = new Map(matches.map((row) => [row.line, row]));
-      const storeId = await callerStoreId(prisma);
+      const storeId = await posStoreIdForAdminRequest();
 
       if (json.appendToListId) {
         const draft = await prisma.supplierPriceList.findFirst({
-          where: { id: json.appendToListId, supplierId, status: 'DRAFT' },
+          where: {
+            id: json.appendToListId,
+            supplierId,
+            status: 'DRAFT',
+            ...storeFilterForLists(scope),
+          },
           include: { _count: { select: { lines: true } } },
         });
-        if (!draft) {
+        if (!draft || !priceListVisibleToRequest(draft, scope)) {
           return NextResponse.json({ success: false, error: 'Draft list was not found.' }, { status: 404 });
         }
         const existingCount = await prisma.supplierPriceListLine.count({ where: { listId: draft.id } });
@@ -384,10 +408,10 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
 
     if (json.action === 'activate' && json.listId) {
       const draft = await prisma.supplierPriceList.findFirst({
-        where: { id: json.listId, supplierId },
+        where: { id: json.listId, supplierId, ...storeFilterForLists(scope) },
         include: { lines: true },
       });
-      if (!draft) {
+      if (!draft || !priceListVisibleToRequest(draft, scope)) {
         return NextResponse.json({ success: false, error: 'Draft list was not found.' }, { status: 404 });
       }
       const reviewFlow = priceListSourceUsesReviewFlow(draft.sourceFileName, draft.lines);
@@ -437,7 +461,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       }
       await prisma.$transaction([
         prisma.supplierPriceList.updateMany({
-          where: { supplierId, status: 'ACTIVE' },
+          where: { supplierId, status: 'ACTIVE', ...storeFilterForLists(scope) },
           data: { status: 'SUPERSEDED' },
         }),
         prisma.supplierPriceList.update({

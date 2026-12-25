@@ -9,6 +9,8 @@ import {
   type prisma as prismaClient,
 } from '@/lib/domains/inventory/ledger';
 import { readLocationOnHand } from '@/lib/domains/inventory/lots';
+import { listStoresForCatalogWrite } from '@/lib/domains/stores/operationalAdminStoreScope';
+import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { isIndexedAutoPriceChange } from '@/lib/domains/catalog/supplierActivityMergeDedupe';
 
 export type MergeTableCounts = Record<string, number>;
@@ -413,30 +415,62 @@ export async function executeCatalogProductPairMerge(
 
   if (options.postLedger) {
     const { staffId, primaryName, sourceName, unitCost } = options.postLedger;
+    const catalogStores = await listStoresForCatalogWrite(tx);
     for (const location of CONSOL_LOCATIONS) {
-      const referenceId = catalogMergeReferenceId(target.id, source.id, location);
-      const alreadyMoved = await tx.inventoryTransaction.findFirst({
-        where: { referenceId },
-        select: { id: true },
-      });
-      if (alreadyMoved) continue;
+      if (catalogStores.length === 0) {
+        const referenceId = catalogMergeReferenceId(target.id, source.id, location);
+        const alreadyMoved = await tx.inventoryTransaction.findFirst({
+          where: { referenceId },
+          select: { id: true },
+        });
+        if (alreadyMoved) continue;
 
-      const qty = await readLocationOnHand(tx, source.id, location);
-      if (!(qty > 0.0001)) continue;
+        const qty = await readLocationOnHand(tx, source.id, location);
+        if (!(qty > 0.0001)) continue;
 
-      await transferOnHandForCatalogMerge(tx, {
-        staffId,
-        sourceProductId: source.id,
-        primaryProductId: target.id,
-        sourceName,
-        primaryName,
-        location,
-        qty,
-        unitCost,
-        referenceId,
-      });
+        await transferOnHandForCatalogMerge(tx, {
+          staffId,
+          sourceProductId: source.id,
+          primaryProductId: target.id,
+          sourceName,
+          primaryName,
+          location,
+          qty,
+          unitCost,
+          referenceId,
+        });
 
-      unitsMoved = Number((unitsMoved + qty).toFixed(4));
+        unitsMoved = Number((unitsMoved + qty).toFixed(4));
+        continue;
+      }
+
+      for (const { storeId, scope } of catalogStores) {
+        const referenceId = `${catalogMergeReferenceId(target.id, source.id, location)}:${storeId}`;
+        const alreadyMoved = await tx.inventoryTransaction.findFirst({
+          where: { referenceId },
+          select: { id: true },
+        });
+        if (alreadyMoved) continue;
+
+        const qty = await readScopedLocationOnHand(tx, source.id, location, scope);
+        if (!(qty > 0.0001)) continue;
+
+        await transferOnHandForCatalogMerge(tx, {
+          staffId,
+          sourceProductId: source.id,
+          primaryProductId: target.id,
+          sourceName,
+          primaryName,
+          location,
+          qty,
+          unitCost,
+          referenceId,
+          storeScope: scope,
+          storeId,
+        });
+
+        unitsMoved = Number((unitsMoved + qty).toFixed(4));
+      }
     }
   }
 

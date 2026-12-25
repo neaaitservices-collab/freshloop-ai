@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { calculateRealTimeWastePct } from '@/lib/domains/inventory/ledger';
+import { statsScopeForOperational } from '@/lib/domains/stores/operationalAdminStoreScope';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { logVolumetricScrapBuckets } from '@/lib/domains/inventory/stock';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
@@ -19,7 +21,8 @@ export async function POST(req: NextRequest) {
 
     const body = await parseJsonBody(req, volumetricScrapBodySchema);
     const logged = await logVolumetricScrapBuckets(body.buckets, actor.id);
-    const wasteKpi = await calculateRealTimeWastePct();
+    const scope = await getOperationalStoreForRequest();
+    const wasteKpi = await calculateRealTimeWastePct(undefined, statsScopeForOperational(scope));
     return NextResponse.json({
       success: true,
       buckets: logged.buckets,

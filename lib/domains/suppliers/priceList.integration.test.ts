@@ -7,6 +7,7 @@ import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import { ABOVE_PRICE_LIST_NOTE } from '@/lib/domains/suppliers/abovePriceList';
 import { PRICE_LIST_NEEDS_REVIEW_UNIT, PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
+import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 import { GET as getPriceLists, POST as uploadPriceList } from '@/app/api/admin/suppliers/[id]/price-lists/route';
 import { POST as checkInvoice } from '@/app/api/admin/suppliers/[id]/price-lists/check-invoice/route';
@@ -127,9 +128,11 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
     data: { slug: `pl-review-${stamp}`, name: `Review block store ${stamp}` },
   });
   const supplier = await prisma.supplier.create({ data: { name: `Review supplier ${stamp}` } });
+  const defaultStoreId = await getDefaultStoreId(prisma);
+  assert.ok(defaultStoreId);
   const list = await prisma.supplierPriceList.create({
     data: {
-      storeId: store.id,
+      storeId: defaultStoreId,
       supplierId: supplier.id,
       effectiveFrom: new Date(),
       uploadedBy: managerId,
@@ -189,7 +192,7 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
 
   const excludeList = await prisma.supplierPriceList.create({
     data: {
-      storeId: store.id,
+      storeId: defaultStoreId,
       supplierId: supplier.id,
       effectiveFrom: new Date(),
       uploadedBy: managerId,
@@ -309,9 +312,11 @@ test('draft delete, GET listId reopen, and multi-file upload merge', { skip: !ha
   assert.equal(reopenRes.status, 200);
   assert.equal(reopened.list?.lines.length, 3);
 
+  const draftDeleteDefaultStoreId = await getDefaultStoreId(prisma);
+  assert.ok(draftDeleteDefaultStoreId);
   const activeList = await prisma.supplierPriceList.create({
     data: {
-      storeId: store.id,
+      storeId: draftDeleteDefaultStoreId,
       supplierId: supplier.id,
       effectiveFrom: new Date(),
       uploadedBy: managerId,
