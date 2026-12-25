@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
-import { callerStoreId, assertRequestedStore } from '@/lib/domains/inventory/saleStoreScope';
+import { assertRequestedStore } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { previewCsvSales } from '@/lib/domains/inventory/csvSalesImport';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -21,7 +22,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'That CSV is too large. The limit is 1 MB.' }, { status: 413 });
     }
     const body = await parseJsonBody(req, csvSalesImportBodySchema);
-    const storeId = await callerStoreId(prisma);
+    const storeId = await posStoreIdForAdminRequest();
     assertRequestedStore(storeId, body.storeId);
     const preview = await previewCsvSales({
       csv: body.csv,

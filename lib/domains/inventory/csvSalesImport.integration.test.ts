@@ -35,7 +35,16 @@ test(
     }
 
     const stamp = `csv-${Date.now()}`;
-    const storeId = `csv-store-${stamp}`;
+    const mappingStoreKey = `csv-store-${stamp}`;
+    const operationalStore = await prisma.store.findFirst({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    if (!operationalStore) {
+      t.skip('no store');
+      return;
+    }
+    const storeId = operationalStore.id;
     const sku = `BANANA-${stamp}`;
     const product = await prisma.product.create({
       data: {
@@ -65,7 +74,7 @@ test(
       await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
       await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
       await prisma.pOSMapping.deleteMany({
-        where: { OR: [{ id: mappingRow.id }, { posSystem: `CSV_COLUMNS:${storeId}` }] },
+        where: { OR: [{ id: mappingRow.id }, { posSystem: `CSV_COLUMNS:${mappingStoreKey}` }] },
       });
       await prisma.bundleItem.deleteMany({ where: { bundleId: bundle.id } });
       await prisma.bundle.delete({ where: { id: bundle.id } });
@@ -81,7 +90,7 @@ test(
     });
 
     const saved = await saveCsvColumnMapping(
-      storeId,
+      mappingStoreKey,
       csvColumnMappingSchema.parse({
         sku: 'PLU',
         qty: 'Qty',
@@ -90,7 +99,7 @@ test(
         date: 'Sold',
       })
     );
-    const loaded = await loadCsvColumnMapping(storeId);
+    const loaded = await loadCsvColumnMapping(mappingStoreKey);
     assert.deepEqual(loaded, saved);
 
     const line = (

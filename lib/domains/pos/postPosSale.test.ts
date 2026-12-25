@@ -32,6 +32,7 @@ test('sale then refund on the same order line posts both and re-sync is idempote
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-${stamp}`,
+      storeId: store.id,
     },
   });
   t.after(async () => {
@@ -111,6 +112,7 @@ test('existing pos_sale_import row is treated as already imported (P2002 race)',
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-${stamp}`,
+      storeId: store.id,
     },
   });
   const soldAt = new Date();
@@ -184,6 +186,7 @@ test('one failing line does not block other valid lines', { skip: !hasDb }, asyn
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-good-${stamp}`,
+      storeId: store.id,
     },
   });
   t.after(async () => {

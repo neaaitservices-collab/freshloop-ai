@@ -61,6 +61,7 @@ test('matched backfill posts a previously skipped unmatched sale idempotently', 
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-${stamp}`,
+      storeId: store.id,
     },
   });
   const externalItemId = `ext-avocado-${stamp}`;
@@ -176,6 +177,7 @@ test('parallel duplicate POS posting creates one sale import row', { skip: !hasD
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-${stamp}`,
+      storeId: store.id,
     },
   });
   t.after(async () => {
@@ -345,6 +347,7 @@ test('syncSquareConnectionForStore backfills past cursor with adapterOverride', 
       toLocation: InventoryLocation.Retail_Floor,
       unitCostAtTime: 1,
       referenceId: `RCV-${stamp}`,
+      storeId: store.id,
     },
   });
 

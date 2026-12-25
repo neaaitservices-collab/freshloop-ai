@@ -5,7 +5,8 @@ import { requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { recordProductSale } from '@/lib/domains/inventory/recordSale';
 import { executeBundleSale, InventoryLedgerError, prisma } from '@/lib/domains/inventory/ledger';
 import { staffSaleIdempotencyKey } from '@/lib/domains/inventory/saleIdempotency';
-import { assertRequestedStore, callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
+import { assertRequestedStore } from '@/lib/domains/inventory/saleStoreScope';
+import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { getStockLevel } from '@/lib/domains/inventory/stock';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { salesPostBodySchema } from '@/lib/security/schemas/sales';
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
     if (limited) return limited;
 
     const body = await parseJsonBody(req, salesPostBodySchema);
-    assertRequestedStore(await callerStoreId(prisma), body.storeId);
+    assertRequestedStore(await posStoreIdForAdminRequest(), body.storeId);
     const idempotencyKey = staffSaleIdempotencyKey(body.clientMutationId);
 
     if (body.bundleId || body.bundleSku) {

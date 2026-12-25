@@ -27,6 +27,7 @@ import {
 } from '@/lib/domains/stores/countStoreScope';
 import { scopeForStoreId } from '@/lib/domains/stores/ledgerStoreScope';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { getCountVarianceThresholdsForStore } from '@/lib/domains/stores/storeSettingsForStore';
 
 const LEDGER_WRITE_TX = { maxWait: 10_000, timeout: 60_000 };
@@ -117,6 +118,13 @@ export async function postCountGainPair(
   }
 ): Promise<void> {
   const stampedStoreId = input.storeId ?? (await storeIdForWrite()) ?? undefined;
+  const requestScope = await getOperationalStoreForRequest();
+  const gainStoreScope = requestScope.multiStore
+    ? scopeForStoreId(
+        (input.storeId?.trim() || stampedStoreId || requestScope.storeId) ?? requestScope.storeId,
+        requestScope
+      )
+    : undefined;
   const product = await tx.product.findUnique({
     where: { id: input.productId },
     select: {
@@ -133,7 +141,9 @@ export async function postCountGainPair(
   const gainRef = `${input.referenceId}-gain`;
   const lossSide = signedCaseDeltaFromSellableQty(-input.qty, pack, packUnit);
   await lockProductInventory(tx, input.productId, input.location);
-  const priorOnHand = await getCurrentStock(input.productId, input.location, tx);
+  const priorOnHand = gainStoreScope?.multiStore
+    ? await readScopedLocationOnHand(tx, input.productId, input.location, gainStoreScope)
+    : await getCurrentStock(input.productId, input.location, tx);
   const created = await tx.inventoryTransaction.create({
     data: {
       storeId: stampedStoreId,

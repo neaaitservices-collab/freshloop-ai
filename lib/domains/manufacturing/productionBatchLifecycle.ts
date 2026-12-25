@@ -1,4 +1,6 @@
 import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { assertProductionBatchInStore } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { ManufacturingOperationStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
@@ -61,8 +63,13 @@ export async function startProductionBatch(input: {
       'code' in error &&
       (error as { code?: string }).code === 'P2002'
     ) {
-      const existing = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+      const requestScope = await getOperationalStoreForRequest();
+      const existing = await prisma.manufacturingOperation.findUnique({
+        where: { id: operationId },
+        select: { id: true, batchReferenceId: true, status: true, storeId: true },
+      });
       if (existing) {
+        assertProductionBatchInStore(existing.storeId, requestScope);
         return {
           operationId: existing.id,
           batchReferenceId: existing.batchReferenceId,
@@ -80,10 +87,15 @@ export async function confirmProductionBatch(input: {
   payload: ManufacturingPayloadInput;
 }): Promise<{ operationId: string; status: ManufacturingOperationStatus }> {
   const operationId = input.operationId.trim();
-  const row = await prisma.manufacturingOperation.findUnique({ where: { id: operationId } });
+  const requestScope = await getOperationalStoreForRequest();
+  const row = await prisma.manufacturingOperation.findUnique({
+    where: { id: operationId },
+    select: { status: true, staffId: true, storeId: true },
+  });
   if (!row) {
     throw new ProductionBatchStateError('Production batch was not found.', 'BATCH_NOT_FOUND', 404);
   }
+  assertProductionBatchInStore(row.storeId, requestScope);
   if (row.status === ManufacturingOperationStatus.posted || row.status === ManufacturingOperationStatus.void) {
     throw new ProductionBatchStateError('This batch can no longer be confirmed.', 'BATCH_LOCKED', 409);
   }
@@ -116,10 +128,15 @@ export async function confirmProductionBatch(input: {
 
 export async function voidProductionBatch(operationId: string, staffId: string): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    const requestScope = await getOperationalStoreForRequest();
     const locked = await tx.$queryRaw<
-      Array<{ status: ManufacturingOperationStatus; batch_reference_id: string }>
+      Array<{
+        status: ManufacturingOperationStatus;
+        batch_reference_id: string;
+        store_id: string | null;
+      }>
     >`
-      SELECT status, batch_reference_id
+      SELECT status, batch_reference_id, store_id
       FROM manufacturing_operations
       WHERE id = ${operationId}
       FOR UPDATE
@@ -128,6 +145,7 @@ export async function voidProductionBatch(operationId: string, staffId: string):
     if (!row) {
       throw new ProductionBatchStateError('Production batch was not found.', 'BATCH_NOT_FOUND', 404);
     }
+    assertProductionBatchInStore(row.store_id, requestScope);
     if (row.status === ManufacturingOperationStatus.void) {
       return;
     }

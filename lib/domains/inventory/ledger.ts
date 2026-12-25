@@ -1,4 +1,5 @@
 import { storeIdForWrite } from "@/lib/domains/stores/storeStamp";
+import { resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
 import {
   Prisma,
   PrismaClient,
@@ -81,6 +82,8 @@ export interface ExecuteBundleSaleOptions {
   db?: Prisma.TransactionClient;
   /** `sale:staff:<clientMutationId>`. Inserted in the same transaction as the sale rows. */
   idempotencyKey?: string;
+  /** When set, scopes lot consumption to this store in multi-store mode. */
+  storeId?: string | null;
 }
 
 export interface ExplodedComponentDeduction {
@@ -672,6 +675,8 @@ export async function executeBundleSale(
       if (prior) return claimReplay();
     }
 
+    const bundleWriteCtx = await resolveOperationalWriteStoreContext(options?.storeId);
+
     const writeBundle = async (tx: Prisma.TransactionClient) => {
       if (options?.idempotencyKey) {
         await tx.ledgerIdempotencyKey.create({ data: { key: options.idempotencyKey } });
@@ -684,11 +689,12 @@ export async function executeBundleSale(
           location: sourceLocation,
           qty: plan.qtyToDeduct,
           allowShort: allowNegative,
+          storeScope: bundleWriteCtx.storeScope,
         });
         rows.push(
           await tx.inventoryTransaction.create({
             data: {
-              storeId: (await storeIdForWrite()) ?? undefined,
+              storeId: bundleWriteCtx.storeId ?? (await storeIdForWrite()) ?? undefined,
               productId: plan.productId,
               staffId,
               qtyChange: -Math.abs(plan.qtyToDeduct),

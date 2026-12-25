@@ -1,5 +1,6 @@
 import { InventoryLocation, Prisma, TransactionType } from '@prisma/client';
-import { getCurrentStock, prisma } from '@/lib/domains/inventory/ledger';
+import { prisma } from '@/lib/domains/inventory/ledger';
+import { readScopedLocationOnHand, resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { consumeLotsFifo, lockProductInventory } from '@/lib/domains/inventory/lots';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
@@ -108,12 +109,14 @@ export async function recordProductSale(input: {
     if (prior) return claimReplay();
   }
 
+  const writeCtx = await resolveOperationalWriteStoreContext(input.storeId);
+
   const writeSale = async (db: Prisma.TransactionClient) => {
     if (input.idempotencyKey) {
       await db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
     }
     await lockProductInventory(db, product.id);
-    const available = await getCurrentStock(product.id, location, db);
+    const available = await readScopedLocationOnHand(db, product.id, location, writeCtx.storeScope);
     const salePlan = planNegativeSaleLotConsumption({
       available,
       qty,
@@ -131,6 +134,7 @@ export async function recordProductSale(input: {
         qty: salePlan.lotQtyToConsume,
         allowShort: input.allowNegativeStock === true,
         skipLock: true,
+        storeScope: writeCtx.storeScope,
       });
     }
     const stampedStoreId =
