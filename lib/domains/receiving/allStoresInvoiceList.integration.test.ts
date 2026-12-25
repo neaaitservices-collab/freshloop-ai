@@ -5,7 +5,6 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { DEMO_INVOICE_NUMBER } from '@/lib/domains/receiving/sampleReceivingGuard';
 import { loadAllStoresInvoiceList } from '@/lib/domains/receiving/allStoresInvoiceList';
-import { torontoRange } from '@/lib/domains/stats/storeTime';
 import {
   canRunDbIntegrationTests,
   isFreshloopCiTestDatabase,
@@ -167,7 +166,7 @@ test('loadAllStoresInvoiceList merges queue and received across stores', async (
 
   const invoiceDateKey = '2026-12-15';
   const invoiceNumber = `RCV-${tag}`;
-  const headerAt = torontoRange(invoiceDateKey, invoiceDateKey).startUtc;
+  const headerAt = new Date(`${invoiceDateKey}T00:00:00.000Z`);
 
   const docA = await prisma.supplierInvoiceDocument.create({
     data: {

@@ -5,7 +5,7 @@ import {
   type PendingQueueRow,
 } from '@/lib/domains/receiving/pendingInvoiceQueue';
 import { vendorInvoiceDuplicateKey } from '@/lib/domains/receiving/invoiceOcrCommit';
-import { isValidYmd, torontoRange } from '@/lib/domains/stats/storeTime';
+import { isValidYmd } from '@/lib/domains/stats/storeTime';
 import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
 
 export type AllStoresInvoiceRow =
@@ -49,18 +49,23 @@ function storeBucket(storeId: string | null | undefined, defaultStoreId: string)
   return storeId ?? defaultStoreId;
 }
 
+/** Matches OCR commit: `new Date(\`${dateKey}T00:00:00.000Z\`)` in `invoiceOcrCommit.ts`. */
+function vendorInvoiceDateAtUtcMidnight(ymd: string): Date {
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
+
 function resolveDocumentInvoiceDate(input: {
   invoiceDateKey: string | null;
   invoiceDate: string | null;
 }): Date | null {
   if (input.invoiceDateKey && isValidYmd(input.invoiceDateKey)) {
-    return torontoRange(input.invoiceDateKey, input.invoiceDateKey).startUtc;
+    return vendorInvoiceDateAtUtcMidnight(input.invoiceDateKey);
   }
   const text = input.invoiceDate?.trim();
   if (!text) return null;
   const ymd = text.slice(0, 10);
   if (isValidYmd(ymd)) {
-    return torontoRange(ymd, ymd).startUtc;
+    return vendorInvoiceDateAtUtcMidnight(ymd);
   }
   const parsed = new Date(text);
   return Number.isFinite(parsed.getTime()) ? parsed : null;
