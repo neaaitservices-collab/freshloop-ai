@@ -19,11 +19,23 @@ export type OperationalStoreScope = {
 
 export type ResolveOperationalStoreInput = {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   staffStoreId: string | null;
   activeStoreId: string | null;
   knownStores: readonly StoreSummary[];
   defaultStoreId: string;
 };
+
+function holdsInventoryManagerForStoreSwitch(input: {
+  role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
+}): boolean {
+  if (input.role === 'ADMIN') return false;
+  return (
+    input.role === 'INVENTORY_MANAGER' ||
+    (input.extraRoles ?? []).includes('INVENTORY_MANAGER')
+  );
+}
 
 export function resolveOperationalStore(input: ResolveOperationalStoreInput): OperationalStoreScope {
   const known = input.knownStores;
@@ -47,7 +59,7 @@ export function resolveOperationalStore(input: ResolveOperationalStoreInput): Op
 
   let storeId: string;
   if (
-    input.role === 'INVENTORY_MANAGER' &&
+    holdsInventoryManagerForStoreSwitch(input) &&
     staffValid === null &&
     multiStore &&
     input.activeStoreId &&
@@ -161,8 +173,10 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
       cookieStoreId = null;
     }
   }
+  const extraRoles = sessionUser.extraRoles ?? [];
   const activeStoreId = resolveActiveStore({
     role: sessionUser.role,
+    extraRoles,
     staffStoreId,
     cookieStoreId,
     paramStoreId: null,
@@ -171,6 +185,7 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
 
   return resolveOperationalStore({
     role: sessionUser.role,
+    extraRoles,
     staffStoreId,
     activeStoreId,
     knownStores: stores,

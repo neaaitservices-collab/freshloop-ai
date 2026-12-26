@@ -12,6 +12,7 @@ export const staffCreateBodySchema = z
     position: safeText(120),
     hourlyRate: hourlyRateSchema.optional(),
     storeId: z.string().uuid().nullable().optional(),
+    extraRoles: z.array(z.enum(ROLES)).max(5).optional(),
   })
   .strip();
 
@@ -33,6 +34,7 @@ export const staffUpdateBodySchema = z
     role: staffRoleSchema.optional(),
     currentPassword: z.string().max(200).optional(),
     storeId: z.string().uuid().nullable().optional(),
+    extraRoles: z.array(z.enum(ROLES)).max(5).optional(),
   })
   .strict();
 

@@ -1,5 +1,6 @@
 import type { RoleName } from '@/lib/utils/roles';
 import { canEditDepartments, canViewDepartments } from '@/lib/auth/staffCapabilities';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { AuthError, requireRoles, requireSessionUser } from '@/lib/auth/session';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 
@@ -54,7 +55,7 @@ async function userFromTestHook(
 ): Promise<AuthSessionUser | null> {
   if (!hook) return null;
   const user = await hook();
-  if (!allowed.includes(user.role)) {
+  if (!hasAnyRole(user, allowed)) {
     throw new AuthError('Forbidden — your role cannot perform this action.', 403);
   }
   return user;
@@ -104,7 +105,7 @@ export async function requireDepartmentEditor() {
 /** Set bundles + bundle calculator — owner (ADMIN) and store managers only. */
 export async function requireOwnerOrStoreManagerForBundles() {
   const user = await requireSessionUser();
-  if (!OWNER_OR_STORE_MANAGER.includes(user.role)) {
+  if (!hasAnyRole(user, OWNER_OR_STORE_MANAGER)) {
     throw new AuthError(
       'Only the owner or a store manager can use set bundles and the bundle calculator.',
       403
@@ -142,7 +143,7 @@ export async function requireKitchenStaff() {
   const hooked = kitchenStaffTestAuth();
   if (hooked) {
     const user = await hooked();
-    if (!['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'].includes(user.role)) {
+    if (!hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'])) {
       throw new AuthError('Kitchen staff only.', 403);
     }
     return user;

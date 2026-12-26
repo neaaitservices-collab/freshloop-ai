@@ -22,6 +22,7 @@ export const loadStaffAuthRow = cache(async (userId: string): Promise<StaffAuthR
       passwordHash: true,
       credentialVersion: true,
       deactivatedAt: true,
+      extraRoles: true,
     },
   });
 });

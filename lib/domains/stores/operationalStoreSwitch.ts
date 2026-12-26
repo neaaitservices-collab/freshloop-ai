@@ -1,7 +1,8 @@
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db/prisma';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
-import { canManageInventory, type RoleName } from '@/lib/utils/roles';
+import { hasAnyRole, staffHoldsInventoryManager } from '@/lib/auth/effectiveRoles';
+import { type RoleName } from '@/lib/utils/roles';
 import { listStores } from '@/lib/domains/stores/storeAdmin';
 import {
   isKnownStoreId,
@@ -26,12 +27,13 @@ const HIDDEN: OperationalStoreSwitcherState = {
 
 export function isOperationalStoreSwitchEligible(input: {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   staffStoreId: string | null;
   storeCount: number;
 }): boolean {
   if (input.role === 'ADMIN') return true;
   return (
-    input.role === 'INVENTORY_MANAGER' &&
+    staffHoldsInventoryManager({ role: input.role, extraRoles: input.extraRoles }) &&
     input.staffStoreId === null &&
     input.storeCount >= 2
   );
@@ -39,6 +41,7 @@ export function isOperationalStoreSwitchEligible(input: {
 
 export function operationalStoreSwitcherFlags(input: {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   staffStoreId: string | null;
   storeCount: number;
 }): Pick<
@@ -46,15 +49,19 @@ export function operationalStoreSwitcherFlags(input: {
   'show' | 'canSwitchStore' | 'showAllStoresToggle'
 > {
   const multiStore = input.storeCount >= 2;
+  const holdsIm = staffHoldsInventoryManager({
+    role: input.role,
+    extraRoles: input.extraRoles,
+  });
   return {
-    show:
-      input.role === 'INVENTORY_MANAGER' &&
-      input.staffStoreId === null &&
-      multiStore,
+    show: holdsIm && input.role !== 'ADMIN' && input.staffStoreId === null && multiStore,
     canSwitchStore:
-      input.role === 'ADMIN' ||
-      (input.role === 'INVENTORY_MANAGER' && input.staffStoreId === null),
-    showAllStoresToggle: canManageInventory(input.role) && multiStore,
+      input.role === 'ADMIN' || (holdsIm && input.staffStoreId === null),
+    showAllStoresToggle:
+      hasAnyRole(
+        { role: input.role, extraRoles: input.extraRoles },
+        ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']
+      ) && multiStore,
   };
 }
 
@@ -103,6 +110,7 @@ export async function loadOperationalStoreSwitcherForUser(
     ]);
     const flags = operationalStoreSwitcherFlags({
       role: user.role,
+      extraRoles: user.extraRoles ?? [],
       staffStoreId,
       storeCount: stores.length,
     });

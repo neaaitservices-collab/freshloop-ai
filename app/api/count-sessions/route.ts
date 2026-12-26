@@ -19,8 +19,15 @@ export async function GET() {
     const sessions = await listCountSessions(40, {
       actorId: actor.id,
       role: actor.role,
+      extraRoles: actor.extraRoles ?? [],
     }).then((rows) =>
-      rows.map((row) => summaryForViewer(row, { actorId: actor.id, role: actor.role }))
+      rows.map((row) =>
+        summaryForViewer(row, {
+          actorId: actor.id,
+          role: actor.role,
+          extraRoles: actor.extraRoles ?? [],
+        })
+      )
     );
     return NextResponse.json({ success: true, sessions });
   } catch (error) {

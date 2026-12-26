@@ -17,6 +17,7 @@ export type StaffEmployeeFormValues = {
   hourlyRate: string;
   currentPassword: string;
   storeId?: string;
+  extraRoles?: RoleName[];
 };
 
 type StaffEmployeeModalProps = {
@@ -46,6 +47,7 @@ type StaffEmployeeModalProps = {
   stores?: { id: string; name: string }[];
   multiStore?: boolean;
   storeSelectAdmin?: boolean;
+  extraRolesEditable?: boolean;
 };
 
 export function StaffEmployeeModal({
@@ -75,7 +77,11 @@ export function StaffEmployeeModal({
   stores = [],
   multiStore = false,
   storeSelectAdmin = false,
+  extraRolesEditable = false,
 }: StaffEmployeeModalProps) {
+  const extraRoles = values.extraRoles ?? [];
+  const holdsInventoryManager =
+    values.role === 'INVENTORY_MANAGER' || extraRoles.includes('INVENTORY_MANAGER');
   const titleId = useId();
   const [copied, setCopied] = useState(false);
   const createdWithLink = mode === 'add' && Boolean(setupUrl);
@@ -167,7 +173,7 @@ export function StaffEmployeeModal({
             <label className="block text-xs font-bold text-slate-400">
               Store
               <Select
-                required={values.role !== 'ADMIN' && values.role !== 'INVENTORY_MANAGER'}
+                required={values.role !== 'ADMIN' && !holdsInventoryManager}
                 disabled={fieldsReadOnly}
                 aria-label="Store"
                 value={values.storeId ?? ''}
@@ -178,7 +184,7 @@ export function StaffEmployeeModal({
               >
                 {values.role === 'ADMIN' ? (
                   <option value="">No store (owner)</option>
-                ) : values.role === 'INVENTORY_MANAGER' ? (
+                ) : holdsInventoryManager ? (
                   <option value="">All stores</option>
                 ) : null}
                 {stores.map((store) => (
@@ -215,6 +221,38 @@ export function StaffEmployeeModal({
               </span>
             ) : null}
           </div>
+          {extraRolesEditable ? (
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-bold text-slate-400">Extra roles</legend>
+              <p className="text-xs font-medium text-slate-500">
+                Extra roles add those permissions. Admin cannot be an extra role.
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {ROLES.filter((role) => role !== 'ADMIN' && role !== values.role).map((role) => {
+                  const checked = extraRoles.includes(role);
+                  return (
+                    <label
+                      key={role}
+                      className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-800 px-3 text-sm font-semibold text-slate-200"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={fieldsReadOnly}
+                        onChange={() => {
+                          const next = checked
+                            ? extraRoles.filter((item) => item !== role)
+                            : [...extraRoles, role];
+                          onChange({ extraRoles: next });
+                        }}
+                      />
+                      {ROLE_LABELS[role]}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ) : null}
           {showHourlyRate ? (
             <label className="block text-xs font-bold text-slate-400">
               Hourly wage ($/hr)

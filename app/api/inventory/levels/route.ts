@@ -7,6 +7,7 @@ import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { inventoryLevelsPatchSchema } from '@/lib/security/schemas/inventory';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { productIdSchema } from '@/lib/security/schemas/common';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory } from '@/lib/utils/roles';
 import { parsePosSalesDaysParam } from '@/lib/domains/inventory/posSalesUnits';
 import { paginateStockLevels, parseLevelsPagination } from '@/lib/domains/inventory/levelsList';
@@ -178,7 +179,7 @@ export async function PATCH(req: NextRequest) {
       body.yieldPct !== undefined ||
       typeof body.supplier === 'string';
 
-    if (isPricingOrCatalogPatch && !canManageInventory(actor.role)) {
+    if (isPricingOrCatalogPatch && !(canManageInventory(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))) {
       return NextResponse.json(
         {
           success: false,
@@ -222,7 +223,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (body.casesOnHand !== undefined) {
-      if (!canManageInventory(actor.role)) {
+      if (!(canManageInventory(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))) {
         return NextResponse.json(
           { success: false, error: 'Only an admin or store manager can change stock.' },
           { status: 403 }

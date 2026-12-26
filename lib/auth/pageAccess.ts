@@ -1,5 +1,6 @@
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
-import { canVisit, homeForRole } from '@/lib/utils/roles';
+import { canVisitWithEffectiveRoles } from '@/lib/auth/effectiveRoles';
+import { homeForRole } from '@/lib/utils/roles';
 import { homePathForRole } from '@/lib/utils/roleRouting';
 
 /** Set by edge middleware from the real URL. Page authorization reads this in Node. */
@@ -61,7 +62,7 @@ export function decidePageAccess(
     return { action: 'redirect', location: homeForRole(user.role) };
   }
 
-  if (!canVisit(user.role, path)) {
+  if (!canVisitWithEffectiveRoles(user, path)) {
     return { action: 'redirect', location: homeForRole(user.role) };
   }
 

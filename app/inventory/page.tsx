@@ -6,6 +6,7 @@ import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
 import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettings';
 import { getPlatformSettingsRsc, getStockLevelsRsc } from '@/lib/domains/serverDataCache';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory } from '@/lib/utils/roles';
 import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
 import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
@@ -50,14 +51,14 @@ export default async function InventoryPage() {
       >
         <Suspense
           fallback={
-            canManageInventory(user.role) ? (
+            canManageInventory(user.role) || hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']) ? (
               <CaseBoard levels={null} showReceipt storePullDays={skeletonPullDays} />
             ) : (
               <InventoryRoute levels={null} storePullDays={skeletonPullDays} />
             )
           }
         >
-          <LiveInventory settingsPromise={settingsPromise} isManagerRole={canManageInventory(user.role)} />
+          <LiveInventory settingsPromise={settingsPromise} isManagerRole={canManageInventory(user.role) || hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])} />
         </Suspense>
       </InventoryStoreScopeToggle>
     </Fragment>

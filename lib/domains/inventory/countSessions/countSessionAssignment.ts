@@ -8,7 +8,22 @@ import {
   getCountStoreScope,
 } from '@/lib/domains/stores/countStoreScope';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
+
+function viewerCanManageInventory(input: {
+  role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
+}): boolean {
+  return (
+    canManageInventory(input.role) ||
+    hasAnyRole({ role: input.role, extraRoles: input.extraRoles }, [
+      'ADMIN',
+      'STORE_MANAGER',
+      'INVENTORY_MANAGER',
+    ])
+  );
+}
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 
 export const ASSIGNABLE_COUNT_ROLES = ['RECEIVING_CLERK', 'FLOOR_STAFF'] as const;
@@ -66,15 +81,17 @@ export async function validateAssignedStaffIds(ids?: readonly string[]): Promise
 
 export function canAccessCountSession(input: {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   actorId: string;
   assignedStaffIds: readonly string[];
 }): boolean {
-  if (canManageInventory(input.role)) return true;
+  if (viewerCanManageInventory(input)) return true;
   return input.assignedStaffIds.includes(input.actorId);
 }
 
 export function assertCountSessionAccess(input: {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   actorId: string;
   assignedStaffIds: readonly string[];
 }): void {
@@ -90,6 +107,7 @@ export async function assertCountSessionAccessById(input: {
   sessionId: string;
   actorId: string;
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
 }): Promise<void> {
   const row = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
@@ -100,9 +118,10 @@ export async function assertCountSessionAccessById(input: {
   }
   const scope = await getCountStoreScope();
   assertCountSessionInStore(row.storeId, scope);
-  if (canManageInventory(input.role)) return;
+  if (viewerCanManageInventory(input)) return;
   assertCountSessionAccess({
     role: input.role,
+    extraRoles: input.extraRoles,
     actorId: input.actorId,
     assignedStaffIds: row.assignedStaffIds,
   });
@@ -110,9 +129,9 @@ export async function assertCountSessionAccessById(input: {
 
 export function summaryForViewer(
   summary: CountSessionSummary,
-  viewer: { actorId: string; role: RoleName }
+  viewer: { actorId: string; role: RoleName; extraRoles?: readonly RoleName[] | null }
 ): CountSessionSummary {
-  if (canManageInventory(viewer.role)) return summary;
+  if (viewerCanManageInventory(viewer)) return summary;
   const { assignedStaffIds, ...rest } = summary;
   void assignedStaffIds;
   return {
@@ -174,9 +193,10 @@ export type AssignedDraftSession = {
 export async function listAssignedDraftSessions(input: {
   actorId: string;
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
 }): Promise<AssignedDraftSession[]> {
   const storeId = await countStoreIdForRequest();
-  const where = canManageInventory(input.role)
+  const where = viewerCanManageInventory(input)
     ? { storeId, status: 'DRAFT' as const }
   : {
       storeId,
