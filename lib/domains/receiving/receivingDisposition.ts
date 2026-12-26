@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { markCreditReceivedForDisposition } from '@/lib/domains/suppliers/receivingDispositionCredit';
 import {
@@ -8,6 +9,15 @@ import {
   dispositionCreditAmount,
   upsertOpenCreditForDisposition,
 } from '@/lib/domains/suppliers/receivingDispositionCredit';
+import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import {
+  mergeSupplierRecordWhere,
+  resolveSupplierRecordOperationalScope,
+  storeIdForSupplierRecordWrite,
+  supplierRecordOperationalWhere,
+  supplierRecordOwnsRow,
+  supplierRecordStoreStamp,
+} from '@/lib/domains/stores/supplierRecordStoreScope';
 
 export type ReceivingDispositionReason = 'NOT_RECEIVED' | 'REMOVED';
 export type ReceivingDispositionStatus = 'PENDING_CREDIT' | 'RESOLVED';
@@ -51,16 +61,35 @@ function toRow(row: {
   };
 }
 
-export async function listPendingVendorCredits(): Promise<ReceivingDispositionRow[]> {
+async function operationalScope(
+  scope?: OperationalStoreScope
+): Promise<OperationalStoreScope> {
+  return scope ?? (await resolveSupplierRecordOperationalScope());
+}
+
+export async function listPendingVendorCredits(
+  scope?: OperationalStoreScope
+): Promise<ReceivingDispositionRow[]> {
+  const resolved = await operationalScope(scope);
   const rows = await prisma.receivingDisposition.findMany({
-    where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
+    where: mergeSupplierRecordWhere<Prisma.ReceivingDispositionWhereInput>(
+      { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
+      supplierRecordOperationalWhere(resolved)
+    ),
     orderBy: { createdAt: 'desc' },
   });
   return rows.map(toRow);
 }
 
-export async function listHiddenReceivingLogIds(): Promise<string[]> {
+export async function listHiddenReceivingLogIds(
+  scope?: OperationalStoreScope
+): Promise<string[]> {
+  const resolved = await operationalScope(scope);
   const rows = await prisma.receivingDisposition.findMany({
+    where: mergeSupplierRecordWhere<Prisma.ReceivingDispositionWhereInput>(
+      {},
+      supplierRecordOperationalWhere(resolved)
+    ),
     select: { externalLogId: true },
   });
   return rows.map((r) => r.externalLogId);
@@ -80,6 +109,7 @@ export async function createReceivingDisposition(input: {
   const supplierId =
     input.supplierId?.trim() ||
     (await resolveSupplierIdForProductName(input.itemName));
+  const storeId = await storeIdForSupplierRecordWrite();
   const row = await prisma.receivingDisposition.upsert({
     where: { externalLogId: input.externalLogId },
     create: {
@@ -92,6 +122,7 @@ export async function createReceivingDisposition(input: {
       status: isRemoved ? 'RESOLVED' : 'PENDING_CREDIT',
       note: input.note ?? null,
       resolvedAt: isRemoved ? new Date() : null,
+      ...supplierRecordStoreStamp(storeId),
     },
     update: {
       itemName: input.itemName,
@@ -109,6 +140,7 @@ export async function createReceivingDisposition(input: {
     supplierId,
     itemName: input.itemName,
     reason: input.reason,
+    storeId: row.storeId,
   }).catch(() => undefined);
   const mapped = toRow(row);
   if (input.reason === 'NOT_RECEIVED' && supplierId) {
@@ -118,13 +150,25 @@ export async function createReceivingDisposition(input: {
       amount: dispositionCreditAmount(mapped),
       invoiceRef: row.externalLogId,
       actorId: input.actorId?.trim() || 'system',
+      storeId: row.storeId,
     });
   }
   return mapped;
 }
 
-export async function resolveVendorCredit(id: string): Promise<ReceivingDispositionRow | null> {
+export async function resolveVendorCredit(
+  id: string,
+  scope?: OperationalStoreScope
+): Promise<ReceivingDispositionRow | null> {
   try {
+    const resolved = await operationalScope(scope);
+    const existing = await prisma.receivingDisposition.findUnique({
+      where: { id },
+      select: { id: true, storeId: true },
+    });
+    if (!existing || !supplierRecordOwnsRow(existing.storeId, resolved)) {
+      return null;
+    }
     const row = await prisma.receivingDisposition.update({
       where: { id },
       data: { status: 'RESOLVED', resolvedAt: new Date() },

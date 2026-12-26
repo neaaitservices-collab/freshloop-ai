@@ -56,6 +56,7 @@ import {
   statsStoreSql,
   type StatsStoreScope,
 } from '@/lib/domains/stores/statsStoreScope';
+import { supplierRecordStatsWhere } from '@/lib/domains/stores/supplierRecordStoreScope';
 
 export type {
   AdminPeriodFigures,
@@ -645,7 +646,11 @@ async function loadStoreStats(
     findLatestStoreSetting(storeScope),
     loadSafeOverviewCount('store-stats.pending-approvals', () =>
       prisma.receivingDisposition.count({
-        where: { reason: 'NOT_RECEIVED', status: 'PENDING_CREDIT' },
+        where: {
+          reason: 'NOT_RECEIVED',
+          status: 'PENDING_CREDIT',
+          ...(supplierRecordStatsWhere(storeScope) ?? {}),
+        },
       })
     ),
     loadPeriodRescueTotals(cardBounds, storeScope),
