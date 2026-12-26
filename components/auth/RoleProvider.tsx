@@ -12,8 +12,9 @@ import React, {
 import type { Session } from 'next-auth';
 import { SessionProvider, signOut, useSession } from 'next-auth/react';
 import { STAFF_ROSTER_LOAD_ERROR } from '@/lib/domains/http/clientLoadFailure';
-import type { StaffUser } from '@/lib/utils/roles';
-import { isManager, isRoleName } from '@/lib/utils/roles';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
+import type { RoleName, StaffUser } from '@/lib/utils/roles';
+import { isRoleName } from '@/lib/utils/roles';
 
 interface RoleContextValue {
   users: StaffUser[];
@@ -31,6 +32,16 @@ interface RoleContextValue {
 }
 
 const RoleContext = createContext<RoleContextValue | null>(null);
+
+function extraRolesEqual(
+  left: readonly RoleName[] | undefined,
+  right: readonly RoleName[] | undefined
+): boolean {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) return false;
+  return a.every((role, index) => role === b[index]);
+}
 
 let inflightUsersPromise: Promise<StaffUser[] | null> | null = null;
 
@@ -62,11 +73,15 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
   const userPosition = session?.user?.position ?? '';
   const userRoleRaw = session?.user?.role ?? '';
   const userHourlyRate = session?.user?.hourlyRate;
+  const userExtraRoles = session?.user?.extraRoles;
 
   const sessionUser = useMemo<StaffUser | null>(() => {
     if (!userId || !userEmail) return null;
     const role = userRoleRaw && isRoleName(userRoleRaw) ? userRoleRaw : null;
     if (!role) return null;
+    const extraRoles = Array.isArray(userExtraRoles)
+      ? userExtraRoles.filter((value): value is RoleName => typeof value === 'string' && isRoleName(value))
+      : [];
     return {
       id: userId,
       name: userName,
@@ -79,8 +94,9 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
         userHourlyRate > 0
           ? userHourlyRate
           : null,
+      extraRoles,
     };
-  }, [userId, userEmail, userName, userPosition, userRoleRaw, userHourlyRate]);
+  }, [userId, userEmail, userName, userPosition, userRoleRaw, userHourlyRate, userExtraRoles]);
 
   const [serverUser, setServerUser] = useState<StaffUser | null | undefined>(undefined);
   const applyServerUser = useCallback((user: StaffUser | null) => {
@@ -92,7 +108,8 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
         current.role === user.role &&
         current.email === user.email &&
         current.name === user.name &&
-        current.position === user.position
+        current.position === user.position &&
+        extraRolesEqual(current.extraRoles, user.extraRoles)
       ) {
         return current;
       }
@@ -107,7 +124,7 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
   const loadedForUserIdRef = useRef<string | null>(null);
 
   const loadStaffDirectory = useCallback(async () => {
-    if (!activeUser || !isManager(activeUser.role)) {
+    if (!activeUser || !hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER'])) {
       setRosterError(null);
       setUsers(activeUser ? [activeUser] : []);
       return;
@@ -142,7 +159,7 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
 
   const rosterRefreshLastAtRef = useRef(0);
   useEffect(() => {
-    if (!activeUser || !isManager(activeUser.role)) return;
+    if (!activeUser || !hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER'])) return;
 
     const maybeReload = () => {
       if (document.visibilityState !== 'visible') return;
@@ -167,7 +184,7 @@ function RoleContextInner({ children }: { children: React.ReactNode }) {
       setUsers([]);
       return;
     }
-    if (!isManager(activeUser.role)) {
+    if (!hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER'])) {
       loadedForUserIdRef.current = activeUser.id;
       setRosterError(null);
       setUsers([activeUser]);

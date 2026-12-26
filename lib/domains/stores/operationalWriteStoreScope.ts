@@ -242,6 +242,7 @@ export async function transferLotsFifoForStore(
       expirationDate: alloc.expirationDate,
       receiveReferenceId: input.receiveReferenceId ?? `XFER-${alloc.lotId.slice(0, 8)}`,
       skipLock: true,
+      storeId: storeScope?.multiStore ? storeScope.storeId : undefined,
     });
   }
 }

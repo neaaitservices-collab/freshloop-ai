@@ -18,6 +18,7 @@ export function FreshSessionSync({ user }: { user: AuthSessionUser }) {
       position: user.position,
       role: user.role,
       hourlyRate: user.hourlyRate,
+      extraRoles: user.extraRoles ?? [],
     });
   }, [
     applyServerUser,
@@ -27,6 +28,7 @@ export function FreshSessionSync({ user }: { user: AuthSessionUser }) {
     user.position,
     user.role,
     user.hourlyRate,
+    user.extraRoles,
   ]);
   return null;
 }

@@ -19,6 +19,7 @@ import { useRole } from '@/components/auth/RoleProvider';
 import { navItemsForRole, type NavItem } from '@/lib/navigation/navItems';
 import { phoneBarItems } from '@/lib/navigation/phoneNav';
 import { homePathForRole } from '@/lib/utils/roleRouting';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { isManager, ROLE_LABELS, type RoleName } from '@/lib/utils/roles';
 import {
   reconcileNavPendingHref,
@@ -43,8 +44,17 @@ interface ShownNavItem extends NavItem {
   icon: NavIcon;
 }
 
-function withIcon(item: NavItem, role: RoleName | null): ShownNavItem {
-  const icon = item.id === 'account' && role && !isManager(role) ? User : (ICONS[item.id] ?? User);
+function withIcon(
+  item: NavItem,
+  role: RoleName | null,
+  extraRoles: readonly RoleName[] = []
+): ShownNavItem {
+  const manager =
+    role != null &&
+    (extraRoles.length === 0
+      ? isManager(role)
+      : hasAnyRole({ role, extraRoles }, ['ADMIN', 'STORE_MANAGER']));
+  const icon = item.id === 'account' && role && !manager ? User : (ICONS[item.id] ?? User);
   return { ...item, icon };
 }
 
@@ -104,7 +114,8 @@ export function Navigation() {
   const [collapsed, setCollapsed] = useState(false);
   const mobileNavRef = useRef<HTMLElement | null>(null);
   const role = activeUser?.role ?? null;
-  const items = navItemsForRole(role).map((item) => withIcon(item, role));
+  const extraRoles = activeUser?.extraRoles ?? [];
+  const items = navItemsForRole(role, extraRoles).map((item) => withIcon(item, role, extraRoles));
   const phoneNav = phoneBarItems(items);
   const committedHref = committedNavHref(pathname, items);
   const [pendingHref, setPendingHref] = useState<string | null>(null);

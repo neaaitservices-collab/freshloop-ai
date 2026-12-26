@@ -82,6 +82,7 @@ import {
 } from '@/lib/utils/prepareImageForOcr';
 import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
 import { canPostReceiving } from '@/lib/utils/roles';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 
 type Step = 'choose' | 'pages' | 'scanning' | 'review';
 
@@ -172,7 +173,11 @@ export function InvoicePageScanSheet({
   const router = useRouter();
   const titleId = useId();
   const { activeUser } = useRole();
-  const canPost = Boolean(activeUser && canPostReceiving(activeUser.role));
+  const canPost = Boolean(
+    activeUser &&
+      (canPostReceiving(activeUser.role) ||
+        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+  );
   const manager = canPost;
   const departmentOptions = useDepartmentOptions();
   const knownDepartmentCodes = React.useMemo(

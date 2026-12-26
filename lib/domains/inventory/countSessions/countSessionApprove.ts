@@ -168,6 +168,7 @@ export async function postCountGainPair(
     receiveReferenceId: gainRef,
     receiveTransactionId: created.id,
     skipLock: true,
+    storeId: stampedStoreId,
   });
   await tx.inventoryTransaction.create({
     data: {

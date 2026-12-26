@@ -11,6 +11,7 @@ import {
 } from '@/lib/utils/hourlyRateDisplay';
 import { departmentLabel, houseForRole, positionForRole, positionForStaff, STAFF_POSITIONS } from '@/lib/utils/positions';
 import { canManageStaff, canRemoveStaff } from '@/lib/auth/staffCapabilities';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { cn } from '@/lib/utils/cn';
 import { type StaffUser } from '@/lib/utils/roles';
 import { Button } from '@/components/ui/Button';
@@ -30,6 +31,7 @@ const EMPTY_FORM: StaffEmployeeFormValues = {
   hourlyRate: hourlyRateInputString(DEFAULT_HOURLY),
   currentPassword: '',
   storeId: undefined,
+  extraRoles: [],
 };
 
 function StaffRoster({
@@ -40,7 +42,10 @@ function StaffRoster({
   hideHeader?: boolean;
 }) {
   const { users, activeUser, loading, refresh, rosterError, applyStaffUser } = useRole();
-  const canManage = Boolean(activeUser && canManageStaff(activeUser.role));
+  const canManage = Boolean(
+    activeUser &&
+      (canManageStaff(activeUser.role) || hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER']))
+  );
   const isAdmin = activeUser?.role === 'ADMIN';
   const [staffStores, setStaffStores] = useState<{ id: string; name: string }[]>([]);
   const multiStore = staffStores.length >= 2;
@@ -156,7 +161,12 @@ function StaffRoster({
       role: user.role,
       hourlyRate: hourlyRateInputString(user.hourlyRate),
       currentPassword: '',
-      storeId: user.storeId ?? defaultStoreId,
+      storeId:
+        (user.role === 'INVENTORY_MANAGER' || (user.extraRoles ?? []).includes('INVENTORY_MANAGER')) &&
+        user.storeId === null
+          ? undefined
+          : (user.storeId ?? defaultStoreId),
+      extraRoles: user.extraRoles ?? [],
     });
     setError(null);
     setModalMode('edit');
@@ -167,6 +177,17 @@ function StaffRoster({
       const next = { ...current, ...patch };
       if (patch.role && patch.role !== current.role) {
         next.position = positionForRole(patch.role).label;
+        next.extraRoles = (next.extraRoles ?? []).filter((role) => role !== patch.role);
+        const holdsIm =
+          patch.role === 'INVENTORY_MANAGER' || (next.extraRoles ?? []).includes('INVENTORY_MANAGER');
+        if (
+          patch.role !== 'ADMIN' &&
+          !holdsIm &&
+          next.storeId === undefined &&
+          defaultStoreId
+        ) {
+          next.storeId = defaultStoreId;
+        }
       }
       return next;
     });
@@ -196,17 +217,34 @@ function StaffRoster({
       if (canManageWage && hourlyRate != null) {
         payload.hourlyRate = hourlyRate;
       }
+      if (isAdmin) {
+        payload.extraRoles = form.extraRoles ?? [];
+      }
       if (form.currentPassword.trim()) {
         payload.currentPassword = form.currentPassword;
       }
       if (isAdmin && multiStore) {
-        const priorStoreId = editing?.storeId ?? defaultStoreId;
-        const nextStoreId = form.storeId ?? defaultStoreId ?? null;
+        const priorStoreId =
+          (editing?.role === 'INVENTORY_MANAGER' ||
+            (editing?.extraRoles ?? []).includes('INVENTORY_MANAGER')) &&
+          editing?.storeId === null
+            ? null
+            : (editing?.storeId ?? defaultStoreId);
+        const formHoldsIm =
+          form.role === 'ADMIN' ||
+          form.role === 'INVENTORY_MANAGER' ||
+          (form.extraRoles ?? []).includes('INVENTORY_MANAGER');
+        const nextStoreId =
+          formHoldsIm && form.role !== 'ADMIN' && form.storeId === undefined
+            ? null
+            : (form.storeId ?? defaultStoreId ?? null);
         if (modalMode === 'add' || nextStoreId !== priorStoreId) {
           payload.storeId =
             form.role === 'ADMIN' && form.storeId === undefined && modalMode === 'add'
               ? undefined
-              : nextStoreId;
+              : formHoldsIm && form.role !== 'ADMIN' && form.storeId === undefined
+                ? null
+                : nextStoreId;
         }
       }
       const response = await fetch(editingId ? `/api/users/${editingId}` : '/api/users', {
@@ -454,6 +492,7 @@ function StaffRoster({
         stores={staffStores}
         multiStore={multiStore}
         storeSelectAdmin={isAdmin}
+        extraRolesEditable={isAdmin}
       />
 
       <ModalShell

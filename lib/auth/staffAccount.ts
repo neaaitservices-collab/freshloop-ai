@@ -1,6 +1,11 @@
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { positionByLabel, positionForRole } from '@/lib/utils/positions';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { isManager, isRoleName, roleAtOrAbove, type RoleName } from '@/lib/utils/roles';
+
+function actorIsManager(actor: AuthSessionUser): boolean {
+  return isManager(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER']);
+}
 
 export class StaffAccountError extends Error {
   constructor(
@@ -72,7 +77,7 @@ async function assertNotLastActiveOwner(db: StaffAccountDb, target: StaffRecord)
 export function assertMayEditStaff(actor: AuthSessionUser, target: StaffRecord): void {
   if (actor.id === target.id) return;
   if (actor.role === 'ADMIN') return;
-  if (!isManager(actor.role) || roleAtOrAbove(actor.role, target.role)) {
+  if (!actorIsManager(actor) || roleAtOrAbove(actor.role, target.role)) {
     throw new StaffAccountError(ROLE_CEILING, 403);
   }
 }
@@ -109,7 +114,7 @@ async function saveStaffProfileLocked(
 
   const isSelf = actor.id === current.id;
   assertMayEditStaff(actor, current);
-  if (!isSelf && !isManager(actor.role)) {
+  if (!isSelf && !actorIsManager(actor)) {
     throw new StaffAccountError('Forbidden — managers only.', 403);
   }
 
@@ -140,7 +145,7 @@ async function saveStaffProfileLocked(
     await assertNotLastActiveOwner(db, current);
     position = positionForRole(role).label;
   } else if (input.position && input.position.trim()) {
-    if (!isManager(actor.role)) {
+    if (!actorIsManager(actor)) {
       throw new StaffAccountError('Only a manager can change a position.', 403);
     }
     const assigned = positionByLabel(input.position);

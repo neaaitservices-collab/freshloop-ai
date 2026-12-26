@@ -15,6 +15,14 @@ import type {
   VarianceRecord,
 } from '@/lib/domains/suppliers/supplierActivity';
 import type { ActivityType, CreditReason, TimelineKind } from '@/lib/domains/suppliers/supplierActivityModel';
+import {
+  mergeSupplierRecordWhere,
+  resolveSupplierRecordOperationalScope,
+  storeIdForSupplierRecordWrite,
+  supplierRecordOperationalSql,
+  supplierRecordOperationalWhere,
+  supplierRecordStoreStamp,
+} from '@/lib/domains/stores/supplierRecordStoreScope';
 
 const activityInclude = {
   product: { select: { name: true } },
@@ -96,16 +104,27 @@ function asDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
+async function operationalStoreFilter() {
+  const scope = await resolveSupplierRecordOperationalScope();
+  return {
+    where: supplierRecordOperationalWhere(scope),
+    sql: supplierRecordOperationalSql(scope, 'price_variance_logs'),
+    qualitySql: supplierRecordOperationalSql(scope, 'supplier_quality_events'),
+  };
+}
+
 async function readVarianceRows(
   supplierId: string,
   cursor: TimelineCursor | null,
   limit: number
 ): Promise<VarianceRecord[]> {
+  const store = await operationalStoreFilter();
   const rows = !cursor
     ? await prisma.$queryRaw<VarianceSqlRow[]>`
         SELECT id, item_name, scanned_unit_cost, benchmark_cost, variance_pct, created_at
         FROM price_variance_logs
         WHERE supplier_id = ${supplierId}
+        ${store.sql}
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
       `
@@ -114,6 +133,7 @@ async function readVarianceRows(
         FROM price_variance_logs
         WHERE supplier_id = ${supplierId}
           AND ${olderThanCursor('priceVariance', cursor)}
+        ${store.sql}
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
       `;
@@ -132,11 +152,13 @@ async function readQualityRows(
   cursor: TimelineCursor | null,
   limit: number
 ): Promise<QualityRecord[]> {
+  const store = await operationalStoreFilter();
   const rows = !cursor
     ? await prisma.$queryRaw<QualitySqlRow[]>`
         SELECT id, event_type, item_name, created_at
         FROM supplier_quality_events
         WHERE supplier_id = ${supplierId}
+        ${store.qualitySql}
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
       `
@@ -145,6 +167,7 @@ async function readQualityRows(
         FROM supplier_quality_events
         WHERE supplier_id = ${supplierId}
           AND ${olderThanCursor('quality', cursor)}
+        ${store.qualitySql}
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}
       `;
@@ -173,12 +196,16 @@ export const supplierActivityDb: SupplierActivityDb = {
     return exists(prisma.product.findUnique({ where: { id: productId }, select: { id: true } }));
   },
   async listActivities({ supplierId, types, cursor, limit }) {
+    const store = await operationalStoreFilter();
     const rows = await prisma.supplierActivity.findMany({
-      where: {
-        supplierId,
-        ...(types ? { type: { in: types as SupplierActivityType[] } } : {}),
-        ...cursorWhere('activity', cursor),
-      },
+      where: mergeSupplierRecordWhere<Prisma.SupplierActivityWhereInput>(
+        {
+          supplierId,
+          ...(types ? { type: { in: types as SupplierActivityType[] } } : {}),
+          ...cursorWhere('activity', cursor),
+        },
+        store.where
+      ),
       include: activityInclude,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit,
@@ -192,19 +219,24 @@ export const supplierActivityDb: SupplierActivityDb = {
     return readQualityRows(supplierId, cursor, limit);
   },
   async openCredits(supplierId) {
+    const store = await operationalStoreFilter();
     const agg = await prisma.supplierActivity.aggregate({
-      where: {
-        supplierId,
-        type: 'CREDIT',
-        creditStatus: 'OPEN',
-        voidedAt: null,
-      },
+      where: mergeSupplierRecordWhere<Prisma.SupplierActivityWhereInput>(
+        {
+          supplierId,
+          type: 'CREDIT',
+          creditStatus: 'OPEN',
+          voidedAt: null,
+        },
+        store.where
+      ),
       _sum: { amount: true },
       _count: { _all: true },
     });
     return { total: agg._sum.amount ?? 0, count: agg._count._all };
   },
   async createActivity(input: ActivityWrite) {
+    const storeId = await storeIdForSupplierRecordWrite();
     const row = await prisma.supplierActivity.create({
       data: {
         supplierId: input.supplierId,
@@ -218,28 +250,34 @@ export const supplierActivityDb: SupplierActivityDb = {
         note: input.note,
         actorId: input.actorId,
         source: 'MANUAL' satisfies SupplierActivitySource,
+        ...supplierRecordStoreStamp(storeId),
       },
       include: activityInclude,
     });
     return mapActivity(row);
   },
   async findActivity(supplierId, activityId) {
+    const store = await operationalStoreFilter();
     const row = await prisma.supplierActivity.findFirst({
-      where: { id: activityId, supplierId },
+      where: mergeSupplierRecordWhere({ id: activityId, supplierId }, store.where),
       include: activityInclude,
     });
     return row ? mapActivity(row) : null;
   },
   async receiveCredit({ supplierId, activityId, resolvedAt }) {
+    const store = await operationalStoreFilter();
     const updated = await prisma.supplierActivity.updateMany({
-      where: {
-        id: activityId,
-        supplierId,
-        type: 'CREDIT',
-        source: 'MANUAL',
-        voidedAt: null,
-        creditStatus: 'OPEN',
-      },
+      where: mergeSupplierRecordWhere<Prisma.SupplierActivityWhereInput>(
+        {
+          id: activityId,
+          supplierId,
+          type: 'CREDIT',
+          source: 'MANUAL',
+          voidedAt: null,
+          creditStatus: 'OPEN',
+        },
+        store.where
+      ),
       data: { creditStatus: 'RECEIVED', resolvedAt },
     });
     const result = await finishConditionalUpdate(supplierId, activityId, updated.count);
@@ -252,21 +290,29 @@ export const supplierActivityDb: SupplierActivityDb = {
     return result;
   },
   async voidActivity({ supplierId, activityId, voidedAt, voidReason }) {
+    const store = await operationalStoreFilter();
     const updated = await prisma.supplierActivity.updateMany({
-      where: { id: activityId, supplierId, voidedAt: null },
+      where: mergeSupplierRecordWhere(
+        { id: activityId, supplierId, voidedAt: null },
+        store.where
+      ),
       data: { voidedAt, voidReason },
     });
     return finishConditionalUpdate(supplierId, activityId, updated.count);
   },
   async resolveActivity({ supplierId, activityId, resolvedAt }) {
+    const store = await operationalStoreFilter();
     const updated = await prisma.supplierActivity.updateMany({
-      where: {
-        id: activityId,
-        supplierId,
-        type: { not: 'CREDIT' },
-        voidedAt: null,
-        resolvedAt: null,
-      },
+      where: mergeSupplierRecordWhere<Prisma.SupplierActivityWhereInput>(
+        {
+          id: activityId,
+          supplierId,
+          type: { not: 'CREDIT' },
+          voidedAt: null,
+          resolvedAt: null,
+        },
+        store.where
+      ),
       data: { resolvedAt },
     });
     return finishConditionalUpdate(supplierId, activityId, updated.count);
@@ -282,16 +328,17 @@ async function finishConditionalUpdate(
   | { outcome: 'missing' }
   | { outcome: 'conflict' }
 > {
+  const store = await operationalStoreFilter();
   if (count > 0) {
     const row = await prisma.supplierActivity.findFirst({
-      where: { id: activityId, supplierId },
+      where: mergeSupplierRecordWhere({ id: activityId, supplierId }, store.where),
       include: activityInclude,
     });
     if (!row) return { outcome: 'missing' };
     return { outcome: 'updated', row: mapActivity(row) };
   }
   const owned = await prisma.supplierActivity.findFirst({
-    where: { id: activityId, supplierId },
+    where: mergeSupplierRecordWhere({ id: activityId, supplierId }, store.where),
     select: { id: true },
   });
   return owned ? { outcome: 'conflict' } : { outcome: 'missing' };

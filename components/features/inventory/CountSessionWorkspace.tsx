@@ -16,6 +16,8 @@ import {
 } from '@/lib/domains/inventory/countSessions/countQueue';
 import { YIELD_MEASURE_UNITS } from '@/lib/domains/receiving/units';
 import { canSubmitCountSession } from '@/lib/domains/inventory/countSessions/countSubmitAccess';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
+import { useRole } from '@/components/auth/RoleProvider';
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import { CountSessionReviewPanel } from '@/components/features/inventory/CountSessionReviewPanel';
 import { useDepartmentNames } from '@/hooks/use-department-options';
@@ -67,7 +69,11 @@ export function CountSessionWorkspace({
   role: RoleName;
   initialLocation?: string | null;
 }) {
-  const manager = canManageInventory(role);
+  const { activeUser } = useRole();
+  const extraRoles = activeUser?.extraRoles ?? [];
+  const manager =
+    canManageInventory(role) ||
+    hasAnyRole({ role, extraRoles }, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']);
   const departmentNames = useDepartmentNames();
   const scopeDepartmentLabel = useCallback(
     (code: string | null | undefined) => {
@@ -663,7 +669,7 @@ export function CountSessionWorkspace({
         </>
       ) : null}
 
-      {canSubmitCountSession({ role, status: session?.status, assignedToMe: session?.assignedToMe }) ? (
+      {canSubmitCountSession({ role, extraRoles, status: session?.status, assignedToMe: session?.assignedToMe }) ? (
         <Button type="button" variant="secondary" disabled={busy} onClick={() => void submitSession()}>
           Submit for review
         </Button>

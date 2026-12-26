@@ -117,6 +117,7 @@ export async function recordInvoicePriceChangeActivities(input: {
   packUnitCost: (post: ReceiptPost) => number;
   costBefore: Map<string, number>;
   priceChangeThresholdPct?: number;
+  storeId?: string | null;
 }): Promise<void> {
   const threshold = input.priceChangeThresholdPct ?? (await getPriceChangeThresholdPct());
   const baselines = baselineByCostMap.get(input.costBefore) ?? new Map<string, PreConfirmCostBaseline>();
@@ -148,6 +149,7 @@ export async function recordInvoicePriceChangeActivities(input: {
           oldCost: logOld,
           newCost: logNew,
           actorId: input.actorId,
+          ...(input.storeId?.trim() ? { storeId: input.storeId.trim() } : {}),
         },
       });
       await input.tx.$executeRaw`RELEASE SAVEPOINT record_invoice_price_change`;

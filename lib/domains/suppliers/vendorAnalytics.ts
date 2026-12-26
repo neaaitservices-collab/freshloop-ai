@@ -8,6 +8,11 @@ import {
   type PriceVarianceAlertRow,
   type VendorAnalyticsBundle,
 } from '@/lib/domains/suppliers/vendorAnalyticsTypes';
+import { supplierRecordStatsWhere } from '@/lib/domains/stores/supplierRecordStoreScope';
+import {
+  statsStoreWhere,
+  type StatsStoreScope,
+} from '@/lib/domains/stores/statsStoreScope';
 
 /** Printed supplier label. TODO: join spoilage by supplierId once products store it. */
 export function supplierNameKey(name: string | null | undefined): string {
@@ -60,6 +65,7 @@ export async function getVendorAnalyticsBundle(input: {
   lookbackDays: number;
   supplierId?: string | null;
   priceAlertThresholdPct?: number;
+  storeScope?: StatsStoreScope;
 }): Promise<VendorAnalyticsBundle> {
   const lookbackDays = Math.min(90, Math.max(7, Math.round(input.lookbackDays)));
   const thresholdPct = input.priceAlertThresholdPct ?? VENDOR_PRICE_ALERT_DEFAULT_PCT;
@@ -80,6 +86,8 @@ export async function getVendorAnalyticsBundle(input: {
   }
 
   const supplierIds = suppliers.map((s) => s.id);
+  const recordStoreFilter = supplierRecordStatsWhere(input.storeScope);
+  const ledgerStoreFilter = statsStoreWhere(input.storeScope);
 
   if (!vendorAnalyticsStoresReady()) {
     return {
@@ -104,6 +112,7 @@ export async function getVendorAnalyticsBundle(input: {
       where: {
         supplierId: { in: supplierIds },
         createdAt: { gte: periodStart, lte: periodEnd },
+        ...(recordStoreFilter ?? {}),
       },
       _count: { _all: true },
     }),
@@ -112,6 +121,7 @@ export async function getVendorAnalyticsBundle(input: {
       where: {
         supplierId: { in: supplierIds },
         createdAt: { gte: periodStart, lte: periodEnd },
+        ...(recordStoreFilter ?? {}),
       },
       _count: { _all: true },
     }),
@@ -120,6 +130,7 @@ export async function getVendorAnalyticsBundle(input: {
       where: {
         supplierId: { in: supplierIds },
         createdAt: { gte: periodStart, lte: periodEnd },
+        ...(recordStoreFilter ?? {}),
       },
       _count: { _all: true },
     }),
@@ -128,6 +139,7 @@ export async function getVendorAnalyticsBundle(input: {
       where: {
         supplierId: { in: supplierIds },
         createdAt: { gte: periodStart, lte: periodEnd },
+        ...(recordStoreFilter ?? {}),
       },
       _avg: { variancePct: true },
     }),
@@ -137,6 +149,7 @@ export async function getVendorAnalyticsBundle(input: {
         supplierId: { in: supplierIds },
         reason: 'NOT_RECEIVED',
         createdAt: { gte: periodStart, lte: periodEnd },
+        ...(recordStoreFilter ?? {}),
       },
       _count: { _all: true },
     }),
@@ -146,7 +159,11 @@ export async function getVendorAnalyticsBundle(input: {
       where: {
         transactionType: TransactionType.Waste,
         timestamp: { gte: periodStart, lte: periodEnd },
-        AND: [excludeVolumetricScrapFromStock(), excludeVolumetricScrapNotes()],
+        AND: [
+          excludeVolumetricScrapFromStock(),
+          excludeVolumetricScrapNotes(),
+          ...(ledgerStoreFilter ? [ledgerStoreFilter] : []),
+        ],
       },
       _count: { _all: true },
     }),
@@ -154,6 +171,7 @@ export async function getVendorAnalyticsBundle(input: {
       where: {
         supplierId: input.supplierId ? input.supplierId : { in: supplierIds },
         createdAt: { gte: periodStart, lte: periodEnd },
+        ...(recordStoreFilter ?? {}),
       },
       orderBy: { createdAt: 'desc' },
       take: 40,
@@ -171,6 +189,7 @@ export async function getVendorAnalyticsBundle(input: {
     where: {
       supplierId: { in: supplierIds },
       createdAt: { gte: periodStart, lte: periodEnd },
+      ...(recordStoreFilter ?? {}),
     },
     select: { id: true, supplierId: true },
   });

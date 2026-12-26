@@ -16,6 +16,7 @@ import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingPostStaff, requireReceivingStaff } from '@/lib/auth/guardRoute';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canPostReceiving } from '@/lib/utils/roles';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
 import {
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
     if (isInvoiceOcrReceiveRequest(body)) {
       const outcome = await receiveAcceptedInvoiceOcr({
         actorId: actor.id,
-        actorIsManager: canPostReceiving(actor.role),
+        actorIsManager: canPostReceiving(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']),
         body,
       });
       if (!outcome.ok) {

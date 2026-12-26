@@ -62,6 +62,7 @@ import {
 } from '@/lib/domains/receiving/pendingInvoiceQueue';
 import { useRole } from '@/components/auth/RoleProvider';
 import { canPostReceiving } from '@/lib/utils/roles';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 
 export function ReceiveScreen({
   initial,
@@ -73,7 +74,11 @@ export function ReceiveScreen({
   initialSuppliers?: SupplierRecord[];
 }) {
   const { activeUser } = useRole();
-  const canPost = Boolean(activeUser && canPostReceiving(activeUser.role));
+  const canPost = Boolean(
+    activeUser &&
+      (canPostReceiving(activeUser.role) ||
+        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+  );
   const pageScanActive = Boolean(openScan?.pageScan);
   const scanInProgress = pageScanActive && openScan?.pageScan?.scanStatus === 'scanning';
   const restoredLogs = openScan && !pageScanActive ? restoredScanLogs(openScan) : [];

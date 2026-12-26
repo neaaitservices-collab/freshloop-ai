@@ -9,9 +9,14 @@ import {
   buildPriceVarianceDraft,
   type PriceVarianceDraft,
 } from '@/lib/domains/suppliers/priceVariance';
+import { supplierRecordStoreStamp } from '@/lib/domains/stores/supplierRecordStoreScope';
 
-export async function persistPriceVarianceDrafts(rows: PriceVarianceDraft[]): Promise<number> {
+export async function persistPriceVarianceDrafts(
+  rows: PriceVarianceDraft[],
+  storeId?: string | null
+): Promise<number> {
   if (rows.length === 0) return 0;
+  const stamp = supplierRecordStoreStamp(storeId);
   const data = rows.map((row) => ({
     supplierId: row.supplierId,
     productId: row.productId,
@@ -22,6 +27,7 @@ export async function persistPriceVarianceDrafts(rows: PriceVarianceDraft[]): Pr
     variancePct: row.variancePct,
     thresholdPct: row.thresholdPct,
     source: row.source,
+    ...stamp,
   }));
   const created = await prisma.priceVarianceLog.createMany({ data });
   const qualityEvents: Prisma.SupplierQualityEventCreateManyInput[] = rows.map((row) => ({
@@ -35,6 +41,7 @@ export async function persistPriceVarianceDrafts(rows: PriceVarianceDraft[]): Pr
       thresholdPct: row.thresholdPct,
       source: row.source,
     },
+    ...stamp,
   }));
   if (qualityEvents.length > 0) {
     await prisma.supplierQualityEvent.createMany({ data: qualityEvents });
@@ -55,9 +62,11 @@ export async function recordOcrScanAnalytics(input: {
     needs_manual_review?: boolean;
   }>;
   analyticsThresholdPct: number;
+  storeId?: string | null;
 }): Promise<void> {
   const drafts: PriceVarianceDraft[] = [];
   const qualityEvents: Prisma.SupplierQualityEventCreateManyInput[] = [];
+  const stamp = supplierRecordStoreStamp(input.storeId);
 
   for (const line of input.lines) {
     if (line.historical_avg_cost != null && line.historical_avg_cost > 0) {
@@ -85,6 +94,7 @@ export async function recordOcrScanAnalytics(input: {
         metadata: {
           lineConfidence: line.line_confidence ?? null,
         },
+        ...stamp,
       });
     }
 
@@ -95,6 +105,7 @@ export async function recordOcrScanAnalytics(input: {
         vendorInvoiceId: input.vendorInvoiceId ?? null,
         itemName: line.item_name,
         metadata: { unitCost: line.unit_cost },
+        ...stamp,
       });
     }
   }
@@ -102,7 +113,7 @@ export async function recordOcrScanAnalytics(input: {
   if (qualityEvents.length > 0) {
     await prisma.supplierQualityEvent.createMany({ data: qualityEvents });
   }
-  await persistPriceVarianceDrafts(drafts);
+  await persistPriceVarianceDrafts(drafts, input.storeId);
 }
 
 /**
@@ -118,6 +129,7 @@ export async function recordOcrCommitAnalytics(
       await tx.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
       const drafts: PriceVarianceDraft[] = [];
       const qualityEvents: Prisma.SupplierQualityEventCreateManyInput[] = [];
+      const stamp = supplierRecordStoreStamp(input.storeId);
       for (const line of input.lines) {
         if (line.historical_avg_cost != null && line.historical_avg_cost > 0) {
           const draft =
@@ -141,6 +153,7 @@ export async function recordOcrCommitAnalytics(
             vendorInvoiceId: input.vendorInvoiceId ?? null,
             itemName: line.item_name,
             metadata: { lineConfidence: line.line_confidence ?? null },
+            ...stamp,
           });
         }
         if (!line.product_id) {
@@ -150,6 +163,7 @@ export async function recordOcrCommitAnalytics(
             vendorInvoiceId: input.vendorInvoiceId ?? null,
             itemName: line.item_name,
             metadata: { unitCost: line.unit_cost },
+            ...stamp,
           });
         }
       }
@@ -168,6 +182,7 @@ export async function recordOcrCommitAnalytics(
             variancePct: row.variancePct,
             thresholdPct: row.thresholdPct,
             source: row.source,
+            ...stamp,
           })),
         });
       }
@@ -184,6 +199,7 @@ export async function recordReceivingDispositionAnalytics(input: {
   supplierId: string | null;
   itemName: string;
   reason: string;
+  storeId?: string | null;
 }): Promise<void> {
   if (input.reason !== 'NOT_RECEIVED' || !input.supplierId) return;
   await prisma.supplierQualityEvent.create({
@@ -192,6 +208,7 @@ export async function recordReceivingDispositionAnalytics(input: {
       eventType: SUPPLIER_QUALITY_EVENT.NOT_RECEIVED,
       receivingDispositionId: input.dispositionId,
       itemName: input.itemName,
+      ...supplierRecordStoreStamp(input.storeId),
     },
   });
 }

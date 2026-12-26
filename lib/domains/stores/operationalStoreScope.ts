@@ -2,6 +2,7 @@ import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db/prisma';
 import { getSessionUser } from '@/lib/auth/session';
+import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import type { RoleName } from '@/lib/utils/roles';
 import { getDefaultStoreId, resolveActiveStore, type StoreSummary } from '@/lib/domains/stores/activeStore';
 import {
@@ -18,11 +19,23 @@ export type OperationalStoreScope = {
 
 export type ResolveOperationalStoreInput = {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   staffStoreId: string | null;
   activeStoreId: string | null;
   knownStores: readonly StoreSummary[];
   defaultStoreId: string;
 };
+
+function holdsInventoryManagerForStoreSwitch(input: {
+  role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
+}): boolean {
+  if (input.role === 'ADMIN') return false;
+  return (
+    input.role === 'INVENTORY_MANAGER' ||
+    (input.extraRoles ?? []).includes('INVENTORY_MANAGER')
+  );
+}
 
 export function resolveOperationalStore(input: ResolveOperationalStoreInput): OperationalStoreScope {
   const known = input.knownStores;
@@ -45,7 +58,15 @@ export function resolveOperationalStore(input: ResolveOperationalStoreInput): Op
       : null;
 
   let storeId: string;
-  if (input.role !== 'ADMIN') {
+  if (
+    holdsInventoryManagerForStoreSwitch(input) &&
+    staffValid === null &&
+    multiStore &&
+    input.activeStoreId &&
+    knownIds.has(input.activeStoreId.trim())
+  ) {
+    storeId = input.activeStoreId.trim();
+  } else if (input.role !== 'ADMIN') {
     storeId = staffValid ?? defaultStoreId;
   } else {
     const activeValid =
@@ -84,6 +105,23 @@ async function loadKnownStores(): Promise<{ stores: StoreSummary[]; defaultStore
   return { stores, defaultStoreId };
 }
 
+type OperationalScopeTestAuth = () => Promise<AuthSessionUser | null>;
+
+function operationalScopeTestAuth(): OperationalScopeTestAuth | null {
+  if (process.env.NODE_ENV === 'production') return null;
+  const hook = (
+    globalThis as { __freshloopOperationalScopeTestAuth?: OperationalScopeTestAuth | null }
+  ).__freshloopOperationalScopeTestAuth;
+  return typeof hook === 'function' ? hook : null;
+}
+
+function operationalScopeTestCookie(): string | null | undefined {
+  if (process.env.NODE_ENV === 'production') return undefined;
+  const bag = globalThis as { __freshloopActiveStoreCookieTest?: string | null };
+  if (!('__freshloopActiveStoreCookieTest' in bag)) return undefined;
+  return bag.__freshloopActiveStoreCookieTest ?? null;
+}
+
 async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStoreScope> {
   const { stores, defaultStoreId } = await loadKnownStores();
   if (!defaultStoreId) {
@@ -97,7 +135,8 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
 
   let sessionUser: Awaited<ReturnType<typeof getSessionUser>> = null;
   try {
-    sessionUser = await getSessionUser();
+    const hooked = operationalScopeTestAuth();
+    sessionUser = hooked ? await hooked() : await getSessionUser();
   } catch {
     sessionUser = null;
   }
@@ -123,14 +162,21 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
   }
 
   let cookieStoreId: string | null = null;
-  try {
-    const jar = await cookies();
-    cookieStoreId = readActiveStoreCookieValue(undefined, (name) => jar.get(name)?.value);
-  } catch {
-    cookieStoreId = null;
+  const testCookie = operationalScopeTestCookie();
+  if (testCookie !== undefined) {
+    cookieStoreId = testCookie;
+  } else {
+    try {
+      const jar = await cookies();
+      cookieStoreId = readActiveStoreCookieValue(undefined, (name) => jar.get(name)?.value);
+    } catch {
+      cookieStoreId = null;
+    }
   }
+  const extraRoles = sessionUser.extraRoles ?? [];
   const activeStoreId = resolveActiveStore({
     role: sessionUser.role,
+    extraRoles,
     staffStoreId,
     cookieStoreId,
     paramStoreId: null,
@@ -139,6 +185,7 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
 
   return resolveOperationalStore({
     role: sessionUser.role,
+    extraRoles,
     staffStoreId,
     activeStoreId,
     knownStores: stores,

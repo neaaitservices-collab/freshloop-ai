@@ -7,12 +7,17 @@ import { CSV_COLUMN_MAP_PREFIX } from '@/lib/domains/inventory/csvSalesParse';
 import { recordProductSale, resolveSaleLocation } from '@/lib/domains/inventory/recordSale';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import {
-  posSaleIdempotencyKey,
   SalePayloadConflictError,
   SaleReplayUnavailableError,
   webhookReplayDecision,
   type WebhookExpectedLine,
 } from '@/lib/domains/inventory/saleIdempotency';
+import {
+  posWebhookIdempotencyKey,
+  posWebhookLockKey,
+  posWebhookReplayWhere,
+  resolvePosWebhookStore,
+} from '@/lib/domains/pos/posWebhookStore';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { posWebhookBodySchema } from '@/lib/security/schemas/posWebhook';
@@ -46,19 +51,24 @@ export async function POST(req: NextRequest) {
 
   let externalRef = '';
   let expected: WebhookExpectedLine[] = [];
+  let webhookStoreId: string | undefined;
+  let webhookStoreScope: Awaited<ReturnType<typeof resolvePosWebhookStore>>['storeScope'];
   try {
     const body = await parseJsonBody(req, posWebhookBodySchema);
     externalRef = body.externalRef;
     const lines = body.lines;
+    const webhookStore = await resolvePosWebhookStore(prisma, body.storeId);
+    webhookStoreId = webhookStore.storeId;
+    webhookStoreScope = webhookStore.storeScope;
 
     const outcome = await prisma.$transaction(
       async (db) => {
-        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${externalRef}))`;
+        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${posWebhookLockKey(externalRef, webhookStoreId)}))`;
         expected = await expectedWebhookLines(db, lines, externalRef);
-        const saleKey = posSaleIdempotencyKey(externalRef);
+        const saleKey = posWebhookIdempotencyKey(externalRef, webhookStoreId);
         const existingKey = await db.ledgerIdempotencyKey.findUnique({ where: { key: saleKey } });
         const existingRows = await db.inventoryTransaction.findMany({
-          where: { referenceId: externalRef },
+          where: posWebhookReplayWhere(externalRef, webhookStoreScope),
           orderBy: { timestamp: 'asc' },
         });
         if (existingKey || existingRows.length > 0) {
@@ -77,6 +87,7 @@ export async function POST(req: NextRequest) {
                 staffId: POS_WEBHOOK_ACTOR,
                 quantitySold: line.quantity,
                 db,
+                ...(webhookStoreId ? { storeId: webhookStoreId } : {}),
               })
             );
             continue;
@@ -91,6 +102,7 @@ export async function POST(req: NextRequest) {
               referenceId: externalRef,
               allowNegativeStock: true,
               db,
+              ...(webhookStoreId ? { storeId: webhookStoreId } : {}),
             })
           );
         }
@@ -112,7 +124,7 @@ export async function POST(req: NextRequest) {
     let error = caught;
     if (externalRef && isLedgerIdempotencyConflict(caught)) {
       const results = await prisma.inventoryTransaction.findMany({
-        where: { referenceId: externalRef },
+        where: posWebhookReplayWhere(externalRef, webhookStoreScope),
         orderBy: { timestamp: 'asc' },
       });
       const decision = webhookReplayDecision(results, expected);

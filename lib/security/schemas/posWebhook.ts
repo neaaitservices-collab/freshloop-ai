@@ -29,6 +29,7 @@ export const posWebhookBodySchema = z
       .trim()
       .min(1, 'externalRef is required.')
       .max(128),
+    storeId: z.string().trim().min(1).max(128).optional(),
     lines: z.array(posWebhookLineSchema).min(1, 'lines array is required.').max(500),
   })
   .strict();

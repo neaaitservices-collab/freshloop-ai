@@ -249,6 +249,7 @@ export async function createLotOnReceive(
     receiveTransactionId?: string | null;
     skipLock?: boolean;
     priorOnHand?: number;
+    storeId?: string | null;
   }
 ) {
   const qty = Number(Math.abs(input.qty).toFixed(4));
@@ -264,7 +265,8 @@ export async function createLotOnReceive(
       : qty;
   return tx.inventoryLot.create({
     data: {
-      storeId: (await storeIdForWrite()) ?? undefined,
+      storeId:
+        input.storeId !== undefined ? input.storeId : ((await storeIdForWrite()) ?? undefined),
       productId: input.productId,
       location: input.location,
       qtyRemaining,

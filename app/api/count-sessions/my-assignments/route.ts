@@ -12,6 +12,7 @@ export async function GET() {
     const sessions = await listAssignedDraftSessions({
       actorId: actor.id,
       role: actor.role,
+      extraRoles: actor.extraRoles ?? [],
     });
     return NextResponse.json({ success: true, sessions });
   } catch (error) {

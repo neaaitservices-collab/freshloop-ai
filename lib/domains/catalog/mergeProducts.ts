@@ -9,6 +9,7 @@ import {
   type prisma as prismaClient,
 } from '@/lib/domains/inventory/ledger';
 import { readLocationOnHand } from '@/lib/domains/inventory/lots';
+import { catalogMergeUnitCostForStore } from '@/lib/domains/inventory/storeMovingAverageCost';
 import { listStoresForCatalogWrite } from '@/lib/domains/stores/operationalAdminStoreScope';
 import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { isIndexedAutoPriceChange } from '@/lib/domains/catalog/supplierActivityMergeDedupe';
@@ -160,6 +161,7 @@ export async function executeCatalogProductPairMerge(
             type: true,
             source: true,
             note: true,
+            storeId: true,
           },
         });
         let movedCount = 0;
@@ -173,6 +175,7 @@ export async function executeCatalogProductPairMerge(
                 type: 'PRICE_CHANGE',
                 source: 'AUTO',
                 note: null,
+                storeId: row.storeId,
               },
               select: { id: true },
             });
@@ -455,6 +458,16 @@ export async function executeCatalogProductPairMerge(
         const qty = await readScopedLocationOnHand(tx, source.id, location, scope);
         if (!(qty > 0.0001)) continue;
 
+        const sourceCost = await tx.product.findUnique({
+          where: { id: source.id },
+          select: { standardCost: true },
+        });
+        const storeUnitCost = await catalogMergeUnitCostForStore(
+          source.id,
+          sourceCost?.standardCost ?? null,
+          scope,
+          tx
+        );
         await transferOnHandForCatalogMerge(tx, {
           staffId,
           sourceProductId: source.id,
@@ -463,7 +476,7 @@ export async function executeCatalogProductPairMerge(
           primaryName,
           location,
           qty,
-          unitCost,
+          unitCost: storeUnitCost,
           referenceId,
           storeScope: scope,
           storeId,

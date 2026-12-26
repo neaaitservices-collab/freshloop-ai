@@ -6,6 +6,7 @@ import { prisma } from '@/lib/domains/inventory/ledger';
 import { verifyPasswordConstantTime } from '@/lib/auth/password';
 import { loadStaffAuthRow } from '@/lib/auth/loadStaffAuth';
 import { getStaffHourlyRate } from '@/lib/auth/staffHourlyRate';
+import { sanitizeExtraRoles } from '@/lib/auth/effectiveRoles';
 import { sessionClaimsFromLookup, staffRowIfPasswordAccepted } from '@/lib/auth/staffSnapshot';
 import { isRoleName } from '@/lib/utils/roles';
 import { checkRateLimit, isOverRateLimit } from '@/lib/security/rateLimit';
@@ -16,6 +17,7 @@ function revokedToken(token: JWT): JWT {
     id: undefined,
     sub: undefined,
     role: undefined,
+    extraRoles: undefined,
     position: undefined,
     hourlyRate: undefined,
     name: undefined,
@@ -32,7 +34,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user }) {
       const next = authConfig.callbacks.jwt({ token, user });
       // Login just loaded this row in `authorize`. Later requests re-read staff_users.
-      if (user) return next;
+      if (user) {
+        const loginRole = typeof user.role === 'string' && isRoleName(user.role) ? user.role : null;
+        next.extraRoles = loginRole
+          ? sanitizeExtraRoles(loginRole, user.extraRoles ?? [])
+          : [];
+        return next;
+      }
 
       const userId =
         (typeof next.id === 'string' && next.id) ||
@@ -57,6 +65,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         next.id = claims.user.id;
         next.sub = claims.user.id;
         next.role = claims.user.role;
+        next.extraRoles = claims.user.extraRoles ?? [];
         next.position = claims.user.position;
         next.hourlyRate = claims.user.hourlyRate;
         next.name = claims.user.name;
@@ -80,6 +89,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (session.user) {
         session.user.id = token.id;
         session.user.role = role;
+        session.user.extraRoles = sanitizeExtraRoles(role, token.extraRoles ?? []);
         session.user.position = typeof token.position === 'string' ? token.position : '';
         session.user.email = typeof token.email === 'string' ? token.email : session.user.email;
         session.user.name = typeof token.name === 'string' ? token.name : session.user.name;
@@ -112,6 +122,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             name: true,
             email: true,
             role: true,
+            extraRoles: true,
             position: true,
             passwordHash: true,
             credentialVersion: true,
@@ -134,6 +145,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             name: user.name,
             email: user.email,
             role: user.role,
+            extraRoles: user.extraRoles,
             position: user.position,
             hourlyRate: null,
             passwordHash: user.passwordHash,
@@ -151,6 +163,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           name: user.name,
           email: user.email,
           role: user.role,
+          extraRoles: sanitizeExtraRoles(user.role, user.extraRoles ?? []),
           position: user.position,
           hourlyRate,
           credentialVersion: user.credentialVersion,

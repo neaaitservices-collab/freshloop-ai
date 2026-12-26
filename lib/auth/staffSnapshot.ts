@@ -1,3 +1,4 @@
+import { sanitizeExtraRoles } from '@/lib/auth/effectiveRoles';
 import type { RoleName } from '@/lib/utils/roles';
 import { isRoleName } from '@/lib/utils/roles';
 
@@ -8,6 +9,7 @@ export type AuthSessionUser = {
   role: RoleName;
   position: string;
   hourlyRate: number | null;
+  extraRoles?: RoleName[];
 };
 
 /** Columns required to decide whether a signed JWT still belongs to a staff user. */
@@ -23,6 +25,7 @@ export type StaffAuthRow = {
   credentialVersion: number;
   /** Set when an owner deactivates the account. Non-null is revoked. */
   deactivatedAt: Date | null;
+  extraRoles?: readonly string[] | null;
 };
 
 export type StaffLookup =
@@ -56,6 +59,7 @@ export function staffUserFromRow(row: StaffAuthRow | null): AuthSessionUser | nu
     role: row.role,
     position: row.position ?? '',
     hourlyRate: hourlyRateOrNull(row.hourlyRate),
+    extraRoles: sanitizeExtraRoles(row.role, row.extraRoles ?? []),
   };
 }
 

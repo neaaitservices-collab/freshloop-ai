@@ -54,6 +54,7 @@ import {
   assertCountSessionAccess,
   validateAssignedStaffIds,
 } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 
 const lineInclude = {
@@ -271,11 +272,19 @@ export async function createCountSession(input: {
 
 export async function listCountSessions(
   limit = 40,
-  viewer?: { actorId: string; role: RoleName }
+  viewer?: { actorId: string; role: RoleName; extraRoles?: readonly RoleName[] | null }
 ): Promise<CountSessionSummary[]> {
   const storeId = await countStoreIdForRequest();
   const staffFilter =
-    viewer && !canManageInventory(viewer.role)
+    viewer &&
+    !(
+      canManageInventory(viewer.role) ||
+      hasAnyRole({ role: viewer.role, extraRoles: viewer.extraRoles }, [
+        'ADMIN',
+        'STORE_MANAGER',
+        'INVENTORY_MANAGER',
+      ])
+    )
       ? {
           status: 'DRAFT' as const,
           assignedStaffIds: { has: viewer.actorId },

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Package, PlayCircle, CheckCircle2, Send, Ban } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { MANAGER_ROLES } from '@/lib/auth/permissions';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { notifyInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
@@ -47,7 +48,9 @@ export function ProductionBatchKitchenSection({
   className,
 }: ProductionBatchKitchenSectionProps) {
   const { activeUser } = useRole();
-  const canVoidBatch = activeUser != null && MANAGER_ROLES.includes(activeUser.role);
+  const canVoidBatch =
+    activeUser != null &&
+    (MANAGER_ROLES.includes(activeUser.role) || hasAnyRole(activeUser, MANAGER_ROLES));
   const recipes = useMemo(
     () => (manufacturingCatalog ?? []).filter((r) => !r.readOnly && !r.fallback),
     [manufacturingCatalog]

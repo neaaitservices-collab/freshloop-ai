@@ -24,6 +24,7 @@ import {
 } from '@/lib/domains/inventory/lots';
 import { planTransferLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
+import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import {
   computeWastePct,
@@ -350,7 +351,8 @@ const MAC_TIME_ORDER = [{ timestamp: 'asc' as const }, { id: 'asc' as const }];
  */
 export async function getMovingAverageCost(
   productId: string,
-  client: Prisma.TransactionClient | PrismaClient = prisma
+  client: Prisma.TransactionClient | PrismaClient = prisma,
+  storeScope?: OperationalStoreScope
 ): Promise<number> {
   if (!productId || typeof productId !== 'string' || !productId.trim()) {
     throw new InventoryLedgerError(
@@ -361,16 +363,29 @@ export async function getMovingAverageCost(
   }
 
   const normalizedProductId = productId.trim();
+  const storeFilter = storeScope?.multiStore ? operationalStoreWhere(storeScope) : undefined;
 
   try {
     // Fetch historical reception logs for this product
     const receiveLogs = await client.inventoryTransaction.findMany({
-      where: {
-        productId: normalizedProductId,
-        transactionType: TransactionType.Receive,
-        qtyChange: { gt: 0 },
-        ...excludeCatalogMergeFromMacReceive(),
-      },
+      where: storeFilter
+        ? {
+            AND: [
+              {
+                productId: normalizedProductId,
+                transactionType: TransactionType.Receive,
+                qtyChange: { gt: 0 },
+                ...excludeCatalogMergeFromMacReceive(),
+              },
+              storeFilter,
+            ],
+          }
+        : {
+            productId: normalizedProductId,
+            transactionType: TransactionType.Receive,
+            qtyChange: { gt: 0 },
+            ...excludeCatalogMergeFromMacReceive(),
+          },
       select: {
         qtyChange: true,
         unitCostAtTime: true,
@@ -383,11 +398,22 @@ export async function getMovingAverageCost(
 
     // Secondary check: positive inflows from Kitchen Manufacturing / Rescue batches
     const positiveInflows = await client.inventoryTransaction.findMany({
-      where: {
-        productId: normalizedProductId,
-        qtyChange: { gt: 0 },
-        unitCostAtTime: { gt: 0 },
-      },
+      where: storeFilter
+        ? {
+            AND: [
+              {
+                productId: normalizedProductId,
+                qtyChange: { gt: 0 },
+                unitCostAtTime: { gt: 0 },
+              },
+              storeFilter,
+            ],
+          }
+        : {
+            productId: normalizedProductId,
+            qtyChange: { gt: 0 },
+            unitCostAtTime: { gt: 0 },
+          },
       select: {
         qtyChange: true,
         unitCostAtTime: true,
@@ -455,20 +481,34 @@ function macByProduct(
 export async function getMovingAverageCostMap(
   productIds: string[],
   client: Prisma.TransactionClient | PrismaClient = prisma,
-  options?: MovingAverageCostMapOptions
+  options?: MovingAverageCostMapOptions,
+  storeScope?: OperationalStoreScope
 ): Promise<Map<string, number>> {
   const ids = [...new Set(productIds.map((id) => id.trim()).filter(Boolean))];
   const result = new Map<string, number>();
   if (ids.length === 0) return result;
 
   const includeInflows = options?.includePositiveInflowFallback === true;
+  const storeFilter = storeScope?.multiStore ? operationalStoreWhere(storeScope) : undefined;
   const receiveLogs = await client.inventoryTransaction.findMany({
-    where: {
-      productId: { in: ids },
-      transactionType: TransactionType.Receive,
-      qtyChange: { gt: 0 },
-      ...excludeCatalogMergeFromMacReceive(),
-    },
+    where: storeFilter
+      ? {
+          AND: [
+            {
+              productId: { in: ids },
+              transactionType: TransactionType.Receive,
+              qtyChange: { gt: 0 },
+              ...excludeCatalogMergeFromMacReceive(),
+            },
+            storeFilter,
+          ],
+        }
+      : {
+          productId: { in: ids },
+          transactionType: TransactionType.Receive,
+          qtyChange: { gt: 0 },
+          ...excludeCatalogMergeFromMacReceive(),
+        },
     select: {
       productId: true,
       qtyChange: true,
@@ -484,11 +524,22 @@ export async function getMovingAverageCostMap(
   let missing = ids.filter((id) => !result.has(id));
   if (includeInflows && missing.length > 0) {
     const inflows = await client.inventoryTransaction.findMany({
-      where: {
-        productId: { in: missing },
-        qtyChange: { gt: 0 },
-        unitCostAtTime: { gt: 0 },
-      },
+      where: storeFilter
+        ? {
+            AND: [
+              {
+                productId: { in: missing },
+                qtyChange: { gt: 0 },
+                unitCostAtTime: { gt: 0 },
+              },
+              storeFilter,
+            ],
+          }
+        : {
+            productId: { in: missing },
+            qtyChange: { gt: 0 },
+            unitCostAtTime: { gt: 0 },
+          },
       select: {
         productId: true,
         qtyChange: true,
@@ -601,6 +652,8 @@ export async function executeBundleSale(
     const allowNegative = options?.allowNegativeStock === true;
     const bundleGrossRevenue = Number((bundle.bundlePrice * quantitySold).toFixed(2));
 
+    const bundleWriteCtx = await resolveOperationalWriteStoreContext(options?.storeId);
+
     // 2. Pre-calculate Moving Average Cost (MAC) & optionally verify stock for each component
     const componentPlans: Array<{
       productId: string;
@@ -616,7 +669,11 @@ export async function executeBundleSale(
     for (const bundleItem of bundle.items) {
       const qtyToDeduct = Number((bundleItem.quantity * quantitySold).toFixed(4));
 
-      const unitCostAtTime = await getMovingAverageCost(bundleItem.productId, client);
+      const unitCostAtTime = await getMovingAverageCost(
+        bundleItem.productId,
+        client,
+        bundleWriteCtx.storeScope
+      );
       const lineCogs = Number((qtyToDeduct * unitCostAtTime).toFixed(4));
 
       componentPlans.push({
@@ -676,8 +733,6 @@ export async function executeBundleSale(
       });
       if (prior) return claimReplay();
     }
-
-    const bundleWriteCtx = await resolveOperationalWriteStoreContext(options?.storeId);
 
     const writeBundle = async (tx: Prisma.TransactionClient) => {
       if (options?.idempotencyKey) {
@@ -1123,6 +1178,7 @@ export async function transferOnHandForCatalogMerge(
       receiveReferenceId: input.referenceId,
       receiveTransactionId: outTx.id,
       skipLock: true,
+      storeId: stampStoreId,
     });
     if (input.storeScope?.multiStore && stampStoreId && createdLot.storeId !== stampStoreId) {
       await tx.inventoryLot.update({

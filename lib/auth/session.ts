@@ -7,6 +7,7 @@ import {
   type AuthSessionUser,
   type StaffAuthRow,
 } from '@/lib/auth/staffSnapshot';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import type { RoleName } from '@/lib/utils/roles';
 
 export type { AuthSessionUser };
@@ -90,7 +91,7 @@ export async function requireRoles(
   deps?: SessionDeps
 ): Promise<AuthSessionUser> {
   const user = await requireSessionUser(deps);
-  if (!allowed.includes(user.role)) {
+  if (!hasAnyRole(user, allowed)) {
     throw new AuthError('Forbidden — your role cannot perform this action.', 403);
   }
   return user;

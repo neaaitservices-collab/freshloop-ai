@@ -51,11 +51,23 @@ export async function getDefaultStoreId(db: StoreLookup): Promise<string | null>
 
 export type ResolveActiveStoreInput = {
   role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
   staffStoreId: string | null;
   cookieStoreId: string | null;
   paramStoreId: string | null;
   knownStores: readonly StoreSummary[];
 };
+
+function holdsInventoryManagerForStoreSwitch(input: {
+  role: RoleName;
+  extraRoles?: readonly RoleName[] | null;
+}): boolean {
+  if (input.role === 'ADMIN') return false;
+  return (
+    input.role === 'INVENTORY_MANAGER' ||
+    (input.extraRoles ?? []).includes('INVENTORY_MANAGER')
+  );
+}
 
 export function resolveActiveStore(input: ResolveActiveStoreInput): string | null {
   const knownIds = new Set(input.knownStores.map((s) => s.id));
@@ -69,6 +81,15 @@ export function resolveActiveStore(input: ResolveActiveStoreInput): string | nul
   const staffValid = isKnownStoreId(input.staffStoreId, knownIds)
     ? input.staffStoreId!.trim()
     : null;
+
+  if (
+    holdsInventoryManagerForStoreSwitch(input) &&
+    staffValid === null &&
+    input.knownStores.length >= 2 &&
+    isKnownStoreId(input.cookieStoreId, knownIds)
+  ) {
+    return input.cookieStoreId!.trim();
+  }
 
   if (input.role !== 'ADMIN') {
     return staffValid ?? defaultId;
@@ -143,6 +164,7 @@ async function resolveActiveStoreForRequestImpl(): Promise<ActiveStoreContext> {
 
   const storeId = resolveActiveStore({
     role: sessionUser.role,
+    extraRoles: sessionUser.extraRoles ?? [],
     staffStoreId,
     cookieStoreId,
     paramStoreId,

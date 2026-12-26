@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { CountDueBadge } from '@/components/features/inventory/CountDueBadge';
 import { RequestDatedCountForm } from '@/components/features/inventory/RequestDatedCountForm';
 import { canStartCountSession } from '@/lib/domains/auth/roleVisibility';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountRequestSummary } from '@/lib/domains/inventory/countSessions/countRequests';
 import {
@@ -95,9 +96,17 @@ function assigneeSummary(
 export default function InventoryCountsPage() {
   const router = useRouter();
   const { activeUser } = useRole();
-  const manager = Boolean(activeUser && canManageInventory(activeUser.role));
+  const manager = Boolean(
+    activeUser &&
+      (canManageInventory(activeUser.role) ||
+        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+  );
   const floorStaff = activeUser?.role === 'FLOOR_STAFF';
-  const canStartCount = Boolean(activeUser && canStartCountSession(activeUser.role));
+  const canStartCount = Boolean(
+    activeUser &&
+      (canStartCountSession(activeUser.role) ||
+        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+  );
   const todayYmd = useMemo(() => torontoToday(), []);
   const [sessions, setSessions] = useState<CountSessionSummary[]>([]);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);

@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { rememberLedgerRead, type LedgerReadOptions } from '@/lib/domains/inventory/ledgerCache';
-import type { StaffUser } from '@/lib/utils/roles';
+import { sanitizeExtraRoles } from '@/lib/auth/effectiveRoles';
+import { isRoleName, type StaffUser } from '@/lib/utils/roles';
 
 const STAFF_DIRECTORY_MS = 30_000;
 const staffDirectoryCache = new Map<
@@ -32,17 +33,22 @@ async function loadStaffDirectory(includeInactive: boolean): Promise<StaffUser[]
       role: true,
       hourlyRate: true,
       deactivatedAt: true,
+      extraRoles: true,
     },
   });
-  return users.map((u) => ({
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    position: u.position,
-    role: u.role as StaffUser['role'],
-    hourlyRate: normalizeHourlyRate(u.hourlyRate),
-    deactivatedAt: u.deactivatedAt ? u.deactivatedAt.toISOString() : null,
-  }));
+  return users.map((u) => {
+    const role = u.role as StaffUser['role'];
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      position: u.position,
+      role,
+      hourlyRate: normalizeHourlyRate(u.hourlyRate),
+      deactivatedAt: u.deactivatedAt ? u.deactivatedAt.toISOString() : null,
+      extraRoles: isRoleName(role) ? sanitizeExtraRoles(role, u.extraRoles ?? []) : [],
+    };
+  });
 }
 
 /** Manager staff roster (single Prisma round-trip, short TTL). */

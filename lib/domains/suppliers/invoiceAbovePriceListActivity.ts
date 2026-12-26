@@ -17,6 +17,7 @@ export async function recordAbovePriceListActivities(input: {
   posts: ReceiptPost[];
   packUnitCost: (post: ReceiptPost) => number;
   lineQty: (post: ReceiptPost) => number;
+  storeId?: string | null;
 }): Promise<void> {
   const listLines = await loadActivePriceListLines(input.tx, input.supplierId);
   if (listLines.length === 0) return;
@@ -80,6 +81,7 @@ export async function recordAbovePriceListActivities(input: {
         amount: alert.overcharge,
         note: ABOVE_PRICE_LIST_NOTE,
         actorId: input.actorId,
+        ...(input.storeId?.trim() ? { storeId: input.storeId.trim() } : {}),
       },
     });
   }

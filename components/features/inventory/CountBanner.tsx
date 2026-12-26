@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRole } from '@/components/auth/RoleProvider';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { AssignedDraftSession } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
-import { canManageInventory, type RoleName } from '@/lib/utils/roles';
+import { hasAnyRole, type RoleSubject } from '@/lib/auth/effectiveRoles';
+import { canManageInventory } from '@/lib/utils/roles';
 import { useDepartmentNames } from '@/hooks/use-department-options';
 
 const REFRESH_MS = 60_000;
@@ -28,18 +29,25 @@ function sessionScopeLabel(session: AssignedDraftSession, names: ReadonlyMap<str
   return 'Full count';
 }
 
-function roleSeesBanner(role: RoleName | undefined): boolean {
-  if (!role) return false;
-  if (role === 'DELI_CHEF') return false;
-  return canManageInventory(role) || role === 'RECEIVING_CLERK' || role === 'FLOOR_STAFF';
+function roleSeesBanner(user: RoleSubject | null): boolean {
+  if (!user) return false;
+  if (user.role === 'DELI_CHEF' && !hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF'])) {
+    return false;
+  }
+  return (
+    canManageInventory(user.role) ||
+    hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF'])
+  );
 }
 
 function bannerForState(
-  role: RoleName,
+  user: RoleSubject,
   state: BannerState,
   names: ReadonlyMap<string, string>
 ): { href: string; text: string; tone: 'emerald' | 'amber' } | null {
-  const manager = canManageInventory(role);
+  const manager =
+    canManageInventory(user.role) ||
+    hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']);
 
   if (!manager) {
     const assigned = state.sessions;
@@ -85,6 +93,8 @@ export function CountBanner() {
   const { activeUser } = useRole();
   const departmentNames = useDepartmentNames();
   const role = activeUser?.role;
+  const extraRoles = activeUser?.extraRoles;
+  const roleSubject = role ? { role, extraRoles: extraRoles ?? [] } : null;
   const [state, setState] = useState<BannerState>(EMPTY_STATE);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -96,8 +106,9 @@ export function CountBanner() {
     normalizedPath.startsWith('/inventory/counts/');
 
   const refresh = useCallback(async () => {
+    const subject = role ? { role, extraRoles: extraRoles ?? [] } : null;
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (!roleSeesBanner(role)) return;
+    if (!roleSeesBanner(subject)) return;
     if (inFlight.current) return;
     inFlight.current = true;
     try {
@@ -113,7 +124,11 @@ export function CountBanner() {
       }
 
       let cycleDueLabel = stateRef.current.cycleDueLabel;
-      if (role && canManageInventory(role)) {
+      if (
+        subject &&
+        (canManageInventory(subject.role) ||
+          hasAnyRole(subject, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+      ) {
         const dueRes = await fetch('/api/count-sessions/cycle-due', { cache: 'no-store' });
         if (dueRes.ok) {
           const dueJson = (await dueRes.json()) as {
@@ -132,7 +147,7 @@ export function CountBanner() {
     } finally {
       inFlight.current = false;
     }
-  }, [role]);
+  }, [role, extraRoles]);
 
   useEffect(() => {
     void refresh();
@@ -153,9 +168,9 @@ export function CountBanner() {
     };
   }, [refresh]);
 
-  if (hiddenOnCounts || !roleSeesBanner(role)) return null;
+  if (hiddenOnCounts || !roleSeesBanner(roleSubject)) return null;
 
-  const view = role ? bannerForState(role, state, departmentNames) : null;
+  const view = roleSubject ? bannerForState(roleSubject, state, departmentNames) : null;
   if (!view) return null;
 
   const classes =

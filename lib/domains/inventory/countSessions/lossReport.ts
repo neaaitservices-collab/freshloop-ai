@@ -87,7 +87,15 @@ export async function loadUnexplainedLossReport(
     .sort((a, b) => b.dollars - a.dollars)
     .slice(0, 10);
 
-  const openCredits = await loadOpenVendorCreditsSummary();
+  const openCredits = await loadOpenVendorCreditsSummary(
+    operationalScope?.multiStore
+      ? {
+          kind: 'store',
+          storeId: operationalScope.storeId,
+          isDefaultStore: operationalScope.isDefaultStore,
+        }
+      : { kind: 'all' }
+  );
 
   const sessionStoreSql =
     operationalScope?.multiStore === true
