@@ -476,7 +476,13 @@ async function evaluateCostGuardrailsBatch(
   const productIds = matches
     .map((row) => row.matchedProduct?.id)
     .filter((id): id is string => Boolean(id));
-  const macMap = await getMovingAverageCostMap(productIds);
+  const ocrStoreScope = await getOperationalStoreForRequest();
+  const macMap = await getMovingAverageCostMap(
+    productIds,
+    prisma,
+    undefined,
+    ocrStoreScope.multiStore ? ocrStoreScope : undefined
+  );
   const invoiceExtendedTotal = sumInvoiceExtendedTotal(lineItems);
 
   return matches.map(({ rawItem, matchedProduct, matchScore, source, printedValue, fuzzyAmbiguous }) =>

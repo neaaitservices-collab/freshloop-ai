@@ -112,7 +112,10 @@ async function rescaleOnHandForPackChangeInStore(
     product?.standardCost != null && product.standardCost > 0 ? product.standardCost : 0;
 
   const note = `Pack size ${formatPack(p)}→${formatPack(q)}: kept ${formatUnits(casesKept)} cases (units ${formatUnits(onHandBefore)}→${formatUnits(onHandAfter)})${roundingNote}`;
-  const referenceId = `PACK-RESIZE-${productId}-${Date.now()}`;
+  const referenceId =
+    storeScope?.multiStore && stampStoreId
+      ? `PACK-RESIZE-${productId}-${Date.now()}:${stampStoreId}`
+      : `PACK-RESIZE-${productId}-${Date.now()}`;
   const snapshot = ledgerSnapshotForNewPack(q);
   const qtyCasesValue = q > 0 ? Number((delta / q).toFixed(6)) : 0;
 
