@@ -7,12 +7,17 @@ import {
   SupplierActivityType,
   UnitType,
 } from '@prisma/client';
+import { NextRequest } from 'next/server';
+import { POST as postReceivingDisposition } from '@/app/api/receiving-dispositions/route';
+import { setReceivingStaffTestAuth } from '@/lib/auth/receivingStaffTestAuth';
 import { prisma } from '@/lib/db/prisma';
 import { mergeCatalogProducts } from '@/lib/domains/catalog/mergeProducts';
+import { loadOpenVendorCreditsSummary } from '@/lib/domains/inventory/countSessions/openCreditsTotal';
 import {
   createReceivingDisposition,
   listHiddenReceivingLogIds,
   listPendingVendorCredits,
+  ReceivingDispositionNotFoundError,
   resolveVendorCredit,
 } from '@/lib/domains/receiving/receivingDisposition';
 import { getStoreStats, invalidateStoreStats } from '@/lib/domains/stats/storeStats';
@@ -673,37 +678,219 @@ test('upsert does not move an existing disposition to another store', { skip: ci
       passwordHash: 'test',
     },
   });
+  const supplier = await prisma.supplier.create({
+    data: { name: `Upsert supplier ${Date.now()}` },
+  });
   const logId = `upsert-${randomUUID()}`;
   t.after(async () => {
     clearScopeTestHooks();
+    setReceivingStaffTestAuth(null);
+    await prisma.supplierQualityEvent.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } });
     await prisma.receivingDisposition.deleteMany({ where: { externalLogId: logId } });
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
     await prisma.user.delete({ where: { id: admin.id } }).catch(() => undefined);
     await prisma.store.delete({ where: { id: storeB.id } }).catch(() => undefined);
   });
 
-  await prisma.receivingDisposition.create({
+  const original = await prisma.receivingDisposition.create({
     data: {
       externalLogId: logId,
       itemName: 'Original',
       casesReceived: 1,
       caseCost: 2,
-      reason: 'REMOVED',
-      status: 'RESOLVED',
+      reason: 'NOT_RECEIVED',
+      status: 'PENDING_CREDIT',
+      supplierId: supplier.id,
       storeId: defaultStore.id,
     },
   });
+  const scopeB = scopeFor(storeB.id, defaultStore.id, true);
+  await assert.rejects(
+    () =>
+      createReceivingDisposition(
+        {
+          externalLogId: logId,
+          itemName: 'Updated',
+          casesReceived: 3,
+          caseCost: 4,
+          reason: 'NOT_RECEIVED',
+          supplierId: supplier.id,
+        },
+        scopeB
+      ),
+    (error: unknown) => error instanceof ReceivingDispositionNotFoundError && error.statusCode === 404
+  );
+  const row = await prisma.receivingDisposition.findUnique({ where: { externalLogId: logId } });
+  assert.equal(row?.id, original.id);
+  assert.equal(row?.storeId, defaultStore.id);
+  assert.equal(row?.itemName, 'Original');
+  assert.equal(row?.casesReceived, 1);
+  assert.equal(row?.caseCost, 2);
+  assert.equal(
+    await prisma.supplierQualityEvent.count({ where: { receivingDispositionId: original.id } }),
+    0
+  );
+  assert.equal(
+    await prisma.supplierActivity.count({
+      where: { supplierId: supplier.id, note: { contains: original.id } },
+    }),
+    0
+  );
+
+  setReceivingStaffTestAuth(async () => ({
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    role: 'ADMIN',
+    position: admin.position,
+    hourlyRate: null,
+  }));
   setScopeAuth({ id: admin.id, role: 'ADMIN' });
   setScopeCookie(storeB.id);
-  await createReceivingDisposition({
-    externalLogId: logId,
-    itemName: 'Updated',
-    casesReceived: 3,
-    caseCost: 4,
-    reason: 'REMOVED',
+  const response = await postReceivingDisposition(
+    new NextRequest('http://localhost/api/receiving-dispositions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        externalLogId: logId,
+        itemName: 'Updated',
+        casesReceived: 3,
+        caseCost: 4,
+        reason: 'NOT_RECEIVED',
+      }),
+    })
+  );
+  assert.equal(response.status, 404);
+  const body = (await response.json()) as { success?: boolean; error?: string };
+  assert.equal(body.success, false);
+  assert.equal(body.error, 'Disposition not found.');
+  const unchanged = await prisma.receivingDisposition.findUnique({ where: { externalLogId: logId } });
+  assert.equal(unchanged?.itemName, 'Original');
+  assert.equal(unchanged?.storeId, defaultStore.id);
+});
+
+test('concurrent disposition inserts reject the other store and keep one row', { skip: ciOnly }, async (t) => {
+  const defaultStore = await ensureDefaultStore();
+  const storeB = await prisma.store.create({
+    data: { slug: `sr-race-${randomUUID().slice(0, 8)}`, name: 'Race B' },
   });
-  const row = await prisma.receivingDisposition.findUnique({ where: { externalLogId: logId } });
-  assert.equal(row?.storeId, defaultStore.id);
-  assert.equal(row?.itemName, 'Updated');
+  const logId = `race-${randomUUID()}`;
+  t.after(async () => {
+    await prisma.receivingDisposition.deleteMany({ where: { externalLogId: logId } });
+    await prisma.store.delete({ where: { id: storeB.id } }).catch(() => undefined);
+  });
+
+  const scopeA = scopeFor(defaultStore.id, defaultStore.id, true);
+  const scopeB = scopeFor(storeB.id, defaultStore.id, true);
+  const results = await Promise.allSettled([
+    createReceivingDisposition(
+      {
+        externalLogId: logId,
+        itemName: 'Race A',
+        casesReceived: 1,
+        caseCost: 2,
+        reason: 'REMOVED',
+      },
+      scopeA
+    ),
+    createReceivingDisposition(
+      {
+        externalLogId: logId,
+        itemName: 'Race B',
+        casesReceived: 1,
+        caseCost: 2,
+        reason: 'REMOVED',
+      },
+      scopeB
+    ),
+  ]);
+  const fulfilled = results.filter((result) => result.status === 'fulfilled');
+  const rejected = results.filter((result) => result.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  const rejection = rejected[0];
+  assert.equal(rejection?.status, 'rejected');
+  if (rejection?.status === 'rejected') {
+    assert.equal(rejection.reason instanceof ReceivingDispositionNotFoundError, true);
+    assert.equal((rejection.reason as ReceivingDispositionNotFoundError).statusCode, 404);
+  }
+  const rows = await prisma.receivingDisposition.findMany({ where: { externalLogId: logId } });
+  assert.equal(rows.length, 1);
+  const winner = fulfilled[0];
+  assert.equal(winner?.status, 'fulfilled');
+  if (winner?.status === 'fulfilled') {
+    assert.equal(rows[0]?.itemName, winner.value.itemName);
+  }
+  assert.ok(rows[0]?.storeId === defaultStore.id || rows[0]?.storeId === storeB.id);
+});
+
+test('open vendor credit summary stays combined for all stores and scopes a concrete store', { skip: ciOnly }, async (t) => {
+  const defaultStore = await ensureDefaultStore();
+  const storeB = await prisma.store.create({
+    data: { slug: `sr-oc-${randomUUID().slice(0, 8)}`, name: 'Credits B' },
+  });
+  const supplier = await prisma.supplier.create({
+    data: { name: `Open credit supplier ${Date.now()}` },
+  });
+  t.after(async () => {
+    await prisma.supplierActivity.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: storeB.id } }).catch(() => undefined);
+  });
+
+  const beforeAll = await loadOpenVendorCreditsSummary({ kind: 'all' });
+  const beforeB = await loadOpenVendorCreditsSummary({
+    kind: 'store',
+    storeId: storeB.id,
+    isDefaultStore: false,
+  });
+  const beforeDefault = await loadOpenVendorCreditsSummary({
+    kind: 'store',
+    storeId: defaultStore.id,
+    isDefaultStore: true,
+  });
+
+  await prisma.supplierActivity.create({
+    data: {
+      supplierId: supplier.id,
+      type: 'CREDIT',
+      source: 'MANUAL',
+      amount: 4,
+      reason: 'SHORT',
+      creditStatus: 'OPEN',
+      storeId: defaultStore.id,
+    },
+  });
+  await prisma.supplierActivity.create({
+    data: {
+      supplierId: supplier.id,
+      type: 'CREDIT',
+      source: 'MANUAL',
+      amount: 7,
+      reason: 'SHORT',
+      creditStatus: 'OPEN',
+      storeId: storeB.id,
+    },
+  });
+
+  const allStores = await loadOpenVendorCreditsSummary({ kind: 'all' });
+  const storeBOnly = await loadOpenVendorCreditsSummary({
+    kind: 'store',
+    storeId: storeB.id,
+    isDefaultStore: false,
+  });
+  const defaultOnly = await loadOpenVendorCreditsSummary({
+    kind: 'store',
+    storeId: defaultStore.id,
+    isDefaultStore: true,
+  });
+  assert.equal(allStores.count, beforeAll.count + 2);
+  assert.equal(Number((allStores.total - beforeAll.total).toFixed(2)), 11);
+  assert.equal(storeBOnly.count, beforeB.count + 1);
+  assert.equal(Number((storeBOnly.total - beforeB.total).toFixed(2)), 7);
+  assert.equal(defaultOnly.count, beforeDefault.count + 1);
+  assert.equal(Number((defaultOnly.total - beforeDefault.total).toFixed(2)), 4);
 });
 
 test('catalog merge relinks supplier records in both stores and clashes only within a store', { skip: ciOnly }, async (t) => {

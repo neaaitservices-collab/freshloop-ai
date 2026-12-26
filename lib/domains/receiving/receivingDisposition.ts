@@ -22,6 +22,24 @@ import {
 export type ReceivingDispositionReason = 'NOT_RECEIVED' | 'REMOVED';
 export type ReceivingDispositionStatus = 'PENDING_CREDIT' | 'RESOLVED';
 
+export class ReceivingDispositionNotFoundError extends Error {
+  readonly statusCode = 404;
+
+  constructor() {
+    super('Disposition not found.');
+    this.name = 'ReceivingDispositionNotFoundError';
+  }
+}
+
+function isUniqueConflict(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: string }).code === 'P2002'
+  );
+}
+
 export interface ReceivingDispositionRow {
   id: string;
   externalLogId: string;
@@ -95,46 +113,79 @@ export async function listHiddenReceivingLogIds(
   return rows.map((r) => r.externalLogId);
 }
 
-export async function createReceivingDisposition(input: {
-  externalLogId: string;
-  itemName: string;
-  casesReceived: number;
-  caseCost: number;
-  reason: ReceivingDispositionReason;
-  supplierId?: string | null;
-  note?: string | null;
-  actorId?: string | null;
-}): Promise<ReceivingDispositionRow> {
+export async function createReceivingDisposition(
+  input: {
+    externalLogId: string;
+    itemName: string;
+    casesReceived: number;
+    caseCost: number;
+    reason: ReceivingDispositionReason;
+    supplierId?: string | null;
+    note?: string | null;
+    actorId?: string | null;
+  },
+  scope?: OperationalStoreScope
+): Promise<ReceivingDispositionRow> {
   const isRemoved = input.reason === 'REMOVED';
   const supplierId =
     input.supplierId?.trim() ||
     (await resolveSupplierIdForProductName(input.itemName));
-  const storeId = await storeIdForSupplierRecordWrite();
-  const row = await prisma.receivingDisposition.upsert({
-    where: { externalLogId: input.externalLogId },
-    create: {
-      externalLogId: input.externalLogId,
-      itemName: input.itemName,
-      casesReceived: input.casesReceived,
-      caseCost: input.caseCost,
-      reason: input.reason,
-      supplierId,
-      status: isRemoved ? 'RESOLVED' : 'PENDING_CREDIT',
-      note: input.note ?? null,
-      resolvedAt: isRemoved ? new Date() : null,
-      ...supplierRecordStoreStamp(storeId),
-    },
-    update: {
-      itemName: input.itemName,
-      casesReceived: input.casesReceived,
-      caseCost: input.caseCost,
-      reason: input.reason,
-      supplierId,
-      status: isRemoved ? 'RESOLVED' : 'PENDING_CREDIT',
-      note: input.note ?? null,
-      resolvedAt: isRemoved ? new Date() : null,
-    },
-  });
+  const resolved = await operationalScope(scope);
+  const storeId = scope?.storeId ?? (await storeIdForSupplierRecordWrite());
+  const writeData = {
+    itemName: input.itemName,
+    casesReceived: input.casesReceived,
+    caseCost: input.caseCost,
+    reason: input.reason,
+    supplierId,
+    status: isRemoved ? 'RESOLVED' : 'PENDING_CREDIT',
+    note: input.note ?? null,
+    resolvedAt: isRemoved ? new Date() : null,
+  };
+
+  const rejectIfForeign = (rowStoreId: string | null) => {
+    if (!supplierRecordOwnsRow(rowStoreId, resolved)) {
+      throw new ReceivingDispositionNotFoundError();
+    }
+  };
+
+  let row;
+  try {
+    row = await prisma.$transaction(async (tx) => {
+      const existing = await tx.receivingDisposition.findUnique({
+        where: { externalLogId: input.externalLogId },
+        select: { id: true, storeId: true },
+      });
+      if (existing) {
+        rejectIfForeign(existing.storeId);
+        return tx.receivingDisposition.update({
+          where: { id: existing.id },
+          data: writeData,
+        });
+      }
+      return tx.receivingDisposition.create({
+        data: {
+          externalLogId: input.externalLogId,
+          ...writeData,
+          ...supplierRecordStoreStamp(storeId),
+        },
+      });
+    });
+  } catch (error) {
+    if (error instanceof ReceivingDispositionNotFoundError) throw error;
+    if (!isUniqueConflict(error)) throw error;
+    const raced = await prisma.receivingDisposition.findUnique({
+      where: { externalLogId: input.externalLogId },
+      select: { id: true, storeId: true },
+    });
+    if (!raced) throw error;
+    rejectIfForeign(raced.storeId);
+    row = await prisma.receivingDisposition.update({
+      where: { id: raced.id },
+      data: writeData,
+    });
+  }
+
   void recordReceivingDispositionAnalytics({
     dispositionId: row.id,
     supplierId,
