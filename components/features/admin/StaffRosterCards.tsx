@@ -88,6 +88,11 @@ export function StaffRosterCards({
                   <Badge variant={roleBadgeVariant(user.role)}>{ROLE_LABELS[user.role]}</Badge>
                   {multiStore && user.storeName ? (
                     <Badge variant="neutral">{user.storeName}</Badge>
+                  ) : multiStore &&
+                    !user.storeName &&
+                    user.role === 'INVENTORY_MANAGER' &&
+                    user.storeId === null ? (
+                    <Badge variant="neutral">All stores</Badge>
                   ) : null}
                   {inactive ? <Badge variant="destructive">Inactive</Badge> : null}
                 </span>

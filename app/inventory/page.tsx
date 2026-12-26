@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Fragment, Suspense } from 'react';
 import { InventoryRoute } from '@/components/features/inventory/InventoryRoute';
 import { CaseBoard } from '@/components/features/inventory/CaseBoard';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
@@ -7,6 +7,9 @@ import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensit
 import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettings';
 import { getPlatformSettingsRsc, getStockLevelsRsc } from '@/lib/domains/serverDataCache';
 import { canManageInventory } from '@/lib/utils/roles';
+import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
+import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
+import { InventoryStoreScopeToggle } from '@/components/features/inventory/InventoryStoreScopeToggle';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,20 +33,33 @@ async function LiveInventory({
 export default async function InventoryPage() {
   const user = await guardFreshPage('/inventory');
   const settingsPromise = getPlatformSettingsRsc();
+  const storeSwitcher = await loadOperationalStoreSwitcherForUser(user);
   return (
-    <>
+    <Fragment key={storeSwitcher?.activeStoreId ?? 'single'}>
       <FreshSessionSync user={user} />
-      <Suspense
-        fallback={
-          canManageInventory(user.role) ? (
-            <CaseBoard levels={null} showReceipt storePullDays={skeletonPullDays} />
-          ) : (
-            <InventoryRoute levels={null} storePullDays={skeletonPullDays} />
-          )
-        }
+      {storeSwitcher.show ? (
+        <OperationalStoreSwitcher
+          stores={storeSwitcher.stores}
+          activeStoreId={storeSwitcher.activeStoreId}
+        />
+      ) : null}
+      <InventoryStoreScopeToggle
+        enabled={storeSwitcher.showAllStoresToggle}
+        canSwitchStore={storeSwitcher.canSwitchStore}
+        switchApiPath="/api/stores/active"
       >
-        <LiveInventory settingsPromise={settingsPromise} isManagerRole={canManageInventory(user.role)} />
-      </Suspense>
-    </>
+        <Suspense
+          fallback={
+            canManageInventory(user.role) ? (
+              <CaseBoard levels={null} showReceipt storePullDays={skeletonPullDays} />
+            ) : (
+              <InventoryRoute levels={null} storePullDays={skeletonPullDays} />
+            )
+          }
+        >
+          <LiveInventory settingsPromise={settingsPromise} isManagerRole={canManageInventory(user.role)} />
+        </Suspense>
+      </InventoryStoreScopeToggle>
+    </Fragment>
   );
 }

@@ -156,7 +156,10 @@ function StaffRoster({
       role: user.role,
       hourlyRate: hourlyRateInputString(user.hourlyRate),
       currentPassword: '',
-      storeId: user.storeId ?? defaultStoreId,
+      storeId:
+        user.role === 'INVENTORY_MANAGER' && user.storeId === null
+          ? undefined
+          : (user.storeId ?? defaultStoreId),
     });
     setError(null);
     setModalMode('edit');
@@ -167,6 +170,14 @@ function StaffRoster({
       const next = { ...current, ...patch };
       if (patch.role && patch.role !== current.role) {
         next.position = positionForRole(patch.role).label;
+        if (
+          patch.role !== 'ADMIN' &&
+          patch.role !== 'INVENTORY_MANAGER' &&
+          next.storeId === undefined &&
+          defaultStoreId
+        ) {
+          next.storeId = defaultStoreId;
+        }
       }
       return next;
     });
@@ -200,13 +211,21 @@ function StaffRoster({
         payload.currentPassword = form.currentPassword;
       }
       if (isAdmin && multiStore) {
-        const priorStoreId = editing?.storeId ?? defaultStoreId;
-        const nextStoreId = form.storeId ?? defaultStoreId ?? null;
+        const priorStoreId =
+          editing?.role === 'INVENTORY_MANAGER' && editing.storeId === null
+            ? null
+            : (editing?.storeId ?? defaultStoreId);
+        const nextStoreId =
+          form.role === 'INVENTORY_MANAGER' && form.storeId === undefined
+            ? null
+            : (form.storeId ?? defaultStoreId ?? null);
         if (modalMode === 'add' || nextStoreId !== priorStoreId) {
           payload.storeId =
             form.role === 'ADMIN' && form.storeId === undefined && modalMode === 'add'
               ? undefined
-              : nextStoreId;
+              : form.role === 'INVENTORY_MANAGER' && form.storeId === undefined
+                ? null
+                : nextStoreId;
         }
       }
       const response = await fetch(editingId ? `/api/users/${editingId}` : '/api/users', {
