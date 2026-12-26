@@ -4,6 +4,8 @@ import { prisma } from '@/lib/domains/inventory/ledger';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { getStaffDirectory } from '@/lib/domains/auth/staffDirectory';
 import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { canHoldAllStores, hasAnyRole, sanitizeExtraRoles } from '@/lib/auth/effectiveRoles';
+import { rawExtraRolesIssue } from '@/lib/auth/staffExtraRoles';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireSessionUser } from '@/lib/auth/session';
 import { MANAGER_ROLES } from '@/lib/auth/permissions';
@@ -18,7 +20,7 @@ import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffCreateBodySchema } from '@/lib/security/schemas/staff';
 import { positionByLabel } from '@/lib/utils/positions';
-import { roleAtOrAbove, type StaffUser } from '@/lib/utils/roles';
+import { roleAtOrAbove, type RoleName, type StaffUser } from '@/lib/utils/roles';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
@@ -52,6 +54,7 @@ const staffCoreSelect = {
   position: true,
   role: true,
   hourlyRate: true,
+  extraRoles: true,
 } as const;
 
 function toStaffUser(
@@ -62,6 +65,7 @@ function toStaffUser(
     position: string;
     role: Role;
     hourlyRate?: number | null;
+    extraRoles?: readonly RoleName[] | null;
   },
   hourlyRate: number | null
 ): StaffUser {
@@ -72,14 +76,18 @@ function toStaffUser(
     position: user.position,
     role: user.role,
     hourlyRate,
+    extraRoles: sanitizeExtraRoles(user.role, user.extraRoles ?? []),
   };
 }
 
 export async function GET(req: NextRequest) {
   try {
     const sessionUser = await sessionUserForUsersGet();
-    if (!MANAGER_ROLES.includes(sessionUser.role)) {
-      return NextResponse.json({ success: true, users: [sessionUser] });
+    if (!hasAnyRole(sessionUser, MANAGER_ROLES)) {
+      return NextResponse.json({
+        success: true,
+        users: [{ ...sessionUser, extraRoles: sessionUser.extraRoles ?? [] }],
+      });
     }
     const includeInactive = new URL(req.url).searchParams.get('includeInactive') === '1';
     const users = await getStaffDirectory(includeInactive, { bypassCache: true });
@@ -140,6 +148,29 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+    if (body.extraRoles !== undefined && actor.role !== 'ADMIN') {
+      return NextResponse.json(
+        { success: false, error: 'Only an owner can change extra roles.' },
+        { status: 403 }
+      );
+    }
+    let sanitizedExtra: RoleName[] = [];
+    if (actor.role === 'ADMIN' && body.extraRoles !== undefined) {
+      const issue = rawExtraRolesIssue(body.extraRoles);
+      if (issue === 'admin') {
+        return NextResponse.json(
+          { success: false, error: 'Admin cannot be an extra role.' },
+          { status: 400 }
+        );
+      }
+      if (issue === 'unknown') {
+        return NextResponse.json(
+          { success: false, error: 'Unknown extra role.' },
+          { status: 400 }
+        );
+      }
+      sanitizedExtra = sanitizeExtraRoles(assigned.role, body.extraRoles);
+    }
     let hourlyRate: number;
     if (body.hourlyRate !== undefined) {
       hourlyRate = Number(body.hourlyRate.toFixed(2));
@@ -170,8 +201,7 @@ export async function POST(req: NextRequest) {
       stores.length >= 2 &&
       actor.role === 'ADMIN' &&
       body.storeId === null &&
-      assigned.role !== 'ADMIN' &&
-      assigned.role !== 'INVENTORY_MANAGER'
+      !canHoldAllStores({ role: assigned.role, extraRoles: sanitizedExtra })
     ) {
       return NextResponse.json(
         {
@@ -207,6 +237,7 @@ export async function POST(req: NextRequest) {
         email,
         position: assigned.label,
         role: assigned.role,
+        extraRoles: sanitizedExtra,
         passwordHash,
         ...(createStoreId !== undefined ? { storeId: createStoreId } : {}),
       },

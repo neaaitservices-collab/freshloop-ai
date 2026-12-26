@@ -108,6 +108,7 @@ import {
   draftPostingBlockers,
 } from '@/lib/domains/receiving/invoiceOcrDraft';
 import { selectInvoiceHeaderTotal } from '@/lib/domains/receiving/invoiceHeaderTotal';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canPostReceiving } from '@/lib/utils/roles';
 
 export const maxDuration = 60;
@@ -950,7 +951,7 @@ export async function POST(req: NextRequest) {
       operation = 'commit';
       const resolveBody = invoiceOcrResolveBodySchema.parse(rawBody);
       actorId = actor.id;
-      const actorIsManager = canPostReceiving(actor.role);
+      const actorIsManager = (canPostReceiving(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']));
       const draftScope = await loadOperationalDraftScope();
       const saved = await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<
@@ -1011,7 +1012,7 @@ export async function POST(req: NextRequest) {
       operation = 'commit';
       const commitBody = invoiceOcrCommitBodySchema.parse(rawBody);
       actorId = actor.id;
-      if (!canPostReceiving(actor.role)) {
+      if (!(canPostReceiving(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))) {
         return NextResponse.json(
           {
             success: false,
@@ -1041,7 +1042,7 @@ export async function POST(req: NextRequest) {
           { status: gate.ok ? 404 : gate.status }
         );
       }
-      const actorIsManager = canPostReceiving(actor.role);
+      const actorIsManager = (canPostReceiving(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']));
       const managerPriceOverride = actorIsManager && commitBody.manualReviewOverride === true;
       const storedPayload = draftAllowed.payload as unknown as OcrDraftPayload;
       const payload = commitBody.resolutions
@@ -1172,7 +1173,7 @@ export async function POST(req: NextRequest) {
       }
       const outcome = await runInvoicePageScan({
         staffId: actor.id,
-        actorIsManager: canPostReceiving(actor.role),
+        actorIsManager: (canPostReceiving(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])),
         body: rawBody,
         readPage: (page) =>
           extractInvoicePageForBatch(

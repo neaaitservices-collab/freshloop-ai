@@ -86,11 +86,17 @@ export function StaffRosterCards({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex flex-wrap items-center gap-2">
                   <Badge variant={roleBadgeVariant(user.role)}>{ROLE_LABELS[user.role]}</Badge>
+                  {(user.extraRoles ?? []).map((extra) => (
+                    <Badge key={extra} variant={roleBadgeVariant(extra)}>
+                      {ROLE_LABELS[extra]}
+                    </Badge>
+                  ))}
                   {multiStore && user.storeName ? (
                     <Badge variant="neutral">{user.storeName}</Badge>
                   ) : multiStore &&
                     !user.storeName &&
-                    user.role === 'INVENTORY_MANAGER' &&
+                    (user.role === 'INVENTORY_MANAGER' ||
+                      (user.extraRoles ?? []).includes('INVENTORY_MANAGER')) &&
                     user.storeId === null ? (
                     <Badge variant="neutral">All stores</Badge>
                   ) : null}

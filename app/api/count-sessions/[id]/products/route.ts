@@ -5,6 +5,7 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { assertCountSessionAccessById } from '@/lib/domains/inventory/countSessions/countSessionAssignment';
 import { listCountSessionProducts } from '@/lib/domains/inventory/countSessions/countSessionProducts';
 import { countSessionIdSchema } from '@/lib/security/schemas/countSessions';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory } from '@/lib/utils/roles';
 
 export const dynamic = 'force-dynamic';
@@ -16,11 +17,17 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
     const actor = await requireOperationalStaff();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
-    if (!canManageInventory(actor.role)) {
+    if (
+      !(
+        canManageInventory(actor.role) ||
+        hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])
+      )
+    ) {
       await assertCountSessionAccessById({
         sessionId,
         actorId: actor.id,
         role: actor.role,
+        extraRoles: actor.extraRoles ?? [],
       });
     }
     const products = await listCountSessionProducts(sessionId);

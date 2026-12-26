@@ -37,6 +37,7 @@ export interface StaffUser {
   deactivatedAt?: string | null;
   storeId?: string | null;
   storeName?: string | null;
+  extraRoles?: RoleName[];
 }
 
 export function isRoleName(value: string): value is RoleName {

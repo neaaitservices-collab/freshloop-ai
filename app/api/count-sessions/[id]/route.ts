@@ -3,6 +3,7 @@ import { authErrorResponse } from '@/lib/auth/http';
 import { requireInventoryManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { AuthError } from '@/lib/auth/session';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import {
@@ -32,6 +33,13 @@ const actionSchema = z.discriminatedUnion('action', [
 ]);
 
 type RouteParams = { params: Promise<{ id: string }> };
+
+function actorCanManageInventory(actor: AuthSessionUser): boolean {
+  return (
+    canManageInventory(actor.role) ||
+    hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])
+  );
+}
 
 const OPERATIONAL_COUNT_PATCH_ROLES: RoleName[] = [
   'ADMIN',
@@ -68,18 +76,23 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
     const actor = await requireOperationalStaff();
     const { id } = await params;
     const sessionId = countSessionIdSchema.parse(id);
-    if (!canManageInventory(actor.role)) {
+    if (!actorCanManageInventory(actor)) {
       await assertCountSessionAccessById({
         sessionId,
         actorId: actor.id,
         role: actor.role,
+        extraRoles: actor.extraRoles ?? [],
       });
     }
-    const hideExpected = !canManageInventory(actor.role);
+    const hideExpected = !actorCanManageInventory(actor);
     const detail = await getCountSessionDetail({ sessionId, hideExpected });
     return NextResponse.json({
       success: true,
-      session: summaryForViewer(detail.session, { actorId: actor.id, role: actor.role }),
+      session: summaryForViewer(detail.session, {
+        actorId: actor.id,
+        role: actor.role,
+        extraRoles: actor.extraRoles ?? [],
+      }),
       lines: detail.lines,
     });
   } catch (error) {
@@ -106,11 +119,12 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ success: true, session });
     }
     if (body.action === 'submit') {
-      if (!canManageInventory(actor.role)) {
+      if (!actorCanManageInventory(actor)) {
         await assertCountSessionAccessById({
           sessionId,
           actorId: actor.id,
           role: actor.role,
+          extraRoles: actor.extraRoles ?? [],
         });
       }
       const limited = assertMutationRateLimit(actor.id, 'count-session-submit', 30);
@@ -118,7 +132,11 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       const session = await submitCountSession({ sessionId, actorId: actor.id });
       return NextResponse.json({
         success: true,
-        session: summaryForViewer(session, { actorId: actor.id, role: actor.role }),
+        session: summaryForViewer(session, {
+          actorId: actor.id,
+          role: actor.role,
+          extraRoles: actor.extraRoles ?? [],
+        }),
       });
     }
     if (body.action === 'reopen') {

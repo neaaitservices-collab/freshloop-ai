@@ -19,6 +19,7 @@ import { ReceivingPricingYieldCard } from '@/components/features/receive/Receivi
 import { PackReceiptCard } from '@/components/features/receive/PackReceiptCard';
 import { useRole } from '@/components/auth/RoleProvider';
 import { canManageInventory, canPostReceiving } from '@/lib/utils/roles';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { PendingVendorCreditsPanel } from '@/components/features/receive/PendingVendorCreditsPanel';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';
@@ -491,8 +492,16 @@ export function YieldPricingDashboard({
   onConfirmIdentity?: (action: InvoiceHoldAction['action'], legacyKey?: string) => void;
 }) {
   const { activeUser } = useRole();
-  const canPost = Boolean(activeUser && canPostReceiving(activeUser.role));
-  const canResolveVendorCredit = Boolean(activeUser && canManageInventory(activeUser.role));
+  const canPost = Boolean(
+    activeUser &&
+      (canPostReceiving(activeUser.role) ||
+        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+  );
+  const canResolveVendorCredit = Boolean(
+    activeUser &&
+      (canManageInventory(activeUser.role) ||
+        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))
+  );
   const seeded = initialLogs !== undefined;
   const [logs, setLogs] = useState<ReceivingLog[]>(initialLogs ?? []);
   const [lineDepartment, setLineDepartment] = useState<Record<string, string>>({});

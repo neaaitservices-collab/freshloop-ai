@@ -9,6 +9,7 @@ declare module 'next-auth' {
       position: string;
       hourlyRate: number | null;
       credentialVersion?: number;
+      extraRoles?: RoleName[];
     } & DefaultSession['user'];
     /** Database lookup failed while refreshing this session. Do not authorize. */
     staffLookupFailed?: boolean;
@@ -19,6 +20,7 @@ declare module 'next-auth' {
     position: string;
     hourlyRate?: number | null;
     credentialVersion?: number;
+    extraRoles?: RoleName[];
   }
 }
 
@@ -28,6 +30,7 @@ declare module 'next-auth/jwt' {
     role?: RoleName;
     position?: string;
     hourlyRate?: number | null;
+    extraRoles?: RoleName[];
     /** Set when the staff row is missing, has no password, or the lookup failed. */
     revoked?: boolean;
     /** Staff lookup threw. The previous role must not be kept. */

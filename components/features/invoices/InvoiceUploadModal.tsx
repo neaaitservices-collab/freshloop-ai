@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { InvoiceOcrResult } from '@/lib/types';
 import { useRole } from '@/components/auth/RoleProvider';
 import { isManager } from '@/lib/utils/roles';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { DepartmentBadge } from '@/components/ui/DepartmentBadge';
 import {
   invoiceOcrUploadBody,
@@ -57,7 +58,9 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({
   const [supplierChoice, setSupplierChoice] = useState<string | null>(null);
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const { activeUser } = useRole();
-  const managerCanApprove = Boolean(activeUser && isManager(activeUser.role));
+  const managerCanApprove = Boolean(
+    activeUser && (isManager(activeUser.role) || hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER']))
+  );
 
   useEffect(() => {
     return () => {

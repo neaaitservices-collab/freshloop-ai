@@ -70,6 +70,7 @@ async function loadEligibleActor(): Promise<{
   if (
     !isOperationalStoreSwitchEligible({
       role: actor.role,
+      extraRoles: actor.extraRoles ?? [],
       staffStoreId,
       storeCount: stores.length,
     })

@@ -18,6 +18,13 @@ import { getStaffHourlyRate, setStaffHourlyRate } from '@/lib/auth/staffHourlyRa
 import { InvalidJsonBodyError } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { staffReactivateBodySchema, staffUpdateBodySchema } from '@/lib/security/schemas/staff';
+import { canHoldAllStores, hasAnyRole, sanitizeExtraRoles } from '@/lib/auth/effectiveRoles';
+import {
+  extraRolesEqual,
+  loadStaffExtraRoles,
+  rawExtraRolesIssue,
+  saveStaffExtraRoles,
+} from '@/lib/auth/staffExtraRoles';
 import { isManager, isRoleName, type RoleName, type StaffUser } from '@/lib/utils/roles';
 import { positionByLabel } from '@/lib/utils/positions';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
@@ -42,7 +49,11 @@ function staffErrorResponse(error: unknown) {
   return authErrorResponse(error);
 }
 
-function toStaffUser(user: StaffRecord, hourlyRate: number | null): StaffUser {
+function toStaffUser(
+  user: StaffRecord,
+  hourlyRate: number | null,
+  extraRoles: readonly RoleName[] = []
+): StaffUser {
   return {
     id: user.id,
     name: user.name,
@@ -51,6 +62,7 @@ function toStaffUser(user: StaffRecord, hourlyRate: number | null): StaffUser {
     role: user.role,
     hourlyRate,
     deactivatedAt: user.deactivatedAt ? user.deactivatedAt.toISOString() : null,
+    extraRoles: sanitizeExtraRoles(user.role, extraRoles),
   };
 }
 
@@ -66,6 +78,10 @@ function bodyHasRole(raw: unknown): boolean {
   return Boolean(raw) && typeof raw === 'object' && raw !== null && 'role' in raw;
 }
 
+function bodyHasExtraRoles(raw: unknown): boolean {
+  return Boolean(raw) && typeof raw === 'object' && raw !== null && 'extraRoles' in raw;
+}
+
 function resultingStaffRole(
   body: { role?: RoleName; position?: string },
   currentRole: RoleName
@@ -78,8 +94,11 @@ function resultingStaffRole(
   return currentRole;
 }
 
-function roleMayHoldAllStores(role: RoleName): boolean {
-  return role === 'ADMIN' || role === 'INVENTORY_MANAGER';
+function roleMayHoldAllStores(
+  role: RoleName,
+  extraRoles: readonly RoleName[] = []
+): boolean {
+  return canHoldAllStores({ role, extraRoles });
 }
 
 function hiddenAdminGoneResponse() {
@@ -137,17 +156,26 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       }
       const user = await reactivateStaff(getStaffAccountDb(), actor, id);
       const hourlyRate = await getStaffHourlyRate(id);
+      const extraRoles = await loadStaffExtraRoles(id, user.role);
       invalidateReferenceDataCaches();
-      return NextResponse.json({ success: true, user: toStaffUser(user, hourlyRate) });
+      return NextResponse.json({ success: true, user: toStaffUser(user, hourlyRate, extraRoles) });
     }
 
     const actor = bodyHasRole(raw) ? await requireAdminStaff() : await requireStaffEditor();
     const limited = assertMutationRateLimit(actor.id, 'users-update', 30);
     if (limited) return limited;
+    if (bodyHasExtraRoles(raw) && actor.role !== 'ADMIN') {
+      return NextResponse.json(
+        { success: false, error: 'Only an owner can change extra roles.' },
+        { status: 403 }
+      );
+    }
     const body = staffUpdateBodySchema.parse(raw);
     const isSelf = actor.id === id;
     if (!isSelf && !isManager(actor.role)) {
-      throw new AuthError('Forbidden — managers only.', 403);
+      if (!hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER'])) {
+        throw new AuthError('Forbidden — managers only.', 403);
+      }
     }
 
     const current = await getStaffAccountDb().findById(id);
@@ -167,6 +195,25 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     }
 
     const resultingRole = resultingStaffRole(body, current.role);
+    const currentExtra = await loadStaffExtraRoles(id, current.role);
+    let adminProvidedExtra: RoleName[] | undefined;
+    if (actor.role === 'ADMIN' && body.extraRoles !== undefined) {
+      const issue = rawExtraRolesIssue(body.extraRoles);
+      if (issue === 'admin') {
+        return NextResponse.json(
+          { success: false, error: 'Admin cannot be an extra role.' },
+          { status: 400 }
+        );
+      }
+      if (issue === 'unknown') {
+        return NextResponse.json(
+          { success: false, error: 'Unknown extra role.' },
+          { status: 400 }
+        );
+      }
+      adminProvidedExtra = body.extraRoles;
+    }
+    const nextExtra = sanitizeExtraRoles(resultingRole, adminProvidedExtra ?? currentExtra);
 
     if (body.storeId !== undefined) {
       if (actor.role !== 'ADMIN') {
@@ -186,7 +233,11 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
           { status: 400 }
         );
       }
-      if (body.storeId === null && stores.length >= 2 && !roleMayHoldAllStores(resultingRole)) {
+      if (
+        body.storeId === null &&
+        stores.length >= 2 &&
+        !roleMayHoldAllStores(resultingRole, nextExtra)
+      ) {
         return NextResponse.json(
           {
             success: false,
@@ -197,7 +248,12 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       }
     }
 
-    if (typeof body.position === 'string' && body.position.trim() && !isManager(actor.role)) {
+    if (
+      typeof body.position === 'string' &&
+      body.position.trim() &&
+      !isManager(actor.role) &&
+      !hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER'])
+    ) {
       return NextResponse.json(
         { success: false, error: 'Only a manager can change a position.' },
         { status: 403 }
@@ -221,7 +277,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
 
     let hourlyRateUpdate: number | null | undefined;
     if (body.hourlyRate !== undefined) {
-      if (!isManager(actor.role)) {
+      if (!isManager(actor.role) && !hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER'])) {
         return NextResponse.json(
           { success: false, error: 'Only a manager can change hourly wage.' },
           { status: 403 }
@@ -241,7 +297,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
       const stores = await listStores();
       if (stores.length >= 2) {
         if (body.storeId !== undefined && actor.role === 'ADMIN') {
-          if (body.storeId === null && !roleMayHoldAllStores(saved.role)) {
+          if (body.storeId === null && !roleMayHoldAllStores(saved.role, nextExtra)) {
             return NextResponse.json(
               {
                 success: false,
@@ -251,7 +307,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
             );
           }
           await setStaffStore(id, body.storeId);
-        } else if (!roleMayHoldAllStores(saved.role)) {
+        } else if (!roleMayHoldAllStores(saved.role, nextExtra)) {
           const stored = await loadStaffStoreIds([id]);
           if ((stored.get(id) ?? null) === null) {
             const defaultStoreId = stores[0]?.id ?? (await getDefaultStoreId(prisma));
@@ -268,12 +324,17 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
         ? await setStaffHourlyRate(id, hourlyRateUpdate)
         : await getStaffHourlyRate(id);
 
+    const persistedExtra = sanitizeExtraRoles(saved.role, nextExtra);
+    if (!extraRolesEqual(persistedExtra, currentExtra)) {
+      await saveStaffExtraRoles(id, persistedExtra);
+    }
+
     invalidateReferenceDataCaches();
     const stores = await listStores();
     const multiStore = stores.length >= 2;
     const storeByUser = await loadStaffStoreIds([saved.id]);
     const [staffUser] = attachStaffStores(
-      [toStaffUser(saved, finalHourlyRate)],
+      [toStaffUser(saved, finalHourlyRate, persistedExtra)],
       storeByUser,
       stores,
       multiStore

@@ -506,6 +506,7 @@ model User {
   passwordHash  String?
   position      String
   role          Role      @default(FLOOR_STAFF)
+  extraRoles    Role[]    @default([]) @map("extra_roles")
   /// Employee hourly wage. Batch labor uses this only when the recipe has no labor rate.
   hourlyRate    Float?    @map("hourly_rate_per_hour")
   /// Bumped when the password changes or the account is deactivated. JWTs must carry the same value.
