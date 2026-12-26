@@ -523,12 +523,14 @@ export async function executeManufacturingBatch(
     dbRecipe.bomLines.map((row) => [row.ingredientProductId, row.ingredientProduct])
   );
 
+  const macWriteCtx = await resolveOperationalWriteStoreContext();
   let macByProduct = new Map<string, number>();
   try {
     macByProduct = await getMovingAverageCostMap(
       resolvedRecipe.bomItems.map((bomItem) => bomItem.ingredientProductId),
       prisma,
-      { includePositiveInflowFallback: true }
+      { includePositiveInflowFallback: true },
+      macWriteCtx.storeScope
     );
   } catch {
     macByProduct = new Map();
@@ -881,6 +883,7 @@ export async function executeManufacturingBatch(
         receiveReferenceId: batchReferenceId,
         receiveTransactionId: outputRow.id,
         skipLock: true,
+        storeId: batchStoreId,
       });
       const departmentIds = await loadDepartmentCodeMap(tx);
       const suggestedPrices = suggestRecipeRetailPrices(postedUnitOutputCost);

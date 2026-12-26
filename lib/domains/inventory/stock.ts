@@ -1643,6 +1643,7 @@ async function applyAdminShelfLocationDelta(
       receiveReferenceId: input.referenceId,
       receiveTransactionId: created.id,
       skipLock: true,
+      storeId: stampedStoreId,
     });
     return;
   }
@@ -2481,6 +2482,7 @@ export async function postReceipt(input: {
       receiveReferenceId: referenceId,
       receiveTransactionId: created.id,
       skipLock: true,
+      storeId: writeCtx.storeId,
     });
     if (deliveryId && payloadHash) {
       await tx.receivingDelivery.create({
@@ -2661,6 +2663,7 @@ export async function postProductReceipt(
       receiveReferenceId: referenceId,
       receiveTransactionId: row.id,
       skipLock: true,
+      storeId: writeCtx.storeId,
     });
     const onHand = await getCurrentStock(productId, toLocation, tx);
     return {

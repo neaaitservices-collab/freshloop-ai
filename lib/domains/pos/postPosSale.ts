@@ -3,6 +3,7 @@ import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 import { logServerError } from '@/lib/domains/ai/apiError';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { lockProductInventory } from '@/lib/domains/inventory/lots';
+import { createPosRefundLot, readPosRefundPriorOnHand } from '@/lib/domains/pos/posRefundLot';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import { priceImportedLine } from '@/lib/domains/inventory/saleRevenue';
 import { recordProductSale, resolveSaleLocation } from '@/lib/domains/inventory/recordSale';
@@ -60,7 +61,13 @@ async function recordPosRefund(input: {
   }
 
   await lockProductInventory(input.db, product.id);
-  await input.db.inventoryTransaction.create({
+  const priorOnHand = await readPosRefundPriorOnHand({
+    db: input.db,
+    productId: product.id,
+    location,
+    storeId: input.storeId,
+  });
+  const refundRow = await input.db.inventoryTransaction.create({
     data: {
       storeId: input.storeId !== undefined ? (input.storeId ?? undefined) : undefined,
       productId: product.id,
@@ -76,6 +83,16 @@ async function recordPosRefund(input: {
       timestamp: input.soldAt,
       notes: `POS refund (${qty} × $${Math.abs(priced.unitPrice).toFixed(2)})`,
     },
+  });
+  await createPosRefundLot({
+    db: input.db,
+    productId: product.id,
+    location,
+    qty,
+    storeId: input.storeId,
+    receiveReferenceId: input.referenceId,
+    receiveTransactionId: refundRow.id,
+    priorOnHand,
   });
   return 'posted';
 }
