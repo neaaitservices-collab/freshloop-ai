@@ -585,7 +585,7 @@ test('POS webhook store identity and refund lots', { skip: ciOnly }, async (t) =
 
   const tag = `pos-store-${Date.now()}`;
   const { storeA, storeB, createdIds } = await ensureTwoStores(tag);
-  let connectionId: string | undefined;
+  const connectionRef: { id?: string } = {};
   const product = await prisma.product.create({
     data: {
       name: `POS store ${tag}`,
@@ -602,9 +602,9 @@ test('POS webhook store identity and refund lots', { skip: ciOnly }, async (t) =
     await prisma.ledgerIdempotencyKey.deleteMany({
       where: { key: { contains: tag } },
     });
-    if (connectionId) {
-      await prisma.posSaleImport.deleteMany({ where: { connectionId } });
-      await prisma.posConnection.deleteMany({ where: { id: connectionId } });
+    if (connectionRef.id) {
+      await prisma.posSaleImport.deleteMany({ where: { connectionId: connectionRef.id } });
+      await prisma.posConnection.deleteMany({ where: { id: connectionRef.id } });
     }
     await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
     await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
@@ -726,7 +726,7 @@ test('POS webhook store identity and refund lots', { skip: ciOnly }, async (t) =
       status: PosConnectionStatus.CONNECTED,
     },
   });
-  connectionId = connection.id;
+  connectionRef.id = connection.id;
   const sale: PosSale = {
     storeId: storeB.id,
     productId: product.id,
