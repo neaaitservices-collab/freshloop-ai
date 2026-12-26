@@ -51,13 +51,6 @@ WHERE e."store_id" IS NULL
   AND e."vendor_invoice_id" = v."id"
   AND v."store_id" IS NOT NULL;
 
-UPDATE "supplier_quality_events" AS e
-SET "store_id" = d."store_id"
-FROM "receiving_dispositions" AS d
-WHERE e."store_id" IS NULL
-  AND e."receiving_disposition_id" = d."id"
-  AND d."store_id" IS NOT NULL;
-
 UPDATE "receiving_dispositions" AS d
 SET "store_id" = r."store_id"
 FROM "receiving_deliveries" AS r
@@ -71,6 +64,13 @@ FROM "Inventory_Transactions" AS t
 WHERE d."store_id" IS NULL
   AND d."externalLogId" = t."id"
   AND t."store_id" IS NOT NULL;
+
+UPDATE "supplier_quality_events" AS e
+SET "store_id" = d."store_id"
+FROM "receiving_dispositions" AS d
+WHERE e."store_id" IS NULL
+  AND e."receiving_disposition_id" = d."id"
+  AND d."store_id" IS NOT NULL;
 
 UPDATE "receiving_dispositions"
 SET "store_id" = (SELECT "id" FROM "stores" ORDER BY "createdAt" ASC, "id" ASC LIMIT 1)
@@ -88,26 +88,42 @@ UPDATE "supplier_quality_events"
 SET "store_id" = (SELECT "id" FROM "stores" ORDER BY "createdAt" ASC, "id" ASC LIMIT 1)
 WHERE "store_id" IS NULL;
 
-DROP TRIGGER IF EXISTS freshloop_stamp_store_id_receiving_dispositions ON "receiving_dispositions";
-CREATE TRIGGER freshloop_stamp_store_id_receiving_dispositions
-  BEFORE INSERT ON "receiving_dispositions"
-  FOR EACH ROW
-  EXECUTE FUNCTION freshloop_stamp_row_store_id();
-
-DROP TRIGGER IF EXISTS freshloop_stamp_store_id_supplier_activities ON "supplier_activities";
-CREATE TRIGGER freshloop_stamp_store_id_supplier_activities
-  BEFORE INSERT ON "supplier_activities"
-  FOR EACH ROW
-  EXECUTE FUNCTION freshloop_stamp_row_store_id();
-
-DROP TRIGGER IF EXISTS freshloop_stamp_store_id_price_variance_logs ON "price_variance_logs";
-CREATE TRIGGER freshloop_stamp_store_id_price_variance_logs
-  BEFORE INSERT ON "price_variance_logs"
-  FOR EACH ROW
-  EXECUTE FUNCTION freshloop_stamp_row_store_id();
-
-DROP TRIGGER IF EXISTS freshloop_stamp_store_id_supplier_quality_events ON "supplier_quality_events";
-CREATE TRIGGER freshloop_stamp_store_id_supplier_quality_events
-  BEFORE INSERT ON "supplier_quality_events"
-  FOR EACH ROW
-  EXECUTE FUNCTION freshloop_stamp_row_store_id();
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'freshloop_stamp_store_id_receiving_dispositions'
+  ) THEN
+    CREATE TRIGGER freshloop_stamp_store_id_receiving_dispositions
+      BEFORE INSERT ON "receiving_dispositions"
+      FOR EACH ROW
+      EXECUTE FUNCTION freshloop_stamp_row_store_id();
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'freshloop_stamp_store_id_supplier_activities'
+  ) THEN
+    CREATE TRIGGER freshloop_stamp_store_id_supplier_activities
+      BEFORE INSERT ON "supplier_activities"
+      FOR EACH ROW
+      EXECUTE FUNCTION freshloop_stamp_row_store_id();
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'freshloop_stamp_store_id_price_variance_logs'
+  ) THEN
+    CREATE TRIGGER freshloop_stamp_store_id_price_variance_logs
+      BEFORE INSERT ON "price_variance_logs"
+      FOR EACH ROW
+      EXECUTE FUNCTION freshloop_stamp_row_store_id();
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'freshloop_stamp_store_id_supplier_quality_events'
+  ) THEN
+    CREATE TRIGGER freshloop_stamp_store_id_supplier_quality_events
+      BEFORE INSERT ON "supplier_quality_events"
+      FOR EACH ROW
+      EXECUTE FUNCTION freshloop_stamp_row_store_id();
+  END IF;
+END $$;

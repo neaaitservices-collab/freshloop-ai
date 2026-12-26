@@ -306,6 +306,106 @@ test('migration backfill copies invoice store and leaves counts unchanged', { sk
   assert.equal(after.dispositions, before.dispositions);
 });
 
+test('migration backfill copies Store #2 from a receiving delivery onto a linked quality event', { skip: ciOnly }, async (t) => {
+  const defaultStore = await ensureDefaultStore();
+  const storeB = await prisma.store.create({
+    data: { slug: `sr-qe-${randomUUID().slice(0, 8)}`, name: 'Quality store B' },
+  });
+  const supplier = await prisma.supplier.create({
+    data: { name: `Quality backfill supplier ${Date.now()}` },
+  });
+  const deliveryId = randomUUID();
+  t.after(async () => {
+    await prisma.supplierQualityEvent.deleteMany({ where: { supplierId: supplier.id } });
+    await prisma.receivingDisposition.deleteMany({ where: { externalLogId: deliveryId } });
+    await prisma.receivingDelivery.deleteMany({ where: { id: deliveryId } });
+    await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: storeB.id } }).catch(() => undefined);
+  });
+
+  await prisma.receivingDelivery.create({
+    data: {
+      id: deliveryId,
+      payloadHash: `qe-${deliveryId}`,
+      itemName: 'Store B delivery',
+      casesReceived: 1,
+      caseCost: 4,
+      packSize: 1,
+      splitFactor: 1,
+      unitsAdded: 1,
+      productName: 'Store B delivery',
+      storeId: storeB.id,
+    },
+  });
+  const disposition = await prisma.receivingDisposition.create({
+    data: {
+      externalLogId: deliveryId,
+      itemName: 'Store B delivery',
+      casesReceived: 1,
+      caseCost: 4,
+      reason: 'NOT_RECEIVED',
+      status: 'PENDING_CREDIT',
+      supplierId: supplier.id,
+    },
+  });
+  const quality = await prisma.supplierQualityEvent.create({
+    data: {
+      supplierId: supplier.id,
+      eventType: 'NOT_RECEIVED',
+      receivingDispositionId: disposition.id,
+      itemName: 'Store B delivery',
+    },
+  });
+
+  await prisma.$executeRaw`UPDATE receiving_dispositions SET store_id = NULL WHERE id = ${disposition.id}`;
+  await prisma.$executeRaw`UPDATE supplier_quality_events SET store_id = NULL WHERE id = ${quality.id}`;
+
+  await prisma.$executeRaw`
+    UPDATE "receiving_dispositions" AS d
+    SET "store_id" = r."store_id"
+    FROM "receiving_deliveries" AS r
+    WHERE d."store_id" IS NULL
+      AND d."externalLogId" = r."id"
+      AND r."store_id" IS NOT NULL
+  `;
+  await prisma.$executeRaw`
+    UPDATE "receiving_dispositions" AS d
+    SET "store_id" = t."store_id"
+    FROM "Inventory_Transactions" AS t
+    WHERE d."store_id" IS NULL
+      AND d."externalLogId" = t."id"
+      AND t."store_id" IS NOT NULL
+  `;
+  await prisma.$executeRaw`
+    UPDATE "supplier_quality_events" AS e
+    SET "store_id" = d."store_id"
+    FROM "receiving_dispositions" AS d
+    WHERE e."store_id" IS NULL
+      AND e."receiving_disposition_id" = d."id"
+      AND d."store_id" IS NOT NULL
+  `;
+  await prisma.$executeRaw`
+    UPDATE "receiving_dispositions"
+    SET "store_id" = (SELECT "id" FROM "stores" ORDER BY "createdAt" ASC, "id" ASC LIMIT 1)
+    WHERE "store_id" IS NULL
+  `;
+  await prisma.$executeRaw`
+    UPDATE "supplier_quality_events"
+    SET "store_id" = (SELECT "id" FROM "stores" ORDER BY "createdAt" ASC, "id" ASC LIMIT 1)
+    WHERE "store_id" IS NULL
+  `;
+
+  const dispositionAfter = await prisma.receivingDisposition.findUnique({
+    where: { id: disposition.id },
+  });
+  const qualityAfter = await prisma.supplierQualityEvent.findUnique({
+    where: { id: quality.id },
+  });
+  assert.equal(dispositionAfter?.storeId, storeB.id);
+  assert.equal(qualityAfter?.storeId, storeB.id);
+  assert.notEqual(qualityAfter?.storeId, defaultStore.id);
+});
+
 test('two stores isolate pending credits, hidden ids, timeline, open credits, analytics, and mutations', { skip: ciOnly }, async (t) => {
   const defaultStore = await ensureDefaultStore();
   const storeB = await prisma.store.create({
