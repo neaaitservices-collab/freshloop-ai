@@ -160,6 +160,7 @@ export async function executeCatalogProductPairMerge(
             type: true,
             source: true,
             note: true,
+            storeId: true,
           },
         });
         let movedCount = 0;
@@ -173,6 +174,7 @@ export async function executeCatalogProductPairMerge(
                 type: 'PRICE_CHANGE',
                 source: 'AUTO',
                 note: null,
+                storeId: row.storeId,
               },
               select: { id: true },
             });

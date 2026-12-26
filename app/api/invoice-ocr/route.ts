@@ -50,6 +50,7 @@ import {
   type SupplierProductLinkRef,
 } from '@/lib/domains/receiving/supplierProductMatch';
 import { recordOcrScanAnalytics } from '@/lib/domains/suppliers/analyticsPersistence';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { VENDOR_PRICE_ALERT_DEFAULT_PCT } from '@/lib/domains/suppliers/vendorAnalyticsTypes';
 import { assertHotPathRateLimit } from '@/lib/security/rateLimit';
 import {
@@ -1127,6 +1128,7 @@ export async function POST(req: NextRequest) {
         throw error;
       }
 
+      const operationalStore = await getOperationalStoreForRequest();
       void recordOcrScanAnalytics({
         supplierId: commitBody.supplierId,
         lines: payload.lines.map((line) => ({
@@ -1139,6 +1141,7 @@ export async function POST(req: NextRequest) {
           needs_manual_review: line.review_reasons?.includes('low_confidence') ?? line.requires_approval,
         })),
         analyticsThresholdPct: VENDOR_PRICE_ALERT_DEFAULT_PCT,
+        storeId: operationalStore.storeId || null,
       }).catch((err: unknown) => {
         logServerError('POST /api/invoice-ocr analytics', err, {
           path: '/api/invoice-ocr',

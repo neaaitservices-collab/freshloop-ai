@@ -3,6 +3,7 @@ import {
   createReceivingDisposition,
   listHiddenReceivingLogIds,
   listPendingVendorCredits,
+  ReceivingDispositionNotFoundError,
 } from '@/lib/domains/receiving/receivingDisposition';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingStaff } from '@/lib/auth/guardRoute';
@@ -60,6 +61,9 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
+    if (error instanceof ReceivingDispositionNotFoundError) {
+      return NextResponse.json({ success: false, error: 'Disposition not found.' }, { status: 404 });
+    }
     return apiErrorFromUnknown(error, 'Could not save disposition.');
   }
 }

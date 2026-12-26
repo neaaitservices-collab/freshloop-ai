@@ -1116,6 +1116,7 @@ export async function commitInvoiceOcrReceipts(input: {
 
         const meta = input.invoiceMeta;
         let invoiceId: string | null = null;
+        let invoiceStoreId: string | null = null;
         let createdHeader = false;
         if (meta) {
           const duplicate = vendorInvoiceDuplicateKey({
@@ -1131,10 +1132,11 @@ export async function commitInvoiceOcrReceipts(input: {
               invoiceNumber: { in: duplicate.invoiceNumbers },
               ...(vendorStoreFilter ?? {}),
             },
-            select: { id: true },
+            select: { id: true, storeId: true },
           });
           if (existingHeader) {
             invoiceId = existingHeader.id;
+            invoiceStoreId = existingHeader.storeId;
           } else {
             const invoice = await tx.vendorInvoice.create({
               data: {
@@ -1150,6 +1152,7 @@ export async function commitInvoiceOcrReceipts(input: {
               },
             });
             invoiceId = invoice.id;
+            invoiceStoreId = invoice.storeId;
             createdHeader = true;
           }
         }
@@ -1173,6 +1176,7 @@ export async function commitInvoiceOcrReceipts(input: {
           posts,
           costBefore,
           packUnitCost,
+          storeId: invoiceStoreId,
         });
         await recordAbovePriceListActivities({
           tx,
@@ -1183,6 +1187,7 @@ export async function commitInvoiceOcrReceipts(input: {
           posts,
           packUnitCost,
           lineQty: sellableQty,
+          storeId: invoiceStoreId,
         });
 
         if (createdHeader && invoiceId) {
