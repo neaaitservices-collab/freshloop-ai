@@ -39,7 +39,6 @@ export function StaffRosterCards({
   activeUserId,
   onOpen,
   multiStore = false,
-  storeNamesById,
 }: {
   users: StaffUser[];
   activeUserId?: string;

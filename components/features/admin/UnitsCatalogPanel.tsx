@@ -3,10 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
-import {
-  canEditSharedCatalog,
-  canEditSharedCatalogSubject,
-} from '@/lib/auth/sharedCatalogAccess';
+import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import type { UnitDimension } from '@prisma/client';
 

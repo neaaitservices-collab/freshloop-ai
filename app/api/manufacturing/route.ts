@@ -35,7 +35,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireRoles(MANUFACTURING_ROLES);
+    const actor = await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
     const limited = assertMutationRateLimit(actor.id, 'manufacturing-batch', 15);
     if (limited) return limited;
     if (!canPostProductionBatch(actor.role, { role: actor.role, extraRoles: actor.extraRoles ?? [] })) {

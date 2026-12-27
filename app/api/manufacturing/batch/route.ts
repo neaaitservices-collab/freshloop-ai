@@ -119,7 +119,7 @@ function forbidBatch(message: string): never {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireRoles(MANUFACTURING_ROLES);
+    const actor = await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
     const limited = assertMutationRateLimit(actor.id, 'manufacturing-batch-lifecycle', 25);
     if (limited) return limited;
 

@@ -28,7 +28,7 @@ import {
 import { canOverrideInventoryStock } from '@/lib/auth/staffCapabilities';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import type { PullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
-import { canManageInventory, isManager } from '@/lib/utils/roles';
+import { isManager } from '@/lib/utils/roles';
 import {
   canEditSharedCatalog,
   canEditSharedCatalogSubject,
