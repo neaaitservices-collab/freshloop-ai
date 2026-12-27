@@ -148,7 +148,7 @@ export type SupplierActivityResult = {
   body: Record<string, unknown>;
 };
 
-type Actor = { id: string; role: RoleName };
+type Actor = { id: string; role: RoleName; extraRoles?: readonly RoleName[] | null };
 
 function fail(status: number, error: string): SupplierActivityResult {
   return { status, body: { success: false, error } };
@@ -399,13 +399,19 @@ export async function runSupplierActivity(input: {
   if (input.action === 'add') {
     const parsed = parseManualActivity(input.body);
     if (!parsed.ok) return fail(400, parsed.error);
-    if (!manualActivityTypesForRole(input.actor.role).includes(parsed.value.type)) return forbidden();
+    if (
+      !manualActivityTypesForRole(input.actor.role, input.actor.extraRoles).includes(
+        parsed.value.type
+      )
+    ) {
+      return forbidden();
+    }
   } else if (input.action === 'receive') {
-    if (!canReceiveCredit(input.actor.role)) return forbidden();
+    if (!canReceiveCredit(input.actor.role, input.actor.extraRoles)) return forbidden();
     const parsed = receiveCreditSchema.safeParse(input.body);
     if (!parsed.success) return fail(400, 'Credit status must be RECEIVED.');
   } else if (input.action === 'resolve') {
-    if (!canResolveActivity(input.actor.role)) return forbidden();
+    if (!canResolveActivity(input.actor.role, input.actor.extraRoles)) return forbidden();
     const parsed = resolveActivitySchema.safeParse(input.body);
     if (!parsed.success) return fail(400, 'Activity could not be resolved.');
   } else if (input.action === 'void') {

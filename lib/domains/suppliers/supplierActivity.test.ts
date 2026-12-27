@@ -377,7 +377,7 @@ test('manual add, receive, and void follow the role rules and never delete', asy
       db,
     });
 
-    if (role === 'FLOOR_STAFF' || role === 'DELI_CHEF') {
+    if (role === 'FLOOR_STAFF' || role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF') {
       assert.equal(note.status, 403, role);
       assert.equal(credit.status, 403, role);
       assert.equal(received.status, 403, role);
@@ -391,7 +391,7 @@ test('manual add, receive, and void follow the role rules and never delete', asy
     assert.equal(saved.source, 'MANUAL');
     assert.equal(activities.find((row) => row.id === saved.id)?.actorId, `user-${role}`);
 
-    if (role === 'RECEIVING_CLERK' || role === 'INVENTORY_MANAGER') {
+    if (role === 'RECEIVING_CLERK') {
       assert.equal(credit.status, 403, role);
       assert.equal(activities.length, countBeforeCredit);
       assert.equal(received.status, 403, role);

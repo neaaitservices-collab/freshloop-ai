@@ -131,6 +131,7 @@ enum Role {
   RECEIVING_CLERK
   FLOOR_STAFF
   DELI_CHEF
+  PRODUCTION_STAFF
 }
 
 /// Store department list. `code` is permanent and matches a Department enum value.

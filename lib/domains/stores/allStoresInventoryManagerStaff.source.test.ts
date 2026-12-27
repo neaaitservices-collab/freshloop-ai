@@ -58,7 +58,7 @@ test('attachStaffStores keeps a null store for inventory managers', () => {
   };
   const out = attachStaffStores([user], new Map([['im-1', null]]), [storeA, storeB], true);
   assert.equal(out[0]?.storeId, null);
-  assert.equal(out[0]?.storeName, null);
+  assert.equal(out[0]?.storeName, 'All stores');
 });
 
 test('invoices panel pluralizes a single line', () => {

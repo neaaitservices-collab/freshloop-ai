@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { runSupplierActivity } from '@/lib/domains/suppliers/supplierActivity';
 import { supplierActivityDb } from '@/lib/domains/suppliers/supplierActivityStore';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -15,7 +15,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string; activityId: string }> }
 ) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(actor.id, 'supplier-activity-receive', 60);
     if (limited) return limited;
     const { id, activityId } = await context.params;

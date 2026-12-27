@@ -53,8 +53,6 @@ import {
   canEditProductionBom,
   canExecuteProductionBatch,
 } from '@/lib/auth/staffCapabilities';
-import { hasAnyRole } from '@/lib/auth/effectiveRoles';
-
 function ProductionDashboardContent({
   storePullDays,
   initialBootstrap,
@@ -70,16 +68,15 @@ function ProductionDashboardContent({
   const [manufacturingReadOnly, setManufacturingReadOnly] = useState(() =>
     manufacturingCatalogIsReadOnly(initialBootstrap?.manufacturingRecipes)
   );
+  const roleSubject = activeUser
+    ? { role: activeUser.role, extraRoles: activeUser.extraRoles ?? [] }
+    : null;
   const canEditBom =
-    canEditProductionBom(activeUser?.role) ||
-    Boolean(activeUser && hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER']));
+    Boolean(roleSubject && canEditProductionBom(activeUser?.role, roleSubject)) &&
+    !manufacturingReadOnly;
   const canExecuteBom =
-    (canExecuteProductionBatch(activeUser?.role) && !manufacturingReadOnly) ||
-    Boolean(
-      activeUser &&
-        hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF']) &&
-        !manufacturingReadOnly
-    );
+    Boolean(roleSubject && canExecuteProductionBatch(activeUser?.role, roleSubject)) &&
+    !manufacturingReadOnly;
   const {
     wasteKpi,
     scrapStoreConfig,

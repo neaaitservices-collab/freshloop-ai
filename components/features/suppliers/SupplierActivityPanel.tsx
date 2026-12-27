@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
 import {
   ACTIVITY_FILTERS,
@@ -109,7 +110,9 @@ export function SupplierActivityPanel({
   supplierId: string;
   role: RoleName;
 }) {
-  const addable = manualActivityTypesForRole(role);
+  const { activeUser } = useRole();
+  const extraRoles = activeUser?.extraRoles ?? [];
+  const addable = manualActivityTypesForRole(role, extraRoles);
   const [filter, setFilter] = useState<ActivityFilter>('all');
   const [items, setItems] = useState<SupplierTimelineItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -537,13 +540,13 @@ export function SupplierActivityPanel({
             const showReceive =
               inboxView === 'pending' &&
               pending &&
-              canReceiveCredit(role) &&
+              canReceiveCredit(role, extraRoles) &&
               item.activityType === 'CREDIT' &&
               item.creditStatus === 'OPEN';
             const showClear =
               inboxView === 'pending' &&
               pending &&
-              canResolveActivity(role) &&
+              canResolveActivity(role, extraRoles) &&
               item.kind === 'activity' &&
               item.activityType !== 'CREDIT';
             const showVoid =

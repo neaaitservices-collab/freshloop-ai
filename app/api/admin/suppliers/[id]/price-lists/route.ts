@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import {
+  requireInventoryManagerStaff,
+  requireSharedCatalogEditor,
+} from '@/lib/auth/guardRoute';
 import { runWithAiScanContext } from '@/lib/domains/ai/aiScanContext';
 import { apiErrorFromUnknown, logServerError } from '@/lib/domains/ai/apiError';
 import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
@@ -168,7 +171,7 @@ function storeFilterForLists(scope: OperationalStoreScope) {
 
 export async function GET(req: NextRequest, { params }: RouteParams) {
   try {
-    await requireManagerStaff();
+    await requireInventoryManagerStaff();
     const scope = await getOperationalStoreForRequest();
     const { id: supplierId } = await params;
     const listId = req.nextUrl.searchParams.get('listId')?.trim();
@@ -222,7 +225,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
 
 export async function POST(req: NextRequest, { params }: RouteParams) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireSharedCatalogEditor();
     return await runWithAiScanContext(
       { feature: 'price_list_ocr', userId: actor.id, pageCount: null },
       async () => {

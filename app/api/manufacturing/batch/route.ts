@@ -3,8 +3,15 @@ import { z } from 'zod';
 import { ManufacturingOperationStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireRoles } from '@/lib/auth/session';
-import { MANAGER_ROLES, MANUFACTURING_ROLES } from '@/lib/auth/permissions';
+import { AuthError, requireRoles } from '@/lib/auth/session';
+import { MANUFACTURING_ROLES } from '@/lib/auth/permissions';
+import {
+  canCancelUnpostedProductionBatch,
+  canExecuteProductionBatch,
+  canPostProductionBatch,
+  canVoidPostedProductionBatch,
+} from '@/lib/auth/staffCapabilities';
+import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
@@ -102,6 +109,14 @@ export async function GET() {
   }
 }
 
+function actorSubject(actor: AuthSessionUser) {
+  return { role: actor.role, extraRoles: actor.extraRoles ?? [] };
+}
+
+function forbidBatch(message: string): never {
+  throw new AuthError(message, 403);
+}
+
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireRoles(MANUFACTURING_ROLES);
@@ -109,7 +124,11 @@ export async function POST(req: NextRequest) {
     if (limited) return limited;
 
     const body = await parseJsonBody(req, lifecycleBodySchema);
+    const subject = actorSubject(actor);
     if (body.action === 'start') {
+      if (!canExecuteProductionBatch(actor.role, subject)) {
+        forbidBatch('Your role cannot start production batches.');
+      }
       const started = await startProductionBatch({
         operationId: body.operation_id,
         recipeId: body.recipe_id,
@@ -118,6 +137,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, batch: started });
     }
     if (body.action === 'confirm') {
+      if (!canExecuteProductionBatch(actor.role, subject)) {
+        forbidBatch('Your role cannot confirm production batches.');
+      }
       const confirmed = await confirmProductionBatch({
         operationId: body.operation_id,
         staffId: actor.id,
@@ -131,8 +153,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, batch: confirmed });
     }
     if (body.action === 'void') {
-      const manager = await requireRoles(MANAGER_ROLES);
-      await voidProductionBatch(body.operation_id, manager.id);
+      const peek = await prisma.manufacturingOperation.findUnique({
+        where: { id: body.operation_id },
+        select: { status: true },
+      });
+      if (!peek) {
+        return NextResponse.json({ success: false, error: 'Production batch was not found.' }, { status: 404 });
+      }
+      const isPosted = peek.status === 'posted';
+      const mayVoid = isPosted
+        ? canVoidPostedProductionBatch(actor.role, subject)
+        : canCancelUnpostedProductionBatch(actor.role, subject);
+      if (!mayVoid) {
+        forbidBatch(
+          isPosted
+            ? 'Your role cannot void posted production batches.'
+            : 'Your role cannot cancel production batches.'
+        );
+      }
+      await voidProductionBatch(body.operation_id, actor.id);
       return NextResponse.json({ success: true });
     }
 
@@ -143,6 +182,12 @@ export async function POST(req: NextRequest) {
         'Send both recipe_id and batch_output, or only the operation id.',
         'PARTIAL_BATCH_PAYLOAD',
         400
+      );
+    }
+    if (!canPostProductionBatch(actor.role, subject)) {
+      return NextResponse.json(
+        { success: false, error: 'Your role cannot post batches to the ledger.' },
+        { status: 403 }
       );
     }
     const outcome = await executeManufacturingBatch(

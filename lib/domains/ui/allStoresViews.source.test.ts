@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+test('operational all-stores inventory route allows central inventory viewers only', () => {
+  const route = readFileSync('app/api/inventory/all-stores/route.ts', 'utf8');
+  assert.match(route, /requireAllStoresInventoryViewer/);
+  assert.doesNotMatch(route, /getOperationalStoreForRequest/);
+});
+
 test('all-stores inventory route is admin-only and not operational-scoped', () => {
   const route = readFileSync('app/api/admin/inventory/all-stores/route.ts', 'utf8');
   assert.match(route, /requireAdminStaff/);

@@ -224,7 +224,7 @@ export async function POST(req: NextRequest) {
         createStoreId = resolvedStoreId;
       } else if (body.storeId !== undefined) {
         createStoreId = body.storeId;
-      } else if (assigned.role === 'ADMIN') {
+      } else if (assigned.role === 'ADMIN' || assigned.role === 'INVENTORY_MANAGER') {
         createStoreId = null;
       } else {
         createStoreId = defaultStoreId ?? stores[0]?.id ?? null;

@@ -6,7 +6,7 @@ import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import { requireOperationalStaff } from '@/lib/auth/guardRoute';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
 import { requireSessionUser } from '@/lib/auth/session';
-import { isManager } from '@/lib/utils/roles';
+import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
 
 const invoicesLinkClass =
   'inline-flex min-h-11 items-center rounded-xl border border-slate-700 bg-slate-900 px-4 text-sm font-bold text-slate-100 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
@@ -18,7 +18,10 @@ export default async function AdminSuppliersPage() {
   await requireOperationalStaff();
   const actor = await requireSessionUser();
   const suppliers = await listSuppliers();
-  const canEdit = isManager(actor.role);
+  const canEdit = canEditSharedCatalogSubject({
+    role: actor.role,
+    extraRoles: actor.extraRoles ?? [],
+  });
 
   return (
     <PageMain className="pb-6 sm:pb-8">

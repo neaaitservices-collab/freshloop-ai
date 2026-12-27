@@ -268,7 +268,7 @@ test('manager reopen on draft or approved session returns 409', { skip: !hasCiDb
     unit: 'units',
   });
   await submitCountSession({ sessionId: approvedSession.id, actorId: managerId });
-  await approveCountSession({ sessionId: approvedSession.id, actorId: managerId });
+  await approveCountSession({ sessionId: approvedSession.id, actorId: managerId, actorRole: 'ADMIN' });
 
   const routeParams = (id: string) => ({ params: Promise.resolve({ id }) });
 

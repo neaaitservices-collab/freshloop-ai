@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { UnitDimension } from '@prisma/client';
 import { z } from 'zod';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireManagerStaff, requireSharedCatalogEditor } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
@@ -36,7 +36,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireSharedCatalogEditor();
     const limited = assertMutationRateLimit(actor.id, 'admin-units', 30);
     if (limited) return limited;
     const body = await parseJsonBody(req, createBody);
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireSharedCatalogEditor();
     const limited = assertMutationRateLimit(actor.id, 'admin-units-archive', 30);
     if (limited) return limited;
     const body = await parseJsonBody(

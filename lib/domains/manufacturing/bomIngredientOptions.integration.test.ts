@@ -16,6 +16,7 @@ import {
   resolveInventoryStoreId,
 } from '@/lib/domains/manufacturing/prepIngredientOptions';
 import { UNKNOWN_INGREDIENT_MESSAGE } from '@/lib/domains/manufacturing/recipeIngredientError';
+import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 
 const hasDb = canRunDbIntegrationTests();
@@ -34,6 +35,22 @@ function setKitchenStaffTestAuth(auth: (() => Promise<AuthSessionUser>) | null) 
   (globalThis as {
     __freshloopKitchenStaffTestAuth?: (() => Promise<AuthSessionUser>) | null;
   }).__freshloopKitchenStaffTestAuth = auth;
+}
+
+function setCatalogEditorAuth(stamp: string, suffix: string) {
+  setManagerStaffTestAuth(async () => ({
+    id: `catalog-${suffix}-${stamp}`,
+    name: 'Catalog Editor',
+    email: `catalog-${suffix}-${stamp}@example.com`,
+    role: 'INVENTORY_MANAGER',
+    position: 'Inventory',
+    hourlyRate: null,
+  }));
+}
+
+function clearCatalogEditorAuth() {
+  setManagerStaffTestAuth(null);
+  setKitchenStaffTestAuth(null);
 }
 
 async function connectOrSkip(t: { skip: (message?: string) => void }): Promise<boolean> {
@@ -300,7 +317,7 @@ test('saving a loaded BOM with no edits leaves the lines byte-identical', { skip
   });
 
   t.after(async () => {
-    setKitchenStaffTestAuth(null);
+    clearCatalogEditorAuth();
     await prisma.recipeBOM.deleteMany({ where: { recipeId: recipe.id } });
     await prisma.recipe.deleteMany({ where: { id: recipe.id } });
     await prisma.inventoryLot.deleteMany({ where: { productId: { in: productIds } } });
@@ -365,14 +382,7 @@ test('saving a loaded BOM with no edits leaves the lines byte-identical', { skip
     false,
   );
 
-  setKitchenStaffTestAuth(async () => ({
-    id: `chef-${stamp}`,
-    name: 'Prep Chef',
-    email: `chef-${stamp}@example.com`,
-    role: 'DELI_CHEF',
-    position: 'Kitchen',
-    hourlyRate: null,
-  }));
+  setCatalogEditorAuth(stamp, 'save');
 
   const response = await PATCH(
     new NextRequest(`http://localhost/api/recipes/${recipe.id}`, {
@@ -460,7 +470,7 @@ test('an unknown ingredient product is a 400 on create and update', { skip: !has
   });
 
   t.after(async () => {
-    setKitchenStaffTestAuth(null);
+    clearCatalogEditorAuth();
     await prisma.recipeBOM.deleteMany({ where: { recipeId: recipe.id } });
     await prisma.recipe.deleteMany({ where: { id: recipe.id } });
     await prisma.recipe.deleteMany({ where: { name: `Created ${stamp}` } });
@@ -473,14 +483,7 @@ test('an unknown ingredient product is a 400 on create and update', { skip: !has
     select: BOM_COLUMNS,
   });
 
-  setKitchenStaffTestAuth(async () => ({
-    id: `chef-missing-${stamp}`,
-    name: 'Prep Chef',
-    email: `chef-missing-${stamp}@example.com`,
-    role: 'DELI_CHEF',
-    position: 'Kitchen',
-    hourlyRate: null,
-  }));
+  setCatalogEditorAuth(stamp, 'missing');
 
   const patched = await PATCH(
     new NextRequest(`http://localhost/api/recipes/${recipe.id}`, {
@@ -578,7 +581,7 @@ test('a real BOM edit keeps notes and allowVariance for an unchanged product', {
   });
 
   t.after(async () => {
-    setKitchenStaffTestAuth(null);
+    clearCatalogEditorAuth();
     await prisma.recipeBOM.deleteMany({ where: { recipeId: recipe.id } });
     await prisma.recipe.deleteMany({ where: { id: recipe.id } });
     await prisma.product.deleteMany({ where: { id: { in: productIds } } });
@@ -590,14 +593,7 @@ test('a real BOM edit keeps notes and allowVariance for an unchanged product', {
   });
   assert.equal(before.length, 1);
 
-  setKitchenStaffTestAuth(async () => ({
-    id: `chef-notes-${stamp}`,
-    name: 'Prep Chef',
-    email: `chef-notes-${stamp}@example.com`,
-    role: 'DELI_CHEF',
-    position: 'Kitchen',
-    hourlyRate: null,
-  }));
+  setCatalogEditorAuth(stamp, 'notes');
 
   const response = await PATCH(
     new NextRequest(`http://localhost/api/recipes/${recipe.id}`, {

@@ -13,6 +13,7 @@ export function homePathForRole(role: string | undefined | null): string {
     case 'FLOOR_STAFF':
       return '/inventory/floor';
     case 'DELI_CHEF':
+    case 'PRODUCTION_STAFF':
       return '/production';
     case 'INVENTORY_MANAGER':
       return '/inventory';

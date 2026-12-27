@@ -7,6 +7,7 @@ export const ROLES = [
   'RECEIVING_CLERK',
   'FLOOR_STAFF',
   'DELI_CHEF',
+  'PRODUCTION_STAFF',
 ] as const;
 
 export type RoleName = (typeof ROLES)[number];
@@ -23,7 +24,8 @@ export const ROLE_LABELS: Record<RoleName, string> = {
   INVENTORY_MANAGER: 'Inventory manager',
   RECEIVING_CLERK: 'Receiving',
   FLOOR_STAFF: 'Floor',
-  DELI_CHEF: 'Production',
+  DELI_CHEF: 'Chef Production',
+  PRODUCTION_STAFF: 'Production Staff',
 };
 
 export interface StaffUser {
@@ -70,12 +72,13 @@ export function isAdmin(role: RoleName): boolean {
 
 /** Higher means more authority. Floor roles share one rank. */
 const ROLE_RANK: Record<RoleName, number> = {
-  ADMIN: 3,
+  ADMIN: 4,
+  INVENTORY_MANAGER: 3,
   STORE_MANAGER: 2,
-  INVENTORY_MANAGER: 1,
   RECEIVING_CLERK: 0,
   FLOOR_STAFF: 0,
   DELI_CHEF: 0,
+  PRODUCTION_STAFF: 0,
 };
 
 /** True when `target` has the same authority as `actor` or more. */
@@ -85,6 +88,22 @@ export function roleAtOrAbove(actor: RoleName, target: RoleName): boolean {
 
 export function homeForRole(role: RoleName): string {
   return homePathForRole(role);
+}
+
+function productionKitchenPaths(path: string): boolean {
+  return (
+    path === '/production' ||
+    path.startsWith('/production/') ||
+    path === '/kitchen' ||
+    path.startsWith('/kitchen/')
+  );
+}
+
+function productionRoleBlocksInventory(role: RoleName, path: string): boolean {
+  return (
+    (role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF') &&
+    (path === '/inventory' || path.startsWith('/inventory/'))
+  );
 }
 
 export function canVisit(role: RoleName, pathname: string): boolean {
@@ -103,6 +122,14 @@ export function canVisit(role: RoleName, pathname: string): boolean {
   // Every signed-in role may open their own profile. Session checks stay in the page and API.
   if (path === '/profile') return true;
 
+  if (path === '/admin/suppliers' || path.startsWith('/admin/suppliers/')) {
+    return (
+      isManager(role) ||
+      role === 'INVENTORY_MANAGER' ||
+      role === 'RECEIVING_CLERK'
+    );
+  }
+
   if (path === '/admin' || path.startsWith('/admin/')) {
     return isManager(role);
   }
@@ -111,10 +138,7 @@ export function canVisit(role: RoleName, pathname: string): boolean {
   if (path === '/orders' || path.startsWith('/orders/')) return canManageInventory(role);
   if (path === '/operations' || path.startsWith('/operations/')) return false;
 
-  if (
-    role === 'DELI_CHEF' &&
-    (path === '/inventory' || path.startsWith('/inventory/'))
-  ) {
+  if (productionRoleBlocksInventory(role, path)) {
     return false;
   }
 
@@ -148,13 +172,8 @@ export function canVisit(role: RoleName, pathname: string): boolean {
       path.startsWith('/inventory/counts/')
     );
   }
-  if (role === 'DELI_CHEF') {
-    return (
-      path === '/production' ||
-      path.startsWith('/production/') ||
-      path === '/kitchen' ||
-      path.startsWith('/kitchen/')
-    );
+  if (role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF') {
+    return productionKitchenPaths(path);
   }
   return false;
 }

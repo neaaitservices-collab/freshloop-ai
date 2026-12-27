@@ -1,6 +1,11 @@
 import type { RoleName } from '@/lib/utils/roles';
 import { canEditDepartments, canViewDepartments } from '@/lib/auth/staffCapabilities';
 import { hasAnyRole } from '@/lib/auth/effectiveRoles';
+import {
+  canEditSharedCatalogSubject,
+  canViewAllStoresInventorySubject,
+} from '@/lib/auth/sharedCatalogAccess';
+import { RECIPE_READER_ROLES } from '@/lib/auth/permissions';
 import { AuthError, requireRoles, requireSessionUser } from '@/lib/auth/session';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 
@@ -132,6 +137,13 @@ export async function requireReceivingPostStaff() {
   return requireRoles(INVENTORY_MANAGER_LIST);
 }
 
+const KITCHEN_STAFF_ROLES: RoleName[] = [
+  'ADMIN',
+  'STORE_MANAGER',
+  'DELI_CHEF',
+  'PRODUCTION_STAFF',
+];
+
 function kitchenStaffTestAuth(): ReceivingStaffTestAuth | null {
   if (process.env.NODE_ENV === 'production') return null;
   const hook = (globalThis as { __freshloopKitchenStaffTestAuth?: ReceivingStaffTestAuth | null })
@@ -143,12 +155,67 @@ export async function requireKitchenStaff() {
   const hooked = kitchenStaffTestAuth();
   if (hooked) {
     const user = await hooked();
-    if (!hasAnyRole(user, ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'])) {
+    if (!hasAnyRole(user, KITCHEN_STAFF_ROLES)) {
       throw new AuthError('Kitchen staff only.', 403);
     }
     return user;
   }
-  return requireRoles(['ADMIN', 'STORE_MANAGER', 'DELI_CHEF']);
+  return requireRoles(KITCHEN_STAFF_ROLES);
+}
+
+async function recipeReaderFromTestHooks(): Promise<AuthSessionUser | null> {
+  const kitchen = kitchenStaffTestAuth();
+  if (kitchen) {
+    const user = await kitchen();
+    if (!hasAnyRole(user, RECIPE_READER_ROLES)) {
+      throw new AuthError('Forbidden — your role cannot view recipes.', 403);
+    }
+    return user;
+  }
+  const mgr = managerStaffTestAuth();
+  if (mgr) {
+    const user = await mgr();
+    if (!hasAnyRole(user, RECIPE_READER_ROLES)) {
+      throw new AuthError('Forbidden — your role cannot view recipes.', 403);
+    }
+    return user;
+  }
+  return null;
+}
+
+export async function requireRecipeReader() {
+  const hooked = await recipeReaderFromTestHooks();
+  if (hooked) return hooked;
+  const user = await requireSessionUser();
+  if (!hasAnyRole(user, RECIPE_READER_ROLES)) {
+    throw new AuthError('Forbidden — your role cannot view recipes.', 403);
+  }
+  return user;
+}
+
+/** Admin or central inventory manager — shared catalog and supplier master data writes. */
+export async function requireSharedCatalogEditor() {
+  const mgr = managerStaffTestAuth();
+  if (mgr) {
+    const user = await mgr();
+    if (!canEditSharedCatalogSubject(user)) {
+      throw new AuthError('Forbidden — your role cannot edit shared catalog data.', 403);
+    }
+    return user;
+  }
+  const user = await requireSessionUser();
+  if (!canEditSharedCatalogSubject(user)) {
+    throw new AuthError('Forbidden — your role cannot edit shared catalog data.', 403);
+  }
+  return user;
+}
+
+export async function requireAllStoresInventoryViewer() {
+  const user = await requireSessionUser();
+  if (!canViewAllStoresInventorySubject(user)) {
+    throw new AuthError('Forbidden — your role cannot view all-stores inventory.', 403);
+  }
+  return user;
 }
 
 export async function requireOperationalStaff() {
@@ -161,5 +228,6 @@ export async function requireOperationalStaff() {
     'RECEIVING_CLERK',
     'FLOOR_STAFF',
     'DELI_CHEF',
+    'PRODUCTION_STAFF',
   ] satisfies RoleName[]);
 }

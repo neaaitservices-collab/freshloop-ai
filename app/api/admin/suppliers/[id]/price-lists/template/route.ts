@@ -1,13 +1,25 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { AuthError, requireSessionUser } from '@/lib/auth/session';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
+import type { RoleName } from '@/lib/utils/roles';
+
+const PRICE_LIST_VIEWER_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'];
+
+async function requirePriceListViewer() {
+  const user = await requireSessionUser();
+  if (!hasAnyRole(user, PRICE_LIST_VIEWER_ROLES)) {
+    throw new AuthError('Forbidden — your role cannot view supplier price lists.', 403);
+  }
+  return user;
+}
 import { PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    await requireManagerStaff();
+    await requirePriceListViewer();
     return new NextResponse(PRICE_LIST_TEMPLATE_CSV, {
       status: 200,
       headers: {

@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { useRole } from '@/components/auth/RoleProvider';
+import {
+  canEditSharedCatalog,
+  canEditSharedCatalogSubject,
+} from '@/lib/auth/sharedCatalogAccess';
 import { DashboardCard } from '@/components/features/admin/DashboardCard';
 import type { UnitDimension } from '@prisma/client';
 
@@ -17,6 +22,14 @@ type UnitRow = {
 const DIMENSIONS: UnitDimension[] = ['weight', 'volume', 'count', 'container'];
 
 export function UnitsCatalogPanel() {
+  const { activeUser } = useRole();
+  const canEdit =
+    activeUser != null
+      ? canEditSharedCatalogSubject({
+          role: activeUser.role,
+          extraRoles: activeUser.extraRoles ?? [],
+        })
+      : false;
   const [units, setUnits] = useState<UnitRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -109,6 +122,11 @@ export function UnitsCatalogPanel() {
       </p>
       {error ? <p className="mt-3 text-sm text-rose-300">{error}</p> : null}
       {message ? <p className="mt-3 text-sm text-emerald-300">{message}</p> : null}
+      {!canEdit ? (
+        <p className="mt-3 text-xs text-slate-500">View only — only an admin or inventory manager can edit units.</p>
+      ) : null}
+      {canEdit ? (
+      <>
       <div className="mt-4 grid gap-2 sm:grid-cols-4">
         <input
           className="min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
@@ -153,6 +171,8 @@ export function UnitsCatalogPanel() {
       >
         Add unit
       </button>
+      </>
+      ) : null}
       <details className="group mt-4 rounded-xl border border-slate-800 bg-slate-950/50">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 marker:content-none [&::-webkit-details-marker]:hidden">
           <span className="text-sm font-black text-slate-100">
@@ -169,24 +189,26 @@ export function UnitsCatalogPanel() {
               <span className={unit.archived ? 'text-slate-500 line-through' : 'text-slate-100'}>
                 {unit.name} ({unit.abbreviation}) · {unit.dimension} · {unit.factorToBase}
               </span>
-              <span className="flex gap-2">
-                {!unit.archived ? (
+              {canEdit ? (
+                <span className="flex gap-2">
+                  {!unit.archived ? (
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-lg border border-slate-700 px-3 text-xs font-bold"
+                      onClick={() => void archiveUnit(unit.id)}
+                    >
+                      Archive
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="min-h-11 rounded-lg border border-slate-700 px-3 text-xs font-bold"
-                    onClick={() => void archiveUnit(unit.id)}
+                    className="min-h-11 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
+                    onClick={() => void deleteUnit(unit.id)}
                   >
-                    Archive
+                    Delete
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="min-h-11 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
-                  onClick={() => void deleteUnit(unit.id)}
-                >
-                  Delete
-                </button>
-              </span>
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>

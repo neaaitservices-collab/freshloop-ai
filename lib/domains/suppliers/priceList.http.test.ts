@@ -4,7 +4,15 @@ import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
-import { isManager, ROLES, type RoleName } from '@/lib/utils/roles';
+import { ROLES, type RoleName } from '@/lib/utils/roles';
+
+function canViewPriceLists(role: RoleName): boolean {
+  return role === 'ADMIN' || role === 'STORE_MANAGER' || role === 'INVENTORY_MANAGER';
+}
+
+function canUploadPriceLists(role: RoleName): boolean {
+  return role === 'ADMIN' || role === 'INVENTORY_MANAGER';
+}
 import { PRICE_LIST_TEMPLATE_CSV } from '@/lib/domains/suppliers/priceListParse';
 import { GET, POST } from '@/app/api/admin/suppliers/[id]/price-lists/route';
 
@@ -22,9 +30,9 @@ function user(role: RoleName): AuthSessionUser {
 test('price list POST checks manager auth before reading upload body', () => {
   const source = fs.readFileSync('app/api/admin/suppliers/[id]/price-lists/route.ts', 'utf8');
   const postBody = source.slice(source.indexOf('export async function POST'));
-  const authIdx = postBody.indexOf('requireManagerStaff');
+  const authIdx = postBody.indexOf('requireSharedCatalogEditor');
   const parseIdx = postBody.indexOf('bodySchema.parse');
-  assert.ok(authIdx >= 0 && parseIdx > authIdx, 'requireManagerStaff must run before bodySchema.parse');
+  assert.ok(authIdx >= 0 && parseIdx > authIdx, 'requireSharedCatalogEditor must run before bodySchema.parse');
 });
 
 test('activate body schema allows omitting fileName', () => {
@@ -53,8 +61,8 @@ test('non-manager roles receive 403 on price list GET', async () => {
         new NextRequest('http://localhost/api/admin/suppliers/test-supplier/price-lists?listId=draft-1'),
         { params: Promise.resolve({ id: 'test-supplier' }) }
       );
-      if (isManager(role)) {
-        assert.notEqual(res.status, 403, `manager role ${role} should not be forbidden`);
+      if (canViewPriceLists(role)) {
+        assert.notEqual(res.status, 403, `viewer role ${role} should not be forbidden`);
       } else {
         assert.equal(res.status, 403, `expected 403 for ${role}`);
       }
@@ -80,8 +88,8 @@ test('non-manager roles receive 403 on price list upload before parsing', async 
         }),
         { params: Promise.resolve({ id: 'test-supplier' }) }
       );
-      if (isManager(role)) {
-        assert.notEqual(res.status, 403, `manager role ${role} should not be forbidden`);
+      if (canUploadPriceLists(role)) {
+        assert.notEqual(res.status, 403, `uploader role ${role} should not be forbidden`);
       } else {
         assert.equal(res.status, 403, `expected 403 for ${role}`);
       }

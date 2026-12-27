@@ -3,8 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Package, PlayCircle, CheckCircle2, Send, Ban } from 'lucide-react';
 import { useRole } from '@/components/auth/RoleProvider';
-import { MANAGER_ROLES } from '@/lib/auth/permissions';
-import { hasAnyRole } from '@/lib/auth/effectiveRoles';
+import {
+  canCancelUnpostedProductionBatchSubject,
+  canPostProductionBatchSubject,
+  canVoidPostedProductionBatchSubject,
+} from '@/lib/auth/productionBatchAccess';
 import { notifyInventoryUpdated } from '@/lib/domains/inventory/inventoryMoveClient';
 import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
@@ -48,9 +51,12 @@ export function ProductionBatchKitchenSection({
   className,
 }: ProductionBatchKitchenSectionProps) {
   const { activeUser } = useRole();
-  const canVoidBatch =
-    activeUser != null &&
-    (MANAGER_ROLES.includes(activeUser.role) || hasAnyRole(activeUser, MANAGER_ROLES));
+  const subject = activeUser
+    ? { role: activeUser.role, extraRoles: activeUser.extraRoles ?? [] }
+    : null;
+  const canPostBatch = canPostProductionBatchSubject(subject);
+  const canCancelUnposted = canCancelUnpostedProductionBatchSubject(subject);
+  const canVoidPosted = canVoidPostedProductionBatchSubject(subject);
   const recipes = useMemo(
     () => (manufacturingCatalog ?? []).filter((r) => !r.readOnly && !r.fallback),
     [manufacturingCatalog]
@@ -84,22 +90,16 @@ export function ProductionBatchKitchenSection({
   }, []);
 
   useEffect(() => {
-    if (canExecuteBom) void loadBatches();
-  }, [canExecuteBom, loadBatches]);
+    void loadBatches();
+  }, [loadBatches]);
 
-  useEffect(() => {
-    if (!selectedRecipeId && recipes[0]?.recipeId) {
-      setSelectedRecipeId(recipes[0].recipeId);
-      const y = recipes[0].standardBatchYield;
-      if (typeof y === 'number' && y > 0) setBatchOutput(y);
-    }
-  }, [recipes, selectedRecipeId]);
-
-  const resetFlow = useCallback(() => {
+  const resetFlow = () => {
+    setSelectedRecipeId('');
+    setBatchOutput(4);
     setOperationId(null);
     setPhase('idle');
     setError(null);
-  }, []);
+  };
 
   const postJson = async (body: Record<string, unknown>) => {
     const res = await fetch('/api/manufacturing/batch', {
@@ -107,28 +107,25 @@ export function ProductionBatchKitchenSection({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const json = (await res.json().catch(() => null)) as {
-      success?: boolean;
-      error?: string;
-      message?: string;
-      code?: string;
-    } | null;
+    const json = (await res.json().catch(() => null)) as { error?: string } | null;
     if (!res.ok) {
-      throw new Error(json?.error || json?.message || 'Request failed');
+      throw new Error(json?.error ?? 'Batch action failed.');
     }
-    return json;
   };
 
   const handleStart = async () => {
-    if (!canExecuteBom || !selectedRecipeId) return;
+    if (!selectedRecipeId || loading) return;
     setLoading(true);
     setError(null);
     try {
-      const id = crypto.randomUUID();
-      await postJson({ action: 'start', operation_id: id, recipe_id: selectedRecipeId });
-      setOperationId(id);
+      const op = crypto.randomUUID();
+      await postJson({
+        action: 'start',
+        operation_id: op,
+        recipe_id: selectedRecipeId,
+      });
+      setOperationId(op);
       setPhase('draft');
-      await loadBatches();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start batch');
     } finally {
@@ -137,7 +134,7 @@ export function ProductionBatchKitchenSection({
   };
 
   const handleConfirm = async () => {
-    if (!operationId || !selectedRecipeId) return;
+    if (!operationId || !selectedRecipeId || loading) return;
     setLoading(true);
     setError(null);
     try {
@@ -148,7 +145,6 @@ export function ProductionBatchKitchenSection({
         batch_output: batchOutput,
       });
       setPhase('confirmed');
-      await loadBatches();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not confirm batch');
     } finally {
@@ -157,7 +153,7 @@ export function ProductionBatchKitchenSection({
   };
 
   const handlePost = async () => {
-    if (!operationId || !selectedRecipeId || batchActionLock.current) return;
+    if (!canPostBatch || !operationId || !selectedRecipeId || batchActionLock.current) return;
     batchActionLock.current = true;
     setLoading(true);
     setError(null);
@@ -188,7 +184,13 @@ export function ProductionBatchKitchenSection({
     fallback: string
   ) => {
     if (!canExecuteBom || batchActionLock.current) return;
-    if (action === 'void' && !canVoidBatch) return;
+    if (action === 'post' && !canPostBatch) return;
+    if (action === 'void') {
+      const row = batches.find((batch) => batch.id === batchId);
+      const posted = row?.status === 'posted';
+      if (posted && !canVoidPosted) return;
+      if (!posted && !canCancelUnposted) return;
+    }
     batchActionLock.current = true;
     setPendingBatch({ id: batchId, action });
     setError(null);
@@ -200,11 +202,9 @@ export function ProductionBatchKitchenSection({
           : { action: 'void', operation_id: batchId }
       );
       notifyInventoryUpdated();
-      if (operationId === batchId) resetFlow();
       await loadBatches();
     } catch (e) {
-      const message = e instanceof Error && e.message ? e.message : fallback;
-      setListError({ batchId, message });
+      setListError({ batchId, message: e instanceof Error ? e.message : fallback });
     } finally {
       batchActionLock.current = false;
       setPendingBatch(null);
@@ -214,65 +214,50 @@ export function ProductionBatchKitchenSection({
   if (!canExecuteBom) return null;
 
   return (
-    <section
-      className={cn(
-        'rounded-2xl border border-slate-800/80 bg-slate-900/60 p-4 shadow-lg backdrop-blur',
-        className
-      )}
-      aria-label="Production batches and deli stock"
-    >
-      <div className="mb-4 flex items-center gap-2">
-        <Package className="h-5 w-5 text-emerald-400" aria-hidden />
-        <h2 className="text-sm font-bold uppercase tracking-wide text-slate-200">
-          Kitchen batches → Deli
-        </h2>
-      </div>
-
+    <section className={cn('rounded-xl border border-slate-800 bg-slate-900/40 p-4', className)}>
+      <h2 className="text-sm font-black text-white">Batch kitchen</h2>
+      <p className="mt-1 text-xs text-slate-500">Start on the floor, confirm quantities, then post to stock.</p>
       {error ? (
-        <p className="mb-3 text-xs font-medium text-rose-300" role="alert">
+        <p className="mt-2 text-sm font-semibold text-rose-300" role="alert">
           {error}
         </p>
       ) : null}
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-3">
-          <label className="block text-xs font-semibold text-slate-400">
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div>
+          <label className="text-xs font-bold text-slate-400">
             Recipe
             <select
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="mt-1.5 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm"
               value={selectedRecipeId}
-              onChange={(e) => {
-                setSelectedRecipeId(e.target.value);
-                resetFlow();
-              }}
-              disabled={busy || phase !== 'idle'}
+              disabled={phase !== 'idle' || busy}
+              onChange={(e) => setSelectedRecipeId(e.target.value)}
             >
-              {recipes.map((r) => (
-                <option key={r.recipeId} value={r.recipeId}>
-                  {r.recipeName}
+              <option value="">Select recipe</option>
+              {recipes.map((recipe) => (
+                <option key={recipe.recipeId} value={recipe.recipeId}>
+                  {recipe.recipeName}
                 </option>
               ))}
             </select>
           </label>
-          <label className="block text-xs font-semibold text-slate-400">
-            Batch output (units)
+          <label className="mt-3 block text-xs font-bold text-slate-400">
+            Output (cases)
             <input
               type="number"
-              min={0.01}
-              step={0.01}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              min={1}
+              className="mt-1.5 w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
               value={batchOutput}
+              disabled={phase === 'idle' || busy}
               onChange={(e) => setBatchOutput(Number(e.target.value))}
-              disabled={busy || phase === 'posted'}
             />
           </label>
-          <div className="flex flex-wrap gap-2">
-            {phase === 'idle' ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {phase === 'idle' && selectedRecipeId ? (
               <button
                 type="button"
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
                 onClick={() => void handleStart()}
-                disabled={busy || !selectedRecipeId}
+                disabled={busy}
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlayCircle className="h-4 w-4" />}
                 Start batch
@@ -289,7 +274,7 @@ export function ProductionBatchKitchenSection({
                 Confirm quantities
               </button>
             ) : null}
-            {phase === 'confirmed' ? (
+            {phase === 'confirmed' && canPostBatch ? (
               <button
                 type="button"
                 className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50"
@@ -351,6 +336,7 @@ export function ProductionBatchKitchenSection({
                 <span className="flex flex-wrap items-center gap-1">
                   {b.status === 'confirmed' ? (
                     <>
+                      {canPostBatch ? (
                       <button
                         type="button"
                         className="inline-flex items-center gap-1 rounded border border-sky-800/60 bg-sky-950/40 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-900/50 disabled:opacity-50"
@@ -364,7 +350,8 @@ export function ProductionBatchKitchenSection({
                         )}
                         Post to ledger
                       </button>
-                      {canVoidBatch ? (
+                      ) : null}
+                      {canCancelUnposted ? (
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 rounded border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
@@ -381,7 +368,7 @@ export function ProductionBatchKitchenSection({
                       ) : null}
                     </>
                   ) : null}
-                  {b.status === 'posted' && canVoidBatch ? (
+                  {b.status === 'posted' && canVoidPosted ? (
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 rounded border border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
