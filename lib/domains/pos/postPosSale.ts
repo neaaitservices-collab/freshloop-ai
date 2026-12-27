@@ -7,6 +7,8 @@ import { createPosRefundLot, readPosRefundPriorOnHand } from '@/lib/domains/pos/
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import { priceImportedLine } from '@/lib/domains/inventory/saleRevenue';
 import { recordProductSale, resolveSaleLocation } from '@/lib/domains/inventory/recordSale';
+import { movingAverageCostForStore } from '@/lib/domains/inventory/storeMovingAverageCost';
+import { resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { posConnectorLedgerKey } from '@/lib/domains/pos/idempotency';
 import type { PosSale } from '@/lib/domains/pos/types';
 import { upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
@@ -67,6 +69,12 @@ async function recordPosRefund(input: {
     location,
     storeId: input.storeId,
   });
+  const refundWriteCtx = await resolveOperationalWriteStoreContext(input.storeId);
+  const unitCostAtTime = await movingAverageCostForStore(
+    product.id,
+    refundWriteCtx.storeScope,
+    input.db
+  );
   const refundRow = await input.db.inventoryTransaction.create({
     data: {
       storeId: input.storeId !== undefined ? (input.storeId ?? undefined) : undefined,
@@ -76,7 +84,7 @@ async function recordPosRefund(input: {
       transactionType: TransactionType.Sale,
       fromLocation: InventoryLocation.Customer_Out,
       toLocation: location,
-      unitCostAtTime: Math.abs(priced.unitPrice),
+      unitCostAtTime,
       realizedUnitPrice: priced.realizedUnitPrice,
       realizedLineRevenue: priced.realizedLineRevenue,
       referenceId: input.referenceId,
@@ -93,6 +101,7 @@ async function recordPosRefund(input: {
     receiveReferenceId: input.referenceId,
     receiveTransactionId: refundRow.id,
     priorOnHand,
+    unitCostAtTime,
   });
   return 'posted';
 }

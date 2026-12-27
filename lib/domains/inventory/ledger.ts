@@ -22,6 +22,10 @@ import {
   lockProductInventory,
   LotAllocationError,
 } from '@/lib/domains/inventory/lots';
+import {
+  recordLotConsumptions,
+  resolveConsumedUnitCostForStore,
+} from '@/lib/domains/inventory/lotConsumptionLog';
 import { planTransferLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
@@ -741,32 +745,55 @@ export async function executeBundleSale(
       const rows: InventoryTransaction[] = [];
       const ordered = [...pricedPlans].sort((a, b) => a.productId.localeCompare(b.productId));
       for (const [index, plan] of ordered.entries()) {
-        await consumeLotsFifo(tx, {
+        const allocations = await consumeLotsFifo(tx, {
           productId: plan.productId,
           location: sourceLocation,
           qty: plan.qtyToDeduct,
           allowShort: allowNegative,
+          excludeExpired: true,
           storeScope: bundleWriteCtx.storeScope,
         });
-        rows.push(
-          await tx.inventoryTransaction.create({
+        const componentUnitCost = await resolveConsumedUnitCostForStore(tx, {
+          productId: plan.productId,
+          allocations,
+          storeScope: bundleWriteCtx.storeScope,
+          fallbackStandardCost: plan.unitCostAtTime,
+        });
+        const lineCogs = Number((Math.abs(plan.qtyToDeduct) * componentUnitCost).toFixed(4));
+        plan.unitCostAtTime = componentUnitCost;
+        plan.lineCogs = lineCogs;
+        const catalogPlan = componentPlans.find((row) => row.productId === plan.productId);
+        if (catalogPlan) {
+          catalogPlan.unitCostAtTime = componentUnitCost;
+          catalogPlan.lineCogs = lineCogs;
+        }
+        const stampedStoreId = bundleWriteCtx.storeId ?? (await storeIdForWrite()) ?? undefined;
+        const row = await tx.inventoryTransaction.create({
             data: {
-              storeId: bundleWriteCtx.storeId ?? (await storeIdForWrite()) ?? undefined,
+              storeId: stampedStoreId,
               productId: plan.productId,
               staffId,
               qtyChange: -Math.abs(plan.qtyToDeduct),
               transactionType: TransactionType.POS_Sale,
               fromLocation: sourceLocation,
               toLocation: InventoryLocation.Customer_Out,
-              unitCostAtTime: plan.unitCostAtTime,
+              unitCostAtTime: componentUnitCost,
               realizedUnitPrice: plan.recorded.realizedUnitPrice,
               realizedLineRevenue: plan.recorded.realizedLineRevenue,
               referenceId: referenceCode,
               extendedRevenue: index === 0 ? bundleGrossRevenue : null,
               notes: `Virtual Kitting Explode [${bundle.bundleSku}]: ${bundle.name} (x${quantitySold})`,
             },
-          })
-        );
+          });
+        if (allocations.length > 0) {
+          await recordLotConsumptions(tx, {
+            transactionId: row.id,
+            productId: plan.productId,
+            storeId: stampedStoreId ?? null,
+            allocations,
+          });
+        }
+        rows.push(row);
       }
       return rows;
     };
@@ -1128,6 +1155,7 @@ export async function transferOnHandForCatalogMerge(
     location: input.location,
     qty,
     unitCost,
+    excludeExpired: false,
     storeScope: input.storeScope,
   });
 
@@ -1152,6 +1180,12 @@ export async function transferOnHandForCatalogMerge(
     const noteOut = `Catalog merge: moved ${sliceQty} to ${input.primaryName}`;
     const noteIn = `Catalog merge: received ${sliceQty} from ${input.sourceName}`;
 
+    const sliceUnitCost = await resolveConsumedUnitCostForStore(tx, {
+      productId: input.sourceProductId,
+      allocations: [alloc],
+      storeScope: input.storeScope,
+      fallbackStandardCost: unitCost,
+    });
     const outTx = await tx.inventoryTransaction.create({
       data: {
         storeId: stampStoreId,
@@ -1161,11 +1195,17 @@ export async function transferOnHandForCatalogMerge(
         transactionType: TransactionType.Rescue,
         fromLocation: input.location,
         toLocation: input.location,
-        unitCostAtTime: unitCost,
+        unitCostAtTime: sliceUnitCost,
         referenceId: input.referenceId,
         expirationDate,
         notes: noteOut,
       },
+    });
+    await recordLotConsumptions(tx, {
+      transactionId: outTx.id,
+      productId: input.sourceProductId,
+      storeId: stampStoreId ?? null,
+      allocations: [alloc],
     });
 
     const createdLot = await createLotOnReceive(tx, {
@@ -1173,8 +1213,9 @@ export async function transferOnHandForCatalogMerge(
       location: input.location,
       qty: sliceQty,
       priorOnHand: alloc.absorbed > 0 ? -alloc.absorbed : 0,
-      unitCostAtTime: unitCost,
-      expirationDate,
+      unitCostAtTime: alloc.unitCost,
+      expirationDate: alloc.expirationDate ?? expirationDate,
+      receivedAt: alloc.receivedAt,
       receiveReferenceId: input.referenceId,
       receiveTransactionId: outTx.id,
       skipLock: true,

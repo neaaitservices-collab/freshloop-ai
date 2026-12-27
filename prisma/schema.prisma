@@ -240,6 +240,7 @@ model Product {
   posMappings    POSMapping[]
   inventoryItems InventoryItem[]
   inventoryLots  InventoryLot[]
+  lotConsumptions    InventoryLotConsumption[]
   markdownEvents     MarkdownEvent[]
   floorBundlePromos  FloorBundlePromo[]
   priceVarianceLogs  PriceVarianceLog[]
@@ -281,8 +282,32 @@ model InventoryLot {
   store                Store?            @relation(fields: [storeId], references: [id], onDelete: SetNull)
 
   @@index([storeId])
+  lotConsumptions     InventoryLotConsumption[]
+
   @@index([productId, location, expirationDate, receivedAt])
   @@map("inventory_lots")
+}
+
+/// Append-only lot depletion rows for COGS traceability (Sprint 6 PR B).
+model InventoryLotConsumption {
+  id            String               @id @default(uuid())
+  transactionId String               @map("transaction_id")
+  transaction   InventoryTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  lotId         String               @map("lot_id")
+  lot           InventoryLot         @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  productId     String               @map("product_id")
+  product       Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  storeId       String?              @map("store_id")
+  store         Store?               @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  qty           Float
+  unitCost      Float                @map("unit_cost")
+  createdAt     DateTime             @default(now()) @map("created_at")
+
+  @@index([transactionId])
+  @@index([lotId])
+  @@index([productId, createdAt])
+  @@index([storeId])
+  @@map("inventory_lot_consumptions")
 }
 
 /// Commercial markdown audit (revenue given up at time of discount).
@@ -360,6 +385,7 @@ model Store {
   posConnections     PosConnection[]
   inventoryTransactions InventoryTransaction[]
   inventoryLots         InventoryLot[]
+  lotConsumptions       InventoryLotConsumption[]
   inventoryItems        InventoryItem[]
   receivingDeliveries   ReceivingDelivery[]
   manufacturingOperations ManufacturingOperation[]
@@ -435,6 +461,8 @@ model InventoryTransaction {
   @@index([productId, toLocation])
   @@index([referenceId])
   @@index([expirationDate])
+  lotConsumptions InventoryLotConsumption[]
+
   @@map("Inventory_Transactions")
 }
 
