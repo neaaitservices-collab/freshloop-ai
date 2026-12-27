@@ -193,6 +193,34 @@ export async function requireRecipeReader() {
   return user;
 }
 
+const RECIPE_EDITOR_ROLES: RoleName[] = ['ADMIN'];
+
+export async function requireRecipeEditor() {
+  const hooked = await userFromTestHook(managerStaffTestAuth(), RECIPE_EDITOR_ROLES);
+  if (hooked) return hooked;
+  const user = await requireSessionUser();
+  if (!hasAnyRole(user, RECIPE_EDITOR_ROLES)) {
+    throw new AuthError('Forbidden — your role cannot edit recipes.', 403);
+  }
+  return user;
+}
+
+const INVOICE_HISTORY_VIEWER_ROLES: RoleName[] = [
+  'ADMIN',
+  'STORE_MANAGER',
+  'INVENTORY_MANAGER',
+];
+
+export async function requireInvoiceHistoryViewer() {
+  const hooked = await userFromTestHook(managerStaffTestAuth(), INVOICE_HISTORY_VIEWER_ROLES);
+  if (hooked) return hooked;
+  const user = await requireSessionUser();
+  if (!hasAnyRole(user, INVOICE_HISTORY_VIEWER_ROLES)) {
+    throw new AuthError('Forbidden — your role cannot view saved invoices.', 403);
+  }
+  return user;
+}
+
 /** Admin or central inventory manager — shared catalog and supplier master data writes. */
 export async function requireSharedCatalogEditor() {
   const mgr = managerStaffTestAuth();

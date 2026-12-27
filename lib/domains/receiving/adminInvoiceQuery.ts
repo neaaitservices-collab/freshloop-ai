@@ -245,6 +245,8 @@ export interface AdminInvoiceListItem {
   supplierName: string;
   createdAt: string;
   lineCount: number;
+  storeId?: string | null;
+  storeName?: string | null;
 }
 
 export interface AdminInvoiceDetail {
@@ -257,6 +259,8 @@ export interface AdminInvoiceDetail {
   supplierName: string;
   createdAt: string;
   lines: AdminInvoiceJoinedLine[];
+  storeId?: string | null;
+  storeName?: string | null;
 }
 
 /**

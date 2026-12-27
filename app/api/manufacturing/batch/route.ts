@@ -72,7 +72,7 @@ const lifecycleBodySchema = z.discriminatedUnion('action', [
 
 export async function GET() {
   try {
-    await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
+    await requireRoles(MANUFACTURING_ROLES);
     const scope = await getOperationalStoreForRequest();
     const storeWhere = operationalStoreWhere(scope.multiStore ? scope : undefined);
     const rows = await prisma.manufacturingOperation.findMany({
@@ -119,7 +119,7 @@ function forbidBatch(message: string): never {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
+    const actor = await requireRoles(MANUFACTURING_ROLES);
     const limited = assertMutationRateLimit(actor.id, 'manufacturing-batch-lifecycle', 25);
     if (limited) return limited;
 

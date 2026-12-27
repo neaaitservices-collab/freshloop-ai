@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 /** Single initial payload for `/production` (recipes, BOM catalog, waste KPI, settings, stock levels). */
 export async function GET() {
   try {
-    await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
+    await requireRoles(MANUFACTURING_ROLES);
     const scope = await getOperationalStoreForRequest();
     const data = await loadProductionBootstrapData(
       { bypassCache: true },

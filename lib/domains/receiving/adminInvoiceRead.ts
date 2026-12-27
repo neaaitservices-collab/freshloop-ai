@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { requireManagerStaff } from '@/lib/auth/guardRoute';
+import { requireInvoiceHistoryViewer } from '@/lib/auth/guardRoute';
 import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 import {
   ADMIN_INVOICE_PAGE_SIZE,
@@ -15,8 +15,14 @@ import {
   type AdminInvoiceListLookup,
   type AdminInvoiceNormalizedKey,
 } from '@/lib/domains/receiving/adminInvoiceQuery';
+import { loadStaffStoreId } from '@/lib/domains/stores/operationalStoreSwitch';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
-import { adminInvoiceDocumentInOperationalStore } from '@/lib/domains/receiving/adminInvoiceStoreScope';
+import {
+  adminInvoiceDocumentAllowedForHistoryScope,
+  resolveAdminInvoiceStoreLabel,
+  resolveInvoiceHistoryScopeMode,
+  shouldAttachInvoiceStoreLabels,
+} from '@/lib/domains/receiving/invoiceHistoryAccess';
 
 /**
  * Read-only admin invoice directory.
@@ -144,7 +150,10 @@ function isMissingRecord(error: unknown): boolean {
   return prismaErrorCode(error) === 'P2025';
 }
 
-function toListItem(row: ListRow): AdminInvoiceListItem {
+function toListItem(
+  row: ListRow,
+  store?: { storeId: string | null; storeName: string | null }
+): AdminInvoiceListItem {
   return {
     id: row.id,
     invoiceNumber: row.invoiceNumber,
@@ -155,14 +164,28 @@ function toListItem(row: ListRow): AdminInvoiceListItem {
     supplierName: row.supplier.name,
     createdAt: row.createdAt.toISOString(),
     lineCount: row._count.lines,
+    ...(store
+      ? { storeId: store.storeId, storeName: store.storeName }
+      : {}),
   };
+}
+
+async function lineIdsForDocument(documentId: string): Promise<string[]> {
+  const lines = await prisma.supplierInvoiceLine.findMany({
+    where: { documentId },
+    select: { id: true },
+  });
+  return lines.map((line) => line.id);
 }
 
 export async function listAdminInvoices(
   input: AdminInvoiceListInput,
   reader: AdminInvoiceReader = defaultReader()
 ): Promise<AdminInvoiceListResult> {
-  await requireManagerStaff();
+  const actor = await requireInvoiceHistoryViewer();
+  const staffStoreId = await loadStaffStoreId(actor.id);
+  const historyMode = resolveInvoiceHistoryScopeMode(actor, staffStoreId);
+  const attachStoreLabels = shouldAttachInvoiceStoreLabels(historyMode);
   const built = buildAdminInvoiceListQuery(input);
   if (!built.ok) return built;
   if (built.skipQuery) {
@@ -189,27 +212,39 @@ export async function listAdminInvoices(
   }
 
   let page = rows.slice(0, ADMIN_INVOICE_PAGE_SIZE);
-  const scope = await getOperationalStoreForRequest();
-  if (scope.multiStore) {
-    const filtered: ListRow[] = [];
-    for (const row of page) {
-      const lines = await prisma.supplierInvoiceLine.findMany({
-        where: { documentId: row.id },
-        select: { id: true },
-      });
-      const ok = await adminInvoiceDocumentInOperationalStore(
-        row.id,
-        lines.map((l) => l.id),
-        scope
-      );
-      if (ok) filtered.push(row);
-    }
-    page = filtered;
+  const operationalScope =
+    historyMode.kind === 'use_operational_store_scope'
+      ? await getOperationalStoreForRequest()
+      : null;
+
+  const filtered: ListRow[] = [];
+  for (const row of page) {
+    const lineIds = await lineIdsForDocument(row.id);
+    const allowed = await adminInvoiceDocumentAllowedForHistoryScope(
+      row.id,
+      lineIds,
+      historyMode,
+      operationalScope ?? undefined
+    );
+    if (allowed) filtered.push(row);
   }
+  page = filtered;
+
+  const invoices: AdminInvoiceListItem[] = [];
+  for (const row of page) {
+    if (attachStoreLabels) {
+      const lineIds = await lineIdsForDocument(row.id);
+      const store = await resolveAdminInvoiceStoreLabel(lineIds);
+      invoices.push(toListItem(row, store));
+    } else {
+      invoices.push(toListItem(row));
+    }
+  }
+
   const last = page[page.length - 1];
   return {
     ok: true,
-    invoices: page.map(toListItem),
+    invoices,
     nextCursor: rows.length > ADMIN_INVOICE_PAGE_SIZE && last ? last.id : null,
     notice: null,
     normalized: built.normalized,
@@ -220,7 +255,10 @@ export async function getAdminInvoiceDetail(
   id: string,
   reader: AdminInvoiceReader = defaultReader()
 ): Promise<AdminInvoiceDetailResult> {
-  await requireManagerStaff();
+  const actor = await requireInvoiceHistoryViewer();
+  const staffStoreId = await loadStaffStoreId(actor.id);
+  const historyMode = resolveInvoiceHistoryScopeMode(actor, staffStoreId);
+  const attachStoreLabels = shouldAttachInvoiceStoreLabels(historyMode);
   const documentId = id.trim();
   if (!isAdminInvoiceRecordId(documentId)) {
     return { ok: false, error: 'That invoice link is not valid.' };
@@ -229,20 +267,26 @@ export async function getAdminInvoiceDetail(
   const document = await reader.findDocument(documentId);
   if (!document) return { ok: true, invoice: null };
 
-  const scope = await getOperationalStoreForRequest();
-  if (scope.multiStore) {
-    const ok = await adminInvoiceDocumentInOperationalStore(
-      document.id,
-      document.lines.map((line) => line.id),
-      scope
-    );
-    if (!ok) return { ok: true, invoice: null };
-  }
+  const operationalScope =
+    historyMode.kind === 'use_operational_store_scope'
+      ? await getOperationalStoreForRequest()
+      : null;
+  const allowed = await adminInvoiceDocumentAllowedForHistoryScope(
+    document.id,
+    document.lines.map((line) => line.id),
+    historyMode,
+    operationalScope ?? undefined
+  );
+  if (!allowed) return { ok: true, invoice: null };
 
   const deliveries =
     document.lines.length > 0
       ? await reader.findDeliveries(document.lines.map((line) => line.id))
       : [];
+
+  const storeLabel = attachStoreLabels
+    ? await resolveAdminInvoiceStoreLabel(document.lines.map((line) => line.id))
+    : null;
 
   return {
     ok: true,
@@ -256,6 +300,9 @@ export async function getAdminInvoiceDetail(
       supplierName: document.supplier.name,
       createdAt: document.createdAt.toISOString(),
       lines: joinInvoiceLinesToDeliveries(document.lines, deliveries),
+      ...(storeLabel
+        ? { storeId: storeLabel.storeId, storeName: storeLabel.storeName }
+        : {}),
     },
   };
 }

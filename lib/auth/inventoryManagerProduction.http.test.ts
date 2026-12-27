@@ -428,9 +428,10 @@ afterEach(() => {
   authStub.clearAuthSession();
 });
 
-test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batches', async (t) => {
+test('primary INVENTORY_MANAGER cannot post, cancel or void manufacturing batches', async (t) => {
   if (skipWithoutDatabase(t)) return;
   const staffId = await createStaffUser({ role: 'INVENTORY_MANAGER' });
+  const chefId = await createStaffUser({ role: 'DELI_CHEF' });
   const seeded = await seedFifoBatch(`im-post-${Date.now()}`);
   const legacyOpId = randomUUID();
   const batchOpId = randomUUID();
@@ -447,10 +448,10 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
     teardownSeeded(seeded, [legacyOpId, batchOpId, draftOpId, confirmedOpId, postedOpId], refs)
   );
 
-  await prepareConfirmedBatch(staffId, seeded.recipe.id, batchOpId);
-  await prepareDraftBatch(staffId, seeded.recipe.id, draftOpId);
-  await prepareConfirmedBatch(staffId, seeded.recipe.id, confirmedOpId);
-  await preparePostedBatchViaHttp(staffId, seeded, postedOpId);
+  await prepareConfirmedBatch(chefId, seeded.recipe.id, batchOpId);
+  await prepareDraftBatch(chefId, seeded.recipe.id, draftOpId);
+  await prepareConfirmedBatch(chefId, seeded.recipe.id, confirmedOpId);
+  await preparePostedBatchViaDomain(chefId, 'DELI_CHEF', seeded, postedOpId);
 
   await reloadRouteHandlers();
   signInStaff(staffId);
@@ -462,12 +463,7 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
       batch_output: 2,
     })
   );
-  await assertSuccess(legacyRes, 'legacy post');
-  const legacyBatch = await fetchBatch(legacyOpId);
-  assert.equal(legacyBatch?.status, ManufacturingOperationStatusEnum.posted);
-  const legacyLedger = await ledgerRowsForOperation(legacyOpId);
-  assert.ok(legacyLedger.some((r) => r.transactionType === TX_CONSUME));
-  assert.ok(legacyLedger.some((r) => r.transactionType === TX_OUTPUT));
+  await assertStatus(legacyRes, 403, 'legacy post');
 
   const batchRes = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {
@@ -475,8 +471,7 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
       operation_id: batchOpId,
     })
   );
-  await assertSuccess(batchRes, 'batch post');
-  assert.equal((await fetchBatch(batchOpId))?.status, ManufacturingOperationStatusEnum.posted);
+  await assertStatus(batchRes, 403, 'batch post');
 
   const cancelDraft = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {
@@ -484,9 +479,7 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
       operation_id: draftOpId,
     })
   );
-  await assertSuccess(cancelDraft, 'cancel draft');
-  assert.equal((await fetchBatch(draftOpId))?.status, ManufacturingOperationStatusEnum.void);
-  assert.equal((await ledgerRowsForOperation(draftOpId)).length, 0);
+  await assertStatus(cancelDraft, 403, 'cancel draft');
 
   const cancelConfirmed = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {
@@ -494,8 +487,7 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
       operation_id: confirmedOpId,
     })
   );
-  await assertSuccess(cancelConfirmed, 'cancel confirmed');
-  assert.equal((await fetchBatch(confirmedOpId))?.status, ManufacturingOperationStatusEnum.void);
+  await assertStatus(cancelConfirmed, 403, 'cancel confirmed');
 
   const voidRes = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {
@@ -503,13 +495,10 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
       operation_id: postedOpId,
     })
   );
-  await assertSuccess(voidRes, 'void posted');
-  assert.equal((await fetchBatch(postedOpId))?.status, ManufacturingOperationStatusEnum.void);
-  const voidLedger = await ledgerRowsForOperation(postedOpId);
-  assert.ok(voidLedger.some((r) => r.referenceId?.endsWith('-VOID')));
+  await assertStatus(voidRes, 403, 'void posted');
 });
 
-test('primary INVENTORY_MANAGER cannot start or confirm; GET manufacturing routes are allowed', async (t) => {
+test('primary INVENTORY_MANAGER cannot start, confirm, or read manufacturing routes', async (t) => {
   if (skipWithoutDatabase(t)) return;
   const staffId = await createStaffUser({ role: 'INVENTORY_MANAGER' });
   const seeded = await seedFifoBatch(`im-forbid-${Date.now()}`);
@@ -540,9 +529,9 @@ test('primary INVENTORY_MANAGER cannot start or confirm; GET manufacturing route
   await assertStatus(confirm, 403, 'confirm');
 
   const getMfg = await getManufacturing();
-  await assertStatus(getMfg, 200, 'GET manufacturing');
+  await assertStatus(getMfg, 403, 'GET manufacturing');
   const getB = await getBatch();
-  await assertStatus(getB, 200, 'GET batch');
+  await assertStatus(getB, 403, 'GET batch');
 });
 
 test('INVENTORY_MANAGER with extra PRODUCTION_STAFF may start and confirm', async (t) => {
@@ -580,7 +569,7 @@ test('INVENTORY_MANAGER with extra PRODUCTION_STAFF may start and confirm', asyn
   assert.equal((await fetchBatch(opId))?.status, ManufacturingOperationStatusEnum.confirmed);
 });
 
-test('PRODUCTION_STAFF with extra INVENTORY_MANAGER may post on both routes', async (t) => {
+test('PRODUCTION_STAFF with extra INVENTORY_MANAGER still cannot post batches', async (t) => {
   if (skipWithoutDatabase(t)) return;
   const staffId = await createStaffUser({
     role: 'PRODUCTION_STAFF',
@@ -606,8 +595,7 @@ test('PRODUCTION_STAFF with extra INVENTORY_MANAGER may post on both routes', as
       batch_output: 2,
     })
   );
-  await assertSuccess(legacyPost, 'legacy post');
-  assert.equal((await fetchBatch(legacyOpId))?.status, ManufacturingOperationStatusEnum.posted);
+  await assertStatus(legacyPost, 403, 'legacy post');
 
   const batchPost = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {
@@ -615,8 +603,7 @@ test('PRODUCTION_STAFF with extra INVENTORY_MANAGER may post on both routes', as
       operation_id: batchOpId,
     })
   );
-  await assertSuccess(batchPost, 'batch post');
-  assert.equal((await fetchBatch(batchOpId))?.status, ManufacturingOperationStatusEnum.posted);
+  await assertStatus(batchPost, 403, 'batch post');
 });
 
 test('FLOOR_STAFF and RECEIVING_CLERK cannot post, cancel or void', async (t) => {
@@ -833,13 +820,13 @@ test('ADMIN and STORE_MANAGER posting still works on both routes', async (t) => 
 test('manufacturing routes return 401 without session, for deactivated staff, or credential mismatch', async (t) => {
   if (skipWithoutDatabase(t)) return;
   const seeded = await seedFifoBatch(`auth401-${Date.now()}`);
-  const activeId = await createStaffUser({ role: 'INVENTORY_MANAGER' });
+  const activeId = await createStaffUser({ role: 'DELI_CHEF' });
   const deactivatedId = await createStaffUser({
-    role: 'INVENTORY_MANAGER',
+    role: 'DELI_CHEF',
     deactivatedAt: new Date(),
   });
   const mismatchId = await createStaffUser({
-    role: 'INVENTORY_MANAGER',
+    role: 'DELI_CHEF',
     credentialVersion: 2,
   });
   const opId = randomUUID();

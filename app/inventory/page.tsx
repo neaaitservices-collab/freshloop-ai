@@ -9,7 +9,6 @@ import { getPlatformSettingsRsc, getStockLevelsRsc } from '@/lib/domains/serverD
 import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory } from '@/lib/utils/roles';
 import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
-import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
 import { InventoryStoreScopeToggle } from '@/components/features/inventory/InventoryStoreScopeToggle';
 
 export const dynamic = 'force-dynamic';
@@ -38,16 +37,13 @@ export default async function InventoryPage() {
   return (
     <Fragment key={storeSwitcher?.activeStoreId ?? 'single'}>
       <FreshSessionSync user={user} />
-      {storeSwitcher.show ? (
-        <OperationalStoreSwitcher
-          stores={storeSwitcher.stores}
-          activeStoreId={storeSwitcher.activeStoreId}
-        />
-      ) : null}
       <InventoryStoreScopeToggle
         enabled={storeSwitcher.showAllStoresToggle}
         canSwitchStore={storeSwitcher.canSwitchStore}
         switchApiPath="/api/stores/active"
+        stores={storeSwitcher.stores}
+        activeStoreId={storeSwitcher.activeStoreId}
+        showStoreSwitcher={storeSwitcher.show}
       >
         <Suspense
           fallback={

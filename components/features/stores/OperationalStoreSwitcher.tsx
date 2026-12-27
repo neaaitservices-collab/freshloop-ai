@@ -5,20 +5,33 @@ import { useRouter } from 'next/navigation';
 import { FOCUS_RING } from '@/lib/ui/focusRing';
 import { cn } from '@/lib/utils/cn';
 
+export const ALL_STORES_SCOPE_VALUE = '__all_stores__';
+
 export function OperationalStoreSwitcher({
   stores,
   activeStoreId,
+  allowAllStores = false,
+  selectedValue,
+  onScopeChange,
 }: {
   stores: { id: string; name: string }[];
   activeStoreId: string | null;
+  allowAllStores?: boolean;
+  selectedValue?: string;
+  onScopeChange?: (scope: 'mine' | 'all') => void;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState(activeStoreId ?? stores[0]?.id ?? '');
+  const concreteId = activeStoreId ?? stores[0]?.id ?? '';
+  const [selectedId, setSelectedId] = useState(
+    selectedValue ?? (allowAllStores ? concreteId : concreteId)
+  );
 
-  if (stores.length < 2) return null;
+  const resolvedValue = selectedValue ?? selectedId;
+  const showSwitcher = allowAllStores ? stores.length >= 1 : stores.length >= 2;
+  if (!showSwitcher) return null;
 
   const switchStore = async (storeId: string) => {
     if (!storeId || storeId === selectedId || busy || isPending) return;
@@ -38,6 +51,7 @@ export function OperationalStoreSwitcher({
         return;
       }
       setSelectedId(storeId);
+      onScopeChange?.('mine');
       startTransition(() => {
         router.refresh();
       });
@@ -48,32 +62,50 @@ export function OperationalStoreSwitcher({
     }
   };
 
-  return (
+  const onSelect = (value: string) => {
+    if (value === ALL_STORES_SCOPE_VALUE) {
+      setSelectedId(value);
+      onScopeChange?.('all');
+      return;
+    }
+    void switchStore(value);
+  };
+
+  const body = (
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <label className="flex min-w-0 items-center gap-2 text-xs font-bold text-slate-300">
-        Store:
-        <select
-          aria-label="Store"
-          value={selectedId}
-          disabled={busy || isPending}
-          onChange={(event) => void switchStore(event.target.value)}
-          className={cn(
-            'min-h-11 min-w-[8rem] rounded-lg border border-slate-700 bg-slate-900/60 px-3 text-xs font-bold text-slate-100',
-            FOCUS_RING
-          )}
-        >
-          {stores.map((store) => (
-            <option key={store.id} value={store.id}>
-              {store.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {showSwitcher ? (
+        <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-bold text-slate-300 sm:flex-none">
+          <span className="shrink-0 whitespace-nowrap">Store:</span>
+          <select
+            aria-label="Store"
+            value={resolvedValue}
+            disabled={busy || isPending}
+            onChange={(event) => onSelect(event.target.value)}
+            className={cn(
+              'min-h-11 w-full max-w-[min(100%,14rem)] shrink rounded-lg border border-slate-700 bg-slate-900/60 px-3 text-xs font-bold text-slate-100 sm:w-auto',
+              FOCUS_RING
+            )}
+          >
+            {allowAllStores ? (
+              <option value={ALL_STORES_SCOPE_VALUE}>All stores</option>
+            ) : null}
+            {stores.map((store) => (
+              <option key={store.id} value={store.id}>
+                {store.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {error ? (
         <p className="text-xs font-semibold text-rose-300" role="alert">
           {error}
         </p>
       ) : null}
     </div>
+  );
+
+  return (
+    <div className="mx-auto w-full min-w-0 max-w-7xl px-3 pt-3 sm:px-6">{body}</div>
   );
 }

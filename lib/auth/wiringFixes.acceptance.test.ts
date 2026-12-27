@@ -10,19 +10,20 @@ import {
 } from '@/lib/auth/staffCapabilities';
 import { canVisitWithEffectiveRoles } from '@/lib/auth/effectiveRoles';
 
-test('INVENTORY_MANAGER production and recipes navigation wiring', () => {
+test('INVENTORY_MANAGER inventory navigation wiring without production', () => {
   for (const path of ['/production', '/recipes', '/kitchen']) {
-    assert.equal(canVisit('INVENTORY_MANAGER', path), true, path);
+    assert.equal(canVisit('INVENTORY_MANAGER', path), false, path);
     assert.equal(canVisit('RECEIVING_CLERK', path), false, path);
     assert.equal(canVisit('FLOOR_STAFF', path), false, path);
   }
+  assert.equal(canVisit('INVENTORY_MANAGER', '/admin/invoices'), true);
   const hrefs = navItemsForRole('INVENTORY_MANAGER').flatMap((item) =>
     item.href ? [item.href] : []
   );
-  assert.ok(hrefs.includes('/production'));
+  assert.equal(hrefs.includes('/production'), false);
 });
 
-test('production read routes allow INVENTORY_MANAGER on GET only (source)', () => {
+test('production routes use manufacturing roles only (source)', () => {
   for (const file of [
     'app/api/production/bootstrap/route.ts',
     'app/api/manufacturing/route.ts',
@@ -32,7 +33,8 @@ test('production read routes allow INVENTORY_MANAGER on GET only (source)', () =
     const getAt = source.indexOf('export async function GET');
     const postAt = source.indexOf('export async function POST');
     const getBlock = source.slice(getAt, postAt === -1 ? source.length : postAt);
-    assert.match(getBlock, /\[\.\.\.MANUFACTURING_ROLES, 'INVENTORY_MANAGER'\]/);
+    assert.match(getBlock, /requireRoles\(MANUFACTURING_ROLES\)/);
+    assert.doesNotMatch(getBlock, /INVENTORY_MANAGER/);
   }
 });
 
@@ -41,15 +43,16 @@ test('Production dashboard recipe edit and batch review wiring', () => {
   assert.match(dashboard, /canEditProductionBom\(activeUser\?\.role, roleSubject\)/);
   assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role, roleSubject\)/);
   assert.match(dashboard, /canReviewBatches/);
-  assert.equal(canEditProductionBom('INVENTORY_MANAGER', { role: 'INVENTORY_MANAGER', extraRoles: [] }), true);
+  assert.equal(canEditProductionBom('INVENTORY_MANAGER', { role: 'INVENTORY_MANAGER', extraRoles: [] }), false);
   assert.equal(
     canEditProductionBom('FLOOR_STAFF', { role: 'FLOOR_STAFF', extraRoles: ['INVENTORY_MANAGER'] }),
-    true
+    false
   );
   const permissions = readFileSync('lib/auth/permissions.ts', 'utf8');
-  assert.match(permissions, /INVENTORY_MANAGER/);
+  assert.doesNotMatch(permissions, /RECIPE_READER_ROLES[\s\S]*INVENTORY_MANAGER/);
   const recipesRoute = readFileSync('app/api/recipes/route.ts', 'utf8');
   assert.match(recipesRoute, /requireRecipeReader/);
+  assert.match(recipesRoute, /requireRecipeEditor/);
 });
 
 test('Admin inventory workspace override and counts use manager roles with extra roles', () => {
@@ -86,9 +89,9 @@ test('phone bar suppliers shortcut for profile-based roles', () => {
     ]);
   }
   const floor = phoneBarItems(navItemsForRole('FLOOR_STAFF'));
-  assert.deepEqual(floor.map((item) => item.href), ['/profile', '/inventory/floor']);
+  assert.deepEqual(floor.map((item) => item.href), ['/inventory/floor']);
   const chef = phoneBarItems(navItemsForRole('DELI_CHEF'));
-  assert.deepEqual(chef.map((item) => item.href), ['/profile', '/production']);
+  assert.deepEqual(chef.map((item) => item.href), ['/production']);
 });
 
 test('admin view tabs and suppliers invoices respect effective page access', () => {
@@ -100,6 +103,10 @@ test('admin view tabs and suppliers invoices respect effective page access', () 
   assert.equal(
     canVisitWithEffectiveRoles({ role: 'INVENTORY_MANAGER', extraRoles: [] }, '/admin'),
     false
+  );
+  assert.equal(
+    canVisitWithEffectiveRoles({ role: 'INVENTORY_MANAGER', extraRoles: [] }, '/admin/invoices'),
+    true
   );
   assert.equal(
     canVisitWithEffectiveRoles({ role: 'RECEIVING_CLERK', extraRoles: [] }, '/admin/invoices'),

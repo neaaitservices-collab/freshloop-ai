@@ -52,6 +52,12 @@ export function AdminInvoiceDetail({
             <h1 className="text-2xl font-black tracking-tight text-white">{invoice.invoiceNumber}</h1>
             <p className="mt-1 text-sm text-slate-300">
               {invoice.supplierName}
+              {invoice.storeName ? (
+                <>
+                  {' · '}
+                  {invoice.storeName}
+                </>
+              ) : null}
               {' · '}
               {invoice.invoiceDate?.trim() || invoice.invoiceDateKey || 'No invoice date'}
               {' · '}

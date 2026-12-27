@@ -136,6 +136,12 @@ export function AdminInvoiceList({
                 <span className="text-base font-bold text-slate-50">{invoice.invoiceNumber}</span>
                 <span className="text-sm text-slate-300">
                   {invoice.supplierName}
+                  {invoice.storeName ? (
+                    <>
+                      {' · '}
+                      {invoice.storeName}
+                    </>
+                  ) : null}
                   {' · '}
                   {invoiceWhen(invoice)}
                   {' · '}
