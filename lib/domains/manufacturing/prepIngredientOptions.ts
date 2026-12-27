@@ -59,7 +59,8 @@ export async function loadPrepIngredientOptions(input: {
   }
 
   const storeFilter = operationalStoreWhere(scope.multiStore ? scope : undefined);
-  const [inflows, outflows, lots] = await Promise.all([
+  const now = new Date();
+  const [inflows, outflows, lots, expiredLots] = await Promise.all([
     prisma.inventoryTransaction.groupBy({
       by: ['productId'],
       where: {
@@ -87,7 +88,25 @@ export async function loadPrepIngredientOptions(input: {
       where: {
         AND: [
           ...(storeFilter ? [storeFilter] : []),
-          { location, qtyRemaining: { gt: 0 } },
+          {
+            location,
+            qtyRemaining: { gt: 0 },
+            OR: [{ expirationDate: null }, { expirationDate: { gte: now } }],
+          },
+        ],
+      },
+      _sum: { qtyRemaining: true },
+    }),
+    prisma.inventoryLot.groupBy({
+      by: ['productId'],
+      where: {
+        AND: [
+          ...(storeFilter ? [storeFilter] : []),
+          {
+            location,
+            qtyRemaining: { gt: 0 },
+            expirationDate: { not: null, lt: now },
+          },
         ],
       },
       _sum: { qtyRemaining: true },
@@ -100,6 +119,15 @@ export async function loadPrepIngredientOptions(input: {
   };
   for (const row of inflows) addLedger(row.productId, row._sum.qtyChange ?? 0);
   for (const row of outflows) addLedger(row.productId, row._sum.qtyChange ?? 0);
+  for (const row of expiredLots) {
+    const expiredQty = positiveQty(row._sum.qtyRemaining);
+    if (!(expiredQty > 0)) continue;
+    const current = ledgerOnHand.get(row.productId) ?? 0;
+    ledgerOnHand.set(
+      row.productId,
+      Number(Math.max(0, current - expiredQty).toFixed(4))
+    );
+  }
 
   const openLots = new Map<string, number>();
   for (const row of lots) {

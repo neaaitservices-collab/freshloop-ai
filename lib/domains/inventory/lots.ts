@@ -6,6 +6,12 @@ import {
   type DepartmentShelfLifeDefaults,
 } from '@/lib/domains/inventory/effectiveShelfLifeSettings';
 import {
+  isLotExpired,
+  isSyntheticExpiration,
+  prioritizeExpiredLotsFirst,
+  SYNTHETIC_EXPIRATION,
+} from '@/lib/domains/inventory/datedProductRotation';
+import {
   normalizeRotationMode,
   sortLotsForRotation,
   type RotationMode,
@@ -32,8 +38,7 @@ export class LotAllocationError extends Error {
   }
 }
 
-/** Synthetic layers sort after real dated lots so expiring product is consumed first. */
-const SYNTHETIC_EXPIRATION = new Date(Date.UTC(9999, 11, 31));
+export { SYNTHETIC_EXPIRATION };
 
 export async function lockProductInventory(
   tx: LotTx,
@@ -168,8 +173,10 @@ export async function alignLotsToLedger(
     storeScope?: OperationalStoreScope;
     /** Stamp synthetic backfill lots when store-scoped alignment runs. */
     backfillStoreId?: string | null;
+    now?: Date;
   }
 ): Promise<void> {
+  const now = input.now ?? new Date();
   if (!input.skipLock) {
     await lockProductInventory(tx, input.productId, input.location);
   }
@@ -218,7 +225,8 @@ export async function alignLotsToLedger(
     orderBy: OPEN_LOT_DB_ORDER,
   });
   const rotationMode = await readProductRotationMode(tx, input.productId);
-  const orderedLots = sortLotsForRotation(lots, rotationMode);
+  const nonExpired = lots.filter((lot) => !isLotExpired(lot, now));
+  const orderedLots = sortLotsForRotation(nonExpired, rotationMode);
   for (const lot of orderedLots) {
     if (extra <= 0.0001) break;
     const take = Number(Math.min(lot.qtyRemaining, extra).toFixed(4));
@@ -383,12 +391,37 @@ export function departmentDefaultsForProduct(
   return lookup.byCode.get(canonicalDepartmentCode(product.department)) ?? null;
 }
 
+async function loadHasDatedOpenLotByProduct(
+  tx: LotTx,
+  productIds: ReadonlyArray<string>
+): Promise<Map<string, boolean>> {
+  const unique = [...new Set(productIds)];
+  const flags = new Map<string, boolean>();
+  if (unique.length === 0) return flags;
+  const rows = await tx.inventoryLot.findMany({
+    where: {
+      productId: { in: unique },
+      qtyRemaining: { gt: 0 },
+      expirationDate: { not: null },
+    },
+    select: { productId: true, expirationDate: true },
+  });
+  for (const row of rows) {
+    if (row.expirationDate && !isSyntheticExpiration(row.expirationDate)) {
+      flags.set(row.productId, true);
+    }
+  }
+  return flags;
+}
+
 async function readProductRotationMode(tx: LotTx, productId: string): Promise<RotationMode> {
   const product = await tx.product.findUnique({
     where: { id: productId },
     select: {
       rotationMode: true,
       rotationModeSetAt: true,
+      shelfLifeDays: true,
+      shelfLifeSetAt: true,
       departmentId: true,
       department: true,
     },
@@ -396,10 +429,14 @@ async function readProductRotationMode(tx: LotTx, productId: string): Promise<Ro
   if (!product) return 'FRESHNESS_WINDOW';
   const lookup = await loadDepartmentDefaultsLookup(tx, [product]);
   const deptDefaults = departmentDefaultsForProduct(product, lookup);
+  const datedFlags = await loadHasDatedOpenLotByProduct(tx, [productId]);
   return effectiveRotationModeForLots({
     rotationMode: product.rotationMode,
     rotationModeSetAt: product.rotationModeSetAt,
+    shelfLifeDays: product.shelfLifeDays,
+    shelfLifeSetAt: product.shelfLifeSetAt,
     department: deptDefaults,
+    hasDatedOpenLot: datedFlags.get(productId) === true,
   });
 }
 
@@ -415,11 +452,17 @@ async function loadProductRotationModes(
       id: true,
       rotationMode: true,
       rotationModeSetAt: true,
+      shelfLifeDays: true,
+      shelfLifeSetAt: true,
       departmentId: true,
       department: true,
     },
   });
   const lookup = await loadDepartmentDefaultsLookup(tx, rows);
+  const datedFlags = await loadHasDatedOpenLotByProduct(
+    tx,
+    rows.map((row) => row.id)
+  );
   const modes = new Map<string, RotationMode>();
   for (const row of rows) {
     const department = departmentDefaultsForProduct(row, lookup);
@@ -428,7 +471,10 @@ async function loadProductRotationModes(
       effectiveRotationModeForLots({
         rotationMode: row.rotationMode,
         rotationModeSetAt: row.rotationModeSetAt,
+        shelfLifeDays: row.shelfLifeDays,
+        shelfLifeSetAt: row.shelfLifeSetAt,
         department,
+        hasDatedOpenLot: datedFlags.get(row.id) === true,
       })
     );
   }
@@ -489,6 +535,14 @@ export async function prefetchOpenLots(
  * Aligns lot quantity to ledger on-hand first so a partial lot table cannot
  * block stock that is actually on hand, and so extra layers cannot outlive the ledger.
  */
+export type LotAllocation = {
+  lotId: string;
+  qty: number;
+  unitCost: number;
+  expirationDate: Date | null;
+  receivedAt: Date;
+};
+
 export async function consumeLotsFifo(
   tx: LotTx,
   input: {
@@ -501,6 +555,9 @@ export async function consumeLotsFifo(
      */
     allowShort?: boolean;
     unitCost?: number;
+    excludeExpired?: boolean;
+    expiredFirst?: boolean;
+    now?: Date;
     /** Caller already locked this product at this location. */
     skipLock?: boolean;
     /**
@@ -510,7 +567,8 @@ export async function consumeLotsFifo(
     prefetchedLots?: OpenLotRow[];
     storeScope?: OperationalStoreScope;
   }
-): Promise<Array<{ lotId: string; qty: number; unitCost: number; expirationDate: Date | null }>> {
+): Promise<LotAllocation[]> {
+  const now = input.now ?? new Date();
   let need = Number(Math.abs(input.qty).toFixed(4));
   if (!(need > 0)) return [];
 
@@ -524,25 +582,12 @@ export async function consumeLotsFifo(
     input.storeScope
   );
   const onHand = Math.max(0, snapshot.onHand);
-  if (input.allowShort) {
-    need = Number(Math.min(need, onHand).toFixed(4));
-    if (!(need > 0)) return [];
-  } else if (need > onHand + 0.0001) {
-    const short = Number((need - onHand).toFixed(4));
-    await throwInsufficientLotStock(tx, {
-      productId: input.productId,
-      location: input.location,
-      short,
-    });
-  }
 
   const covered = snapshot.lotQty;
-  const lotsMatchLedger = Math.abs(covered - onHand) <= 0.0001;
-  const lotsCoverNeed = covered + 0.0001 >= need;
   const cached = input.prefetchedLots;
   const consumeStoreFilter = operationalStoreWhere(input.storeScope);
   let lots: OpenLotRow[];
-  if (!(lotsMatchLedger && lotsCoverNeed)) {
+  if (Math.abs(covered - onHand) > 0.0001 || covered + 0.0001 < need) {
     await alignLotsToLedger(tx, {
       productId: input.productId,
       location: input.location,
@@ -550,6 +595,7 @@ export async function consumeLotsFifo(
       skipLock: true,
       storeScope: input.storeScope,
       backfillStoreId: input.storeScope?.multiStore ? input.storeScope.storeId : undefined,
+      now,
     });
     fifoOpenLotReads += 1;
     const fresh = await tx.inventoryLot.findMany({
@@ -590,18 +636,36 @@ export async function consumeLotsFifo(
     });
   }
 
+  const eligibleLots = input.excludeExpired
+    ? lots.filter((lot) => !isLotExpired(lot, now))
+    : lots;
+  const eligibleAvailable = Number(
+    eligibleLots.reduce((sum, lot) => sum + lot.qtyRemaining, 0).toFixed(4)
+  );
+
+  if (input.allowShort) {
+    need = Number(Math.min(need, eligibleAvailable).toFixed(4));
+    if (!(need > 0)) return [];
+  } else if (need > eligibleAvailable + 0.0001) {
+    const short = Number((need - eligibleAvailable).toFixed(4));
+    await throwInsufficientLotStock(tx, {
+      productId: input.productId,
+      location: input.location,
+      short,
+      excludeExpired: input.excludeExpired === true,
+    });
+  }
+
   const rotationMode = await readProductRotationMode(tx, input.productId);
-  lots = sortLotsForRotation(lots, rotationMode);
+  let sortedEligible = sortLotsForRotation(eligibleLots, rotationMode);
+  if (input.expiredFirst && !input.excludeExpired) {
+    sortedEligible = prioritizeExpiredLotsFirst(sortedEligible, now);
+  }
 
   let remaining = need;
-  const allocations: Array<{
-    lotId: string;
-    qty: number;
-    unitCost: number;
-    expirationDate: Date | null;
-  }> = [];
+  const allocations: LotAllocation[] = [];
 
-  for (const lot of lots) {
+  for (const lot of sortedEligible) {
     if (remaining <= 0) break;
     const take = Number(Math.min(lot.qtyRemaining, remaining).toFixed(4));
     if (!(take > 0)) continue;
@@ -619,6 +683,7 @@ export async function consumeLotsFifo(
       qty: take,
       unitCost: lot.unitCostAtTime,
       expirationDate: lot.expirationDate,
+      receivedAt: lot.receivedAt,
     });
     lot.qtyRemaining = Number((lot.qtyRemaining - take).toFixed(4));
     remaining = Number((remaining - take).toFixed(4));
@@ -637,7 +702,12 @@ export async function consumeLotsFifo(
 
 async function throwInsufficientLotStock(
   tx: LotTx,
-  input: { productId: string; location: InventoryLocation; short: number }
+  input: {
+    productId: string;
+    location: InventoryLocation;
+    short: number;
+    excludeExpired?: boolean;
+  }
 ): Promise<never> {
   const elsewhere: LocationOnHand[] = [];
   for (const location of LOT_HOLDING_LOCATIONS) {
@@ -647,13 +717,16 @@ async function throwInsufficientLotStock(
       onHand: await readLocationOnHand(tx, input.productId, location),
     });
   }
-  throw new LotAllocationError(
-    formatLotShortfallMessage({
-      short: input.short,
-      location: input.location,
-      elsewhere,
-    })
-  );
+  const base = formatLotShortfallMessage({
+    short: input.short,
+    location: input.location,
+    elsewhere,
+  });
+  const message =
+    input.excludeExpired === true
+      ? `${base} (insufficient non-expired usable stock)`
+      : base;
+  throw new LotAllocationError(message);
 }
 
 /** Move quantity between locations while preserving FIFO cost layers. */
@@ -666,13 +739,15 @@ export async function transferLotsFifo(
     qty: number;
     receiveReferenceId?: string;
     unitCost?: number;
+    excludeExpired?: boolean;
   }
-) {
+): Promise<LotAllocation[]> {
   const allocations = await consumeLotsFifo(tx, {
     productId: input.productId,
     location: input.fromLocation,
     qty: input.qty,
     unitCost: input.unitCost,
+    excludeExpired: input.excludeExpired,
   });
 
   await lockProductInventory(tx, input.productId, input.toLocation);
@@ -686,8 +761,10 @@ export async function transferLotsFifo(
       priorOnHand: alloc.absorbed > 0 ? -alloc.absorbed : 0,
       unitCostAtTime: alloc.unitCost,
       expirationDate: alloc.expirationDate,
+      receivedAt: alloc.receivedAt,
       receiveReferenceId: input.receiveReferenceId ?? `XFER-${alloc.lotId.slice(0, 8)}`,
       skipLock: true,
     });
   }
+  return allocations;
 }

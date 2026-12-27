@@ -3,6 +3,7 @@ import {
   parseProductPullOverride,
   type PullSensitivityDays,
 } from '@/lib/domains/inventory/pullSensitivity';
+import { resolveRotationModeWithDatedRule } from '@/lib/domains/inventory/datedProductRotation';
 import {
   normalizeRotationMode,
   type RotationMode,
@@ -46,18 +47,18 @@ export function effectiveRotationModeForLots(input: {
   rotationMode: string | null | undefined;
   rotationModeSetAt: Date | string | null | undefined;
   department: DepartmentShelfLifeDefaults | null | undefined;
+  shelfLifeDays?: number | null;
+  shelfLifeSetAt?: Date | string | null;
+  hasDatedOpenLot?: boolean;
 }): RotationMode {
-  return resolveEffectiveShelfLifeSettings({
-    product: {
-      rotationMode: input.rotationMode,
-      rotationModeSetAt: input.rotationModeSetAt,
-      shelfLifeDays: null,
-      shelfLifeSetAt: null,
-      pullSensitivityDays: null,
-    },
+  return resolveRotationModeWithDatedRule({
+    rotationMode: input.rotationMode,
+    rotationModeSetAt: input.rotationModeSetAt,
+    shelfLifeDays: input.shelfLifeDays,
+    shelfLifeSetAt: input.shelfLifeSetAt,
     department: input.department,
-    storePullDays: 3,
-  }).rotationMode;
+    hasDatedOpenLot: input.hasDatedOpenLot,
+  });
 }
 
 export function resolveEffectiveShelfLifeSettings(input: {

@@ -8,6 +8,7 @@ import {
   lockProductInventory,
   type LotTx,
 } from '@/lib/domains/inventory/lots';
+import { recordLotConsumptions } from '@/lib/domains/inventory/lotConsumptionLog';
 import {
   ledgerQtyCasesFields,
   normalizeProductPackFields,
@@ -69,11 +70,12 @@ export async function postCountLossPair(
     input.storeId && baseScope.multiStore
       ? scopeForStoreId(input.storeId, baseScope)
       : undefined;
-  await consumeLotsFifo(tx, {
+  const allocations = await consumeLotsFifo(tx, {
     productId: input.productId,
     location: input.location,
     qty: input.qty,
     unitCost: input.unitCost,
+    excludeExpired: false,
     storeScope: lotStoreScope,
   });
   const outCase = signedCaseDeltaFromSellableQty(-input.qty, pack, packUnit);
@@ -86,7 +88,7 @@ export async function postCountLossPair(
     toLocation: InventoryLocation.Unexplained_Loss,
     notes: `Count loss (line ${input.countLineId})`,
   };
-  await tx.inventoryTransaction.create({
+  const lossRow = await tx.inventoryTransaction.create({
     data: {
       ...shared,
       storeId: stampedStoreId,
@@ -95,6 +97,14 @@ export async function postCountLossPair(
       transactionType: TransactionType.COUNT_LOSS,
     },
   });
+  if (allocations.length > 0) {
+    await recordLotConsumptions(tx, {
+      transactionId: lossRow.id,
+      productId: input.productId,
+      storeId: stampedStoreId ?? null,
+      allocations,
+    });
+  }
   await tx.inventoryTransaction.create({
     data: {
       ...shared,

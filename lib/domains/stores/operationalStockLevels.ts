@@ -50,6 +50,7 @@ type ScopedStockRow = {
   isManufactured: boolean;
   hasStockHistory: boolean;
   posSoldInWindow?: number | null;
+  expiredFloorQty: number;
 };
 
 async function loadStockDefaults(): Promise<{
@@ -125,6 +126,16 @@ async function queryScopedQuantityRows(
       ), 0)::float8 AS "onHandCases",
       p."isManufactured" AS "isManufactured",
       (COUNT(t.id) > 0) AS "hasStockHistory",
+      COALESCE((
+        SELECT SUM(l.qty_remaining)::float8
+        FROM inventory_lots l
+        WHERE l.product_id = p.id
+          AND l.location = 'Retail_Floor'::"InventoryLocation"
+          AND l.qty_remaining > 0
+          AND l.expiration_date IS NOT NULL
+          AND l.expiration_date < NOW()
+          ${statsStoreSql(statsScope, 'l')}
+      ), 0)::float8 AS "expiredFloorQty",
       ${posCol} AS "posSoldInWindow"
     FROM products p
     LEFT JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id AND ${joinOn}
@@ -139,10 +150,13 @@ function overlayScopedQuantities(
   posSalesDays?: number
 ): StockLevel {
   const onHand = Number(scoped.onHand) || 0;
+  const expiredFloorQty = Number(scoped.expiredFloorQty) || 0;
+  const usableOnHand =
+    onHand > 0 ? Math.max(0, Number((onHand - expiredFloorQty).toFixed(2))) : onHand;
   const parRated = base.isManufactured
     ? { low: false, orderCases: 0, orderCost: 0, onHandCases: base.onHandCases, parCases: base.parCases, parUnits: base.parUnits }
     : stockFromPar({
-        onHand,
+        onHand: usableOnHand,
         casePackSize: base.casePackSize,
         unitCost: base.unitCost,
         parCases: base.parCases,
@@ -150,6 +164,8 @@ function overlayScopedQuantities(
   const row: StockLevel = {
     ...base,
     onHand,
+    expiredFloorQty,
+    usableOnHand,
     onHandCases:
       scoped.onHandCases == null ? parRated.onHandCases : Number(scoped.onHandCases),
     kitchenPrepQty: Number(scoped.kitchenPrepQty) || 0,
@@ -205,6 +221,7 @@ async function mergeScopedLevels(
           isManufactured: Boolean(level.isManufactured),
           hasStockHistory: false,
           posSoldInWindow: 0,
+          expiredFloorQty: 0,
         },
         salesDays
       );
@@ -259,6 +276,7 @@ export async function getOperationalStockLevel(
         storageQty: 0,
         isManufactured: Boolean(base.isManufactured),
         hasStockHistory: false,
+        expiredFloorQty: 0,
       })
     : overlayScopedQuantities(base, scoped);
   const shelfDates = await loadOperationalLotShelfDates(scope, [productId]);

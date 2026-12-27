@@ -31,6 +31,10 @@ import {
   type LotTx,
 } from '@/lib/domains/inventory/lots';
 import {
+  recordLotConsumptions,
+  resolveConsumedUnitCostForStore,
+} from '@/lib/domains/inventory/lotConsumptionLog';
+import {
   readLockedWasteMoveQuantity,
   resolveWasteWriteStoreContext,
 } from '@/lib/domains/inventory/wasteMoveStoreScope';
@@ -290,6 +294,10 @@ export interface StockLevel {
    * Purchase-order marks stay on the line only while they are newer than this.
    */
   lastReceiptAt?: string | null;
+  /** Expired retail-floor lot qty capped per store (does not reduce other stores' usable stock). */
+  expiredFloorQty?: number;
+  /** Physical floor on-hand minus capped expired floor qty (par / orders). */
+  usableOnHand?: number;
 }
 
 export interface PostedReceipt {
@@ -512,6 +520,8 @@ export function buildStockLevel(input: {
   yieldPct?: number | null;
   unitCost: number | null;
   onHand: number;
+  expiredFloorQty?: number;
+  usableOnHand?: number;
   /** Ignored for display; cases are derived from unit on-hand ÷ pack size. */
   onHandCases?: number | null;
   kitchenPrepQty?: number;
@@ -548,9 +558,16 @@ export function buildStockLevel(input: {
   const isManufactured = input.isManufactured === true;
   const unitFloorOnHand = Number(input.onHand) || 0;
   const onHand = Number(unitFloorOnHand.toFixed(2));
+  const expiredFloorQty = Number(input.expiredFloorQty ?? 0);
+  const usableOnHand =
+    input.usableOnHand != null
+      ? Number(input.usableOnHand)
+      : onHand > 0
+        ? Math.max(0, Number((onHand - expiredFloorQty).toFixed(2)))
+        : onHand;
   const onHandCases = Number((unitFloorOnHand / casePackSize).toFixed(4));
   const parRated = stockFromPar({
-    onHand,
+    onHand: usableOnHand,
     casePackSize,
     unitCost,
     parCases: input.parCases ?? DEFAULT_PAR_CASES,
@@ -642,6 +659,8 @@ export function buildStockLevel(input: {
     ...rated,
     onHandCases,
     onHand,
+    expiredFloorQty,
+    usableOnHand,
     category: departmentLabel(department),
   };
 }
@@ -917,6 +936,7 @@ interface StockLevelRow {
   shelfLifeSetAt?: Date | null;
   rotationModeSetAt?: Date | null;
   pluCode?: string | null;
+  expiredFloorQty?: number;
 }
 
 function stockLevelFromRow(
@@ -939,6 +959,9 @@ function stockLevelFromRow(
   const pullOverride = parseProductPullOverride(row.pullSensitivityDays);
   const pullDays = effective.pullDays;
   const onHand = Number(row.onHand) || 0;
+  const expiredFloorQty = Number(row.expiredFloorQty ?? 0);
+  const usableOnHand =
+    onHand > 0 ? Math.max(0, Number((onHand - expiredFloorQty).toFixed(2))) : onHand;
   const shelfDisplay = formatShelfLifeDisplay({
     row: {
       rotationMode: row.rotationMode,
@@ -974,6 +997,8 @@ function stockLevelFromRow(
       yieldPct: row.yieldPct ?? 100,
       unitCost: row.standardCost,
       onHand,
+      expiredFloorQty,
+      usableOnHand,
       onHandCases: Number(row.onHandCases) || 0,
       kitchenPrepQty: Number(row.kitchenPrepQty) || 0,
       productionQty: Number(row.productionQty) || 0,
@@ -1056,6 +1081,47 @@ function earliestOpenLotExpirationSubselect(): Prisma.Sql {
     WHERE l.product_id = p.id
       AND l.qty_remaining > 0
       AND l.expiration_date IS NOT NULL
+  )`;
+}
+
+function cappedExpiredFloorQtySubselect(): Prisma.Sql {
+  return Prisma.sql`(
+    SELECT COALESCE(SUM(LEAST(GREATEST(per_store.floor_on_hand, 0), per_store.expired_qty)), 0)::float8
+    FROM (
+      SELECT
+        combined.store_key,
+        COALESCE(MAX(combined.expired_qty), 0)::float8 AS expired_qty,
+        COALESCE(MAX(combined.floor_on_hand), 0)::float8 AS floor_on_hand
+      FROM (
+        SELECT
+          COALESCE(l.store_id::text, '') AS store_key,
+          COALESCE(SUM(l.qty_remaining) FILTER (
+            WHERE l.location = 'Retail_Floor'::"InventoryLocation"
+              AND l.qty_remaining > 0
+              AND l.expiration_date IS NOT NULL
+              AND l.expiration_date < NOW()
+              AND EXTRACT(YEAR FROM l.expiration_date AT TIME ZONE 'UTC') < 9999
+          ), 0)::float8 AS expired_qty,
+          0::float8 AS floor_on_hand
+        FROM inventory_lots l
+        WHERE l.product_id = p.id
+        GROUP BY COALESCE(l.store_id::text, '')
+        UNION ALL
+        SELECT
+          COALESCE(t.store_id::text, '') AS store_key,
+          0::float8 AS expired_qty,
+          COALESCE(SUM(t."Qty_Change") FILTER (
+            WHERE (
+              (t."To_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" > 0)
+              OR (t."From_Location" = 'Retail_Floor'::"InventoryLocation" AND t."Qty_Change" < 0)
+            )
+          ), 0)::float8 AS floor_on_hand
+        FROM "Inventory_Transactions" t
+        WHERE t."Product_ID" = p.id
+        GROUP BY COALESCE(t.store_id::text, '')
+      ) combined
+      GROUP BY combined.store_key
+    ) per_store
   )`;
 }
 
@@ -1223,7 +1289,8 @@ async function queryStockLevelRows(
           END
         ), 0)::float8 AS "storageQty",
         p."isManufactured" AS "isManufactured",
-        (COUNT(t.id) > 0) AS "hasStockHistory"
+        (COUNT(t.id) > 0) AS "hasStockHistory",
+        ${cappedExpiredFloorQtySubselect()} AS "expiredFloorQty"
       FROM products p
       LEFT JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id
       WHERE p.id = ${productId}
@@ -1312,6 +1379,7 @@ async function queryStockLevelRows(
       ), 0)::float8 AS "storageQty",
       p."isManufactured" AS "isManufactured",
       (COUNT(t.id) > 0) AS "hasStockHistory",
+      ${cappedExpiredFloorQtySubselect()} AS "expiredFloorQty",
       ${posCol} AS "posSoldInWindow"
     FROM products p
     LEFT JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id
@@ -1397,7 +1465,8 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
             END
           ), 0)::float8 AS "productionQty",
           p."isManufactured" AS "isManufactured",
-          (COUNT(t.id) > 0) AS "hasStockHistory"
+          (COUNT(t.id) > 0) AS "hasStockHistory",
+          ${cappedExpiredFloorQtySubselect()} AS "expiredFloorQty"
         FROM products p
         INNER JOIN "Inventory_Transactions" t ON t."Product_ID" = p.id
         WHERE p."catalogActive" = true
@@ -1655,17 +1724,24 @@ async function applyAdminShelfLocationDelta(
     unitCost: input.unitCost,
     storeScope: input.storeScope,
   });
-  await consumeLotsFifo(tx, {
+  const allocations = await consumeLotsFifo(tx, {
     productId: input.productId,
     location: input.location,
     qty,
     unitCost: input.unitCost,
+    excludeExpired: false,
     skipLock: true,
     storeScope: input.storeScope,
   });
+  const consumedUnitCost = await resolveConsumedUnitCostForStore(tx, {
+    productId: input.productId,
+    allocations,
+    storeScope: input.storeScope,
+    fallbackStandardCost: input.unitCost,
+  });
   const stampedStoreId =
     input.storeId !== undefined ? input.storeId : ((await storeIdForWrite()) ?? undefined);
-  await tx.inventoryTransaction.create({
+  const shrinkRow = await tx.inventoryTransaction.create({
     data: {
         storeId: stampedStoreId,
       productId: input.productId,
@@ -1675,11 +1751,19 @@ async function applyAdminShelfLocationDelta(
       transactionType: TransactionType.Adjustment,
       fromLocation: input.location,
       toLocation: InventoryLocation.Waste_Bin,
-      unitCostAtTime: input.unitCost,
+      unitCostAtTime: consumedUnitCost,
       referenceId: input.referenceId,
       notes: `Admin stock override: shrink (${input.shelfLabel})`,
     },
   });
+  if (allocations.length > 0) {
+    await recordLotConsumptions(tx, {
+      transactionId: shrinkRow.id,
+      productId: input.productId,
+      storeId: stampedStoreId ?? null,
+      allocations,
+    });
+  }
 }
 
 async function retailShelfSellableOnHand(productId: string): Promise<number> {
@@ -2804,18 +2888,27 @@ export async function moveRetailStock(
       fromLocation: InventoryLocation.Retail_Floor,
     };
     if (action === 'waste') {
-      await consumeLotsFifo(tx, {
+      const allocations = await consumeLotsFifo(tx, {
         productId,
         location: InventoryLocation.Retail_Floor,
         qty,
         unitCost: cost,
+        excludeExpired: false,
+        expiredFirst: true,
         storeScope: wasteStore?.storeScope,
       });
+      const wasteUnitCost = await resolveConsumedUnitCostForStore(tx, {
+        productId,
+        allocations,
+        storeScope: wasteStore?.storeScope,
+        fallbackStandardCost: cost,
+      });
       const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
-      await tx.inventoryTransaction.create({
+      const wasteRow = await tx.inventoryTransaction.create({
         data: {
           storeId: wasteStore?.storeId,
           ...shared,
+          unitCostAtTime: wasteUnitCost,
           qtyChange: -qty,
           ...ledgerQtyCasesFields(caseDelta.qtyCases, caseDelta.snapshot),
           transactionType: TransactionType.Waste,
@@ -2823,6 +2916,14 @@ export async function moveRetailStock(
           notes: 'Discarded from inventory to waste',
         },
       });
+      if (allocations.length > 0) {
+        await recordLotConsumptions(tx, {
+          transactionId: wasteRow.id,
+          productId,
+          storeId: wasteStore?.storeId ?? null,
+          allocations,
+        });
+      }
       return;
     }
 
@@ -2830,7 +2931,7 @@ export async function moveRetailStock(
       rescueStore?.storeId !== undefined
         ? rescueStore.storeId
         : ((await storeIdForWrite()) ?? undefined);
-    await transferLotsFifoForStore(
+    const rescueAllocations = await transferLotsFifoForStore(
       tx,
       {
         productId,
@@ -2839,15 +2940,23 @@ export async function moveRetailStock(
         qty,
         receiveReferenceId: referenceId,
         unitCost: cost,
+        excludeExpired: true,
       },
       rescueStore?.storeScope
     );
+    const rescueUnitCost = await resolveConsumedUnitCostForStore(tx, {
+      productId,
+      allocations: rescueAllocations,
+      storeScope: rescueStore?.storeScope,
+      fallbackStandardCost: cost,
+    });
     const outCase = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
   const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
-    await tx.inventoryTransaction.create({
+    const rescueOutRow = await tx.inventoryTransaction.create({
       data: {
         storeId: rescueStoreId,
         ...shared,
+        unitCostAtTime: rescueUnitCost,
         qtyChange: -qty,
         ...ledgerQtyCasesFields(outCase.qtyCases, outCase.snapshot),
         transactionType: TransactionType.Rescue,
@@ -2855,6 +2964,14 @@ export async function moveRetailStock(
         notes: 'Transferred from the retail floor to kitchen rescue',
       },
     });
+    if (rescueAllocations.length > 0) {
+      await recordLotConsumptions(tx, {
+        transactionId: rescueOutRow.id,
+        productId,
+        storeId: rescueStoreId ?? null,
+        allocations: rescueAllocations,
+      });
+    }
     await tx.inventoryTransaction.create({
       data: {
         storeId: rescueStoreId,
@@ -2912,15 +3029,23 @@ export async function moveKitchenPrepToWaste(
       'Nothing is in production prep to discard.',
       wasteStore.storeScope
     );
-    await consumeLotsFifo(tx, {
+    const allocations = await consumeLotsFifo(tx, {
       productId,
       location: InventoryLocation.Kitchen_Prep,
       qty,
       unitCost: cost,
+      excludeExpired: false,
+      expiredFirst: true,
       storeScope: wasteStore.storeScope,
     });
+    const wasteUnitCost = await resolveConsumedUnitCostForStore(tx, {
+      productId,
+      allocations,
+      storeScope: wasteStore.storeScope,
+      fallbackStandardCost: cost,
+    });
     const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
-    await tx.inventoryTransaction.create({
+    const wasteRow = await tx.inventoryTransaction.create({
       data: {
         storeId: wasteStore.storeId,
         productId,
@@ -2930,11 +3055,19 @@ export async function moveKitchenPrepToWaste(
         transactionType: TransactionType.Waste,
         fromLocation: InventoryLocation.Kitchen_Prep,
         toLocation: InventoryLocation.Waste_Bin,
-        unitCostAtTime: cost,
+        unitCostAtTime: wasteUnitCost,
         referenceId: `KITCHEN-WASTE-${Date.now()}`,
         notes: 'Discarded from kitchen prep to waste',
       },
     });
+    if (allocations.length > 0) {
+      await recordLotConsumptions(tx, {
+        transactionId: wasteRow.id,
+        productId,
+        storeId: wasteStore.storeId ?? null,
+        allocations,
+      });
+    }
   }, LEDGER_WRITE_TX);
   invalidateInventoryCaches();
   return { level: await readStockLevel(productId), units: qty };
@@ -2992,7 +3125,7 @@ export async function moveProductionToFloor(
       );
       const moveStoreId =
         moveStore.storeId !== undefined ? moveStore.storeId : ((await storeIdForWrite()) ?? undefined);
-      await transferLotsFifoForStore(
+      const moveAllocations = await transferLotsFifoForStore(
         tx,
         {
           productId,
@@ -3001,12 +3134,19 @@ export async function moveProductionToFloor(
           qty,
           receiveReferenceId: referenceId,
           unitCost: cost,
+          excludeExpired: true,
         },
         moveStore.storeScope
       );
+      const moveUnitCost = await resolveConsumedUnitCostForStore(tx, {
+        productId,
+        allocations: moveAllocations,
+        storeScope: moveStore.storeScope,
+        fallbackStandardCost: cost,
+      });
       const outCase = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
       const inCase = signedCaseDeltaFromSellableQty(qty, packFields, packUnit);
-      await tx.inventoryTransaction.create({
+      const floorOutRow = await tx.inventoryTransaction.create({
         data: {
         storeId: moveStoreId,
           productId,
@@ -3016,11 +3156,19 @@ export async function moveProductionToFloor(
           transactionType: TransactionType.Adjustment,
           fromLocation: InventoryLocation.Deli_Grab_N_Go,
           toLocation: InventoryLocation.Retail_Floor,
-          unitCostAtTime: cost,
+          unitCostAtTime: moveUnitCost,
           referenceId,
           notes: 'Transferred produced stock from Production to Retail Floor',
         },
       });
+      if (moveAllocations.length > 0) {
+        await recordLotConsumptions(tx, {
+          transactionId: floorOutRow.id,
+          productId,
+          storeId: moveStoreId ?? null,
+          allocations: moveAllocations,
+        });
+      }
       await tx.inventoryTransaction.create({
         data: {
         storeId: moveStoreId,
@@ -3098,15 +3246,23 @@ export async function moveProductionToWaste(
         'Nothing is in production stock to discard.',
         wasteStore.storeScope
       );
-      await consumeLotsFifo(tx, {
+      const allocations = await consumeLotsFifo(tx, {
         productId,
         location: InventoryLocation.Deli_Grab_N_Go,
         qty,
         unitCost: cost,
+        excludeExpired: false,
+        expiredFirst: true,
         storeScope: wasteStore.storeScope,
       });
+      const wasteUnitCost = await resolveConsumedUnitCostForStore(tx, {
+        productId,
+        allocations,
+        storeScope: wasteStore.storeScope,
+        fallbackStandardCost: cost,
+      });
       const caseDelta = signedCaseDeltaFromSellableQty(-qty, packFields, packUnit);
-      await tx.inventoryTransaction.create({
+      const wasteRow = await tx.inventoryTransaction.create({
         data: {
           storeId: wasteStore.storeId,
           productId,
@@ -3116,11 +3272,19 @@ export async function moveProductionToWaste(
           transactionType: TransactionType.Waste,
           fromLocation: InventoryLocation.Deli_Grab_N_Go,
           toLocation: InventoryLocation.Waste_Bin,
-          unitCostAtTime: cost,
+          unitCostAtTime: wasteUnitCost,
           referenceId,
           notes: 'Discarded produced stock from Production to waste',
         },
       });
+      if (allocations.length > 0) {
+        await recordLotConsumptions(tx, {
+          transactionId: wasteRow.id,
+          productId,
+          storeId: wasteStore.storeId ?? null,
+          allocations,
+        });
+      }
     }, LEDGER_WRITE_TX);
   } catch (error) {
     if (clientMutationId?.trim() && isLedgerIdempotencyConflict(error)) {

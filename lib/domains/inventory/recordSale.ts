@@ -3,6 +3,10 @@ import { prisma } from '@/lib/domains/inventory/ledger';
 import { readScopedLocationOnHand, resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { consumeLotsFifo, lockProductInventory } from '@/lib/domains/inventory/lots';
+import {
+  recordLotConsumptions,
+  resolveConsumedUnitCostForStore,
+} from '@/lib/domains/inventory/lotConsumptionLog';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { planNegativeSaleLotConsumption } from '@/lib/domains/inventory/negativeStockReconcile';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
@@ -127,12 +131,14 @@ export async function recordProductSale(input: {
         `Insufficient stock at ${location.replace(/_/g, ' ')}: need ${qty}, have ${available}.`
       );
     }
+    let allocations: Awaited<ReturnType<typeof consumeLotsFifo>> = [];
     if (salePlan.lotQtyToConsume > 0.0001) {
-      await consumeLotsFifo(db, {
+      allocations = await consumeLotsFifo(db, {
         productId: product.id,
         location,
         qty: salePlan.lotQtyToConsume,
         allowShort: input.allowNegativeStock === true,
+        excludeExpired: true,
         skipLock: true,
         storeScope: writeCtx.storeScope,
       });
@@ -141,7 +147,13 @@ export async function recordProductSale(input: {
       input.storeId !== undefined
         ? (input.storeId ?? undefined)
         : ((await storeIdForWrite()) ?? undefined);
-    return db.inventoryTransaction.create({
+    const unitCostAtTime = await resolveConsumedUnitCostForStore(db, {
+      productId: product.id,
+      allocations,
+      storeScope: writeCtx.storeScope,
+      fallbackStandardCost: product.standardCost,
+    });
+    const row = await db.inventoryTransaction.create({
       data: {
         storeId: stampedStoreId,
         productId: product.id,
@@ -150,7 +162,7 @@ export async function recordProductSale(input: {
         transactionType: TransactionType.Sale,
         fromLocation: location,
         toLocation: InventoryLocation.Customer_Out,
-        unitCostAtTime: priced.unitPrice,
+        unitCostAtTime,
         realizedUnitPrice: priced.realizedUnitPrice,
         realizedLineRevenue: priced.realizedLineRevenue,
         referenceId,
@@ -158,6 +170,15 @@ export async function recordProductSale(input: {
         notes: `Retail sale (${qty} × $${priced.unitPrice.toFixed(2)})`,
       },
     });
+    if (allocations.length > 0) {
+      await recordLotConsumptions(db, {
+        transactionId: row.id,
+        productId: product.id,
+        storeId: stampedStoreId ?? null,
+        allocations,
+      });
+    }
+    return row;
   };
 
   let tx: Awaited<ReturnType<typeof writeSale>>;

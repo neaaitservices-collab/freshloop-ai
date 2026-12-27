@@ -31,6 +31,7 @@ import {
   openLotKey,
   prefetchOpenLots,
 } from '@/lib/domains/inventory/lots';
+import { recordLotConsumptions } from '@/lib/domains/inventory/lotConsumptionLog';
 import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
 import {
   assertValidProductionOutputDepartment,
@@ -768,17 +769,19 @@ export async function executeManufacturingBatch(
       for (const item of orderedPlan) {
         const sellableQty = Number(Math.abs(item.actualSellableQty).toFixed(4));
         let fifoUnit = item.unitMovingAvgCost;
+        let consumptionAllocations: Awaited<ReturnType<typeof consumeLotsFifo>> = [];
         if (sellableQty > 0) {
-          const allocations = await consumeLotsFifo(tx, {
+          consumptionAllocations = await consumeLotsFifo(tx, {
             productId: item.ingredientProductId,
             location: item.fromLocation,
             qty: sellableQty,
             allowShort: false,
+            excludeExpired: true,
             skipLock: true,
             storeScope: batchStoreScope,
             prefetchedLots: openLots.get(openLotKey(item.ingredientProductId, item.fromLocation)),
           });
-          fifoUnit = weightedFifoUnitCost(allocations, item.unitMovingAvgCost);
+          fifoUnit = weightedFifoUnitCost(consumptionAllocations, item.unitMovingAvgCost);
         }
         const lineCost = Number((sellableQty * fifoUnit).toFixed(4));
         fifoIngredientCost += lineCost;
@@ -795,23 +798,30 @@ export async function executeManufacturingBatch(
           packUnit: packAbbrev,
         });
         const caseDelta = signedCaseDeltaFromSellableQty(-sellableQty, packFields, packAbbrev);
-        ingredientRows.push(
-          await tx.inventoryTransaction.create({
-            data: {
-              storeId: batchStoreId,
-              productId: item.ingredientProductId,
-              staffId,
-              qtyChange: -sellableQty,
-              ...ledgerQtyCasesFields(caseDelta.qtyCases, snapshot),
-              transactionType: TX_PRODUCTION_CONSUME,
-              fromLocation: item.fromLocation,
-              toLocation: item.fromLocation,
-              unitCostAtTime: fifoUnit,
-              referenceId: batchReferenceId,
-              notes: `Production consume for "${recipeForBatch.name}" (${item.actualQtyToDeduct} ${item.unit})`,
-            },
-          })
-        );
+        const ingredientRow = await tx.inventoryTransaction.create({
+          data: {
+            storeId: batchStoreId,
+            productId: item.ingredientProductId,
+            staffId,
+            qtyChange: -sellableQty,
+            ...ledgerQtyCasesFields(caseDelta.qtyCases, snapshot),
+            transactionType: TX_PRODUCTION_CONSUME,
+            fromLocation: item.fromLocation,
+            toLocation: item.fromLocation,
+            unitCostAtTime: fifoUnit,
+            referenceId: batchReferenceId,
+            notes: `Production consume for "${recipeForBatch.name}" (${item.actualQtyToDeduct} ${item.unit})`,
+          },
+        });
+        if (consumptionAllocations.length > 0) {
+          await recordLotConsumptions(tx, {
+            transactionId: ingredientRow.id,
+            productId: item.ingredientProductId,
+            storeId: batchStoreId ?? null,
+            allocations: consumptionAllocations,
+          });
+        }
+        ingredientRows.push(ingredientRow);
       }
       ingredientBatchCost = Number(fifoIngredientCost.toFixed(4));
       const fifoCostBreakdown = computeScaledBatchCost({
