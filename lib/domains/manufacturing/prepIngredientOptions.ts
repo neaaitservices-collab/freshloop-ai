@@ -119,20 +119,17 @@ export async function loadPrepIngredientOptions(input: {
   };
   for (const row of inflows) addLedger(row.productId, row._sum.qtyChange ?? 0);
   for (const row of outflows) addLedger(row.productId, row._sum.qtyChange ?? 0);
-  for (const row of expiredLots) {
-    const expiredQty = positiveQty(row._sum.qtyRemaining);
-    if (!(expiredQty > 0)) continue;
-    const current = ledgerOnHand.get(row.productId) ?? 0;
-    ledgerOnHand.set(
-      row.productId,
-      Number(Math.max(0, current - expiredQty).toFixed(4))
-    );
-  }
 
   const openLots = new Map<string, number>();
   for (const row of lots) {
     const qty = positiveQty(row._sum.qtyRemaining);
     if (qty > 0) openLots.set(row.productId, qty);
+  }
+  for (const row of expiredLots) {
+    const expiredQty = positiveQty(row._sum.qtyRemaining);
+    if (!(expiredQty > 0)) continue;
+    const current = openLots.get(row.productId) ?? 0;
+    openLots.set(row.productId, Number((current + expiredQty).toFixed(4)));
   }
 
   const inPrepStock = new Set<string>();

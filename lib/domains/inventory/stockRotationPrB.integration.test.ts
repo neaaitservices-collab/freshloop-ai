@@ -8,7 +8,8 @@ import {
   createLotOnReceive,
 } from '@/lib/domains/inventory/lots';
 import { recordProductSale } from '@/lib/domains/inventory/recordSale';
-import { getStockLevel } from '@/lib/domains/inventory/stock';
+import { getStockLevel, moveRetailStock } from '@/lib/domains/inventory/stock';
+import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import {
   canRunDbIntegrationTests,
   connectIntegrationDbOrSkip,
@@ -182,6 +183,66 @@ describe('Sprint 6 PR B stock rotation integration', { skip: !hasDb }, () => {
     assert.equal(level.onHand, 6);
     assert.ok((level.usableOnHand ?? 0) <= 2);
     assert.ok((level.expiredFloorQty ?? 0) >= 4);
+  });
+
+  test('expired retail floor stock rescues to kitchen prep preserving lot dates and cost', async (t) => {
+    await connectIntegrationDbOrSkip(() => prisma.$connect(), t.skip.bind(t));
+    const stamp = `pr-b-rescue-exp-${Date.now()}`;
+    const product = await prisma.product.create({
+      data: {
+        name: `PRB rescue expired ${stamp}`,
+        department: 'PRODUCE',
+        retailPrice: 4,
+        standardCost: 1,
+      },
+    });
+    t.after(async () => {
+      await prisma.inventoryLotConsumption.deleteMany({ where: { productId: product.id } });
+      await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
+      await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
+      await prisma.product.delete({ where: { id: product.id } });
+    });
+
+    const expirationDate = new Date('2020-01-01T00:00:00.000Z');
+    const receivedAt = new Date('2019-06-15T12:00:00.000Z');
+    const unitCost = 3.75;
+    await seedFloor({
+      productId: product.id,
+      referenceId: `rescue-exp-${stamp}`,
+      qty: 29,
+      expirationDate,
+      receivedAt,
+      unitCost,
+    });
+
+    const rescued = await moveRetailStock(product.id, 'rescue', 'rotation-pr-b', 1);
+    assert.equal(rescued.units, 1);
+
+    const prepLot = await prisma.inventoryLot.findFirst({
+      where: {
+        productId: product.id,
+        location: InventoryLocation.Kitchen_Prep,
+        qtyRemaining: { gt: 0 },
+      },
+    });
+    assert.ok(prepLot);
+    assert.equal(prepLot!.expirationDate?.toISOString(), expirationDate.toISOString());
+    assert.equal(prepLot!.receivedAt.toISOString(), receivedAt.toISOString());
+    assert.equal(Number(prepLot!.unitCostAtTime), unitCost);
+
+    await assert.rejects(
+      () => moveRetailStock(product.id, 'rescue', 'rotation-pr-b', 30),
+      (error: unknown) =>
+        error instanceof InventoryLedgerError && error.code === 'QTY_OVER_ON_HAND'
+    );
+
+    const fullRescue = await moveRetailStock(product.id, 'rescue', 'rotation-pr-b', 28);
+    assert.equal(fullRescue.units, 28);
+    const prepTotal = await prisma.inventoryLot.aggregate({
+      where: { productId: product.id, location: InventoryLocation.Kitchen_Prep },
+      _sum: { qtyRemaining: true },
+    });
+    assert.equal(Number(prepTotal._sum.qtyRemaining ?? 0), 29);
   });
 
   test('POS sale skips expired lots but keeps ledger and expired layer until waste', async (t) => {

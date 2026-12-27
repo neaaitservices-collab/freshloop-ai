@@ -23,6 +23,7 @@ import { listAdminInvoices } from '@/lib/domains/receiving/adminInvoiceRead';
 import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
 import { AuthError } from '@/lib/auth/session';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { buildExpiredLotWarnings } from '@/lib/domains/inventory/expiredLotWarning';
 
 const imSubject = { role: 'INVENTORY_MANAGER' as const, extraRoles: [] as const };
 
@@ -230,4 +231,73 @@ test('receive page links saved invoices when permitted', () => {
   const page = readFileSync('app/receive/page.tsx', 'utf8');
   assert.match(page, /canVisitWithEffectiveRoles\(actor, '\/admin\/invoices'\)/);
   assert.match(page, /Saved invoices/);
+});
+
+test('7 — POS and forecasting still exclude expired stock from usable inventory', () => {
+  const recordSale = readFileSync('lib/domains/inventory/recordSale.ts', 'utf8');
+  assert.match(recordSale, /excludeExpired:\s*true/);
+  const orderSuggestion = readFileSync('lib/domains/inventory/orderSuggestion.ts', 'utf8');
+  assert.match(orderSuggestion, /expiredFloorQty/);
+  const stockRescue = readFileSync('lib/domains/inventory/stock.ts', 'utf8');
+  const rescueBlock = stockRescue.slice(
+    stockRescue.indexOf("action === 'rescue'"),
+    stockRescue.indexOf('/** Discard quantity from `Kitchen_Prep`')
+  );
+  assert.match(rescueBlock, /excludeExpired:\s*false/);
+  const executeBatch = readFileSync('lib/domains/manufacturing/executeBatch.ts', 'utf8');
+  assert.match(executeBatch, /excludeExpired:\s*false/);
+  assert.match(executeBatch, /buildExpiredLotWarnings/);
+  const mfgRoute = readFileSync('app/api/manufacturing/route.ts', 'utf8');
+  assert.match(mfgRoute, /expiredLotWarnings/);
+  const prepOpts = readFileSync('lib/domains/manufacturing/prepIngredientOptions.ts', 'utf8');
+  assert.match(prepOpts, /expiredLots/);
+});
+
+test('7 — buildExpiredLotWarnings flags expired allocations', () => {
+  const expired = new Date('2019-01-01T00:00:00.000Z');
+  const fresh = new Date('2099-01-01T00:00:00.000Z');
+  const warnings = buildExpiredLotWarnings(
+    [
+      {
+        lotId: 'lot-exp',
+        qty: 2,
+        unitCost: 1,
+        expirationDate: expired,
+        receivedAt: expired,
+      },
+      {
+        lotId: 'lot-fresh',
+        qty: 3,
+        unitCost: 1,
+        expirationDate: fresh,
+        receivedAt: fresh,
+      },
+    ],
+    new Date('2026-01-01T00:00:00.000Z')
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0]!.lotId, 'lot-exp');
+  assert.equal(warnings[0]!.qty, 2);
+});
+
+test('8 — Short-Dated Action Queue inline actions without nested buttons', () => {
+  const list = readFileSync('components/features/inventory/SubInventoryTransferList.tsx', 'utf8');
+  assert.match(list, /ShortDatedQueueActions/);
+  assert.match(list, /queueModalActions \? \(/);
+  const queueStart = list.indexOf('queueModalActions ? (');
+  const actionsAt = list.indexOf('<ShortDatedQueueActions', queueStart);
+  assert.ok(queueStart >= 0 && actionsAt > queueStart);
+  const queueBranch = list.slice(queueStart, actionsAt);
+  assert.match(queueBranch, /<button/);
+  assert.match(queueBranch, /<\/button>/);
+  assert.doesNotMatch(queueBranch, /ShortDatedQueueActions/);
+
+  const actions = readFileSync('components/features/inventory/ShortDatedQueueActions.tsx', 'utf8');
+  assert.match(actions, /Send to production/);
+  assert.match(actions, /Record waste/);
+  assert.match(actions, /'rescue'/);
+  assert.match(actions, /'waste'/);
+  assert.match(actions, /performMove/);
+  assert.match(actions, /executeInventoryMove/);
+  assert.doesNotMatch(actions, /markdown/i);
 });

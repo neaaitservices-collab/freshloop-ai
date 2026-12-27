@@ -2949,7 +2949,7 @@ export async function moveRetailStock(
         qty,
         receiveReferenceId: referenceId,
         unitCost: cost,
-        excludeExpired: true,
+        excludeExpired: false,
       },
       rescueStore?.storeScope
     );
@@ -3143,7 +3143,7 @@ export async function moveProductionToFloor(
           qty,
           receiveReferenceId: referenceId,
           unitCost: cost,
-          excludeExpired: true,
+          excludeExpired: false,
         },
         moveStore.storeScope
       );
