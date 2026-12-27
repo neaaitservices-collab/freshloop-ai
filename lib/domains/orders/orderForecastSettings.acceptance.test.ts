@@ -95,6 +95,15 @@ test('open PO incoming via lineQuantities and legacy body parser', () => {
   const parsed = parseLegacyPoBodyQuantities('2 case - Kale\tp2\n', ['p2']);
   assert.equal(parsed.quantities.p2, 2);
   const row = baseRow();
+  const withoutPo = computeOrderSuggestion(row, settings, {
+    primaryWindowUnits: 120,
+    slowWindowUnits: 120,
+    usesProductionConsume: false,
+    expiredStorageQty: 0,
+    storageQty: 0,
+    incomingPoCases: 0,
+    hasUnparsedOpenPo: false,
+  });
   const withPo = computeOrderSuggestion(row, settings, {
     primaryWindowUnits: 120,
     slowWindowUnits: 120,
@@ -105,6 +114,10 @@ test('open PO incoming via lineQuantities and legacy body parser', () => {
     hasUnparsedOpenPo: false,
   });
   assert.equal(withPo.incomingPoCases, 3);
+  assert.ok(
+    withPo.suggestedCases <= withoutPo.suggestedCases,
+    'incoming PO cases should reduce or hold order suggestion'
+  );
   const unparsed = computeOrderSuggestion(row, settings, {
     primaryWindowUnits: 120,
     slowWindowUnits: 120,
@@ -175,7 +188,7 @@ test('perishable cap clamps cases when enabled', () => {
     incomingPoCases: 0,
     hasUnparsedOpenPo: false,
   });
-  assert.ok(capped.suggestedCases <= (uncapped.suggestedCases || capped.suggestedCases));
+  assert.ok(capped.suggestedCases < uncapped.suggestedCases);
 });
 
 test('ordering settings permissions by role', () => {
@@ -228,15 +241,25 @@ test('mobile orders UI wires and PR #320 guards', () => {
   const buyList = readFileSync('components/features/orders/BuyList.tsx', 'utf8');
   assert.match(buyList, /stepOrderQty/);
   assert.match(buyList, /quantitySubLabel/);
+  assert.match(buyList, /readOnlyQuantity:\s*false/);
+  assert.match(buyList, /lineQuantitiesForRows/);
   const card = readFileSync('components/features/orders/OrdersSupplierCard.tsx', 'utf8');
   assert.match(card, /Breakdown ▾/);
+  assert.match(card, /suggested/);
   assert.match(buyList, /OrderingSettingsPanel/);
   assert.match(buyList, /canEditSharedCatalogSubject/);
   assert.match(buyList, /if \(!canEditCatalog\) return/);
+  const header = readFileSync('components/features/orders/OrdersCompactHeader.tsx', 'utf8');
+  assert.match(header, /Ordering settings/);
 
   const settingsPage = readFileSync('app/admin/settings/page.tsx', 'utf8');
   assert.match(settingsPage, /OrderingSettingsPanel/);
   assert.match(settingsPage, /sectionId="ordering"/);
+
+  const panel = readFileSync('components/features/admin/OrderingSettingsPanel.tsx', 'utf8');
+  assert.match(panel, /Defaults · all stores/);
+  assert.match(panel, /view=defaults/);
+  assert.match(panel, /Reset to defaults/);
 });
 
 test('store settings isolation — ordering module does not reference store_settings', () => {

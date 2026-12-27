@@ -115,6 +115,20 @@ export async function getOperationalOrderingSettings(): Promise<ResolvedOrdering
   return getEffectiveOrderingSettingsForStore(scope.storeId);
 }
 
+export async function getResolvedGlobalOrderingSettings(): Promise<EffectiveOrderingSettings> {
+  const globalRow = await readGlobalRow();
+  return resolveRow(null, globalRow);
+}
+
+export async function getGlobalOrderingSettingsResponse(): Promise<ResolvedOrderingSettings> {
+  return {
+    ...(await getResolvedGlobalOrderingSettings()),
+    scopeKey: GLOBAL_SCOPE_KEY,
+    storeId: null,
+    hasStoreOverride: false,
+  };
+}
+
 export type OrderingSettingsPermissions = {
   canEditDefaults: boolean;
   canEditStore: boolean;

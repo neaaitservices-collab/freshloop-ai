@@ -6,13 +6,18 @@ import { useRole } from '@/components/auth/RoleProvider';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { cn } from '@/lib/utils/cn';
-import type { ResolvedOrderingSettings } from '@/lib/domains/orders/orderingSettings';
+import type { EffectiveOrderingSettings } from '@/lib/domains/inventory/orderSuggestion';
 import type { OrderingSettingsPermissions } from '@/lib/domains/orders/orderingSettings';
 
 type SettingsResponse = {
   success?: boolean;
-  codeDefaults?: ResolvedOrderingSettings;
-  effective?: ResolvedOrderingSettings;
+  codeDefaults?: EffectiveOrderingSettings;
+  globalDefaults?: EffectiveOrderingSettings;
+  effective?: EffectiveOrderingSettings & {
+    scopeKey?: string;
+    storeId?: string | null;
+    hasStoreOverride?: boolean;
+  };
   stores?: Array<{ id: string; name: string }>;
   permissions?: OrderingSettingsPermissions;
   error?: string;
@@ -28,7 +33,7 @@ type DraftFields = {
   capPerishables: boolean;
 };
 
-function fieldsFromEffective(settings: ResolvedOrderingSettings): DraftFields {
+function fieldsFromEffective(settings: EffectiveOrderingSettings): DraftFields {
   return {
     lookbackDays: String(settings.lookbackDays),
     slowLookbackDays: String(settings.slowLookbackDays),
@@ -58,38 +63,63 @@ export function OrderingSettingsPanel({
   const [targetStoreId, setTargetStoreId] = useState('');
   const [draft, setDraft] = useState<DraftFields | null>(null);
   const [codeDefaults, setCodeDefaults] = useState<DraftFields | null>(null);
+  const [globalDefaults, setGlobalDefaults] = useState<DraftFields | null>(null);
 
-  const load = useCallback(async (storeId?: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
-      const res = await fetch(`/api/orders/settings${params}`, { cache: 'no-store' });
-      const json = (await res.json()) as SettingsResponse;
-      if (!res.ok || !json.success || !json.effective) {
-        setError(json.error ?? 'Ordering settings could not be loaded.');
-        return;
-      }
-      setPermissions(json.permissions ?? null);
-      setStores(json.stores ?? []);
-      if (json.codeDefaults) setCodeDefaults(fieldsFromEffective(json.codeDefaults));
-      setDraft(fieldsFromEffective(json.effective));
-      if (!targetStoreId && json.effective.storeId) setTargetStoreId(json.effective.storeId);
-      if (json.stores?.length === 1) setTargetStoreId(json.stores[0]!.id);
-    } catch {
-      setError('Ordering settings could not be loaded.');
-    } finally {
-      setLoading(false);
+  const applyResponse = useCallback((json: SettingsResponse, nextScope: 'defaults' | 'store') => {
+    if (!json.success || !json.effective) return false;
+    setPermissions(json.permissions ?? null);
+    setStores(json.stores ?? []);
+    if (json.codeDefaults) setCodeDefaults(fieldsFromEffective(json.codeDefaults));
+    if (json.globalDefaults) setGlobalDefaults(fieldsFromEffective(json.globalDefaults));
+    setDraft(fieldsFromEffective(json.effective));
+    if (nextScope === 'store') {
+      if (json.effective.storeId) setTargetStoreId(json.effective.storeId);
+      else if (json.stores?.length === 1) setTargetStoreId(json.stores[0]!.id);
     }
-  }, [targetStoreId]);
+    return true;
+  }, []);
+
+  const load = useCallback(
+    async (nextScope: 'defaults' | 'store', storeId: string) => {
+      setLoading(true);
+      setError(null);
+      setMessage(null);
+      try {
+        const params =
+          nextScope === 'defaults'
+            ? '?view=defaults'
+            : storeId
+              ? `?storeId=${encodeURIComponent(storeId)}`
+              : '';
+        const res = await fetch(`/api/orders/settings${params}`, { cache: 'no-store' });
+        const json = (await res.json()) as SettingsResponse;
+        if (!res.ok || !applyResponse(json, nextScope)) {
+          setError(json.error ?? 'Ordering settings could not be loaded.');
+          return;
+        }
+      } catch {
+        setError('Ordering settings could not be loaded.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyResponse]
+  );
 
   useEffect(() => {
-    void load(targetStoreId || undefined);
-  }, [load, targetStoreId]);
+    if (scope === 'defaults') {
+      void load('defaults', '');
+      return;
+    }
+    void load('store', targetStoreId);
+  }, [load, scope, targetStoreId]);
 
   const canEditDefaults = permissions?.canEditDefaults === true;
   const canEditStore = permissions?.canEditStore === true;
-  const showDefaultsScope = activeUser?.role === 'ADMIN' || activeUser?.role === 'INVENTORY_MANAGER';
+  const showDefaultsScope =
+    activeUser?.role === 'ADMIN' ||
+    activeUser?.role === 'INVENTORY_MANAGER' ||
+    activeUser?.role === 'STORE_MANAGER';
 
   const save = async () => {
     if (!draft) return;
@@ -162,8 +192,9 @@ export function OrderingSettingsPanel({
     );
   }
 
+  const inheritedDefaults = scope === 'store' ? globalDefaults : codeDefaults;
   const placeholder = (field: keyof DraftFields) =>
-    codeDefaults?.[field] != null ? String(codeDefaults[field]) : '';
+    inheritedDefaults?.[field] != null ? String(inheritedDefaults[field]) : '';
 
   const editable = scope === 'defaults' ? canEditDefaults : canEditStore;
 
@@ -200,12 +231,20 @@ export function OrderingSettingsPanel({
           </select>
         </label>
       ) : null}
-      <OrderingFields
-        draft={draft}
-        onChange={setDraft}
-        placeholder={placeholder}
-        disabled={!editable}
-      />
+      {scope === 'defaults' && !canEditDefaults ? (
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          Defaults apply to all stores unless a store override is set. This view is read-only for your
+          role.
+        </p>
+      ) : null}
+      <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
+        <OrderingFields
+          draft={draft}
+          onChange={setDraft}
+          placeholder={placeholder}
+          disabled={!editable}
+        />
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="primary" className="text-xs" disabled={!editable || saving} onClick={save}>
           {saving ? 'Saving…' : 'Save'}

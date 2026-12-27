@@ -6,7 +6,9 @@ import { prisma } from '@/lib/db/prisma';
 import {
   CODE_DEFAULT_ORDERING_SETTINGS,
   getEffectiveOrderingSettingsForStore,
+  getGlobalOrderingSettingsResponse,
   getOperationalOrderingSettings,
+  getResolvedGlobalOrderingSettings,
   orderingSettingsPermissions,
   patchOrderingSettings,
 } from '@/lib/domains/orders/orderingSettings';
@@ -21,6 +23,7 @@ export async function GET(req: NextRequest) {
   try {
     const actor = await requireInventoryManagerStaff();
     const scope = await getOperationalStoreForRequest();
+    const view = req.nextUrl.searchParams.get('view')?.trim();
     const requestedStoreId = req.nextUrl.searchParams.get('storeId')?.trim() || scope.storeId;
     const staffUser = await prisma.user.findUnique({
       where: { id: actor.id },
@@ -32,16 +35,21 @@ export async function GET(req: NextRequest) {
       defaultStoreId: scope.defaultStoreId,
       targetStoreId: requestedStoreId,
     });
-    if (perms.allowedStoreIds !== 'all') {
-      if (
-        perms.allowedStoreIds.length === 0 ||
-        !perms.allowedStoreIds.includes(requestedStoreId)
-      ) {
-        return apiError('Forbidden', 403);
+    if (view !== 'defaults') {
+      if (perms.allowedStoreIds !== 'all') {
+        if (
+          perms.allowedStoreIds.length === 0 ||
+          !perms.allowedStoreIds.includes(requestedStoreId)
+        ) {
+          return apiError('Forbidden', 403);
+        }
       }
     }
 
-    const effective = await getEffectiveOrderingSettingsForStore(requestedStoreId);
+    const effective =
+      view === 'defaults'
+        ? await getGlobalOrderingSettingsResponse()
+        : await getEffectiveOrderingSettingsForStore(requestedStoreId);
     const stores =
       perms.allowedStoreIds === 'all'
         ? await prisma.store.findMany({
@@ -58,6 +66,7 @@ export async function GET(req: NextRequest) {
       {
         success: true,
         codeDefaults: CODE_DEFAULT_ORDERING_SETTINGS,
+        globalDefaults: await getResolvedGlobalOrderingSettings(),
         effective,
         operational: await getOperationalOrderingSettings(),
         stores,
