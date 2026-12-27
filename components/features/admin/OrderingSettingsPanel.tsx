@@ -23,7 +23,7 @@ type SettingsResponse = {
   error?: string;
 };
 
-type DraftFields = {
+export type OrderingSettingsDraftFields = {
   lookbackDays: string;
   slowLookbackDays: string;
   slowThreshold: string;
@@ -32,6 +32,46 @@ type DraftFields = {
   safetyDays: string;
   capPerishables: boolean;
 };
+
+export type OrderingSettingsFieldKey = keyof OrderingSettingsDraftFields;
+
+export function isOrderingSettingsNumericField(
+  key: OrderingSettingsFieldKey
+): key is Exclude<OrderingSettingsFieldKey, 'capPerishables'> {
+  return key !== 'capPerishables';
+}
+
+/** Cleared/whitespace → null (inherit). Explicit numeric string → number (including 0). */
+export function parseOrderingSettingsNumericInput(raw: string): number | null | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return undefined;
+  return value;
+}
+
+export function buildPartialOrderingSettingsPatch(
+  scope: 'defaults' | 'store',
+  targetStoreId: string,
+  draft: OrderingSettingsDraftFields,
+  editedFields: ReadonlySet<OrderingSettingsFieldKey>
+): Record<string, unknown> | null {
+  if (editedFields.size === 0) return null;
+  const body: Record<string, unknown> = { scope };
+  if (scope === 'store') body.targetStoreId = targetStoreId;
+  for (const key of editedFields) {
+    if (key === 'capPerishables') {
+      body.capPerishables = draft.capPerishables;
+      continue;
+    }
+    const parsed = parseOrderingSettingsNumericInput(draft[key]);
+    if (parsed === undefined) continue;
+    body[key] = parsed;
+  }
+  return body;
+}
+
+type DraftFields = OrderingSettingsDraftFields;
 
 function fieldsFromEffective(settings: EffectiveOrderingSettings): DraftFields {
   return {
@@ -64,20 +104,29 @@ export function OrderingSettingsPanel({
   const [draft, setDraft] = useState<DraftFields | null>(null);
   const [codeDefaults, setCodeDefaults] = useState<DraftFields | null>(null);
   const [globalDefaults, setGlobalDefaults] = useState<DraftFields | null>(null);
+  const [editedFields, setEditedFields] = useState<Set<OrderingSettingsFieldKey>>(() => new Set());
 
-  const applyResponse = useCallback((json: SettingsResponse, nextScope: 'defaults' | 'store') => {
-    if (!json.success || !json.effective) return false;
-    setPermissions(json.permissions ?? null);
-    setStores(json.stores ?? []);
-    if (json.codeDefaults) setCodeDefaults(fieldsFromEffective(json.codeDefaults));
-    if (json.globalDefaults) setGlobalDefaults(fieldsFromEffective(json.globalDefaults));
-    setDraft(fieldsFromEffective(json.effective));
-    if (nextScope === 'store') {
-      if (json.effective.storeId) setTargetStoreId(json.effective.storeId);
-      else if (json.stores?.length === 1) setTargetStoreId(json.stores[0]!.id);
-    }
-    return true;
+  const clearEditedFields = useCallback(() => {
+    setEditedFields(new Set());
   }, []);
+
+  const applyResponse = useCallback(
+    (json: SettingsResponse, nextScope: 'defaults' | 'store') => {
+      if (!json.success || !json.effective) return false;
+      setPermissions(json.permissions ?? null);
+      setStores(json.stores ?? []);
+      if (json.codeDefaults) setCodeDefaults(fieldsFromEffective(json.codeDefaults));
+      if (json.globalDefaults) setGlobalDefaults(fieldsFromEffective(json.globalDefaults));
+      setDraft(fieldsFromEffective(json.effective));
+      clearEditedFields();
+      if (nextScope === 'store') {
+        if (json.effective.storeId) setTargetStoreId(json.effective.storeId);
+        else if (json.stores?.length === 1) setTargetStoreId(json.stores[0]!.id);
+      }
+      return true;
+    },
+    [clearEditedFields]
+  );
 
   const load = useCallback(
     async (nextScope: 'defaults' | 'store', storeId: string) => {
@@ -121,23 +170,38 @@ export function OrderingSettingsPanel({
     activeUser?.role === 'INVENTORY_MANAGER' ||
     activeUser?.role === 'STORE_MANAGER';
 
+  const markFieldEdited = (key: OrderingSettingsFieldKey) => {
+    setEditedFields((current) => {
+      if (current.has(key)) return current;
+      const next = new Set(current);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const updateDraftField = (key: OrderingSettingsFieldKey, value: string | boolean) => {
+    setDraft((current) => (current ? { ...current, [key]: value } : current));
+    markFieldEdited(key);
+  };
+
   const save = async () => {
     if (!draft) return;
+    const body = buildPartialOrderingSettingsPatch(scope, targetStoreId, draft, editedFields);
+    if (!body) {
+      setMessage('No changes to save.');
+      return;
+    }
+    for (const key of editedFields) {
+      if (!isOrderingSettingsNumericField(key)) continue;
+      if (parseOrderingSettingsNumericInput(draft[key]) === undefined) {
+        setError(`Enter a valid number for ${key}.`);
+        return;
+      }
+    }
     setSaving(true);
     setError(null);
     setMessage(null);
     try {
-      const body = {
-        scope,
-        ...(scope === 'store' ? { targetStoreId } : {}),
-        lookbackDays: Number(draft.lookbackDays),
-        slowLookbackDays: Number(draft.slowLookbackDays),
-        slowThreshold: Number(draft.slowThreshold),
-        deliveryDays: Number(draft.deliveryDays),
-        nextOrderDays: Number(draft.nextOrderDays),
-        safetyDays: Number(draft.safetyDays),
-        capPerishables: draft.capPerishables,
-      };
       const res = await fetch('/api/orders/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -148,7 +212,10 @@ export function OrderingSettingsPanel({
         setError(json.error ?? 'Ordering settings could not be saved.');
         return;
       }
-      if (json.effective) setDraft(fieldsFromEffective(json.effective));
+      if (json.effective) {
+        setDraft(fieldsFromEffective(json.effective));
+        clearEditedFields();
+      }
       setMessage('Saved.');
       onSaved?.();
     } catch {
@@ -173,7 +240,10 @@ export function OrderingSettingsPanel({
         setError(json.error ?? 'Could not reset store ordering settings.');
         return;
       }
-      if (json.effective) setDraft(fieldsFromEffective(json.effective));
+      if (json.effective) {
+        setDraft(fieldsFromEffective(json.effective));
+        clearEditedFields();
+      }
       setMessage('Reset to defaults.');
       onSaved?.();
     } catch {
@@ -240,7 +310,7 @@ export function OrderingSettingsPanel({
       <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
         <OrderingFields
           draft={draft}
-          onChange={setDraft}
+          onFieldChange={updateDraftField}
           placeholder={placeholder}
           disabled={!editable}
         />
@@ -319,24 +389,24 @@ function ScopePicker({
 
 function OrderingFields({
   draft,
-  onChange,
+  onFieldChange,
   placeholder,
   disabled,
 }: {
   draft: DraftFields;
-  onChange: (next: DraftFields) => void;
+  onFieldChange: (key: OrderingSettingsFieldKey, value: string | boolean) => void;
   placeholder: (field: keyof DraftFields) => string;
   disabled: boolean;
 }) {
-  const field = (key: keyof DraftFields, label: string) => (
+  const field = (key: Exclude<OrderingSettingsFieldKey, 'capPerishables'>, label: string) => (
     <label key={key} className="block text-xs font-bold text-slate-400">
       {label}
       <Input
         className="mt-1 font-mono tabular-nums"
-        value={draft[key] as string}
+        value={draft[key]}
         disabled={disabled}
         placeholder={placeholder(key)}
-        onChange={(event) => onChange({ ...draft, [key]: event.target.value })}
+        onChange={(event) => onFieldChange(key, event.target.value)}
       />
     </label>
   );
@@ -354,7 +424,7 @@ function OrderingFields({
           className="h-4 w-4 rounded border-slate-600"
           checked={draft.capPerishables}
           disabled={disabled}
-          onChange={(event) => onChange({ ...draft, capPerishables: event.target.checked })}
+          onChange={(event) => onFieldChange('capPerishables', event.target.checked)}
         />
         Cap perishable order qty by shelf life
       </label>
