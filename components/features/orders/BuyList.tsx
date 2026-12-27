@@ -19,8 +19,6 @@ import {
   groupBySupplier,
   openOrderRows,
   ordersForSupplier,
-  orderLine,
-  purchaseOrderRecipientForSupplier,
   withSavedRecipient,
   type LineMark,
   type PoDraft,
@@ -1130,6 +1128,7 @@ export function BuyList({
           <OrderingSettingsPanel
             layout="compact"
             onSaved={() => {
+              forecastTouched.current = false;
               replaceFromBuyList(forecastRef.current);
               setOrderingSettingsOpen(false);
             }}

@@ -82,6 +82,16 @@ test('buy-list GET forwards explicit overrides only', () => {
   assert.doesNotMatch(route, /resolveBuyForecastConfig/);
 });
 
+test('BuyList drops unused supplierMail imports and resets forecast on settings save', () => {
+  const buyList = readFileSync('components/features/orders/BuyList.tsx', 'utf8');
+  assert.doesNotMatch(buyList, /orderLine,/);
+  assert.doesNotMatch(buyList, /purchaseOrderRecipientForSupplier,/);
+  assert.match(
+    buyList,
+    /onSaved=\{\(\) => \{[\s\S]*forecastTouched\.current = false[\s\S]*replaceFromBuyList\(forecastRef\.current\)/
+  );
+});
+
 test('purchase orders save through hook with lineQuantities and clean bodies', () => {
   const hook = readFileSync('components/features/orders/usePurchaseOrders.ts', 'utf8');
   assert.match(hook, /lineQuantities/);
