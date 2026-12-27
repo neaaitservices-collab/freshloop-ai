@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
-import { requireSharedCatalogEditor } from '@/lib/auth/guardRoute';
+import { requireRecipeEditor } from '@/lib/auth/guardRoute';
 import { authErrorResponse } from '@/lib/auth/http';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -27,7 +27,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
-    const actor = await requireSharedCatalogEditor();
+    const actor = await requireRecipeEditor();
     const limited = assertMutationRateLimit(actor.id, 'recipe-update', 40);
     if (limited) return limited;
 

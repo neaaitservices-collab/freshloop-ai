@@ -5,7 +5,7 @@ import {
   canStartOrConfirmProductionBatch,
   canVoidPostedProductionBatchSubject,
 } from '@/lib/auth/productionBatchAccess';
-import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import type { RoleName } from '@/lib/utils/roles';
 import { isAdmin } from '@/lib/utils/roles';
 
@@ -49,7 +49,8 @@ export function canEditProductionBom(
   role: RoleName | null | undefined,
   subject?: RoleSubject | null
 ): boolean {
-  return canEditSharedCatalogSubject(subjectFrom(role, subject));
+  const resolved = subjectFrom(role, subject);
+  return resolved != null && hasAnyRole(resolved, ['ADMIN']);
 }
 
 /**

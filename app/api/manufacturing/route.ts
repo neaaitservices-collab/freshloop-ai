@@ -19,7 +19,7 @@ import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export async function GET() {
   try {
-    await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
+    await requireRoles(MANUFACTURING_ROLES);
     const recipes = await buildManufacturingRecipeCatalog({ bypassCache: true });
     const readOnly = recipes.some((recipe) => recipe.fallback === true || recipe.readOnly === true);
     return NextResponse.json(
@@ -35,7 +35,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
+    const actor = await requireRoles(MANUFACTURING_ROLES);
     const limited = assertMutationRateLimit(actor.id, 'manufacturing-batch', 15);
     if (limited) return limited;
     if (!canPostProductionBatch(actor.role, { role: actor.role, extraRoles: actor.extraRoles ?? [] })) {

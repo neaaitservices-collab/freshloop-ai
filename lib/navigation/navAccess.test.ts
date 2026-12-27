@@ -54,7 +54,10 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     INVENTORY_MANAGER: true,
     RECEIVING_CLERK: true,
   },
-  '/admin/invoices': MANAGERS,
+  '/admin/invoices': {
+    ...MANAGERS,
+    INVENTORY_MANAGER: true,
+  },
   '/admin/users': MANAGERS,
   '/admin/settings': MANAGERS,
   '/admin/departments': MANAGERS,
@@ -109,7 +112,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/production': {
     ADMIN: true,
     STORE_MANAGER: true,
-    INVENTORY_MANAGER: true,
+    INVENTORY_MANAGER: false,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
@@ -118,7 +121,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/kitchen': {
     ADMIN: true,
     STORE_MANAGER: true,
-    INVENTORY_MANAGER: true,
+    INVENTORY_MANAGER: false,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
@@ -127,7 +130,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/recipes': {
     ADMIN: true,
     STORE_MANAGER: true,
-    INVENTORY_MANAGER: true,
+    INVENTORY_MANAGER: false,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: false,
@@ -216,12 +219,12 @@ test('every nav link a role is shown passes canVisit for that role', () => {
   assert.ok(imHrefs.includes('/orders'));
   assert.ok(imHrefs.includes('/admin/suppliers'));
   assert.ok(imHrefs.includes('/profile'));
-  assert.ok(imHrefs.includes('/production'));
+  assert.equal(imHrefs.includes('/production'), false);
 
   const imPhone = phoneBarItems(inventoryManager);
   assert.deepEqual(
     imPhone.map((item) => item.label),
-    ['Profile', 'Receive', 'Suppliers', 'Inventory', 'Orders', 'Production']
+    ['Receive', 'Suppliers', 'Inventory', 'Orders']
   );
 
   const deli = navItemsForRole('DELI_CHEF');
@@ -237,7 +240,7 @@ test('every nav link a role is shown passes canVisit for that role', () => {
     phoneBarItems(deli)
       .map((item) => item.label)
       .sort(),
-    ['Production', 'Profile'].sort()
+    ['Production'].sort()
   );
 
   for (const role of ['ADMIN', 'STORE_MANAGER'] as const) {

@@ -42,8 +42,8 @@ function setCatalogEditorAuth(stamp: string, suffix: string) {
     id: `catalog-${suffix}-${stamp}`,
     name: 'Catalog Editor',
     email: `catalog-${suffix}-${stamp}@example.com`,
-    role: 'INVENTORY_MANAGER',
-    position: 'Inventory',
+    role: 'ADMIN',
+    position: 'Admin',
     hourlyRate: null,
   }));
 }

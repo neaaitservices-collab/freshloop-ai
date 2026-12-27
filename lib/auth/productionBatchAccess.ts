@@ -8,25 +8,11 @@ const BATCH_START_CONFIRM_ROLES: RoleName[] = [
   'PRODUCTION_STAFF',
 ];
 
-const BATCH_POST_ROLES: RoleName[] = [
-  'ADMIN',
-  'STORE_MANAGER',
-  'INVENTORY_MANAGER',
-  'DELI_CHEF',
-];
+const BATCH_POST_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'];
 
-const BATCH_CANCEL_UNPOSTED_ROLES: RoleName[] = [
-  'ADMIN',
-  'STORE_MANAGER',
-  'INVENTORY_MANAGER',
-  'DELI_CHEF',
-];
+const BATCH_CANCEL_UNPOSTED_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'];
 
-const BATCH_VOID_POSTED_ROLES: RoleName[] = [
-  'ADMIN',
-  'STORE_MANAGER',
-  'INVENTORY_MANAGER',
-];
+const BATCH_VOID_POSTED_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER'];
 
 export function canStartOrConfirmProductionBatch(subject: RoleSubject | null | undefined): boolean {
   if (!subject) return false;

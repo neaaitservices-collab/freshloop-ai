@@ -20,9 +20,10 @@ test('inventory store scope toggle does not import CaseBoard', () => {
   assert.equal(toggle.includes('CaseBoard'), false);
 });
 
-test('operational store switcher lists concrete stores only', () => {
+test('operational store switcher lists concrete stores by default', () => {
   const bar = readFileSync('components/features/stores/OperationalStoreSwitcher.tsx', 'utf8');
-  assert.equal(bar.includes('All stores'), false);
+  assert.match(bar, /allowAllStores/);
+  assert.match(bar, /All stores/);
   assert.equal(bar.includes('Manage stores'), false);
   assert.match(bar, /\/api\/stores\/active/);
 });

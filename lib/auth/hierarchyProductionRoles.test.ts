@@ -25,7 +25,7 @@ test('shared catalog and BOM edits', () => {
   assert.equal(canEditSharedCatalog('INVENTORY_MANAGER'), true);
   assert.equal(canEditSharedCatalog('STORE_MANAGER'), false);
   assert.equal(canEditProductionBom('STORE_MANAGER'), false);
-  assert.equal(canEditProductionBom('INVENTORY_MANAGER'), true);
+  assert.equal(canEditProductionBom('INVENTORY_MANAGER'), false);
 });
 
 test('production batch capabilities by role', () => {
@@ -35,7 +35,7 @@ test('production batch capabilities by role', () => {
   assert.equal(canCancelUnpostedProductionBatch('DELI_CHEF'), true);
   assert.equal(canCancelUnpostedProductionBatch('PRODUCTION_STAFF'), false);
   assert.equal(canVoidPostedProductionBatch('DELI_CHEF'), false);
-  assert.equal(canVoidPostedProductionBatch('INVENTORY_MANAGER'), true);
+  assert.equal(canVoidPostedProductionBatch('INVENTORY_MANAGER'), false);
 });
 
 test('count approval blocks submitter and counters unless admin', () => {

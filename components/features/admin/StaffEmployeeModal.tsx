@@ -183,7 +183,7 @@ export function StaffEmployeeModal({
                 className="mt-1.5"
               >
                 {values.role === 'ADMIN' ? (
-                  <option value="">No store (owner)</option>
+                  <option value="">All stores</option>
                 ) : holdsInventoryManager ? (
                   <option value="">All stores</option>
                 ) : null}

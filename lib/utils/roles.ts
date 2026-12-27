@@ -130,6 +130,10 @@ export function canVisit(role: RoleName, pathname: string): boolean {
     );
   }
 
+  if (path === '/admin/invoices' || path.startsWith('/admin/invoices/')) {
+    return isManager(role) || role === 'INVENTORY_MANAGER';
+  }
+
   if (path === '/admin' || path.startsWith('/admin/')) {
     return isManager(role);
   }
@@ -153,13 +157,7 @@ export function canVisit(role: RoleName, pathname: string): boolean {
       path === '/inventory' ||
       path.startsWith('/inventory/') ||
       path === '/orders' ||
-      path.startsWith('/orders/') ||
-      path === '/production' ||
-      path.startsWith('/production/') ||
-      path === '/kitchen' ||
-      path.startsWith('/kitchen/') ||
-      path === '/recipes' ||
-      path.startsWith('/recipes/')
+      path.startsWith('/orders/')
     );
   }
   if (role === 'RECEIVING_CLERK') {

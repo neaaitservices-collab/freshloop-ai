@@ -15,13 +15,16 @@ export const PHONE_NAV_HOMES = {
 /** The phone destinations the role is allowed to open. No overflow menu. */
 export function phoneBarItems<T extends { id: string; href: string }>(items: readonly T[]): T[] {
   const byId = new Map(items.map((item) => [item.id, item]));
+  const accountItem = byId.get('account');
+  const isProfileAccount = accountItem?.href === '/profile';
   const base = PHONE_BAR_IDS.flatMap((id) => {
     const item = byId.get(id);
-    return item ? [item] : [];
+    if (!item) return [];
+    if (id === 'account' && item.href === '/profile') return [];
+    return [item];
   });
-  const account = base.find((item) => item.id === 'account');
   const suppliers = byId.get('suppliers');
-  if (account?.href === '/profile' && suppliers) {
+  if (isProfileAccount && suppliers) {
     const receiveIndex = base.findIndex((item) => item.id === 'receive');
     if (receiveIndex >= 0 && !base.some((item) => item.id === 'suppliers')) {
       const next = [...base];

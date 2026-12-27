@@ -23,7 +23,6 @@ export const SCRAP_LOG_ROLES: RoleName[] = [
 export const RECIPE_READER_ROLES: RoleName[] = [
   'ADMIN',
   'STORE_MANAGER',
-  'INVENTORY_MANAGER',
   'DELI_CHEF',
   'PRODUCTION_STAFF',
 ];

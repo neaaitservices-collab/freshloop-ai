@@ -166,6 +166,7 @@ test('UX fix 9 — active nav href resolves admin suppliers and inventory floor 
 
   const phoneIm = phoneBarItems(navItemsForRole('INVENTORY_MANAGER'));
   assert.equal(resolveCommittedNavHref('/admin/suppliers', phoneIm), '/admin/suppliers');
+  assert.equal(phoneIm.some((item) => item.href === '/profile'), false);
 
   const receiving = navItemsForRole('RECEIVING_CLERK');
   assert.equal(resolveCommittedNavHref('/inventory/floor', receiving), '/inventory');
