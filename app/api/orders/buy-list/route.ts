@@ -6,6 +6,7 @@ import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/buyListLev
 import { resolveBuyForecastConfig } from '@/lib/domains/inventory/forecasting';
 import { buyForecastQuerySchema } from '@/lib/security/schemas/buyForecast';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
+import { getOperationalOrderingSettings } from '@/lib/domains/orders/orderingSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +23,10 @@ export async function GET(req: NextRequest) {
         seasonalFactor: query.seasonalFactor,
       },
     });
-    const levels = await getBuyListLevelsWithForecast(config, { bypassCache: true });
+    const [levels, orderingSettings] = await Promise.all([
+      getBuyListLevelsWithForecast(config, { bypassCache: true }),
+      getOperationalOrderingSettings(),
+    ]);
     const low = levels.filter((row) => row.low);
     const forecastDriven = low.filter((row) => row.forecastDriven);
     return NextResponse.json(
@@ -39,6 +43,7 @@ export async function GET(req: NextRequest) {
         forecastDrivenCount: forecastDriven.length,
         orderCost: Number(low.reduce((sum, row) => sum + row.orderCost, 0).toFixed(2)),
         levels,
+        orderingSettings,
       },
       { headers: NO_STORE_HEADERS }
     );

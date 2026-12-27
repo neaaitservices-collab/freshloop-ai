@@ -1,7 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
+import type { OrderBreakdown } from '@/lib/domains/inventory/orderSuggestion';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils/cn';
 
@@ -18,7 +19,112 @@ export type OrdersCardRow = {
   approveDisabled: boolean;
   supplierControl: ReactNode;
   readOnlyQuantity?: boolean;
+  quantitySubLabel?: string | null;
+  parSummaryLine?: string | null;
+  breakdown?: OrderBreakdown | null;
 };
+
+function OrderCardLine({
+  row,
+  onDecrease,
+  onIncrease,
+}: {
+  row: OrdersCardRow;
+  onDecrease: (id: string) => void;
+  onIncrease: (id: string) => void;
+}) {
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const breakdown = row.breakdown;
+
+  return (
+    <li className="px-3 py-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 flex-1 truncate text-sm font-bold text-slate-100">{row.name}</p>
+        {row.supplierControl}
+      </div>
+      <p className="text-xs text-slate-400">{row.onHandLine}</p>
+      {row.parSummaryLine ? (
+        <p className="mt-0.5 text-[11px] text-slate-500">{row.parSummaryLine}</p>
+      ) : null}
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <p className="font-mono text-sm font-bold tabular-nums text-amber-300">{row.costLabel}</p>
+        {row.readOnlyQuantity ? (
+          <span className="min-w-[3.25rem] text-center font-mono text-sm tabular-nums text-slate-100">
+            {row.quantityLabel} cs
+          </span>
+        ) : (
+          <div className="flex flex-col items-end gap-0.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
+                aria-label={`Decrease case quantity for ${row.name}`}
+                disabled={!row.canDecrease || row.saving}
+                onClick={() => onDecrease(row.id)}
+              >
+                −
+              </button>
+              <span className="min-w-[3.25rem] text-center font-mono text-sm tabular-nums text-slate-100">
+                {row.quantityLabel} cs
+              </span>
+              <button
+                type="button"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
+                aria-label={`Increase case quantity for ${row.name}`}
+                disabled={!row.canIncrease || row.saving}
+                onClick={() => onIncrease(row.id)}
+              >
+                +
+              </button>
+            </div>
+            {row.quantitySubLabel ? (
+              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                {row.quantitySubLabel}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </div>
+      {breakdown ? (
+        <div className="mt-1">
+          <button
+            type="button"
+            className="text-[11px] font-bold text-slate-400"
+            onClick={() => setBreakdownOpen((open) => !open)}
+          >
+            {breakdownOpen ? 'Hide breakdown ▴' : 'Breakdown ▾'}
+          </button>
+          {breakdownOpen ? (
+            <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500">
+              <li>Demand/day: {breakdown.demandPerDay.toFixed(2)}</li>
+              <li>Coverage: {breakdown.coverageDays}d</li>
+              <li>Needed units: {breakdown.neededUnits.toFixed(1)}</li>
+              <li>
+                Usable: floor {breakdown.usableFloorUnits.toFixed(1)} + back room{' '}
+                {breakdown.usableStorageUnits.toFixed(1)}
+              </li>
+              <li>
+                Incoming PO:{' '}
+                {breakdown.hasUnparsedOpenPo
+                  ? 'open PO (qty unknown)'
+                  : `${breakdown.incomingPoCases} cs`}
+              </li>
+              {breakdown.expiredExcludedUnits > 0 ? (
+                <li>Expired excluded: {breakdown.expiredExcludedUnits.toFixed(1)}</li>
+              ) : null}
+              {breakdown.perishableCapped ? (
+                <li>
+                  Perishable cap: {breakdown.perishableCapCases ?? 0} cs
+                </li>
+              ) : null}
+              <li>Suggested: {breakdown.suggestedCases} cs</li>
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
 
 export function OrdersSupplierCard({
   supplier,
@@ -120,45 +226,7 @@ export function OrdersSupplierCard({
           ) : null}
           <ul className="divide-y divide-slate-800/80">
             {rows.map((row) => (
-              <li key={row.id} className="px-3 py-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="min-w-0 flex-1 truncate text-sm font-bold text-slate-100">{row.name}</p>
-                  {row.supplierControl}
-                </div>
-                <p className="text-xs text-slate-400">{row.onHandLine}</p>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <p className="font-mono text-sm font-bold tabular-nums text-amber-300">{row.costLabel}</p>
-                  {row.readOnlyQuantity ? (
-                    <span className="min-w-[3.25rem] text-center font-mono text-sm tabular-nums text-slate-100">
-                      {row.quantityLabel} cs
-                    </span>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
-                        aria-label={`Decrease case quantity for ${row.name}`}
-                        disabled={!row.canDecrease || row.saving}
-                        onClick={() => onDecrease(row.id)}
-                      >
-                        −
-                      </button>
-                      <span className="min-w-[3.25rem] text-center font-mono text-sm tabular-nums text-slate-100">
-                        {row.quantityLabel} cs
-                      </span>
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
-                        aria-label={`Increase case quantity for ${row.name}`}
-                        disabled={!row.canIncrease || row.saving}
-                        onClick={() => onIncrease(row.id)}
-                      >
-                        +
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </li>
+              <OrderCardLine key={row.id} row={row} onDecrease={onDecrease} onIncrease={onIncrease} />
             ))}
           </ul>
           {moreLabel ? (
@@ -173,37 +241,61 @@ export function OrdersSupplierCard({
           ) : null}
           {history}
           {reviewing ? (
-            <div className="space-y-2 border-t border-slate-800/80 px-3 py-3">
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full text-xs"
-                disabled={approveGroupDisabled}
-                onClick={onApproveGroup}
-              >
-                Approve group
-              </Button>
-              <ul className="space-y-1">
-                {approvals.map((row) => (
-                  <li key={`${row.id}-approve`} className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-xs text-slate-300">{row.name}</span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="shrink-0 px-2 py-1 text-[11px]"
-                      disabled={row.approveDisabled}
-                      onClick={() => onApprove(row.id)}
-                    >
-                      {row.approveLabel}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              {emailPanel}
-            </div>
+            <ReviewBlock
+              approveGroupDisabled={approveGroupDisabled}
+              onApproveGroup={onApproveGroup}
+              approvals={approvals}
+              onApprove={onApprove}
+              emailPanel={emailPanel}
+            />
           ) : null}
         </div>
       ) : null}
     </section>
+  );
+}
+
+function ReviewBlock({
+  approveGroupDisabled,
+  onApproveGroup,
+  approvals,
+  onApprove,
+  emailPanel,
+}: {
+  approveGroupDisabled: boolean;
+  onApproveGroup: () => void;
+  approvals: readonly Pick<OrdersCardRow, 'id' | 'name' | 'approveLabel' | 'approveDisabled'>[];
+  onApprove: (id: string) => void;
+  emailPanel: ReactNode;
+}) {
+  return (
+    <div className="space-y-2 border-t border-slate-800/80 px-3 py-3">
+      <Button
+        type="button"
+        variant="secondary"
+        className="w-full text-xs"
+        disabled={approveGroupDisabled}
+        onClick={onApproveGroup}
+      >
+        Approve group
+      </Button>
+      <ul className="space-y-1">
+        {approvals.map((row) => (
+          <li key={`${row.id}-approve`} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs text-slate-300">{row.name}</span>
+            <Button
+              type="button"
+              variant="secondary"
+              className="shrink-0 px-2 py-1 text-[11px]"
+              disabled={row.approveDisabled}
+              onClick={() => onApprove(row.id)}
+            >
+              {row.approveLabel}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {emailPanel}
+    </div>
   );
 }
