@@ -1,33 +1,73 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AdminInvoiceDetail } from '@/components/features/admin/AdminInvoiceDetail';
+import { AdminInvoiceList } from '@/components/features/admin/AdminInvoiceList';
 import { phoneBarItems } from '@/lib/navigation/phoneNav';
 import { navItemsForRole } from '@/lib/navigation/navItems';
-import { canVisit } from '@/lib/utils/roles';
+import { canVisit, type RoleName } from '@/lib/utils/roles';
 import { canVisitWithEffectiveRoles } from '@/lib/auth/effectiveRoles';
 import {
   canCancelUnpostedProductionBatch,
   canEditProductionBom,
+  canExecuteProductionBatch,
   canPostProductionBatch,
   canVoidPostedProductionBatch,
 } from '@/lib/auth/staffCapabilities';
+import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
+import { RECIPE_READER_ROLES, MANUFACTURING_ROLES } from '@/lib/auth/permissions';
 import { resolveInvoiceHistoryScope } from '@/lib/domains/receiving/invoiceHistoryAccess';
+import { listAdminInvoices } from '@/lib/domains/receiving/adminInvoiceRead';
+import { setManagerStaffTestAuth } from '@/lib/auth/managerStaffTestAuth';
+import { AuthError } from '@/lib/auth/session';
+import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 
-test('inventory manager is scoped to inventory routes and saved invoice admin paths', () => {
-  for (const path of ['/receive', '/inventory', '/orders', '/admin/invoices', '/admin/invoices/x']) {
-    assert.equal(canVisit('INVENTORY_MANAGER', path), true, path);
-  }
-  for (const path of ['/production', '/kitchen', '/recipes', '/admin', '/admin/settings']) {
+const imSubject = { role: 'INVENTORY_MANAGER' as const, extraRoles: [] as const };
+
+function invoiceUser(role: AuthSessionUser['role']): AuthSessionUser {
+  return {
+    id: `inv-${role}`,
+    name: 'Tester',
+    email: `${role}@test.local`,
+    role,
+    position: 'Staff',
+    hourlyRate: null,
+  };
+}
+
+test('1 — pure INVENTORY_MANAGER blocked from production, recipes, and batch actions', () => {
+  for (const path of ['/production', '/kitchen', '/recipes']) {
     assert.equal(canVisit('INVENTORY_MANAGER', path), false, path);
   }
   const hrefs = navItemsForRole('INVENTORY_MANAGER').flatMap((item) =>
     item.href ? [item.href] : []
   );
   assert.equal(hrefs.includes('/production'), false);
-  assert.ok(hrefs.includes('/admin/suppliers'));
+  assert.equal(canEditProductionBom('INVENTORY_MANAGER', imSubject), false);
+  assert.equal(canPostProductionBatch('INVENTORY_MANAGER', imSubject), false);
+  assert.equal(canCancelUnpostedProductionBatch('INVENTORY_MANAGER', imSubject), false);
+  assert.equal(canVoidPostedProductionBatch('INVENTORY_MANAGER', imSubject), false);
+  assert.equal(RECIPE_READER_ROLES.includes('INVENTORY_MANAGER'), false);
+  for (const file of [
+    'app/api/production/bootstrap/route.ts',
+    'app/api/manufacturing/route.ts',
+    'app/api/manufacturing/batch/route.ts',
+  ]) {
+    const source = readFileSync(file, 'utf8');
+    const getAt = source.indexOf('export async function GET');
+    const postAt = source.indexOf('export async function POST');
+    const getBlock = source.slice(getAt, postAt === -1 ? source.length : postAt);
+    assert.doesNotMatch(getBlock, /INVENTORY_MANAGER/);
+    assert.match(getBlock, /MANUFACTURING_ROLES/);
+  }
+  const recipesRoute = readFileSync('app/api/recipes/route.ts', 'utf8');
+  assert.match(recipesRoute, /requireRecipeEditor/);
+  assert.equal(MANUFACTURING_ROLES.includes('INVENTORY_MANAGER'), false);
 });
 
-test('extra STORE_MANAGER keeps production when not primary inventory manager nav', () => {
+test('1 — INVENTORY_MANAGER + STORE_MANAGER keeps production; other roles unchanged', () => {
   assert.equal(
     canVisitWithEffectiveRoles(
       { role: 'INVENTORY_MANAGER', extraRoles: ['STORE_MANAGER'] },
@@ -35,33 +75,21 @@ test('extra STORE_MANAGER keeps production when not primary inventory manager na
     ),
     true
   );
+  assert.equal(canVisit('STORE_MANAGER', '/production'), true);
+  assert.equal(canVisit('DELI_CHEF', '/production'), true);
+  assert.equal(canExecuteProductionBatch('DELI_CHEF'), true);
+  assert.equal(canPostProductionBatch('DELI_CHEF'), true);
+  assert.equal(canEditSharedCatalogSubject(imSubject), true);
 });
 
-test('inventory manager production batch and recipe capabilities are removed', () => {
-  const im = { role: 'INVENTORY_MANAGER' as const, extraRoles: [] as const };
-  assert.equal(canEditProductionBom('INVENTORY_MANAGER', im), false);
-  assert.equal(canPostProductionBatch('INVENTORY_MANAGER', im), false);
-  assert.equal(canCancelUnpostedProductionBatch('INVENTORY_MANAGER', im), false);
-  assert.equal(canVoidPostedProductionBatch('INVENTORY_MANAGER', im), false);
-  assert.equal(canEditProductionBom('ADMIN', { role: 'ADMIN', extraRoles: [] }), true);
-});
-
-test('phone bar drops profile tab but keeps suppliers for inventory manager', () => {
-  const bar = phoneBarItems(navItemsForRole('INVENTORY_MANAGER'));
-  assert.equal(
-    bar.some((item) => item.href === '/profile'),
-    false
+test('2 — invoice history scope and 403 for non-viewer roles', async () => {
+  assert.deepEqual(
+    resolveInvoiceHistoryScope({
+      actor: { role: 'INVENTORY_MANAGER', extraRoles: [] },
+      staffStoreId: null,
+    }),
+    { mode: 'all_stores' }
   );
-  assert.ok(bar.some((item) => item.href === '/admin/suppliers'));
-  assert.deepEqual(bar.map((item) => item.label), [
-    'Receive',
-    'Suppliers',
-    'Inventory',
-    'Orders',
-  ]);
-});
-
-test('central inventory manager invoice history is all-stores', () => {
   assert.deepEqual(
     resolveInvoiceHistoryScope({
       actor: { role: 'INVENTORY_MANAGER', extraRoles: ['STORE_MANAGER'] },
@@ -72,32 +100,130 @@ test('central inventory manager invoice history is all-stores', () => {
   assert.deepEqual(
     resolveInvoiceHistoryScope({
       actor: { role: 'INVENTORY_MANAGER', extraRoles: [] },
-      staffStoreId: 'store-a',
+      staffStoreId: 'store-b',
     }),
-    { mode: 'assigned_store', storeId: 'store-a' }
+    { mode: 'assigned_store', storeId: 'store-b' }
   );
-  assert.deepEqual(
-    resolveInvoiceHistoryScope({
-      actor: { role: 'INVENTORY_MANAGER', extraRoles: ['STORE_MANAGER'] },
-      staffStoreId: 'store-a',
-    }),
-    { mode: 'operational_store' }
-  );
+
+  for (const role of ['FLOOR_STAFF', 'RECEIVING_CLERK', 'DELI_CHEF', 'PRODUCTION_STAFF'] as const) {
+    setManagerStaffTestAuth(async () => invoiceUser(role));
+    await assert.rejects(
+      () => listAdminInvoices({ invoiceNumber: 'x' }, { findDocuments: async () => [], findDocument: async () => null, findDeliveries: async () => [] }),
+      (error: unknown) => error instanceof AuthError && error.status === 403
+    );
+  }
+  setManagerStaffTestAuth(null);
 });
 
-test('operational store switcher supports all-stores inventory scope option', () => {
-  const source = readFileSync('components/features/stores/OperationalStoreSwitcher.tsx', 'utf8');
-  assert.match(source, /allowAllStores/);
-  assert.match(source, /__all__/);
+test('2 — AdminInvoiceList and AdminInvoiceDetail render storeName first', () => {
+  const listHtml = renderToStaticMarkup(
+    createElement(AdminInvoiceList, {
+      invoices: [
+        {
+          id: 'c'.repeat(24),
+          invoiceNumber: 'INV-1',
+          invoiceKey: 'inv-1',
+          invoiceDate: 'Jan 1, 2026',
+          invoiceDateKey: '2026-01-01',
+          supplierId: 's'.repeat(24),
+          supplierName: 'Fresh Farms',
+          storeName: 'Store#2',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          lineCount: 3,
+        },
+      ],
+      suppliers: [],
+      filters: {},
+      nextCursor: null,
+      notice: null,
+      error: null,
+      normalized: { invoiceKey: null, invoiceKeyCompact: null },
+    })
+  );
+  assert.match(listHtml, /Store#2/);
+  assert.match(listHtml, /Store#2[\s\S]*Fresh Farms/);
+
+  const detailHtml = renderToStaticMarkup(
+    createElement(AdminInvoiceDetail, {
+      invoice: {
+        id: 'c'.repeat(24),
+        invoiceNumber: 'INV-1',
+        invoiceKey: 'inv-1',
+        invoiceDate: 'Jan 1, 2026',
+        invoiceDateKey: '2026-01-01',
+        supplierId: 's'.repeat(24),
+        supplierName: 'Fresh Farms',
+        storeName: 'Store#2',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lines: [],
+      },
+      filters: {},
+      error: null,
+    })
+  );
+  assert.match(detailHtml, /Store#2/);
+  assert.match(detailHtml, /Fresh Farms/);
+});
+
+test('3 — unified inventory dropdown wiring', () => {
+  const inventoryPage = readFileSync('app/inventory/page.tsx', 'utf8');
+  assert.match(inventoryPage, /InventoryStoreScopeToggle/);
+  assert.doesNotMatch(inventoryPage, /<OperationalStoreSwitcher[\s\S]*<InventoryStoreScopeToggle/);
+
   const toggle = readFileSync('components/features/inventory/InventoryStoreScopeToggle.tsx', 'utf8');
-  assert.match(toggle, /allowAllStores/);
+  assert.match(toggle, /allowAllStores=\{allowAllStores\}/);
   assert.doesNotMatch(toggle, /My store/);
+
+  const receive = readFileSync('app/receive/page.tsx', 'utf8');
+  const orders = readFileSync('app/orders/page.tsx', 'utf8');
+  assert.doesNotMatch(receive, /allowAllStores/);
+  assert.doesNotMatch(orders, /allowAllStores/);
 });
 
-test('staff admin store label reads All stores', () => {
+test('4 — OperationalStoreSwitcher mobile padding and label', () => {
+  const bar = readFileSync('components/features/stores/OperationalStoreSwitcher.tsx', 'utf8');
+  assert.match(bar, /px-3 pt-3 sm:px-6/);
+  assert.match(bar, /shrink-0/);
+  assert.match(bar, /min-w-0 max-w-full/);
+  assert.match(bar, /min-w-0 max-w-full flex-1/);
+  assert.match(bar, /sm:min-w-\[10rem\]/);
+});
+
+test('5 — phone bar omits profile tab; desktop nav keeps profile', () => {
+  const phoneNoProfile: RoleName[] = [
+    'INVENTORY_MANAGER',
+    'RECEIVING_CLERK',
+    'FLOOR_STAFF',
+    'DELI_CHEF',
+    'PRODUCTION_STAFF',
+  ];
+  for (const role of phoneNoProfile) {
+    const bar = phoneBarItems(navItemsForRole(role));
+    assert.equal(bar.some((item) => item.href === '/profile'), false, role);
+  }
+  for (const role of ['ADMIN', 'STORE_MANAGER'] as const) {
+    const bar = phoneBarItems(navItemsForRole(role));
+    assert.ok(bar.some((item) => item.href === '/admin' && item.label === 'Admin'), role);
+    assert.equal(bar.some((item) => item.href === '/profile'), false, role);
+  }
+  const imBar = phoneBarItems(navItemsForRole('INVENTORY_MANAGER'));
+  assert.ok(imBar.some((item) => item.id === 'suppliers'));
+  const rcvBar = phoneBarItems(navItemsForRole('RECEIVING_CLERK'));
+  assert.ok(rcvBar.some((item) => item.id === 'suppliers'));
+
+  for (const role of ['INVENTORY_MANAGER', 'FLOOR_STAFF', 'DELI_CHEF'] as const) {
+    const desktop = navItemsForRole(role).flatMap((item) => (item.href ? [item.href] : []));
+    assert.ok(desktop.includes('/profile'), `desktop ${role}`);
+  }
+  const nav = readFileSync('components/layout/Navigation.tsx', 'utf8');
+  assert.match(nav, /navItemsForRole/);
+  assert.match(nav, /aria-label="Open profile"/);
+});
+
+test('6 — StaffEmployeeModal admin store label', () => {
   const modal = readFileSync('components/features/admin/StaffEmployeeModal.tsx', 'utf8');
-  assert.match(modal, /All stores/);
   assert.equal(modal.includes('No store (owner)'), false);
+  assert.match(modal, /<option value="">All stores<\/option>/);
 });
 
 test('receive page links saved invoices when permitted', () => {

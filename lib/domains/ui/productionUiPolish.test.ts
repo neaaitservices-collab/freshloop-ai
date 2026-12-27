@@ -29,18 +29,15 @@ test('phone nav is Admin, Receive, Inventory, Orders, and Production for manager
   const receiving = phoneBarItems(navItemsForRole('RECEIVING_CLERK'));
   assert.deepEqual(
     receiving.map((item) => item.label),
-    ['Profile', 'Receive', 'Suppliers', 'Stock']
+    ['Receive', 'Suppliers', 'Stock']
   );
   assert.equal(receiving.some((item) => item.href === '/admin/suppliers'), true);
 
   const floor = phoneBarItems(navItemsForRole('FLOOR_STAFF'));
-  assert.deepEqual(
-    floor.map((item) => item.href),
-    ['/profile', '/inventory/floor']
-  );
+  assert.deepEqual(floor.map((item) => item.href), ['/inventory/floor']);
 
   const deli = phoneBarItems(navItemsForRole('DELI_CHEF'));
-  assert.deepEqual(deli.map((item) => item.href), ['/profile', '/production']);
+  assert.deepEqual(deli.map((item) => item.href), ['/production']);
 
   assert.equal(PHONE_NAV_HOMES.orders, '/orders');
   assert.equal(PHONE_NAV_HOMES.suppliers, '/admin/suppliers');

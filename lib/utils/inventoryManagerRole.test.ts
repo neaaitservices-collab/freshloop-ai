@@ -43,11 +43,12 @@ test('INVENTORY_MANAGER role wiring', () => {
     '/inventory/counts',
     '/orders',
     '/profile',
-    '/production',
-    '/kitchen',
-    '/recipes',
+    '/admin/invoices',
   ]) {
     assert.equal(canVisit('INVENTORY_MANAGER', path), true, path);
+  }
+  for (const path of ['/production', '/kitchen', '/recipes']) {
+    assert.equal(canVisit('INVENTORY_MANAGER', path), false, path);
   }
   assert.equal(canVisit('INVENTORY_MANAGER', '/admin/suppliers'), true);
   for (const path of [
@@ -67,7 +68,7 @@ test('INVENTORY_MANAGER role wiring', () => {
   assert.ok(hrefs.includes('/orders'));
   assert.ok(hrefs.includes('/admin/suppliers'));
   assert.ok(hrefs.includes('/profile'));
-  assert.ok(hrefs.includes('/production'));
+  assert.equal(hrefs.includes('/production'), false);
 
   assert.equal(canStartCountSession('INVENTORY_MANAGER'), true);
   assert.equal(canViewPosConnection('INVENTORY_MANAGER'), false);
