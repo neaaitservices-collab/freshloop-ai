@@ -105,7 +105,8 @@ function forecastConfigFor(controls: ForecastControls) {
   });
 }
 
-function buyListPath(controls: ForecastControls): string {
+function buyListPath(controls: ForecastControls, includeForecastParams: boolean): string {
+  if (!includeForecastParams) return '/api/orders/buy-list';
   const params = new URLSearchParams({
     lookbackDays: String(controls.lookbackDays),
     leadTimeDays: String(controls.leadTimeDays),
@@ -126,11 +127,14 @@ function levelFromPatch(previous: StockLevel, patched: StockLevel, controls: For
   );
 }
 
-async function pullBuyList(controls: ForecastControls): Promise<{
+async function pullBuyList(
+  controls: ForecastControls,
+  includeForecastParams: boolean
+): Promise<{
   levels: StockLevel[];
   orderingSettings?: ResolvedOrderingSettings;
 }> {
-  const response = await fetch(buyListPath(controls), { cache: 'no-store' });
+  const response = await fetch(buyListPath(controls, includeForecastParams), { cache: 'no-store' });
   const json = (await response.json()) as {
     success?: boolean;
     levels?: StockLevel[];
@@ -278,7 +282,7 @@ export function BuyList({
     marks,
     supplierIssues,
     savingSupplier: savingPoSupplier,
-    savePurchaseOrder,
+    saveRows,
   } = usePurchaseOrders({
     levels,
     supplierDirectory,
@@ -361,7 +365,7 @@ export function BuyList({
   const replaceFromBuyList = useCallback((controls: ForecastControls) => {
     const requestId = ++forecastRequest.current;
     setForecastSyncing(true);
-    void pullBuyList(controls)
+    void pullBuyList(controls, forecastTouched.current)
       .then((payload) => {
         if (requestId !== forecastRequest.current) return;
         setLevelSyncWarning(null);
@@ -648,57 +652,15 @@ export function BuyList({
     return record;
   };
 
-  const saveRowsWithQuantities = async (rows: readonly StockLevel[], status: 'APPROVED' | 'SENT') => {
-    const eligible = rows.filter((row) => row.low && (status === 'SENT' || marks[row.productId] !== 'sent'));
-    const groupedRows = groupBySupplier([...eligible]);
-    for (const [supplier, groupRows] of Object.entries(groupedRows)) {
-      const directoryRecipient = purchaseOrderRecipientForSupplier(
-        supplier,
-        supplierDirectory,
-        drafts
-      );
-      const recipient = withSavedRecipient(
-        {
-          supplier,
-          supplierId: directoryRecipient.supplierId,
-          to: directoryRecipient.to,
-          subject: '',
-          body: '',
-          productIds: groupRows.map((row) => row.productId),
-        },
-        purchaseOrders ?? []
-      );
-      const body = groupRows.map((row) => `${orderLine(row)}\t${row.productId}`).join('\n');
-      const response = await fetch('/api/orders/purchase-order-email', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          supplierId: recipient.supplierId,
-          supplierName: supplier,
-          to: recipient.to,
-          subject: `Supermarket Purchase Order - ${supplier}`,
-          body,
-          productIds: groupRows.map((row) => row.productId),
-          status,
-          lineQuantities: lineQuantitiesForRows(groupRows),
-        }),
-      });
-      const json = (await response.json()) as { success?: boolean; error?: string };
-      if (!response.ok || !json.success) {
-        setError(json.error ?? 'The purchase order could not be saved.');
-      }
-    }
-  };
-
   const approve = (productId: string) => {
     if (marks[productId] === 'sent') return;
     const row = orderingLevels.find((item) => item.productId === productId);
     if (!row) return;
-    void saveRowsWithQuantities([row], 'APPROVED');
+    void saveRows([row], 'APPROVED', lineQuantitiesForRows([row]));
   };
 
   const approveRows = (rows: StockLevel[]) => {
-    void saveRowsWithQuantities(rows, 'APPROVED');
+    void saveRows(rows, 'APPROVED', lineQuantitiesForRows(rows));
   };
 
   const approveAllForecasted = () => {
@@ -920,18 +882,6 @@ export function BuyList({
     ? activeOrders.filter((group) => group.supplier === printSupplier)
     : activeOrders;
   const sheetTotal = sheetOrders.reduce((sum, group) => sum + group.suggested, 0);
-
-  const stepPar = (productId: string, direction: -1 | 1) => {
-    if (!canEditCatalog) return;
-    const row = levels.find((item) => item.productId === productId);
-    if (!row) return;
-    const next = Math.min(
-      PAR_QUANTITY_MAX,
-      Math.max(PAR_QUANTITY_MIN, row.parCases + direction * PAR_QUANTITY_STEP)
-    );
-    if (next === row.parCases) return;
-    commitPar(row, String(next));
-  };
 
   const stepOrderQty = (productId: string, direction: -1 | 1) => {
     const row = levelById.get(productId);

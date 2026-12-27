@@ -3,10 +3,15 @@ import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
 import { getBuyListLevelsWithForecast } from '@/lib/domains/inventory/buyListLevels';
-import { resolveBuyForecastConfig } from '@/lib/domains/inventory/forecasting';
 import { buyForecastQuerySchema } from '@/lib/security/schemas/buyForecast';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
-import { getOperationalOrderingSettings } from '@/lib/domains/orders/orderingSettings';
+import {
+  applyBuyForecastQueryToSettings,
+  buyForecastOverridesToSettingsPartial,
+  effectiveBuyForecastResponseConfig,
+  explicitBuyForecastOverridesFromSearchParams,
+  getOperationalOrderingSettings,
+} from '@/lib/domains/orders/orderingSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,29 +20,27 @@ export async function GET(req: NextRequest) {
     await requireInventoryManagerStaff();
     const raw = Object.fromEntries(req.nextUrl.searchParams.entries());
     const query = buyForecastQuerySchema.parse(raw);
-    const config = resolveBuyForecastConfig({
-      velocityLookbackDays: query.lookbackDays,
-      leadTimeDays: query.leadTimeDays,
-      safetyStockDays: query.safetyDays,
-      hooks: {
-        seasonalFactor: query.seasonalFactor,
-      },
-    });
+    const forecastOverrides = explicitBuyForecastOverridesFromSearchParams(
+      req.nextUrl.searchParams,
+      query
+    );
     const [levels, orderingSettings] = await Promise.all([
-      getBuyListLevelsWithForecast(config, { bypassCache: true }),
+      getBuyListLevelsWithForecast(undefined, {
+        bypassCache: true,
+        forecastOverrides,
+      }),
       getOperationalOrderingSettings(),
     ]);
+    const effectiveSettings = applyBuyForecastQueryToSettings(
+      orderingSettings,
+      buyForecastOverridesToSettingsPartial(forecastOverrides)
+    );
     const low = levels.filter((row) => row.low);
     const forecastDriven = low.filter((row) => row.forecastDriven);
     return NextResponse.json(
       {
         success: true,
-        config: {
-          lookbackDays: config.velocityLookbackDays,
-          leadTimeDays: config.leadTimeDays,
-          safetyDays: config.safetyStockDays,
-          seasonalFactor: config.hooks.seasonalFactor ?? 1,
-        },
+        config: effectiveBuyForecastResponseConfig(effectiveSettings),
         count: levels.length,
         lowCount: low.length,
         forecastDrivenCount: forecastDriven.length,

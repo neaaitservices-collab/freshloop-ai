@@ -94,6 +94,9 @@ test('open PO incoming via lineQuantities and legacy body parser', () => {
   assert.equal(parseLegacyPoCaseQuantity('3 cases - Roma'), 3);
   const parsed = parseLegacyPoBodyQuantities('2 case - Kale\tp2\n', ['p2']);
   assert.equal(parsed.quantities.p2, 2);
+  const nameMap = new Map([['p-broth', 'Bone Broth']]);
+  const legacyName = parseLegacyPoBodyQuantities('3 cases - Bone Broth\n', ['p-broth'], nameMap);
+  assert.equal(legacyName.quantities['p-broth'], 3);
   const row = baseRow();
   const withoutPo = computeOrderSuggestion(row, settings, {
     primaryWindowUnits: 120,
@@ -243,6 +246,8 @@ test('mobile orders UI wires and PR #320 guards', () => {
   assert.match(buyList, /quantitySubLabel/);
   assert.match(buyList, /readOnlyQuantity:\s*false/);
   assert.match(buyList, /lineQuantitiesForRows/);
+  assert.match(buyList, /saveRows\(/);
+  assert.doesNotMatch(buyList, /saveRowsWithQuantities/);
   const card = readFileSync('components/features/orders/OrdersSupplierCard.tsx', 'utf8');
   assert.match(card, /Breakdown ▾/);
   assert.match(card, /suggested/);

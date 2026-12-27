@@ -44,14 +44,37 @@ export function parseLegacyPoBodyQuantities(
       }
       continue;
     }
-    if (productNames && parsedQty != null) {
+    if (parsedQty == null) {
+      if (textPart.toLowerCase().includes('case')) hasUnparsed = true;
+      continue;
+    }
+    if (productNames) {
+      const matches: Array<{ id: string; name: string }> = [];
+      const lowered = textPart.toLowerCase();
       for (const [id, name] of productNames) {
         if (!idSet.has(id)) continue;
-        if (textPart.toLowerCase().includes(name.toLowerCase())) {
-          quantities[id] = (quantities[id] ?? 0) + parsedQty;
-        }
+        const normalized = name.trim().toLowerCase();
+        if (!normalized) continue;
+        if (lowered.includes(normalized)) matches.push({ id, name: normalized });
       }
-    } else if (parsedQty == null && textPart.toLowerCase().includes('case')) {
+      const maximal = matches.filter(
+        (candidate, _, all) =>
+          !all.some(
+            (other) =>
+              other.name.length > candidate.name.length &&
+              other.name.includes(candidate.name) &&
+              lowered.includes(other.name)
+          )
+      );
+      if (maximal.length === 1) {
+        const matchedId = maximal[0]!.id;
+        quantities[matchedId] = (quantities[matchedId] ?? 0) + parsedQty;
+      } else if (maximal.length > 1) {
+        hasUnparsed = true;
+      } else {
+        hasUnparsed = true;
+      }
+    } else if (parsedQty != null) {
       hasUnparsed = true;
     }
   }
@@ -63,24 +86,25 @@ function readLineQuantity(
   productId: string,
   lineQuantities: unknown,
   body: string,
-  productIds: readonly string[]
+  productIds: readonly string[],
+  productNames?: ReadonlyMap<string, string>
 ): { cases: number; unparsed: boolean } {
   if (lineQuantities && typeof lineQuantities === 'object' && !Array.isArray(lineQuantities)) {
     const record = lineQuantities as Record<string, unknown>;
-    const raw = record[productId];
-    const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
-    if (Number.isFinite(value) && value > 0) {
-      return { cases: value, unparsed: false };
+    if (Object.prototype.hasOwnProperty.call(record, productId)) {
+      const raw = record[productId];
+      const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+      if (Number.isFinite(value) && value >= 0) {
+        return { cases: value > 0 ? value : 0, unparsed: false };
+      }
     }
   }
-  const parsed = parseLegacyPoBodyQuantities(body, productIds).quantities[productId];
-  if (parsed != null && parsed > 0) {
-    return { cases: parsed, unparsed: false };
+  const parsed = parseLegacyPoBodyQuantities(body, productIds, productNames);
+  const fromLegacy = parsed.quantities[productId];
+  if (fromLegacy != null && fromLegacy > 0) {
+    return { cases: fromLegacy, unparsed: false };
   }
-  if (body.toLowerCase().includes('case') && productIds.includes(productId)) {
-    return { cases: 0, unparsed: true };
-  }
-  return { cases: 0, unparsed: false };
+  return { cases: 0, unparsed: true };
 }
 
 export async function loadOpenPoIncomingByProduct(
@@ -138,6 +162,17 @@ export async function loadOpenPoIncomingByProduct(
   const productIdsForReceipts = [
     ...new Set(rows.flatMap((row) => row.productIds).filter(Boolean)),
   ];
+  const productNames = new Map<string, string>();
+  if (productIdsForReceipts.length > 0) {
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIdsForReceipts } },
+      select: { id: true, name: true },
+    });
+    for (const product of products) {
+      productNames.set(product.id, product.name);
+    }
+  }
+
   const receipts: Record<string, Date | null> = {};
   if (productIdsForReceipts.length > 0) {
     const groups = await prisma.inventoryTransaction.groupBy({
@@ -166,7 +201,8 @@ export async function loadOpenPoIncomingByProduct(
         productId,
         row.lineQuantities,
         row.body,
-        row.productIds
+        row.productIds,
+        productNames
       );
       const existing = out.get(productId) ?? { incomingPoCases: 0, hasUnparsedOpenPo: false };
       out.set(productId, {

@@ -293,6 +293,83 @@ export async function patchOrderingSettings(
   invalidateInventoryCaches();
 }
 
+export type BuyListForecastQueryOverrides = {
+  velocityLookbackDays?: number;
+  leadTimeDays?: number;
+  safetyStockDays?: number;
+  seasonalFactor?: number;
+};
+
+export function explicitBuyForecastOverridesFromSearchParams(
+  params: URLSearchParams,
+  parsed: {
+    lookbackDays: number;
+    leadTimeDays: number;
+    safetyDays: number;
+    seasonalFactor?: number;
+  }
+): BuyListForecastQueryOverrides | undefined {
+  const overrides: BuyListForecastQueryOverrides = {};
+  if (params.has('lookbackDays')) overrides.velocityLookbackDays = parsed.lookbackDays;
+  if (params.has('leadTimeDays')) overrides.leadTimeDays = parsed.leadTimeDays;
+  if (params.has('safetyDays')) overrides.safetyStockDays = parsed.safetyDays;
+  if (params.has('seasonalFactor') && parsed.seasonalFactor !== undefined) {
+    overrides.seasonalFactor = parsed.seasonalFactor;
+  }
+  return Object.keys(overrides).length > 0 ? overrides : undefined;
+}
+
+export function buyForecastOverridesToSettingsPartial(
+  overrides?: BuyListForecastQueryOverrides
+):
+  | {
+      velocityLookbackDays?: number;
+      leadTimeDays?: number;
+      safetyStockDays?: number;
+      hooks?: { seasonalFactor?: number };
+    }
+  | undefined {
+  if (!overrides) return undefined;
+  const partial: {
+    velocityLookbackDays?: number;
+    leadTimeDays?: number;
+    safetyStockDays?: number;
+    hooks?: { seasonalFactor?: number };
+  } = {};
+  if (overrides.velocityLookbackDays !== undefined) {
+    partial.velocityLookbackDays = overrides.velocityLookbackDays;
+  }
+  if (overrides.leadTimeDays !== undefined) partial.leadTimeDays = overrides.leadTimeDays;
+  if (overrides.safetyStockDays !== undefined) partial.safetyStockDays = overrides.safetyStockDays;
+  if (overrides.seasonalFactor !== undefined) {
+    partial.hooks = { seasonalFactor: overrides.seasonalFactor };
+  }
+  return Object.keys(partial).length > 0 ? partial : undefined;
+}
+
+export function mergeBuyListForecastOverrides(
+  partialConfig?: {
+    velocityLookbackDays?: number;
+    leadTimeDays?: number;
+    safetyStockDays?: number;
+    hooks?: { seasonalFactor?: number };
+  },
+  forecastOverrides?: BuyListForecastQueryOverrides
+): BuyListForecastQueryOverrides | undefined {
+  const merged: BuyListForecastQueryOverrides = { ...forecastOverrides };
+  if (partialConfig?.velocityLookbackDays !== undefined) {
+    merged.velocityLookbackDays = partialConfig.velocityLookbackDays;
+  }
+  if (partialConfig?.leadTimeDays !== undefined) merged.leadTimeDays = partialConfig.leadTimeDays;
+  if (partialConfig?.safetyStockDays !== undefined) {
+    merged.safetyStockDays = partialConfig.safetyStockDays;
+  }
+  if (partialConfig?.hooks?.seasonalFactor !== undefined) {
+    merged.seasonalFactor = partialConfig.hooks.seasonalFactor;
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 export function applyBuyForecastQueryToSettings(
   settings: EffectiveOrderingSettings,
   partial?: {
@@ -305,9 +382,33 @@ export function applyBuyForecastQueryToSettings(
   if (!partial) return settings;
   return {
     ...settings,
-    lookbackDays: partial.velocityLookbackDays ?? settings.lookbackDays,
-    deliveryDays: partial.leadTimeDays ?? settings.deliveryDays,
-    safetyDays: partial.safetyStockDays ?? settings.safetyDays,
-    seasonalFactor: partial.hooks?.seasonalFactor ?? settings.seasonalFactor,
+    lookbackDays:
+      partial.velocityLookbackDays !== undefined
+        ? partial.velocityLookbackDays
+        : settings.lookbackDays,
+    deliveryDays:
+      partial.leadTimeDays !== undefined ? partial.leadTimeDays : settings.deliveryDays,
+    safetyDays:
+      partial.safetyStockDays !== undefined ? partial.safetyStockDays : settings.safetyDays,
+    seasonalFactor:
+      partial.hooks?.seasonalFactor !== undefined
+        ? partial.hooks.seasonalFactor
+        : settings.seasonalFactor,
+  };
+}
+
+export function effectiveBuyForecastResponseConfig(
+  settings: EffectiveOrderingSettings
+): {
+  lookbackDays: number;
+  leadTimeDays: number;
+  safetyDays: number;
+  seasonalFactor: number;
+} {
+  return {
+    lookbackDays: settings.lookbackDays,
+    leadTimeDays: settings.deliveryDays,
+    safetyDays: settings.safetyDays,
+    seasonalFactor: settings.seasonalFactor && settings.seasonalFactor > 0 ? settings.seasonalFactor : 1,
   };
 }

@@ -12,7 +12,10 @@ import { loadBuyListInputs } from '@/lib/domains/inventory/buyListInputs';
 import { applyOrderSuggestionToLevel } from '@/lib/domains/inventory/orderSuggestion';
 import {
   applyBuyForecastQueryToSettings,
+  buyForecastOverridesToSettingsPartial,
   getEffectiveOrderingSettingsForStore,
+  mergeBuyListForecastOverrides,
+  type BuyListForecastQueryOverrides,
 } from '@/lib/domains/orders/orderingSettings';
 
 const BUY_LIST_CACHE_MS = 60_000;
@@ -21,14 +24,37 @@ const buyListCache = new Map<
   { at: number; gen: number; value: Promise<StockLevel[]> }
 >();
 
-async function enrichWithOrderSuggestions(
-  levels: StockLevel[],
-  partialConfig?: BuyForecastConfigInput
-): Promise<StockLevel[]> {
+export type BuyListLevelsLoadOptions = LedgerReadOptions & {
+  forecastOverrides?: BuyListForecastQueryOverrides;
+};
+
+function forecastOverridesCachePart(overrides?: BuyListForecastQueryOverrides): string {
+  if (!overrides) return '';
+  return [
+    overrides.velocityLookbackDays ?? 'x',
+    overrides.leadTimeDays ?? 'x',
+    overrides.safetyStockDays ?? 'x',
+    overrides.seasonalFactor ?? 'x',
+  ].join(':');
+}
+
+async function resolveOrderingSettingsForBuyList(
+  forecastOverrides?: BuyListForecastQueryOverrides
+) {
   const scope = await getOperationalStoreForRequest();
   const baseSettings = await getEffectiveOrderingSettingsForStore(scope.storeId);
-  const config = partialConfig ? resolveBuyForecastConfig(partialConfig) : null;
-  const settings = applyBuyForecastQueryToSettings(baseSettings, config ?? undefined);
+  const settings = applyBuyForecastQueryToSettings(
+    baseSettings,
+    buyForecastOverridesToSettingsPartial(forecastOverrides)
+  );
+  return { scope, settings };
+}
+
+async function enrichWithOrderSuggestions(
+  levels: StockLevel[],
+  forecastOverrides?: BuyListForecastQueryOverrides
+): Promise<StockLevel[]> {
+  const { scope, settings } = await resolveOrderingSettingsForBuyList(forecastOverrides);
   const productIds = levels.map((row) => row.productId);
   const scopeFilter = scope.multiStore ? scope : undefined;
   const inputs = await loadBuyListInputs(
@@ -58,21 +84,34 @@ async function enrichWithOrderSuggestions(
 
 async function loadBuyListLevelsWithForecast(
   partialConfig?: BuyForecastConfigInput,
-  options?: LedgerReadOptions
+  options?: BuyListLevelsLoadOptions
 ): Promise<StockLevel[]> {
-  const config = resolveBuyForecastConfig(partialConfig);
-  const scope = await getOperationalStoreForRequest();
+  const forecastOverrides = mergeBuyListForecastOverrides(
+    partialConfig,
+    options?.forecastOverrides
+  );
+  const { scope, settings } = await resolveOrderingSettingsForBuyList(forecastOverrides);
+  const ledgerOptions: LedgerReadOptions | undefined = options;
   const levels = (
     scope.multiStore
-      ? await getOperationalStockLevelsWithPosSales(scope, config.velocityLookbackDays, options)
-      : await getStockLevelsWithPosSales(config.velocityLookbackDays, options)
+      ? await getOperationalStockLevelsWithPosSales(scope, settings.lookbackDays, ledgerOptions)
+      : await getStockLevelsWithPosSales(settings.lookbackDays, ledgerOptions)
   ).filter((row) => !row.isManufactured);
+
+  const batchConfig = resolveBuyForecastConfig({
+    velocityLookbackDays: settings.lookbackDays,
+    leadTimeDays: settings.deliveryDays,
+    safetyStockDays: settings.safetyDays,
+    hooks: {
+      seasonalFactor: settings.seasonalFactor && settings.seasonalFactor > 0 ? settings.seasonalFactor : 1,
+    },
+  });
 
   let forecasted: StockLevel[];
   try {
-    forecasted = await enrichWithOrderSuggestions(levels, partialConfig);
+    forecasted = await enrichWithOrderSuggestions(levels, forecastOverrides);
   } catch {
-    forecasted = applyBuyForecastBatch(levels, config);
+    forecasted = applyBuyForecastBatch(levels, batchConfig);
   }
 
   return forecasted.sort(
@@ -84,11 +123,9 @@ async function loadBuyListLevelsWithForecast(
   );
 }
 
-async function buyListCacheKey(partialConfig?: BuyForecastConfigInput): Promise<string> {
-  const config = resolveBuyForecastConfig(partialConfig);
-  const scope = await getOperationalStoreForRequest();
-  const settings = await getEffectiveOrderingSettingsForStore(scope.storeId);
-  const seasonal = config.hooks.seasonalFactor ?? 1;
+async function buyListCacheKey(forecastOverrides?: BuyListForecastQueryOverrides): Promise<string> {
+  const { scope, settings } = await resolveOrderingSettingsForBuyList(forecastOverrides);
+  const seasonal = settings.seasonalFactor && settings.seasonalFactor > 0 ? settings.seasonalFactor : 1;
   const settingsKey = [
     settings.lookbackDays,
     settings.slowLookbackDays,
@@ -98,23 +135,31 @@ async function buyListCacheKey(partialConfig?: BuyForecastConfigInput): Promise<
     settings.safetyDays,
     settings.capPerishables ? 1 : 0,
   ].join('-');
-  return `buy-os-${settingsKey}-${config.velocityLookbackDays}-${config.leadTimeDays}-${config.safetyStockDays}-${seasonal}${storeCacheKeyPart(scope)}`;
+  const overridePart = forecastOverridesCachePart(forecastOverrides);
+  return `buy-os-${settingsKey}-${seasonal}-${overridePart}${storeCacheKeyPart(scope)}`;
 }
 
 /** POS-enriched levels + in-memory forecast (cached per config fingerprint). */
 export function getBuyListLevelsWithForecast(
   partialConfig?: BuyForecastConfigInput,
-  options?: LedgerReadOptions
+  options?: BuyListLevelsLoadOptions
 ): Promise<StockLevel[]> {
+  const forecastOverrides = mergeBuyListForecastOverrides(
+    partialConfig,
+    options?.forecastOverrides
+  );
+  if (forecastOverrides) {
+    return loadBuyListLevelsWithForecast(partialConfig, options);
+  }
   if (partialConfig) {
     return loadBuyListLevelsWithForecast(partialConfig, options);
   }
-  return buyListCacheKey(partialConfig).then((cacheKey) =>
+  return buyListCacheKey(undefined).then((cacheKey) =>
     rememberLedgerRead(
       buyListCache,
       cacheKey,
       BUY_LIST_CACHE_MS,
-      () => loadBuyListLevelsWithForecast(partialConfig, options),
+      () => loadBuyListLevelsWithForecast(undefined, options),
       options
     )
   );
