@@ -126,7 +126,7 @@ test('approving a submitted count clears weekly cycle due reminder', { skip: !ha
     unit: 'units',
   });
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
 
   const dueAfter = await loadCycleCountDue();
   assert.equal(dueAfter.weeklyDue, false);

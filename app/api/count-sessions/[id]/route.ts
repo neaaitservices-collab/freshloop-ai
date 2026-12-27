@@ -149,7 +149,11 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     const managerActor = await requireInventoryManagerStaff();
     const limited = assertMutationRateLimit(managerActor.id, 'count-session-submit', 30);
     if (limited) return limited;
-    const result = await approveCountSession({ sessionId, actorId: managerActor.id });
+    const result = await approveCountSession({
+      sessionId,
+      actorId: managerActor.id,
+      actorRole: managerActor.role,
+    });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
     const authRes = authErrorResponse(error);

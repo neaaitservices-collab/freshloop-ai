@@ -27,6 +27,11 @@ import {
 } from '@/lib/domains/stores/countStoreScope';
 import { scopeForStoreId } from '@/lib/domains/stores/ledgerStoreScope';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import type { RoleName } from '@/lib/utils/roles';
+import {
+  assertMayApproveCountSession,
+  CountApprovalForbiddenError,
+} from '@/lib/domains/inventory/countSessions/countSessionApprovePolicy';
 import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteStoreScope';
 import { getCountVarianceThresholdsForStore } from '@/lib/domains/stores/storeSettingsForStore';
 
@@ -190,9 +195,12 @@ export async function postCountGainPair(
   });
 }
 
+export { assertMayApproveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprovePolicy';
+
 export async function approveCountSession(input: {
   sessionId: string;
   actorId: string;
+  actorRole: RoleName;
 }): Promise<{ approved: boolean; idempotent: boolean }> {
   const peek = await prisma.countSession.findUnique({
     where: { id: input.sessionId },
@@ -247,6 +255,20 @@ export async function approveCountSession(input: {
         'COUNT_STATUS',
         409
       );
+    }
+
+    try {
+      assertMayApproveCountSession({
+        actorId: input.actorId,
+        actorRole: input.actorRole,
+        submittedBy: session.submittedBy,
+        counterIds: session.lines.map((line) => line.countedBy),
+      });
+    } catch (error) {
+      if (error instanceof CountApprovalForbiddenError) {
+        throw new InventoryLedgerError(error.message, error.code, error.statusCode);
+      }
+      throw error;
     }
 
     const lineViews: CountLineView[] = session.lines.map((line) => ({

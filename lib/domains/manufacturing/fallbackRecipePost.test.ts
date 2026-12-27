@@ -90,7 +90,7 @@ test('execute path rejects fallback ids before a stock write, and the UI hides e
   assert.equal(header.includes('Execute BOM'), false);
 
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
-  assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role\) && !manufacturingReadOnly/);
+  assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role, roleSubject\)/);
   assert.match(dashboard, /ProductionActiveBomPanel/);
   const panel = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');
   assert.equal(panel.includes('Execute batch'), false);
@@ -100,7 +100,7 @@ test('production execute stays hidden while the manufacturing catalog is read-on
   const dashboard = readFileSync('components/features/production/ProductionDashboard.tsx', 'utf8');
   assert.match(dashboard, /manufacturingCatalogIsReadOnly\(initialBootstrap\?\.manufacturingRecipes\)/);
   assert.match(dashboard, /setManufacturingReadOnly\(manufacturingCatalogIsReadOnly\(nextCatalog\)\)/);
-  assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role\) && !manufacturingReadOnly/);
+  assert.match(dashboard, /canExecuteProductionBatch\(activeUser\?\.role, roleSubject\)/);
   assert.match(dashboard, /canExecuteBom=\{canExecuteBom\}/);
   assert.match(dashboard, /ProductionActiveBomPanel/);
   const panel = readFileSync('components/features/production/ProductionActiveBomPanel.tsx', 'utf8');

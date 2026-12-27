@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { getRecipeListBundle } from '@/lib/domains/manufacturing/recipeListRead';
-import { requireKitchenStaff } from '@/lib/auth/guardRoute';
+import { requireRecipeReader, requireSharedCatalogEditor } from '@/lib/auth/guardRoute';
 import { authErrorResponse } from '@/lib/auth/http';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    await requireKitchenStaff();
+    await requireRecipeReader();
 
     const { recipes } = await getRecipeListBundle({ bypassCache: true });
 
@@ -46,7 +46,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireKitchenStaff();
+    const actor = await requireSharedCatalogEditor();
     const limited = assertMutationRateLimit(actor.id, 'recipe-create', 30);
     if (limited) return limited;
 

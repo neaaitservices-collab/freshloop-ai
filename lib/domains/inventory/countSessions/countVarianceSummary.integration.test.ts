@@ -72,7 +72,7 @@ async function approveLocationCount(stamp: string, countedQty: number) {
   });
 
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
 
   return { staffId, product, session, line };
 }

@@ -35,15 +35,29 @@ export const STAFF_POSITIONS: readonly StaffPosition[] = [
     access: 'Floor inventory and the voice log.',
   },
   {
-    label: 'Deli production',
+    label: 'Chef Production',
     role: 'DELI_CHEF',
-    access: 'Production floor and inventory.',
+    access: 'Production floor: start batches, confirm, and post to the ledger.',
+  },
+  {
+    label: 'Production Staff',
+    role: 'PRODUCTION_STAFF',
+    access: 'Production floor: start batches, record quantities, and log waste (no ledger post).',
   },
 ];
 
+const POSITION_LABEL_ALIASES: Readonly<Record<string, RoleName>> = {
+  'deli production': 'DELI_CHEF',
+  'deli kitchen': 'DELI_CHEF',
+};
+
 export function positionByLabel(label: string): StaffPosition | undefined {
   const normalized = label.trim().toLowerCase();
-  return STAFF_POSITIONS.find((position) => position.label.toLowerCase() === normalized);
+  const direct = STAFF_POSITIONS.find((position) => position.label.toLowerCase() === normalized);
+  if (direct) return direct;
+  const aliasRole = POSITION_LABEL_ALIASES[normalized];
+  if (aliasRole) return STAFF_POSITIONS.find((position) => position.role === aliasRole);
+  return undefined;
 }
 
 export function positionForRole(role: RoleName): StaffPosition {
@@ -61,7 +75,9 @@ export function positionForStaff(position: string, role: RoleName): StaffPositio
 
 /** Floor and store leadership are front of house. Receiving and production are back. */
 export function houseForRole(role: RoleName): 'Front' | 'Back' {
-  if (role === 'RECEIVING_CLERK' || role === 'DELI_CHEF') return 'Back';
+  if (role === 'RECEIVING_CLERK' || role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF') {
+    return 'Back';
+  }
   return 'Front';
 }
 

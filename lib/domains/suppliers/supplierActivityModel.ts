@@ -1,5 +1,10 @@
+import { hasAnyRole, type RoleSubject } from '@/lib/auth/effectiveRoles';
 import { formatCad } from '@/lib/utils/money';
 import type { RoleName } from '@/lib/utils/roles';
+
+function activityActor(role: RoleName, extraRoles?: readonly RoleName[] | null): RoleSubject {
+  return { role, extraRoles: extraRoles ?? [] };
+}
 
 /** Rows kept in memory for one timeline page. */
 export const ACTIVITY_PAGE_SIZE = 50;
@@ -73,22 +78,42 @@ export function canViewSupplierActivity(role: RoleName): boolean {
   return VIEW_ROLES.includes(role);
 }
 
-export function manualActivityTypesForRole(role: RoleName): ActivityType[] {
-  if (role === 'ADMIN' || role === 'STORE_MANAGER') return [...MANAGER_TYPES];
-  if (role === 'RECEIVING_CLERK' || role === 'INVENTORY_MANAGER') return [...CLERK_TYPES];
+export function manualActivityTypesForRole(
+  role: RoleName,
+  extraRoles?: readonly RoleName[] | null
+): ActivityType[] {
+  const actor = activityActor(role, extraRoles);
+  if (hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])) {
+    return [...MANAGER_TYPES];
+  }
+  if (hasAnyRole(actor, ['RECEIVING_CLERK'])) return [...CLERK_TYPES];
   return [];
 }
 
-export function canReceiveCredit(role: RoleName): boolean {
-  return role === 'ADMIN' || role === 'STORE_MANAGER';
+export function canReceiveCredit(
+  role: RoleName,
+  extraRoles?: readonly RoleName[] | null
+): boolean {
+  return hasAnyRole(activityActor(role, extraRoles), [
+    'ADMIN',
+    'STORE_MANAGER',
+    'INVENTORY_MANAGER',
+  ]);
 }
 
 export function canVoidActivity(role: RoleName): boolean {
   return role === 'ADMIN';
 }
 
-export function canResolveActivity(role: RoleName): boolean {
-  return role === 'ADMIN' || role === 'STORE_MANAGER';
+export function canResolveActivity(
+  role: RoleName,
+  extraRoles?: readonly RoleName[] | null
+): boolean {
+  return hasAnyRole(activityActor(role, extraRoles), [
+    'ADMIN',
+    'STORE_MANAGER',
+    'INVENTORY_MANAGER',
+  ]);
 }
 
 /** Action inbox: still needs manager attention (excludes read-only timeline rows). */

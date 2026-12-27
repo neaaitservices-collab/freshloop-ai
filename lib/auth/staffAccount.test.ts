@@ -147,7 +147,7 @@ test('an owner can change a role and the ledger rows stay', async () => {
     role: 'DELI_CHEF',
   });
   assert.equal(saved.role, 'DELI_CHEF');
-  assert.equal(saved.position, 'Deli production');
+  assert.equal(saved.position, 'Chef Production');
   assert.equal(saved.credentialVersion, 2);
   const renamed = await saveStaffProfile(store.db, actor('ADMIN', 'owner-1'), 'floor-1', {
     name: 'Floor Staff',

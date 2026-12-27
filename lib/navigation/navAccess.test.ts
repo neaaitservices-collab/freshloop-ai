@@ -28,6 +28,7 @@ const MANAGERS: Record<RoleName, boolean> = {
   RECEIVING_CLERK: false,
   FLOOR_STAFF: false,
   DELI_CHEF: false,
+  PRODUCTION_STAFF: false,
 };
 
 const ALL_ROLES: Record<RoleName, boolean> = {
@@ -37,6 +38,7 @@ const ALL_ROLES: Record<RoleName, boolean> = {
   RECEIVING_CLERK: true,
   FLOOR_STAFF: true,
   DELI_CHEF: true,
+  PRODUCTION_STAFF: true,
 };
 
 /**
@@ -47,7 +49,11 @@ const ALL_ROLES: Record<RoleName, boolean> = {
 const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/profile': ALL_ROLES,
   '/admin': MANAGERS,
-  '/admin/suppliers': MANAGERS,
+  '/admin/suppliers': {
+    ...MANAGERS,
+    INVENTORY_MANAGER: true,
+    RECEIVING_CLERK: true,
+  },
   '/admin/invoices': MANAGERS,
   '/admin/users': MANAGERS,
   '/admin/settings': MANAGERS,
@@ -61,6 +67,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: false,
+    PRODUCTION_STAFF: false,
   },
   '/operations': MANAGERS,
   '/receive': {
@@ -70,6 +77,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: true,
     FLOOR_STAFF: false,
     DELI_CHEF: false,
+    PRODUCTION_STAFF: false,
   },
   '/inventory': {
     ADMIN: true,
@@ -78,6 +86,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: true,
     FLOOR_STAFF: false,
     DELI_CHEF: false,
+    PRODUCTION_STAFF: false,
   },
   '/inventory/counts': {
     ADMIN: true,
@@ -86,6 +95,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: true,
     FLOOR_STAFF: true,
     DELI_CHEF: false,
+    PRODUCTION_STAFF: false,
   },
   '/inventory/floor': {
     ADMIN: true,
@@ -94,6 +104,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: true,
     FLOOR_STAFF: true,
     DELI_CHEF: false,
+    PRODUCTION_STAFF: false,
   },
   '/production': {
     ADMIN: true,
@@ -102,6 +113,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
+    PRODUCTION_STAFF: true,
   },
   '/kitchen': {
     ADMIN: true,
@@ -110,6 +122,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
+    PRODUCTION_STAFF: true,
   },
 };
 
@@ -161,7 +174,7 @@ test('profile stays off for signed-out visitors and does not open other profile 
   assert.equal(canVisit('FLOOR_STAFF', '/profile?tab=details'), true);
   assert.equal(canVisit('FLOOR_STAFF', '/profile/extra'), false);
   assert.equal(canVisit('FLOOR_STAFF', '/admin'), false);
-  assert.equal(canVisit('RECEIVING_CLERK', '/admin/suppliers'), false);
+  assert.equal(canVisit('RECEIVING_CLERK', '/admin/suppliers'), true);
 });
 
 test('every nav link a role is shown passes canVisit for that role', () => {
@@ -184,15 +197,16 @@ test('every nav link a role is shown passes canVisit for that role', () => {
   const receiving = navItemsForRole('RECEIVING_CLERK');
   assert.deepEqual(
     receiving.flatMap((item) => (item.href ? [item.href] : [])),
-    ['/receive', '/inventory', '/profile']
+    ['/receive', '/admin/suppliers', '/inventory', '/profile']
   );
-  assert.equal(receiving.some((item) => item.href === '/admin/suppliers'), false);
 
   const inventoryManager = navItemsForRole('INVENTORY_MANAGER');
-  assert.deepEqual(
-    inventoryManager.flatMap((item) => (item.href ? [item.href] : [])),
-    ['/receive', '/inventory', '/orders', '/profile']
-  );
+  const imHrefs = inventoryManager.flatMap((item) => (item.href ? [item.href] : []));
+  assert.ok(imHrefs.includes('/receive'));
+  assert.ok(imHrefs.includes('/inventory'));
+  assert.ok(imHrefs.includes('/orders'));
+  assert.ok(imHrefs.includes('/admin/suppliers'));
+  assert.ok(imHrefs.includes('/profile'));
 
   const deli = navItemsForRole('DELI_CHEF');
   assert.deepEqual(

@@ -97,7 +97,7 @@ function mergeKitchenStockIntoCatalog(
 
 function manufacturingRoleForApi(role: RoleName | undefined): string {
   if (!role) return 'KITCHEN_STAFF';
-  if (role === 'DELI_CHEF') return 'DELI_CHEF';
+  if (role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF') return role;
   if (role === 'ADMIN' || role === 'STORE_MANAGER') return role;
   return 'KITCHEN_STAFF';
 }

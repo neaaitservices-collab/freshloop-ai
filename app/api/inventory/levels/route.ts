@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown, handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireInventoryManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import {
+  requireInventoryManagerStaff,
+  requireOperationalStaff,
+  requireSharedCatalogEditor,
+} from '@/lib/auth/guardRoute';
 import { requireSessionUser } from '@/lib/auth/session';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { inventoryLevelsPatchSchema } from '@/lib/security/schemas/inventory';
@@ -9,6 +13,7 @@ import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { productIdSchema } from '@/lib/security/schemas/common';
 import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory } from '@/lib/utils/roles';
+import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
 import { parsePosSalesDaysParam } from '@/lib/domains/inventory/posSalesUnits';
 import { paginateStockLevels, parseLevelsPagination } from '@/lib/domains/inventory/levelsList';
 import { filterLevelsWithAnyStock } from '@/lib/domains/inventory/subInventoryView';
@@ -142,7 +147,7 @@ export async function PATCH(req: NextRequest) {
     if (limited) return limited;
 
     if (body.action === 'generateInStoreBarcode') {
-      await requireInventoryManagerStaff();
+      await requireSharedCatalogEditor();
       const level = await assignInStoreBarcode(productId);
       return NextResponse.json({ success: true, level });
     }
@@ -179,11 +184,11 @@ export async function PATCH(req: NextRequest) {
       body.yieldPct !== undefined ||
       typeof body.supplier === 'string';
 
-    if (isPricingOrCatalogPatch && !(canManageInventory(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))) {
+    if (isPricingOrCatalogPatch && !canEditSharedCatalogSubject(actor)) {
       return NextResponse.json(
         {
           success: false,
-          error: 'Only a store manager or admin can change catalog pricing and metadata.',
+          error: 'Only an admin or inventory manager can change catalog pricing and metadata.',
         },
         { status: 403 }
       );

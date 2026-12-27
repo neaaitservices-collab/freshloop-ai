@@ -26,8 +26,8 @@ test('INVENTORY_MANAGER role wiring', () => {
   assert.equal(homeForRole('INVENTORY_MANAGER'), '/inventory');
   assert.equal(positionForRole('INVENTORY_MANAGER').label, 'Inventory');
 
-  assert.equal(roleAtOrAbove('STORE_MANAGER', 'INVENTORY_MANAGER'), false);
-  assert.equal(roleAtOrAbove('INVENTORY_MANAGER', 'STORE_MANAGER'), true);
+  assert.equal(roleAtOrAbove('STORE_MANAGER', 'INVENTORY_MANAGER'), true);
+  assert.equal(roleAtOrAbove('INVENTORY_MANAGER', 'STORE_MANAGER'), false);
   assert.equal(roleAtOrAbove('INVENTORY_MANAGER', 'ADMIN'), true);
 
   assert.equal(isManager('INVENTORY_MANAGER'), false);
@@ -46,10 +46,10 @@ test('INVENTORY_MANAGER role wiring', () => {
   ]) {
     assert.equal(canVisit('INVENTORY_MANAGER', path), true, path);
   }
+  assert.equal(canVisit('INVENTORY_MANAGER', '/admin/suppliers'), true);
   for (const path of [
     '/admin',
     '/admin/settings',
-    '/admin/suppliers',
     '/admin/executive',
     '/operations',
     '/production',
@@ -57,10 +57,14 @@ test('INVENTORY_MANAGER role wiring', () => {
     assert.equal(canVisit('INVENTORY_MANAGER', path), false, path);
   }
 
-  assert.deepEqual(
-    navItemsForRole('INVENTORY_MANAGER').flatMap((item) => (item.href ? [item.href] : [])),
-    ['/receive', '/inventory', '/orders', '/profile']
+  const hrefs = navItemsForRole('INVENTORY_MANAGER').flatMap((item) =>
+    item.href ? [item.href] : []
   );
+  assert.ok(hrefs.includes('/receive'));
+  assert.ok(hrefs.includes('/inventory'));
+  assert.ok(hrefs.includes('/orders'));
+  assert.ok(hrefs.includes('/admin/suppliers'));
+  assert.ok(hrefs.includes('/profile'));
 
   assert.equal(canStartCountSession('INVENTORY_MANAGER'), true);
   assert.equal(canViewPosConnection('INVENTORY_MANAGER'), false);

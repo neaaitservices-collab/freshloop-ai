@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireKitchenStaff } from '@/lib/auth/guardRoute';
+import { requireRecipeReader } from '@/lib/auth/guardRoute';
 import { authErrorResponse } from '@/lib/auth/http';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { RecipeDepartmentError } from '@/lib/domains/manufacturing/recipeCatalogProduct';
@@ -31,7 +31,7 @@ function includedProductIds(raw: string | null): string[] | { error: string } {
 
 export async function GET(req: NextRequest) {
   try {
-    await requireKitchenStaff();
+    await requireRecipeReader();
     const department = req.nextUrl.searchParams.get('department')?.trim() ?? '';
     if (!department) return apiError('Choose a catalog department.', 400);
 

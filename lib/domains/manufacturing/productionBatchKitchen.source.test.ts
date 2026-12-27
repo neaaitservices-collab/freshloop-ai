@@ -20,11 +20,12 @@ test('recent batches post and cancel a confirmed operation by id', () => {
   assert.match(source, /disabled=\{busy\}/);
 });
 
-test('recent batch cancel and void stay on the manager role check', () => {
-  assert.match(source, /MANAGER_ROLES\.includes\(activeUser\.role\)/);
-  assert.match(source, /canVoidBatch/);
-  assert.match(source, /action === 'void' && !canVoidBatch/);
-  assert.match(source, /b\.status === 'posted' && canVoidBatch/);
+test('recent batch post, cancel, and void use production capability helpers', () => {
+  assert.match(source, /canPostProductionBatchSubject/);
+  assert.match(source, /canCancelUnpostedProductionBatchSubject/);
+  assert.match(source, /canVoidPostedProductionBatchSubject/);
+  assert.match(source, /action === 'post' && !canPostBatch/);
+  assert.match(source, /b\.status === 'posted' && canVoidPosted/);
 });
 
 test('wizard post to ledger holds the batch action lock', () => {

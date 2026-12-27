@@ -160,7 +160,7 @@ async function approveSessionWithOneLine(input: {
     unit: 'units',
   });
   await submitCountSession({ sessionId: input.sessionId, actorId: input.actorId });
-  await approveCountSession({ sessionId: input.sessionId, actorId: input.actorId });
+  await approveCountSession({ sessionId: input.sessionId, actorId: input.actorId, actorRole: 'ADMIN' });
 }
 
 function postRequest(body: Record<string, unknown>) {
@@ -381,7 +381,7 @@ test('due fiscal request appears in cycle due and clears on approve', { skip: !h
     unit: 'units',
   });
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
 
   const dueAfter = await loadCycleCountDue();
   assert.equal(dueAfter.fiscalDue, false);

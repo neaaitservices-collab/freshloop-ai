@@ -1,5 +1,22 @@
+import type { RoleSubject } from '@/lib/auth/effectiveRoles';
+import {
+  canCancelUnpostedProductionBatchSubject,
+  canPostProductionBatchSubject,
+  canStartOrConfirmProductionBatch,
+  canVoidPostedProductionBatchSubject,
+} from '@/lib/auth/productionBatchAccess';
+import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
 import type { RoleName } from '@/lib/utils/roles';
-import { isAdmin, isManager } from '@/lib/utils/roles';
+import { isAdmin } from '@/lib/utils/roles';
+
+function subjectFrom(
+  role: RoleName | null | undefined,
+  extra?: RoleSubject | null
+): RoleSubject | null {
+  if (extra) return extra;
+  if (!role) return null;
+  return { role, extraRoles: [] };
+}
 
 /** Platform admin — store settings, pull sensitivity, physical stock overrides. */
 export function canAdminPlatform(role: RoleName | null | undefined): boolean {
@@ -18,7 +35,8 @@ export function canEditDepartments(role: RoleName | null | undefined): boolean {
 
 /** Manager or admin — staff roster, wages, invoice approval. */
 export function canManageStaff(role: RoleName | null | undefined): boolean {
-  return role != null && isManager(role);
+  if (!role) return false;
+  return role === 'ADMIN' || role === 'STORE_MANAGER';
 }
 
 /** Admin-only ledger stock / MAC override (not store managers). */
@@ -27,8 +45,11 @@ export function canOverrideInventoryStock(role: RoleName | null | undefined): bo
 }
 
 /** Edit BOM definitions (create recipe, change ingredients/yield). */
-export function canEditProductionBom(role: RoleName | null | undefined): boolean {
-  return role != null && isManager(role);
+export function canEditProductionBom(
+  role: RoleName | null | undefined,
+  subject?: RoleSubject | null
+): boolean {
+  return canEditSharedCatalogSubject(subjectFrom(role, subject));
 }
 
 /**
@@ -36,7 +57,7 @@ export function canEditProductionBom(role: RoleName | null | undefined): boolean
  * Calculator only; no POS write.
  */
 export function canManageBundleDeals(role: RoleName | null | undefined): boolean {
-  return role != null && isManager(role);
+  return canManageStaff(role);
 }
 
 export const BUNDLE_DEALS_ROLE_HINT =
@@ -47,14 +68,34 @@ export function canViewSetBundlePromos(role: RoleName | null | undefined): boole
   return role != null;
 }
 
-/** Run manufacturing batch / execute BOM against kitchen prep. */
-export function canExecuteProductionBatch(role: RoleName | null | undefined): boolean {
-  if (!role) return false;
-  return (
-    role === 'ADMIN' ||
-    role === 'STORE_MANAGER' ||
-    role === 'DELI_CHEF'
-  );
+/** Start or confirm a production batch (floor execution). */
+export function canExecuteProductionBatch(
+  role: RoleName | null | undefined,
+  subject?: RoleSubject | null
+): boolean {
+  return canStartOrConfirmProductionBatch(subjectFrom(role, subject));
+}
+
+/** Post a confirmed batch to the inventory ledger. */
+export function canPostProductionBatch(
+  role: RoleName | null | undefined,
+  subject?: RoleSubject | null
+): boolean {
+  return canPostProductionBatchSubject(subjectFrom(role, subject));
+}
+
+export function canCancelUnpostedProductionBatch(
+  role: RoleName | null | undefined,
+  subject?: RoleSubject | null
+): boolean {
+  return canCancelUnpostedProductionBatchSubject(subjectFrom(role, subject));
+}
+
+export function canVoidPostedProductionBatch(
+  role: RoleName | null | undefined,
+  subject?: RoleSubject | null
+): boolean {
+  return canVoidPostedProductionBatchSubject(subjectFrom(role, subject));
 }
 
 /** Remove staff accounts (destructive). */

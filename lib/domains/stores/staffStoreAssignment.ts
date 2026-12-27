@@ -53,16 +53,22 @@ export function attachStaffStores(
   const defaultId = stores[0]?.id ?? '';
   return users.map((user) => {
     const raw = storeByUserId.get(user.id) ?? null;
-    const keepsNullStore =
-      user.role === 'ADMIN' ||
+    const holdsInventoryManager =
       user.role === 'INVENTORY_MANAGER' ||
       (user.extraRoles ?? []).includes('INVENTORY_MANAGER');
+    const keepsNullStore = user.role === 'ADMIN' || holdsInventoryManager;
     const storeId =
       raw && isKnownStoreId(raw, knownIds) ? raw.trim() : keepsNullStore ? raw : defaultId;
+    const resolvedStoreId = keepsNullStore ? raw : storeId;
+    const storeName = resolvedStoreId
+      ? (nameById.get(resolvedStoreId) ?? null)
+      : holdsInventoryManager
+        ? 'All stores'
+        : null;
     return {
       ...user,
-      storeId: keepsNullStore ? raw : storeId,
-      storeName: storeId ? (nameById.get(storeId) ?? null) : null,
+      storeId: resolvedStoreId,
+      storeName,
     };
   });
 }

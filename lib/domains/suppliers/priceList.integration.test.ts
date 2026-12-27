@@ -63,7 +63,7 @@ test('price list upload activates and flags above-list invoice cost', { skip: !h
     await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
-  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  setManagerStaffTestAuth(async () => user('INVENTORY_MANAGER', managerId));
   const csv = `Supplier SKU,Product name,Pack,Unit cost,Unit\nBC-${stamp},${product.name},case,2.00,units\n`;
   const uploadRes = await uploadPriceList(
     new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
@@ -156,7 +156,7 @@ test('flagged price list lines block activation until edited', { skip: !hasDb },
     await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
 
-  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  setManagerStaffTestAuth(async () => user('INVENTORY_MANAGER', managerId));
   const line = await prisma.supplierPriceListLine.findFirstOrThrow({ where: { listId: list.id } });
   const blocked = await uploadPriceList(
     new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists`, {
@@ -259,7 +259,7 @@ test('draft delete, GET listId reopen, and multi-file upload merge', { skip: !ha
     await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
     await prisma.store.delete({ where: { id: store.id } }).catch(() => undefined);
   });
-  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+  setManagerStaffTestAuth(async () => user('INVENTORY_MANAGER', managerId));
   const csvA = `Supplier SKU,Product name,Pack,Unit cost,Unit\nA1,Alpha,1,1.00,units\n`;
   const csvB = `Supplier SKU,Product name,Pack,Unit cost,Unit\nB1,Beta,1,2.00,units\n`;
   const uploadRes = await uploadPriceList(

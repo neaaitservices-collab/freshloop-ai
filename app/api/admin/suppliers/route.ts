@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireManagerStaff, requireOperationalStaff } from '@/lib/auth/guardRoute';
+import { requireOperationalStaff, requireSharedCatalogEditor } from '@/lib/auth/guardRoute';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { listSuppliers, upsertSupplierByName } from '@/lib/domains/suppliers/suppliers';
@@ -34,7 +34,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireManagerStaff();
+    const actor = await requireSharedCatalogEditor();
     const limited = assertMutationRateLimit(actor.id, 'admin-suppliers-upsert', 60);
     if (limited) return limited;
 

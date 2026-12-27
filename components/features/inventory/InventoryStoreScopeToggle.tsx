@@ -2,7 +2,9 @@
 
 import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { useRole } from '@/components/auth/RoleProvider';
 import { AllStoresInventoryPanel } from '@/components/features/admin/AllStoresInventoryPanel';
+import { canViewAllStoresInventorySubject } from '@/lib/auth/sharedCatalogAccess';
 import { FOCUS_RING } from '@/lib/ui/focusRing';
 import { cn } from '@/lib/utils/cn';
 
@@ -18,9 +20,16 @@ export function InventoryStoreScopeToggle({
   children: ReactNode;
 }) {
   const router = useRouter();
+  const { activeUser } = useRole();
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
+  const mayViewAllStores = activeUser
+    ? canViewAllStoresInventorySubject({
+        role: activeUser.role,
+        extraRoles: activeUser.extraRoles ?? [],
+      })
+    : false;
 
-  if (!enabled) return children;
+  if (!enabled || !mayViewAllStores) return children;
 
   const selectStore = async (_storeId: string): Promise<boolean> => {
     setScope('mine');

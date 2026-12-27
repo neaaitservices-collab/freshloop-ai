@@ -87,7 +87,7 @@ test('department count uses store total and posts loss from Retail_Floor', { ski
   assert.equal(reviewLine?.expectedQtyAtCount, 80);
   assert.equal(reviewLine?.varianceUnits, -5);
 
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 75);
   const lossRows = await prisma.inventoryTransaction.findMany({
     where: {
@@ -101,7 +101,7 @@ test('department count uses store total and posts loss from Retail_Floor', { ski
   assert.equal(lossRows.length, 1);
   assert.equal(lossRows[0]?.fromLocation, InventoryLocation.Retail_Floor);
 
-  const second = await approveCountSession({ sessionId: session.id, actorId: staffId });
+  const second = await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(second.idempotent, true);
   const lossCount = await prisma.inventoryTransaction.count({
     where: { productId: product.id, referenceId: `COUNT-LINE-${line.id}` },
@@ -150,7 +150,7 @@ test('loss splits across buckets with one COUNT-LINE pair per location', { skip:
     unit: 'units',
   });
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
 
   const negatives = await prisma.inventoryTransaction.findMany({
     where: {
@@ -219,7 +219,7 @@ test('gain posts to dominant location or Retail_Floor when empty', { skip: !hasC
     unit: 'units',
   });
   await submitCountSession({ sessionId: sessionA.id, actorId: staffId });
-  await approveCountSession({ sessionId: sessionA.id, actorId: staffId });
+  await approveCountSession({ sessionId: sessionA.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(await getCurrentStock(productA.id, InventoryLocation.Retail_Floor), 25);
 
   const gainRows = await prisma.inventoryTransaction.findMany({
@@ -244,7 +244,7 @@ test('gain posts to dominant location or Retail_Floor when empty', { skip: !hasC
     unit: 'units',
   });
   await submitCountSession({ sessionId: sessionB.id, actorId: staffId });
-  await approveCountSession({ sessionId: sessionB.id, actorId: staffId });
+  await approveCountSession({ sessionId: sessionB.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(await getCurrentStock(productB.id, InventoryLocation.Retail_Floor), 5);
 });
 
@@ -299,7 +299,7 @@ test('duplicate lines sum to one variance posting', { skip: !hasCiDb }, async (t
   const review = await getCountSessionReview(session.id);
   const reviewLineId = review.lines[0]?.id;
   assert.ok(reviewLineId);
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   const lossNeg = await prisma.inventoryTransaction.findMany({
     where: {
       productId: product.id,
@@ -358,7 +358,7 @@ test('location-scoped session unchanged', { skip: !hasCiDb }, async (t) => {
   await submitCountSession({ sessionId: session.id, actorId: staffId });
   const review = await getCountSessionReview(session.id);
   assert.equal(review.lines[0]?.expectedQtyAtCount, 10);
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Main_Storage), 8);
   assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 50);
   const lossRows = await prisma.inventoryTransaction.count({
@@ -407,7 +407,7 @@ test('loss report still picks up count loss rows', { skip: !hasCiDb }, async (t)
     unit: 'units',
   });
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   const report = await loadUnexplainedLossReport(lossReportRange('90d'));
   const match = report.topProducts.find((row) => row.productId === product.id);
   assert.ok(match);

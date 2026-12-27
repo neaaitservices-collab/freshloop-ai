@@ -42,7 +42,8 @@ test('supplier activity routes reject the wrong role before any write', async ()
         new NextRequest(`http://localhost/api/admin/suppliers/${supplierId}/activity?cursor=not-a-cursor`),
         listContext()
       );
-      const manager = role === 'ADMIN' || role === 'STORE_MANAGER';
+      const manager =
+        role === 'ADMIN' || role === 'STORE_MANAGER' || role === 'INVENTORY_MANAGER';
       const added = await POST(
         new NextRequest(`http://localhost/api/admin/suppliers/${supplierId}/activity`, {
           method: 'POST',
@@ -55,7 +56,8 @@ test('supplier activity routes reject the wrong role before any write', async ()
         }),
         listContext()
       );
-      const refused = role === 'FLOOR_STAFF' || role === 'DELI_CHEF';
+      const refused =
+        role === 'FLOOR_STAFF' || role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF';
       assert.equal(listed.status, refused ? 403 : 400, `GET ${role}`);
       assert.equal(added.status, manager ? 400 : 403, `POST credit ${role}`);
 
@@ -106,8 +108,8 @@ test('activity route files guard on the server and never delete a row', () => {
   );
   assert.match(list, /requireReceivingStaff\(\)/);
   assert.ok(list.indexOf('requireReceivingStaff') < list.indexOf('runSupplierActivity'));
-  assert.match(receive, /requireManagerStaff\(\)/);
-  assert.ok(receive.indexOf('requireManagerStaff') < receive.indexOf('runSupplierActivity'));
+  assert.match(receive, /requireInventoryManagerStaff\(\)/);
+  assert.ok(receive.indexOf('requireInventoryManagerStaff') < receive.indexOf('runSupplierActivity'));
   assert.match(voidRoute, /requireAdminStaff\(\)/);
   assert.ok(voidRoute.indexOf('requireAdminStaff') < voidRoute.indexOf('runSupplierActivity'));
   for (const source of [list, receive, voidRoute, store]) {

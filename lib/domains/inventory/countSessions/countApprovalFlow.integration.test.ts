@@ -155,7 +155,7 @@ test('department-wide approve posts count loss and sets on hand to counted qty',
   });
   assert.equal(beforeLossRows, 0);
 
-  const result = await approveCountSession({ sessionId: session.id, actorId: staffId });
+  const result = await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(result.idempotent, false);
 
   const onHand = await getCurrentStock(product.id, InventoryLocation.Main_Storage);
@@ -237,14 +237,14 @@ test('second approve is idempotent and posts no additional count ledger rows', {
     unit: 'units',
   });
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
 
   const countBefore = await prisma.inventoryTransaction.count({
     where: { referenceId: `COUNT-LINE-${line.id}` },
   });
   assert.ok(countBefore > 0);
 
-  const second = await approveCountSession({ sessionId: session.id, actorId: staffId });
+  const second = await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(second.idempotent, true);
 
   const countAfter = await prisma.inventoryTransaction.count({
@@ -409,7 +409,7 @@ test('zero-variance line posts no count ledger rows', { skip: !hasCiDb }, async 
   });
   lineId = line.id;
   await submitCountSession({ sessionId: session.id, actorId: staffId });
-  await approveCountSession({ sessionId: session.id, actorId: staffId });
+  await approveCountSession({ sessionId: session.id, actorId: staffId, actorRole: 'ADMIN' });
 
   const countRows = await prisma.inventoryTransaction.count({
     where: { referenceId: `COUNT-LINE-${lineId}` },
@@ -518,7 +518,7 @@ test('linked count requests complete after department-wide approval', { skip: !h
     unit: 'units',
   });
   await submitCountSession({ sessionId: locationOnly.id, actorId: staffId });
-  await approveCountSession({ sessionId: locationOnly.id, actorId: staffId });
+  await approveCountSession({ sessionId: locationOnly.id, actorId: staffId, actorRole: 'ADMIN' });
   assert.equal(
     departmentWideCoverageDepartment({
       scopeDepartment: 'PRODUCE',
@@ -544,7 +544,7 @@ test('linked count requests complete after department-wide approval', { skip: !h
     unit: 'units',
   });
   await submitCountSession({ sessionId: produceWide.id, actorId: staffId });
-  await approveCountSession({ sessionId: produceWide.id, actorId: staffId });
+  await approveCountSession({ sessionId: produceWide.id, actorId: staffId, actorRole: 'ADMIN' });
   row = await prisma.countRequest.findUnique({ where: { id: deptRequest.id } });
   assert.equal(row?.status, 'STARTED');
 
@@ -562,7 +562,7 @@ test('linked count requests complete after department-wide approval', { skip: !h
     unit: 'units',
   });
   await submitCountSession({ sessionId: dairyWide.id, actorId: staffId });
-  await approveCountSession({ sessionId: dairyWide.id, actorId: staffId });
+  await approveCountSession({ sessionId: dairyWide.id, actorId: staffId, actorRole: 'ADMIN' });
   row = await prisma.countRequest.findUnique({ where: { id: deptRequest.id } });
   assert.equal(row?.status, 'COMPLETED');
 });
@@ -666,7 +666,7 @@ test('STORE linked request stays STARTED until every active department is depart
     unit: 'units',
   });
   await submitCountSession({ sessionId: produceWide.id, actorId: staffId });
-  await approveCountSession({ sessionId: produceWide.id, actorId: staffId });
+  await approveCountSession({ sessionId: produceWide.id, actorId: staffId, actorRole: 'ADMIN' });
 
   const row = await prisma.countRequest.findUnique({ where: { id: storeRequest.id } });
   assert.equal(row?.status, 'STARTED');

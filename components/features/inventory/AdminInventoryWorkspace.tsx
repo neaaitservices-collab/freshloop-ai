@@ -28,7 +28,11 @@ import {
 import { canOverrideInventoryStock } from '@/lib/auth/staffCapabilities';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import type { PullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
-import { canManageInventory, isManager } from '@/lib/utils/roles';
+import { isManager } from '@/lib/utils/roles';
+import {
+  canEditSharedCatalog,
+  canEditSharedCatalogSubject,
+} from '@/lib/auth/sharedCatalogAccess';
 import { CatalogDuplicateMergePanel } from '@/components/features/inventory/CatalogDuplicateMergePanel';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
 import { ExpandCollapseAllButton } from '@/components/ui/CollapsibleGroupList';
@@ -85,6 +89,12 @@ export function AdminInventoryWorkspace({
     effectiveRole && canOverrideInventoryStock(effectiveRole)
   );
   const canRemoveFromCatalog = effectiveRole === 'ADMIN';
+  const sharedCatalogEditor = activeUser
+    ? canEditSharedCatalogSubject({
+        role: activeUser.role,
+        extraRoles: activeUser.extraRoles ?? [],
+      })
+    : effectiveRole != null && canEditSharedCatalog(effectiveRole);
   const isAdmin = effectiveRole === 'ADMIN';
   const canSetStorePull = effectiveRole != null && isManager(effectiveRole);
 
@@ -435,7 +445,8 @@ export function AdminInventoryWorkspace({
         storePullDays={pullDays}
         onClose={() => setModalRow(null)}
         canOverride={canOverride}
-        canMergeProducts={effectiveRole != null && canManageInventory(effectiveRole)}
+        canEditSharedCatalog={sharedCatalogEditor}
+        canMergeProducts={sharedCatalogEditor}
         canRemoveFromCatalog={canRemoveFromCatalog}
         onRemoveFromCatalog={async () => {
           if (!modalRow) return;

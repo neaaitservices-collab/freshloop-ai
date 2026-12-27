@@ -132,6 +132,7 @@ export function ItemSettingsModal({
   onClose,
   storePullDays = null,
   canOverride,
+  canEditSharedCatalog = true,
   canMergeProducts,
   canRemoveFromCatalog,
   onRemoveFromCatalog,
@@ -144,6 +145,7 @@ export function ItemSettingsModal({
   onClose: () => void;
   storePullDays?: PullSensitivityDays | null;
   canOverride: boolean;
+  canEditSharedCatalog?: boolean;
   canMergeProducts?: boolean;
   canRemoveFromCatalog?: boolean;
   onRemoveFromCatalog?: () => Promise<void>;
@@ -1062,6 +1064,13 @@ export function ItemSettingsModal({
                     onCustomCasesChange={setCustomParCases}
                   />
                 </div>
+                {!canEditSharedCatalog ? (
+                  <p className="mt-4 text-xs leading-relaxed text-slate-500">
+                    Catalog fields are read-only for your role. You can still correct cases on hand in
+                    Stock.
+                  </p>
+                ) : null}
+                {canEditSharedCatalog ? (
                 <button
                   type="button"
                   disabled={busy === 'meta'}
@@ -1137,6 +1146,7 @@ export function ItemSettingsModal({
                 >
                   {busy === 'meta' ? 'Saving…' : 'Save metadata'}
                 </button>
+                ) : null}
                 {error ? (
                   <p className="mt-3 text-sm font-semibold text-amber-200">{error}</p>
                 ) : null}
@@ -1457,6 +1467,7 @@ export function ItemSettingsModal({
                   {saveBlock}
                 </p>
               ) : null}
+              {canEditSharedCatalog ? (
               <button
                 type="button"
                 disabled={busy === 'case' || saveBlock != null}
@@ -1541,6 +1552,7 @@ export function ItemSettingsModal({
               >
                 {busy === 'case' ? 'Saving…' : 'Save pricing & pack'}
               </button>
+              ) : null}
             </PricingYieldCard>
           ) : null}
         </ModalBody>

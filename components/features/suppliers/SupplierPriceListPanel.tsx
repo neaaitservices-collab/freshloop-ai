@@ -3,7 +3,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { formatCad } from '@/lib/utils/money';
-import { isManager, type RoleName } from '@/lib/utils/roles';
+import {
+  canEditSharedCatalog,
+  canEditSharedCatalogSubject,
+} from '@/lib/auth/sharedCatalogAccess';
+import { useRole } from '@/components/auth/RoleProvider';
+import { type RoleName } from '@/lib/utils/roles';
 import { PRICE_LIST_NEEDS_REVIEW_UNIT } from '@/lib/domains/suppliers/priceListParse';
 
 type PriceListSummary = {
@@ -34,11 +39,15 @@ type UploadPreview = {
 };
 
 function canViewPriceList(role: RoleName): boolean {
-  return role === 'ADMIN' || role === 'STORE_MANAGER';
+  return (
+    role === 'ADMIN' ||
+    role === 'STORE_MANAGER' ||
+    role === 'INVENTORY_MANAGER'
+  );
 }
 
 function canUploadPriceList(role: RoleName): boolean {
-  return isManager(role);
+  return canEditSharedCatalog(role);
 }
 
 export function lineNeedsReview(line: PriceListLine): boolean {
@@ -160,8 +169,15 @@ export function SupplierPriceListPanel({
   supplierId: string;
   role: RoleName;
 }) {
-  const viewer = canViewPriceList(role);
-  const uploader = canUploadPriceList(role);
+  const { activeUser } = useRole();
+  const extraRoles = activeUser?.extraRoles ?? [];
+  const viewer = canViewPriceList(role) || extraRoles.includes('INVENTORY_MANAGER');
+  const uploader = activeUser
+    ? canEditSharedCatalogSubject({
+        role: activeUser.role,
+        extraRoles,
+      })
+    : canUploadPriceList(role);
   const [lists, setLists] = useState<PriceListSummary[]>([]);
   const [preview, setPreview] = useState<UploadPreview | null>(null);
   const [draftLines, setDraftLines] = useState<PriceListLine[]>([]);

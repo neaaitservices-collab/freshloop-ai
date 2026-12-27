@@ -142,7 +142,7 @@ function StaffRoster({
     setEditingId(null);
     setForm({
       ...EMPTY_FORM,
-      storeId: multiStore && defaultStoreId ? defaultStoreId : undefined,
+      storeId: undefined,
     });
     setError(null);
     setSetupUrl(null);
@@ -179,8 +179,15 @@ function StaffRoster({
         next.position = positionForRole(patch.role).label;
         next.extraRoles = (next.extraRoles ?? []).filter((role) => role !== patch.role);
         const holdsIm =
-          patch.role === 'INVENTORY_MANAGER' || (next.extraRoles ?? []).includes('INVENTORY_MANAGER');
-        if (
+          patch.role === 'INVENTORY_MANAGER' ||
+          (next.extraRoles ?? []).includes('INVENTORY_MANAGER');
+        if (isAdmin && multiStore) {
+          if (patch.role === 'ADMIN' || holdsIm) {
+            next.storeId = undefined;
+          } else if (modalMode === 'add' && next.storeId === undefined && defaultStoreId) {
+            next.storeId = defaultStoreId;
+          }
+        } else if (
           patch.role !== 'ADMIN' &&
           !holdsIm &&
           next.storeId === undefined &&
@@ -231,18 +238,17 @@ function StaffRoster({
             ? null
             : (editing?.storeId ?? defaultStoreId);
         const formHoldsIm =
-          form.role === 'ADMIN' ||
           form.role === 'INVENTORY_MANAGER' ||
           (form.extraRoles ?? []).includes('INVENTORY_MANAGER');
         const nextStoreId =
-          formHoldsIm && form.role !== 'ADMIN' && form.storeId === undefined
+          formHoldsIm && form.storeId === undefined
             ? null
             : (form.storeId ?? defaultStoreId ?? null);
         if (modalMode === 'add' || nextStoreId !== priorStoreId) {
           payload.storeId =
             form.role === 'ADMIN' && form.storeId === undefined && modalMode === 'add'
               ? undefined
-              : formHoldsIm && form.role !== 'ADMIN' && form.storeId === undefined
+              : formHoldsIm && form.storeId === undefined
                 ? null
                 : nextStoreId;
         }

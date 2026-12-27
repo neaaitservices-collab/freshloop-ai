@@ -24,7 +24,7 @@ const NAV_ITEMS: NavItem[] = [
     id: 'suppliers',
     label: 'Suppliers',
     href: '/admin/suppliers',
-    roles: ['ADMIN', 'STORE_MANAGER', 'RECEIVING_CLERK'],
+    roles: ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK'],
   },
   {
     id: 'inventory',
@@ -32,7 +32,12 @@ const NAV_ITEMS: NavItem[] = [
     href: '/inventory',
     roles: ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER', 'RECEIVING_CLERK', 'FLOOR_STAFF'],
   },
-  { id: 'production', label: 'Production', href: '/production', roles: ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'] },
+  {
+    id: 'production',
+    label: 'Production',
+    href: '/production',
+    roles: ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF', 'PRODUCTION_STAFF'],
+  },
   {
     id: 'orders',
     label: 'Orders',
@@ -50,6 +55,7 @@ const NAV_ITEMS: NavItem[] = [
       'RECEIVING_CLERK',
       'FLOOR_STAFF',
       'DELI_CHEF',
+      'PRODUCTION_STAFF',
     ],
   },
 ];

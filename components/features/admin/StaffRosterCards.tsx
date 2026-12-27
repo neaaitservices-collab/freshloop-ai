@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils/cn';
 function roleBadgeVariant(role: RoleName): BadgeVariant {
   if (role === 'ADMIN') return 'success';
   if (role === 'STORE_MANAGER') return 'ocean';
-  if (role === 'DELI_CHEF') return 'warning';
+  if (role === 'DELI_CHEF' || role === 'PRODUCTION_STAFF') return 'warning';
   return 'neutral';
 }
 
@@ -39,7 +39,6 @@ export function StaffRosterCards({
   activeUserId,
   onOpen,
   multiStore = false,
-  storeNamesById,
 }: {
   users: StaffUser[];
   activeUserId?: string;

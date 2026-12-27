@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
-import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
+import { requireAllStoresInventoryViewer } from '@/lib/auth/guardRoute';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 import {
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
-    await requireInventoryManagerStaff();
+    await requireAllStoresInventoryViewer();
     const url = new URL(req.url);
     const statusRaw = url.searchParams.get('status');
     const status: AllStoresCondensedInventoryFilters['status'] =
