@@ -449,7 +449,10 @@ test('dairy shortfall ignores main storage and names kitchen prep', { skip: !has
     (error: unknown) => {
       assert.ok(error instanceof InventoryLedgerError);
       assert.equal(error.code, 'INSUFFICIENT_KITCHEN_PREP_STOCK');
-      assert.equal(error.message, 'Short 0.1 at Kitchen Prep, 20 at Main Storage');
+      assert.equal(
+        error.message,
+        'Short 0.1 at Kitchen Prep, 20 at Main Storage (insufficient non-expired usable stock)'
+      );
       return true;
     }
   );
@@ -469,7 +472,10 @@ test('batch shortfall names prep and stock on the retail floor', { skip: !hasDb 
     (error: unknown) => {
       assert.ok(error instanceof InventoryLedgerError);
       assert.equal(error.code, 'INSUFFICIENT_KITCHEN_PREP_STOCK');
-      assert.equal(error.message, 'Short 0.1 at Kitchen Prep, 88 on Retail Floor');
+      assert.equal(
+        error.message,
+        'Short 0.1 at Kitchen Prep, 88 on Retail Floor (insufficient non-expired usable stock)'
+      );
       assert.equal(error.message.includes(seeded.ingredient.id), false);
       assert.equal(error.message.includes(seeded.recipe.id), false);
       return true;
@@ -499,7 +505,10 @@ test('batch shortfall with no stock anywhere names an empty elsewhere', { skip: 
     (error: unknown) => {
       assert.ok(error instanceof InventoryLedgerError);
       assert.equal(error.code, 'INSUFFICIENT_KITCHEN_PREP_STOCK');
-      assert.equal(error.message, 'Short 0.1 at Kitchen Prep, no stock at other locations');
+      assert.equal(
+        error.message,
+        'Short 0.1 at Kitchen Prep, no stock at other locations (insufficient non-expired usable stock)'
+      );
       return true;
     }
   );

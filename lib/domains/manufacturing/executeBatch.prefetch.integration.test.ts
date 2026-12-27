@@ -119,8 +119,8 @@ test('batch moving average matches per-line moving average', { skip: !hasDb }, a
 test('one lot prefetch keeps FIFO costs, ledger rows, and 409 guards', { skip: !hasDb }, async (t) => {
   if (!(await connectOrSkip(t))) return;
   const stamp = `fifo-batch-${Date.now()}`;
-  const early = new Date('2026-05-01T00:00:00.000Z');
-  const late = new Date('2026-12-01T00:00:00.000Z');
+  const early = new Date('2028-05-01T00:00:00.000Z');
+  const late = new Date('2029-12-01T00:00:00.000Z');
   const first = await prisma.product.create({
     data: {
       name: `FIFO A ${stamp}`,

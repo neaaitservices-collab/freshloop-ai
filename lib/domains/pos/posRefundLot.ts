@@ -13,13 +13,13 @@ export async function createPosRefundLot(input: {
   receiveReferenceId: string;
   receiveTransactionId: string;
   priorOnHand: number;
-}): Promise<void> {
+  unitCostAtTime?: number;
+}): Promise<{ unitCostAtTime: number }> {
   const writeCtx = await resolveOperationalWriteStoreContext(input.storeId);
-  const unitCostAtTime = await movingAverageCostForStore(
-    input.productId,
-    writeCtx.storeScope,
-    input.db
-  );
+  const unitCostAtTime =
+    input.unitCostAtTime != null && input.unitCostAtTime >= 0
+      ? input.unitCostAtTime
+      : await movingAverageCostForStore(input.productId, writeCtx.storeScope, input.db);
   await createLotOnReceive(input.db, {
     productId: input.productId,
     location: input.location,
@@ -31,6 +31,7 @@ export async function createPosRefundLot(input: {
     skipLock: true,
     storeId: input.storeId !== undefined ? input.storeId : writeCtx.storeId,
   });
+  return { unitCostAtTime };
 }
 
 export async function readPosRefundPriorOnHand(input: {

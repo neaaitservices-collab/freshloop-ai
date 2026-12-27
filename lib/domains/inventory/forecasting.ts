@@ -184,8 +184,9 @@ export function computeBuyForecastLine(
   const lookback = row.posSalesDays ?? config.velocityLookbackDays;
   const sold = row.posSoldInWindow ?? 0;
   const daily = dailyVelocityUnits(sold, lookback);
+  const usableOnHand = row.usableOnHand ?? row.onHand;
   const parBase = stockFromPar({
-    onHand: row.onHand,
+    onHand: usableOnHand,
     casePackSize,
     unitCost,
     parCases: row.parCases,
@@ -226,7 +227,7 @@ export function computeBuyForecastLine(
   });
 
   const targetUnits = shelfTargetUnits + leadDemand;
-  const shortfallUnits = targetUnits - row.onHand;
+  const shortfallUnits = targetUnits - usableOnHand;
   const forecastOrderCases =
     shortfallUnits > 0.01 ? Math.max(1, Math.ceil(shortfallUnits / casePackSize)) : 0;
 

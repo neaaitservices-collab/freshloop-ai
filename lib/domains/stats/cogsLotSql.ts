@@ -15,18 +15,35 @@ export async function cogsLotLateralSql(
     !storeScope || storeScope.kind === 'all' ? await getDefaultStoreId(prisma) : null;
   const storePredicate = cogsLotStorePredicate(storeScope, txAlias, lotAlias, defaultStoreId);
   return Prisma.sql`
-    SELECT ${l}.unit_cost_at_time AS unit_cost
-    FROM inventory_lots ${l}
-    WHERE ${l}.product_id = ${t}."Product_ID"
-      ${storePredicate}
-      AND ${l}.location = (CASE WHEN ${t}."Qty_Change" < 0 THEN ${t}."From_Location" ELSE ${t}."To_Location" END)
-      AND ${l}.received_at <= ${t}."timestamp"
-      AND ${l}.unit_cost_at_time >= 0
-    ORDER BY
-      (CASE WHEN ${l}.qty_remaining > 0 THEN 0 ELSE 1 END) ASC,
-      CASE WHEN ${l}.qty_remaining > 0 THEN ${l}.expiration_date END ASC NULLS LAST,
-      CASE WHEN ${l}.qty_remaining > 0 THEN ${l}.received_at END ASC,
-      ${l}.received_at DESC
+    SELECT sub.unit_cost
+    FROM (
+      SELECT
+        (SUM(c.qty * c.unit_cost) / NULLIF(SUM(c.qty), 0))::float8 AS unit_cost,
+        0 AS prio
+      FROM inventory_lot_consumptions c
+      WHERE c.transaction_id = ${t}."id"
+        AND c.qty > 0
+      GROUP BY c.transaction_id
+      HAVING SUM(c.qty) > 0
+      UNION ALL
+      SELECT lot_pick.unit_cost, 1 AS prio
+      FROM (
+        SELECT ${l}.unit_cost_at_time AS unit_cost
+        FROM inventory_lots ${l}
+        WHERE ${l}.product_id = ${t}."Product_ID"
+          ${storePredicate}
+          AND ${l}.location = (CASE WHEN ${t}."Qty_Change" < 0 THEN ${t}."From_Location" ELSE ${t}."To_Location" END)
+          AND ${l}.received_at <= ${t}."timestamp"
+          AND ${l}.unit_cost_at_time >= 0
+        ORDER BY
+          (CASE WHEN ${l}.qty_remaining > 0 THEN 0 ELSE 1 END) ASC,
+          CASE WHEN ${l}.qty_remaining > 0 THEN ${l}.expiration_date END ASC NULLS LAST,
+          CASE WHEN ${l}.qty_remaining > 0 THEN ${l}.received_at END ASC,
+          ${l}.received_at DESC
+        LIMIT 1
+      ) lot_pick
+    ) sub
+    ORDER BY sub.prio ASC
     LIMIT 1
   `;
 }

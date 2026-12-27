@@ -14,7 +14,7 @@ async function seedLotWithLedger(input: {
   productId: string;
   referenceId: string;
   qty: number;
-  expirationDate: Date;
+  expirationDate: Date | null;
   receivedAt: Date;
 }): Promise<void> {
   await prisma.$transaction(async (tx) => {
@@ -197,22 +197,20 @@ describe('lot consumption effective rotation mode', { skip: !hasDb }, () => {
       data: {
         name: `Lot default FIFO ${stamp}`,
         department: 'PRODUCE',
-        rotationMode: 'EXPIRATION_DATE',
+        rotationMode: 'FRESHNESS_WINDOW',
         rotationModeSetAt: null,
         retailPrice: 1,
         standardCost: 1,
-        shelfLifeDays: 7,
       },
     });
 
     t.after(async () => {
+      await prisma.inventoryLotConsumption.deleteMany({ where: { productId: product.id } });
       await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
       await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
       await prisma.product.delete({ where: { id: product.id } });
     });
 
-    const early = new Date('2026-06-01T12:00:00.000Z');
-    const late = new Date('2026-07-01T12:00:00.000Z');
     const recvFirst = new Date('2026-01-01T12:00:00.000Z');
     const recvSecond = new Date('2026-01-02T12:00:00.000Z');
 
@@ -220,14 +218,14 @@ describe('lot consumption effective rotation mode', { skip: !hasDb }, () => {
       productId: product.id,
       referenceId: `def-second-${stamp}`,
       qty: 2,
-      expirationDate: early,
+      expirationDate: null,
       receivedAt: recvSecond,
     });
     await seedLotWithLedger({
       productId: product.id,
       referenceId: `def-first-${stamp}`,
       qty: 2,
-      expirationDate: late,
+      expirationDate: null,
       receivedAt: recvFirst,
     });
 

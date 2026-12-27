@@ -5,13 +5,14 @@ import {
   readShelfOnHandPair,
   VOLUMETRIC_SCRAP_REF_PREFIX,
 } from '@/lib/domains/inventory/ledger';
-import type { LotTx } from '@/lib/domains/inventory/lots';
 import {
   consumeLotsFifo,
   createLotOnReceive,
   lockProductInventory,
   readLocationOnHand,
   transferLotsFifo,
+  type LotAllocation,
+  type LotTx,
 } from '@/lib/domains/inventory/lots';
 import { planTransferLotReconciliation } from '@/lib/domains/inventory/negativeStockReconcile';
 import { ProductionBatchStateError } from '@/lib/domains/manufacturing/productionBatchLifecycle';
@@ -215,18 +216,19 @@ export async function transferLotsFifoForStore(
     qty: number;
     receiveReferenceId?: string;
     unitCost?: number;
+    excludeExpired?: boolean;
   },
   storeScope: OperationalStoreScope | undefined
-): Promise<void> {
+): Promise<LotAllocation[]> {
   if (!storeScope?.multiStore) {
-    await transferLotsFifo(tx, input);
-    return;
+    return transferLotsFifo(tx, input);
   }
   const allocations = await consumeLotsFifo(tx, {
     productId: input.productId,
     location: input.fromLocation,
     qty: input.qty,
     unitCost: input.unitCost,
+    excludeExpired: input.excludeExpired,
     storeScope,
   });
   await lockProductInventory(tx, input.productId, input.toLocation);
@@ -240,9 +242,11 @@ export async function transferLotsFifoForStore(
       priorOnHand: alloc.absorbed > 0 ? -alloc.absorbed : 0,
       unitCostAtTime: alloc.unitCost,
       expirationDate: alloc.expirationDate,
+      receivedAt: alloc.receivedAt,
       receiveReferenceId: input.receiveReferenceId ?? `XFER-${alloc.lotId.slice(0, 8)}`,
       skipLock: true,
       storeId: storeScope?.multiStore ? storeScope.storeId : undefined,
     });
   }
+  return allocations;
 }
