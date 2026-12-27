@@ -57,7 +57,13 @@ export async function POST(req: NextRequest) {
       notes: parsed.notes,
     });
 
-    return NextResponse.json({ ...outcome.result, idempotent: outcome.idempotent });
+    return NextResponse.json({
+      ...outcome.result,
+      idempotent: outcome.idempotent,
+      ...(outcome.expiredLotWarnings?.length
+        ? { expiredLotWarnings: outcome.expiredLotWarnings }
+        : {}),
+    });
   } catch (error: unknown) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

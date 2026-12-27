@@ -28,6 +28,7 @@ import { useRole } from '@/components/auth/RoleProvider';
 import { canManageBundleDeals, canViewSetBundlePromos } from '@/lib/auth/staffCapabilities';
 import { cn } from '@/lib/utils/cn';
 import { useDepartmentNames, useDepartmentOptions } from '@/hooks/use-department-options';
+import { ShortDatedQueueActions } from '@/components/features/inventory/ShortDatedQueueActions';
 
 /** Default transfer quantity is 1. The full balance stays an explicit All choice. */
 export function suggestedPullQty(row: StockLevel): number {
@@ -210,9 +211,7 @@ export function SubInventoryTransferList({
               ? 'flex min-w-0 items-center gap-2 px-2.5 py-2'
               : 'flex min-w-0 items-center gap-3 p-3 sm:p-5'
             : 'flex flex-col gap-3 px-4 py-3 md:flex-row md:items-start',
-          actionQueue &&
-            !operations &&
-            'rounded-xl border border-slate-800/90 bg-slate-900/50 md:rounded-none md:border-0 md:border-b md:border-slate-800/80 md:bg-transparent'
+          actionQueue && !operations && !queueModalActions && 'border-b border-slate-800/80'
         )}
       >
         <div className="min-w-0 flex-1">
@@ -390,13 +389,29 @@ export function SubInventoryTransferList({
         {operations ? (
           operationsCard
         ) : queueModalActions ? (
-          <button
-            type="button"
-            onClick={() => setModalProductId(row.productId)}
-            className="w-full text-left transition hover:bg-slate-900/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+          <div
+            className={cn(
+              'rounded-xl border border-slate-800/90 bg-slate-900/50',
+              'md:rounded-none md:border-0 md:border-b md:border-slate-800/80 md:bg-transparent'
+            )}
           >
-            {rowBody}
-          </button>
+            <button
+              type="button"
+              onClick={() => setModalProductId(row.productId)}
+              className="w-full text-left transition hover:bg-slate-900/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            >
+              {rowBody}
+            </button>
+            <ShortDatedQueueActions
+              row={row}
+              staffId={staffId}
+              performMove={performMove}
+              busy={pendingId === row.productId}
+              onBusyChange={(b) => setPendingId(b ? row.productId : null)}
+              onSuccess={(message, level) => onSuccess(message, level)}
+              onError={onError}
+            />
+          </div>
         ) : (
           rowBody
         )}

@@ -30,7 +30,9 @@ import {
   lockProductInventory,
   openLotKey,
   prefetchOpenLots,
+  type LotAllocation,
 } from '@/lib/domains/inventory/lots';
+import { buildExpiredLotWarnings, type ExpiredLotWarning } from '@/lib/domains/inventory/expiredLotWarning';
 import { recordLotConsumptions } from '@/lib/domains/inventory/lotConsumptionLog';
 import { bomUnitToAbbrev, casesFromSellableQty, sellableQtyFromBomQty } from '@/lib/domains/manufacturing/bomCaseConversion';
 import {
@@ -149,6 +151,7 @@ export interface ManufacturingExecutionResult {
   executed_by_staff_id: string;
   executed_by_role: string;
   timestamp: string;
+  expiredLotWarnings?: ExpiredLotWarning[];
 }
 
 export interface ExecuteManufacturingBatchInput {
@@ -174,6 +177,7 @@ interface ResolvedManufacturingPost {
 export interface ManufacturingBatchOutcome {
   idempotent: boolean;
   result: ManufacturingExecutionResult;
+  expiredLotWarnings?: ExpiredLotWarning[];
 }
 
 export { manufacturingBatchReferenceId } from '@/lib/domains/manufacturing/batchReference';
@@ -748,6 +752,7 @@ export async function executeManufacturingBatch(
       }
 
       const ingredientRows: InventoryTransaction[] = [];
+      const consumptionAllocationsForWarnings: LotAllocation[] = [];
       const orderedPlan = [...consumptionPlan].sort((a, b) =>
         a.ingredientProductId.localeCompare(b.ingredientProductId)
       );
@@ -776,11 +781,14 @@ export async function executeManufacturingBatch(
             location: item.fromLocation,
             qty: sellableQty,
             allowShort: false,
-            excludeExpired: true,
+            excludeExpired: false,
             skipLock: true,
             storeScope: batchStoreScope,
             prefetchedLots: openLots.get(openLotKey(item.ingredientProductId, item.fromLocation)),
           });
+          if (consumptionAllocations.length > 0) {
+            consumptionAllocationsForWarnings.push(...consumptionAllocations);
+          }
           fifoUnit = weightedFifoUnitCost(consumptionAllocations, item.unitMovingAvgCost);
         }
         const lineCost = Number((sellableQty * fifoUnit).toFixed(4));
@@ -936,6 +944,7 @@ export async function executeManufacturingBatch(
             )
           : 0;
 
+      const expiredLotWarnings = buildExpiredLotWarnings(consumptionAllocationsForWarnings);
       const result: ManufacturingExecutionResult = {
         success: true,
         batch_reference_id: batchReferenceId,
@@ -966,6 +975,7 @@ export async function executeManufacturingBatch(
         executed_by_staff_id: staffId,
         executed_by_role: input.staffRole,
         timestamp: new Date().toISOString(),
+        ...(expiredLotWarnings.length > 0 ? { expiredLotWarnings } : {}),
       };
       const plain = JSON.parse(JSON.stringify(result)) as ManufacturingExecutionResult;
       const posted = await tx.manufacturingOperation.updateMany({
@@ -987,7 +997,11 @@ export async function executeManufacturingBatch(
     });
 
     invalidateInventoryCaches();
-    return { idempotent: false, result: stored };
+    const warnings =
+      stored.expiredLotWarnings && stored.expiredLotWarnings.length > 0
+        ? stored.expiredLotWarnings
+        : undefined;
+    return { idempotent: false, result: stored, expiredLotWarnings: warnings };
   } catch (error) {
     if (error instanceof ManufacturingEarlyReplay) {
       return { idempotent: true, result: error.result };
