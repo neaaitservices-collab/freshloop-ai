@@ -62,16 +62,33 @@ async function deliveryStoreMapForLineIds(
 }
 
 async function invoiceMatchesAssignedStore(
+  documentStoreId: string | null | undefined,
   lineIds: readonly string[],
-  storeId: string
+  assignedStoreId: string
 ): Promise<boolean> {
-  if (lineIds.length === 0) return false;
-  const map = await deliveryStoreMapForLineIds(lineIds);
-  for (const lineId of lineIds) {
-    const deliveryStore = map.get(lineId);
-    if (deliveryStore === storeId) return true;
+  const deliveryMap = await deliveryStoreMapForLineIds(lineIds);
+  const defaultStoreId = await getDefaultStoreId(prisma);
+  if (!defaultStoreId) {
+    if (documentStoreId) {
+      return documentStoreId === assignedStoreId;
+    }
+    const fromDeliveries = new Set<string>();
+    for (const lineId of lineIds) {
+      const storeId = deliveryMap.get(lineId);
+      if (storeId) fromDeliveries.add(storeId);
+    }
+    if (fromDeliveries.size === 1) {
+      return [...fromDeliveries][0] === assignedStoreId;
+    }
+    return false;
   }
-  return false;
+  const resolvedId = resolveInvoiceDocumentStoreId(
+    documentStoreId,
+    lineIds,
+    deliveryMap,
+    defaultStoreId
+  );
+  return resolvedId === assignedStoreId;
 }
 
 export async function adminInvoiceDocumentAllowedForHistoryScope(
@@ -82,7 +99,12 @@ export async function adminInvoiceDocumentAllowedForHistoryScope(
 ): Promise<boolean> {
   if (scope.mode === 'all_stores') return true;
   if (scope.mode === 'assigned_store') {
-    return invoiceMatchesAssignedStore(lineIds, scope.storeId);
+    const document = await prisma.supplierInvoiceDocument.findUnique({
+      where: { id: documentId },
+      select: { storeId: true },
+    });
+    if (!document) return false;
+    return invoiceMatchesAssignedStore(document.storeId, lineIds, scope.storeId);
   }
   if (!operationalScope) return true;
   return adminInvoiceDocumentInOperationalStore(documentId, lineIds, operationalScope);
