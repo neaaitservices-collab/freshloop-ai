@@ -6,12 +6,15 @@ import { MoreHorizontal } from 'lucide-react';
 export function OrderRowMenu({
   itemName,
   supplierControl,
+  parControl,
 }: {
   itemName: string;
   supplierControl: ReactNode;
+  parControl?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [changingSupplier, setChangingSupplier] = useState(false);
+  const [editingPar, setEditingPar] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
@@ -50,6 +53,7 @@ export function OrderRowMenu({
         onClick={() => {
           setOpen((current) => !current);
           setChangingSupplier(false);
+          setEditingPar(false);
         }}
       >
         <MoreHorizontal className="h-4 w-4" aria-hidden />
@@ -60,14 +64,31 @@ export function OrderRowMenu({
           role="menu"
           className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-slate-700 bg-slate-950 p-2 shadow-lg"
         >
+          {parControl ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex min-h-11 w-full items-center rounded-lg px-2 text-left text-sm font-semibold text-slate-100 hover:bg-slate-800"
+              onClick={() => {
+                setEditingPar(true);
+                setChangingSupplier(false);
+              }}
+            >
+              Edit par
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"
             className="flex min-h-11 w-full items-center rounded-lg px-2 text-left text-sm font-semibold text-slate-100 hover:bg-slate-800"
-            onClick={() => setChangingSupplier(true)}
+            onClick={() => {
+              setChangingSupplier(true);
+              setEditingPar(false);
+            }}
           >
             Change supplier
           </button>
+          {editingPar && parControl ? <div className="mt-2">{parControl}</div> : null}
           {changingSupplier ? <div className="mt-2">{supplierControl}</div> : null}
         </div>
       ) : null}

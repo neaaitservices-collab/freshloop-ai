@@ -59,6 +59,8 @@ import {
 } from '@/lib/domains/orders/ordersLayoutView';
 import { z } from 'zod';
 import { numericInput } from '@/lib/security/numericInput';
+import { OrderingSettingsPanel } from '@/components/features/admin/OrderingSettingsPanel';
+import type { ResolvedOrderingSettings } from '@/lib/domains/orders/orderingSettings';
 
 const PAR_QUANTITY_MIN = 0;
 const PAR_QUANTITY_MAX = 999;
@@ -101,7 +103,8 @@ function forecastConfigFor(controls: ForecastControls) {
   });
 }
 
-function buyListPath(controls: ForecastControls): string {
+function buyListPath(controls: ForecastControls, includeForecastParams: boolean): string {
+  if (!includeForecastParams) return '/api/orders/buy-list';
   const params = new URLSearchParams({
     lookbackDays: String(controls.lookbackDays),
     leadTimeDays: String(controls.leadTimeDays),
@@ -122,21 +125,47 @@ function levelFromPatch(previous: StockLevel, patched: StockLevel, controls: For
   );
 }
 
-async function pullBuyList(controls: ForecastControls): Promise<StockLevel[]> {
-  const response = await fetch(buyListPath(controls), { cache: 'no-store' });
+async function pullBuyList(
+  controls: ForecastControls,
+  includeForecastParams: boolean
+): Promise<{
+  levels: StockLevel[];
+  orderingSettings?: ResolvedOrderingSettings;
+}> {
+  const response = await fetch(buyListPath(controls, includeForecastParams), { cache: 'no-store' });
   const json = (await response.json()) as {
     success?: boolean;
     levels?: StockLevel[];
+    orderingSettings?: ResolvedOrderingSettings;
     error?: string;
   };
   if (!response.ok || !json.success || !Array.isArray(json.levels)) {
     throw new Error(json.error ?? 'Could not sync order list.');
   }
-  return json.levels;
+  return { levels: json.levels, orderingSettings: json.orderingSettings };
 }
 
 function casesLabel(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
+}
+
+function withOrderQty(row: StockLevel, orderCases: number): StockLevel {
+  const pack = row.casePackSize > 0 ? row.casePackSize : 1;
+  return {
+    ...row,
+    orderCases,
+    orderCost: Number((orderCases * pack * row.unitCost).toFixed(2)),
+  };
+}
+
+function defaultOrderCases(row: StockLevel): number {
+  return row.suggestedCases ?? row.orderCases;
+}
+
+function orderQtyLabel(row: StockLevel, orderCases: number): string {
+  const suggested = defaultOrderCases(row);
+  if (orderCases !== suggested) return 'adjusted';
+  return 'suggested';
 }
 
 function withPar(row: StockLevel, parCases: number, controls: ForecastControls): StockLevel {
@@ -189,10 +218,12 @@ export function BuyList({
   levels: initialLevels,
   alertFocus = null,
   initialSuppliers,
+  initialOrderingSettings,
 }: {
   levels: StockLevel[] | null;
   alertFocus?: OrderAlertFocus | null;
   initialSuppliers?: SupplierDirectoryEntry[];
+  initialOrderingSettings?: ResolvedOrderingSettings | null;
 }) {
   const { activeUser } = useRole();
   const canEditCatalog = Boolean(
@@ -234,6 +265,11 @@ export function BuyList({
   const [expandedSuppliers, setExpandedSuppliers] = useState<Record<string, boolean>>({});
   const [historySupplier, setHistorySupplier] = useState<string | null>(null);
   const [printSupplier, setPrintSupplier] = useState<string | null>(null);
+  const [orderQtyOverrides, setOrderQtyOverrides] = useState<Record<string, number>>({});
+  const [activeOrderingSettings, setActiveOrderingSettings] = useState<ResolvedOrderingSettings | null>(
+    () => initialOrderingSettings ?? null
+  );
+  const [orderingSettingsOpen, setOrderingSettingsOpen] = useState(false);
 
   const {
     orders: purchaseOrders,
@@ -245,7 +281,6 @@ export function BuyList({
     supplierIssues,
     savingSupplier: savingPoSupplier,
     saveRows,
-    savePurchaseOrder,
   } = usePurchaseOrders({
     levels,
     supplierDirectory,
@@ -257,6 +292,14 @@ export function BuyList({
   useEffect(() => {
     setPrintedAt(new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
   }, []);
+
+  useEffect(() => {
+    if (!initialLevels?.length) return;
+    setOrderQtyOverrides((prev) => {
+      if (Object.keys(prev).length > 0) return prev;
+      return Object.fromEntries(initialLevels.map((row) => [row.productId, defaultOrderCases(row)]));
+    });
+  }, [initialLevels]);
 
   useEffect(() => {
     if (!printSupplier) return;
@@ -320,11 +363,17 @@ export function BuyList({
   const replaceFromBuyList = useCallback((controls: ForecastControls) => {
     const requestId = ++forecastRequest.current;
     setForecastSyncing(true);
-    void pullBuyList(controls)
-      .then((next) => {
+    void pullBuyList(controls, forecastTouched.current)
+      .then((payload) => {
         if (requestId !== forecastRequest.current) return;
         setLevelSyncWarning(null);
-        setLevels(next);
+        if (payload.orderingSettings) setActiveOrderingSettings(payload.orderingSettings);
+        setOrderQtyOverrides(
+          Object.fromEntries(
+            payload.levels.map((row) => [row.productId, defaultOrderCases(row)])
+          )
+        );
+        setLevels(payload.levels);
       })
       .catch((err: unknown) => {
         if (requestId !== forecastRequest.current) return;
@@ -362,8 +411,13 @@ export function BuyList({
 
   const orderingLevels = useMemo(() => {
     const source = alertFocus ? rowsForOrderAlert(levels, alertFocus) : levels;
-    return source.map((row) => (manualIds.includes(row.productId) ? placeOnOrder(row) : row));
-  }, [levels, manualIds, alertFocus]);
+    return source.map((row) => {
+      const placed = manualIds.includes(row.productId) ? placeOnOrder(row) : row;
+      const orderCases =
+        orderQtyOverrides[row.productId] ?? defaultOrderCases(placed);
+      return withOrderQty(placed, orderCases);
+    });
+  }, [levels, manualIds, alertFocus, orderQtyOverrides]);
   const supplierChoices = useMemo(
     () => [...new Set(levels.map((row) => row.supplier))].sort((a, b) => a.localeCompare(b)),
     [levels]
@@ -588,15 +642,23 @@ export function BuyList({
   const rowsForPo = (group: (typeof activeOrders)[number]) =>
     group.approved.length > 0 ? group.approved : group.open;
 
+  const lineQuantitiesForRows = (rows: readonly StockLevel[]) => {
+    const record: Record<string, number> = {};
+    for (const row of rows) {
+      record[row.productId] = row.orderCases;
+    }
+    return record;
+  };
+
   const approve = (productId: string) => {
     if (marks[productId] === 'sent') return;
-    const row = levels.find((item) => item.productId === productId);
+    const row = orderingLevels.find((item) => item.productId === productId);
     if (!row) return;
-    void saveRows([row], 'APPROVED');
+    void saveRows([row], 'APPROVED', lineQuantitiesForRows([row]));
   };
 
   const approveRows = (rows: StockLevel[]) => {
-    void saveRows(rows, 'APPROVED');
+    void saveRows(rows, 'APPROVED', lineQuantitiesForRows(rows));
   };
 
   const approveAllForecasted = () => {
@@ -819,16 +881,16 @@ export function BuyList({
     : activeOrders;
   const sheetTotal = sheetOrders.reduce((sum, group) => sum + group.suggested, 0);
 
-  const stepPar = (productId: string, direction: -1 | 1) => {
-    if (!canEditCatalog) return;
+  const stepOrderQty = (productId: string, direction: -1 | 1) => {
     const row = levelById.get(productId);
     if (!row) return;
+    const current = orderQtyOverrides[productId] ?? defaultOrderCases(row);
     const next = Math.min(
       PAR_QUANTITY_MAX,
-      Math.max(PAR_QUANTITY_MIN, row.parCases + direction * PAR_QUANTITY_STEP)
+      Math.max(PAR_QUANTITY_MIN, current + direction * PAR_QUANTITY_STEP)
     );
-    if (next === row.parCases) return;
-    commitPar(row, String(next));
+    if (next === current) return;
+    setOrderQtyOverrides((prev) => ({ ...prev, [productId]: next }));
   };
 
   const setForecastControls = (next: ForecastControls) => {
@@ -851,14 +913,28 @@ export function BuyList({
           setDraftIndex(0);
         }}
         onDelivered={(item) => {
-          void savePurchaseOrder({
-            supplier: item.supplier,
-            supplierId: item.supplierId ?? null,
-            to: item.to,
-            subject: item.subject,
-            body: item.body,
-            productIds: item.productIds,
-            status: 'SENT',
+          const rowsForDraft = item.productIds
+            .map((id) => orderingLevels.find((row) => row.productId === id))
+            .filter((row): row is StockLevel => Boolean(row));
+          void fetch('/api/orders/purchase-order-email', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              supplierId: item.supplierId,
+              supplierName: item.supplier,
+              to: item.to,
+              subject: item.subject,
+              body: item.body,
+              productIds: item.productIds,
+              status: 'SENT',
+              lineQuantities: lineQuantitiesForRows(rowsForDraft),
+            }),
+          }).then(async (response) => {
+            if (!response.ok) {
+              setError('The purchase order could not be saved.');
+              return;
+            }
+            retryHistory();
           });
         }}
       />
@@ -925,21 +1001,34 @@ export function BuyList({
     const history = ordersForSupplier(supplier, directoryMatch?.id ?? null, purchaseOrders ?? []);
     const toCardRow = (row: StockLevel): OrdersCardRow => {
       const mark = marks[row.productId];
+      const orderCases = row.orderCases;
+      const parSummary = `Par ${casesLabel(row.parCases)} cs · ${row.orderBreakdown?.shortReason ?? 'Par'}`;
       return {
         id: row.productId,
         name: row.name,
         onHandLine: `${formatUnits(row.onHand)} on hand · ${casesLabel(row.onHandCases)} cs`,
         costLabel: formatCurrency(row.orderCost),
-        quantityLabel: casesLabel(row.parCases),
-        canDecrease: row.parCases > PAR_QUANTITY_MIN,
-        canIncrease: row.parCases < PAR_QUANTITY_MAX,
+        quantityLabel: casesLabel(orderCases),
+        canDecrease: orderCases > PAR_QUANTITY_MIN,
+        canIncrease: orderCases < PAR_QUANTITY_MAX,
         saving: savingId === row.productId,
         approveLabel: mark === 'approved' || mark === 'sent' ? 'Approved' : 'Approve',
         approveDisabled: !historyReady || mark === 'sent' || mark === 'approved' || !row.low,
-        readOnlyQuantity: !canEditCatalog,
+        readOnlyQuantity: false,
+        quantitySubLabel: orderQtyLabel(row, orderCases),
+        parSummaryLine: parSummary,
+        breakdown: row.orderBreakdown ?? null,
         supplierControl: canEditCatalog ? (
           <OrderRowMenu
             itemName={row.name}
+            parControl={
+              <ParForecastField
+                row={row}
+                saving={savingId === row.productId}
+                onChange={(productId, value) => changePar(productId, value)}
+                onCommit={(value) => commitPar(row, value)}
+              />
+            }
             supplierControl={
               <SupplierField
                 row={row}
@@ -991,8 +1080,8 @@ export function BuyList({
         approvals={approvalRows}
         moreLabel={preview.moreLabel}
         onShowMore={() => setExpandedSuppliers((current) => ({ ...current, [supplier]: true }))}
-        onDecrease={(id) => stepPar(id, -1)}
-        onIncrease={(id) => stepPar(id, 1)}
+        onDecrease={(id) => stepOrderQty(id, -1)}
+        onIncrease={(id) => stepOrderQty(id, 1)}
         onApprove={(id) => approve(id)}
         issue={supplierIssues[supplier] ?? null}
         emailPanel={null}
@@ -1018,13 +1107,33 @@ export function BuyList({
         </p>
       ) : null}
       <OrdersCompactHeader
-        forecastLabel={`Forecast ${forecast.lookbackDays}d · ${forecast.leadTimeDays}d · ${forecast.safetyDays}d`}
+        forecastLabel={
+          activeOrderingSettings
+            ? `${activeOrderingSettings.lookbackDays}d · ${
+                activeOrderingSettings.deliveryDays +
+                activeOrderingSettings.nextOrderDays +
+                activeOrderingSettings.safetyDays
+              }d cover`
+            : `Forecast ${forecast.lookbackDays}d · ${forecast.leadTimeDays}d · ${forecast.safetyDays}d`
+        }
         loading={loading}
         summary={{
           belowPar: phoneSummary.belowPar,
           totalLabel: formatCurrency(phoneSummary.total),
           suppliers: phoneSummary.suppliers,
         }}
+        orderingSettingsOpen={orderingSettingsOpen}
+        onOrderingSettingsToggle={() => setOrderingSettingsOpen((open) => !open)}
+        orderingSettingsPanel={
+          <OrderingSettingsPanel
+            layout="compact"
+            onSaved={() => {
+              forecastTouched.current = false;
+              replaceFromBuyList(forecastRef.current);
+              setOrderingSettingsOpen(false);
+            }}
+          />
+        }
         forecastControls={
           <>
             <ForecastBar fieldsOnly value={forecast} onChange={setForecastControls} />

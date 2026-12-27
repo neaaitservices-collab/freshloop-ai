@@ -15,7 +15,12 @@ test('UX fix 1 — orders read-only catalog edits, par rollback, and readOnlyQua
   assert.match(buyList, /confirmedLevelsRef/);
   assert.match(buyList, /const restoreParLevel = /);
   assert.match(buyList, /restoreParLevel\(row\.productId\)/);
-  assert.match(buyList, /readOnlyQuantity: !canEditCatalog/);
+  assert.match(buyList, /readOnlyQuantity: false/);
+  assert.match(buyList, /stepOrderQty/);
+  assert.match(buyList, /if \(!canEditCatalog\) return/);
+  assert.match(buyList, /const savePar = async/);
+  assert.match(buyList, /savePar\(nextRow\)/);
+  assert.doesNotMatch(buyList, /onDecrease=\{\(id\) => stepPar\(id, -1\)\}/);
   assert.match(buyList, /if \(result === false\) setValue\(row\.supplier\)/);
 
   const card = readFileSync('components/features/orders/OrdersSupplierCard.tsx', 'utf8');

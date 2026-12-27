@@ -33,6 +33,7 @@ const purchaseOrderEmailSchema = z
     checkOnly: z.boolean().optional(),
     /** Persist Approved, or Sent when the buyer uses the mailto link. */
     status: z.enum(['APPROVED', 'SENT']).optional(),
+    lineQuantities: z.record(z.string(), z.coerce.number().finite().min(0).max(999)).optional(),
   })
   .strict();
 
@@ -131,6 +132,7 @@ export async function POST(req: NextRequest) {
         productIds,
         actorId: actor.id,
         status: input.status,
+        lineQuantities: input.lineQuantities,
       });
       if (!submitted.ok) {
         return apiError(submitted.error, 400);
@@ -158,6 +160,7 @@ export async function POST(req: NextRequest) {
         lineKey,
         productIds,
         actorId: actor.id,
+        lineQuantities: input.lineQuantities,
       },
       input.reopen === true
     );

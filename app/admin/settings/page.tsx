@@ -7,6 +7,7 @@ import { LabelSettingsEntryCard } from '@/components/features/admin/LabelSetting
 import { PosConnectionEntryCard } from '@/components/features/admin/PosConnectionEntryCard';
 import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
 import { AdminStoresPanel } from '@/components/features/admin/AdminStoresPanel';
+import { OrderingSettingsPanel } from '@/components/features/admin/OrderingSettingsPanel';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -67,6 +68,18 @@ export default async function AdminStoreSettingsPage() {
       <Suspense fallback={<SettingsForm settings={null} layout="page" />}>
         <LiveSettings />
       </Suspense>
+
+      {user.role === 'ADMIN' || user.role === 'STORE_MANAGER' || user.role === 'INVENTORY_MANAGER' ? (
+        <CollapsibleSection
+          title="Ordering"
+          description="Order forecast lookback, delivery coverage, and perishable caps."
+          keepMounted
+          sectionId="ordering"
+          className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+        >
+          <OrderingSettingsPanel layout="embedded" />
+        </CollapsibleSection>
+      ) : null}
 
       {isAdmin(user.role) && isLabelPrintingEnabled() ? (
         <CollapsibleSection

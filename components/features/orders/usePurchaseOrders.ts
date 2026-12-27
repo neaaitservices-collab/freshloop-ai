@@ -121,6 +121,7 @@ export function usePurchaseOrders(input: {
     body: string;
     productIds: string[];
     status: 'APPROVED' | 'SENT';
+    lineQuantities?: Record<string, number>;
   }): Promise<boolean> => {
     if (!singleSupplierEmail(draft.to)) {
       setSupplierIssues((current) => ({
@@ -150,6 +151,7 @@ export function usePurchaseOrders(input: {
           body: draft.body,
           productIds: draft.productIds,
           status: draft.status,
+          ...(draft.lineQuantities ? { lineQuantities: draft.lineQuantities } : {}),
         }),
       });
       const parsed = purchaseOrderSaveResponseSchema.safeParse(await response.json());
@@ -183,7 +185,11 @@ export function usePurchaseOrders(input: {
     }
   };
 
-  const saveRows = async (rows: readonly StockLevel[], status: 'APPROVED' | 'SENT') => {
+  const saveRows = async (
+    rows: readonly StockLevel[],
+    status: 'APPROVED' | 'SENT',
+    lineQuantities?: Record<string, number>
+  ) => {
     const eligible = rows.filter((row) => row.low && (status === 'SENT' || marks[row.productId] !== 'sent'));
     const groupedRows = groupBySupplier([...eligible]);
     for (const [supplier, groupRows] of Object.entries(groupedRows)) {
@@ -199,14 +205,18 @@ export function usePurchaseOrders(input: {
         },
         orders ?? []
       );
+      const quantities =
+        lineQuantities ??
+        Object.fromEntries(groupRows.map((row) => [row.productId, row.orderCases]));
       await savePurchaseOrder({
         supplier,
         supplierId: recipient.supplierId,
         to: recipient.to,
         subject: `Supermarket Purchase Order - ${supplier}`,
-        body: groupRows.map((row) => `${orderLine(row)}\t${row.productId}`).join('\n'),
+        body: groupRows.map((row) => orderLine(row)).join('\n'),
         productIds: groupRows.map((row) => row.productId),
         status,
+        lineQuantities: quantities,
       });
     }
   };

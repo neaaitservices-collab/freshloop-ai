@@ -108,6 +108,7 @@ import {
   normalizeRotationMode,
   type RotationMode,
 } from '@/lib/domains/inventory/rotationMode';
+import type { OrderBreakdown } from '@/lib/domains/inventory/orderSuggestion';
 import { matchProduct, selectPurchaseProductByName } from '@/lib/domains/inventory/productMatching';
 import { formatShelfLifeDisplay } from '@/lib/domains/inventory/shelfLifeRemaining';
 import { getCatalogProductNames } from '@/lib/domains/inventory/catalogProductIndex';
@@ -298,6 +299,14 @@ export interface StockLevel {
   expiredFloorQty?: number;
   /** Physical floor on-hand minus capped expired floor qty (par / orders). */
   usableOnHand?: number;
+  usableStorageQty?: number;
+  expiredStorageQty?: number;
+  usableTotalStock?: number;
+  expiredExcluded?: number;
+  incomingPoCases?: number;
+  hasUnparsedOpenPo?: boolean;
+  suggestedCases?: number;
+  orderBreakdown?: OrderBreakdown;
 }
 
 export interface PostedReceipt {

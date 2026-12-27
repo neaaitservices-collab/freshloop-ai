@@ -22,6 +22,7 @@ import {
   type StoredPurchaseOrderStatus,
 } from '@/lib/domains/orders/purchaseOrderSubmit';
 import { Prisma } from '@prisma/client';
+import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 
 export interface PurchaseOrderOpenDraft {
   /** Required. A null id would not collide in the unique index, so a repeat open would not be detected. */
@@ -33,6 +34,7 @@ export interface PurchaseOrderOpenDraft {
   lineKey: string;
   actorId: string | null;
   productIds?: readonly string[];
+  lineQuantities?: Record<string, number>;
 }
 
 export type PurchaseOrderOpenResult =
@@ -49,6 +51,7 @@ export interface PurchaseOrderSubmitDraft {
   productIds: readonly string[];
   actorId: string | null;
   status: DurablePurchaseOrderStatus;
+  lineQuantities?: Record<string, number>;
 }
 
 export type PurchaseOrderSubmitResult =
@@ -104,11 +107,19 @@ function openData(draft: PurchaseOrderOpenDraft, supplierId: string) {
     body: draft.body,
     lineKey: draft.lineKey,
     productIds: dedupePurchaseOrderLines(draft.productIds ?? []),
+    lineQuantities: draft.lineQuantities ?? undefined,
     actorId: draft.actorId,
     status: 'OPENED' as const,
     providerId: null,
     error: null,
   };
+}
+
+function poQuantitiesJson(
+  quantities: Record<string, number> | undefined
+): Prisma.InputJsonValue | typeof Prisma.DbNull | undefined {
+  if (!quantities || Object.keys(quantities).length === 0) return undefined;
+  return quantities as Prisma.InputJsonValue;
 }
 
 async function lockLine(db: OrderTx, supplierId: string, lineKey: string) {
@@ -194,11 +205,22 @@ async function insertLine(
 ): Promise<boolean> {
   const stamp =
     writeStoreId ?? (await storeIdForWrite()) ?? data.storeId ?? undefined;
-  const created = await db.purchaseOrderEmail.createMany({
-    data: [{ ...data, storeId: stamp }],
-    skipDuplicates: true,
-  });
-  return created.count === 1;
+  const row = { ...data, storeId: stamp };
+  try {
+    const created = await db.purchaseOrderEmail.createMany({
+      data: [row],
+      skipDuplicates: true,
+    });
+    return created.count === 1;
+  } catch (error) {
+    if (prismaErrorCode(error) !== 'P2022') throw error;
+    const { lineQuantities: _omit, ...withoutQty } = row;
+    const created = await db.purchaseOrderEmail.createMany({
+      data: [withoutQty],
+      skipDuplicates: true,
+    });
+    return created.count === 1;
+  }
 }
 
 function asLineRecord(row: LineRow): PurchaseOrderLineRecord {
@@ -405,6 +427,7 @@ async function writePurchaseOrder(
         body: draft.body,
         lineKey: draft.lineKey,
         productIds: plan.decision.productIds,
+        lineQuantities: poQuantitiesJson(draft.lineQuantities),
         actorId: draft.actorId,
         status: plan.decision.status ?? draft.status,
         providerId: null,
@@ -423,14 +446,26 @@ async function writePurchaseOrder(
     return savedResult(existing, draft.lineKey, true, []);
   }
 
-  await db.purchaseOrderEmail.updateMany({
-    where: { id: existing.id, status: { not: 'SENT' } },
-    data: {
-      ...(statusChanged && plan.decision.status ? { status: plan.decision.status } : {}),
-      ...(linesChanged ? { productIds: plan.decision.productIds } : {}),
-      ...(emailChanged ? { toEmail: plan.decision.toEmail } : {}),
-    },
-  });
+  const lineQuantities = poQuantitiesJson(draft.lineQuantities);
+  const data: Prisma.PurchaseOrderEmailUpdateManyMutationInput = {
+    ...(statusChanged && plan.decision.status ? { status: plan.decision.status } : {}),
+    ...(linesChanged ? { productIds: plan.decision.productIds } : {}),
+    ...(emailChanged ? { toEmail: plan.decision.toEmail } : {}),
+    ...(lineQuantities !== undefined ? { lineQuantities } : {}),
+  };
+  try {
+    await db.purchaseOrderEmail.updateMany({
+      where: { id: existing.id, status: { not: 'SENT' } },
+      data,
+    });
+  } catch (error) {
+    if (prismaErrorCode(error) !== 'P2022') throw error;
+    const { lineQuantities: _drop, ...withoutQty } = data;
+    await db.purchaseOrderEmail.updateMany({
+      where: { id: existing.id, status: { not: 'SENT' } },
+      data: withoutQty,
+    });
+  }
   const row = await db.purchaseOrderEmail.findUnique({
     where: { id: existing.id },
     select: lineSelect,

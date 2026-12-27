@@ -377,6 +377,7 @@ model Store {
   updatedAt DateTime @updatedAt
 
   settings      StoreSetting[]
+  orderingSetting OrderingSetting?
   laborWeeks    StoreLaborWeek[]
   labelSettings LabelSetting?
   countSessions CountSession[]
@@ -502,6 +503,24 @@ model StoreSetting {
   @@index([updatedAt(sort: Desc)], map: "store_settings_updatedAt_idx")
   @@index([storeId])
   @@map("store_settings")
+}
+
+model OrderingSetting {
+  id               String   @id @default(cuid())
+  scopeKey         String   @unique @map("scope_key")
+  storeId          String?  @unique @map("store_id")
+  store            Store?   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  lookbackDays           Int?     @map("lookback_days")
+  slowLookbackDays       Int?     @map("slow_lookback_days")
+  slowThreshold          Float?   @map("slow_threshold")
+  deliveryDays           Int?     @map("delivery_days")
+  nextOrderDays          Int?     @map("next_order_days")
+  safetyDays             Int?     @map("safety_days")
+  capPerishables         Boolean? @map("cap_perishables")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("ordering_settings")
 }
 
 model LabelSetting {
@@ -859,6 +878,7 @@ model PurchaseOrderEmail {
   cycleKey     String                   @default(dbgenerated("(gen_random_uuid())::text")) @map("cycle_key")
   /// Catalog product ids on this order. Blank and repeated ids are removed before save.
   productIds   String[]                 @default([]) @map("product_ids")
+  lineQuantities Json?                  @map("line_quantities")
   status       PurchaseOrderEmailStatus
   providerId   String?                  @map("provider_id")
   actorId      String?                  @map("actor_id")

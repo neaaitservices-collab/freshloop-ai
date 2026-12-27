@@ -7,6 +7,7 @@ import { getBuyListLevelsRsc } from '@/lib/domains/serverDataCache';
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import type { SupplierDirectoryEntry } from '@/components/features/orders/supplierMail';
 import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
+import { getOperationalOrderingSettings } from '@/lib/domains/orders/orderingSettings';
 import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
 
 export const dynamic = 'force-dynamic';
@@ -38,12 +39,17 @@ async function LiveOrders({
 }: {
   alertFocus: ReturnType<typeof parseOrderAlertSearch>;
 }) {
-  const [levels, suppliers] = await Promise.all([loadOrdersBuyList(), listSuppliers()]);
+  const [levels, suppliers, initialOrderingSettings] = await Promise.all([
+    loadOrdersBuyList(),
+    listSuppliers(),
+    getOperationalOrderingSettings(),
+  ]);
   return (
     <BuyList
       levels={levels}
       alertFocus={alertFocus}
       initialSuppliers={supplierDirectoryEntries(suppliers)}
+      initialOrderingSettings={initialOrderingSettings}
     />
   );
 }
