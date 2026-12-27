@@ -25,7 +25,7 @@ import {
   subscribeInventoryUpdated,
   type InventoryUpdatedDetail,
 } from '@/lib/domains/inventory/inventoryMoveClient';
-import { canOverrideInventoryStock } from '@/lib/auth/staffCapabilities';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import type { PullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
 import { isManager } from '@/lib/utils/roles';
@@ -85,8 +85,18 @@ export function AdminInventoryWorkspace({
   const { activeUser } = useRole();
   const { role: stableRole } = useStableNavRole();
   const effectiveRole = activeUser?.role ?? stableRole;
+  const roleSubject = activeUser
+    ? { role: activeUser.role, extraRoles: activeUser.extraRoles ?? [] }
+    : effectiveRole != null
+      ? { role: effectiveRole, extraRoles: [] as const }
+      : null;
   const canOverride = Boolean(
-    effectiveRole && canOverrideInventoryStock(effectiveRole)
+    roleSubject &&
+      hasAnyRole(roleSubject, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])
+  );
+  const canOpenCounts = Boolean(
+    roleSubject &&
+      hasAnyRole(roleSubject, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'])
   );
   const canRemoveFromCatalog = effectiveRole === 'ADMIN';
   const sharedCatalogEditor = activeUser
@@ -400,7 +410,7 @@ export function AdminInventoryWorkspace({
           onReset={() => setGroupBy('department')}
         />
         </div>
-        <CountsLinkButton visible={canSetStorePull} />
+        <CountsLinkButton visible={canOpenCounts || canSetStorePull} />
       </div>
 
       {groupBy === 'none' ? (

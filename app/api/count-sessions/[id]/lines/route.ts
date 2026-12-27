@@ -23,6 +23,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       sessionId,
       actorId: actor.id,
       actorRole: actor.role,
+      actorExtraRoles: actor.extraRoles ?? [],
       productId: body.productId,
       location: body.location,
       quantity: body.quantity,

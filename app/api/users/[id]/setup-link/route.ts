@@ -5,6 +5,12 @@ import { createPasswordResetToken, passwordResetUrl } from '@/lib/auth/passwordR
 import { sendStaffSetupEmail } from '@/lib/auth/staffSetupEmail';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { prisma } from '@/lib/domains/inventory/ledger';
+import {
+  isStaffInOperationalStore,
+  loadStaffStoreIds,
+} from '@/lib/domains/stores/staffStoreAssignment';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { listStores } from '@/lib/domains/stores/storeAdmin';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { roleAtOrAbove } from '@/lib/utils/roles';
 import { canViewOrManageHiddenAdmin } from '@/lib/auth/hiddenAdmin';
@@ -20,7 +26,14 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
     const { id } = await context.params;
     const target = await prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, role: true, deactivatedAt: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        deactivatedAt: true,
+        storeId: true,
+      },
     });
 
     if (!target) {
@@ -42,6 +55,26 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ id: s
         { success: false, error: 'You cannot manage someone at or above your role.' },
         { status: 403 }
       );
+    }
+
+    const stores = await listStores();
+    if (stores.length >= 2 && actor.role !== 'ADMIN') {
+      const scope = await getOperationalStoreForRequest();
+      const knownIds = new Set(stores.map((s) => s.id));
+      let targetStoreId = target.storeId;
+      if (targetStoreId === undefined || targetStoreId === null) {
+        const map = await loadStaffStoreIds([target.id]);
+        targetStoreId = map.get(target.id) ?? null;
+      }
+      if (
+        !isStaffInOperationalStore(
+          { id: target.id, storeId: targetStoreId, role: target.role },
+          scope,
+          knownIds
+        )
+      ) {
+        return NextResponse.json({ success: false, error: 'Employee not found.' }, { status: 404 });
+      }
     }
 
     const resetToken = await createPasswordResetToken(target.email);

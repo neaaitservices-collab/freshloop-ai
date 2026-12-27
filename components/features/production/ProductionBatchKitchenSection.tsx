@@ -34,6 +34,7 @@ export type ProductionBatchKitchenSectionProps = {
   manufacturingCatalog: KitchenRecipeDefinition[] | null;
   stockLevels: StockLevel[] | null;
   canExecuteBom: boolean;
+  recentBatchesOnly?: boolean;
   className?: string;
 };
 
@@ -48,6 +49,7 @@ export function ProductionBatchKitchenSection({
   manufacturingCatalog,
   stockLevels,
   canExecuteBom,
+  recentBatchesOnly = false,
   className,
 }: ProductionBatchKitchenSectionProps) {
   const { activeUser } = useRole();
@@ -57,6 +59,7 @@ export function ProductionBatchKitchenSection({
   const canPostBatch = canPostProductionBatchSubject(subject);
   const canCancelUnposted = canCancelUnpostedProductionBatchSubject(subject);
   const canVoidPosted = canVoidPostedProductionBatchSubject(subject);
+  const canActOnRecentBatches = canPostBatch || canCancelUnposted || canVoidPosted;
   const recipes = useMemo(
     () => (manufacturingCatalog ?? []).filter((r) => !r.readOnly && !r.fallback),
     [manufacturingCatalog]
@@ -183,7 +186,8 @@ export function ProductionBatchKitchenSection({
     action: 'post' | 'void',
     fallback: string
   ) => {
-    if (!canExecuteBom || batchActionLock.current) return;
+    if (batchActionLock.current) return;
+    if (!canActOnRecentBatches) return;
     if (action === 'post' && !canPostBatch) return;
     if (action === 'void') {
       const row = batches.find((batch) => batch.id === batchId);
@@ -210,6 +214,100 @@ export function ProductionBatchKitchenSection({
       setPendingBatch(null);
     }
   };
+
+  const recentBatchesList =
+    batches.length === 0 ? (
+      <li className="text-slate-500">No batches yet.</li>
+    ) : (
+      batches.map((b) => (
+          <li
+            key={b.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/50 px-2 py-1.5"
+          >
+            <span className="text-slate-300">
+              {b.recipe?.name ?? 'Recipe'} → {b.outputProduct?.name ?? 'Product'}{' '}
+              <span className="text-slate-500">({b.status})</span>
+            </span>
+            <span className="flex flex-wrap items-center gap-1">
+              {b.status === 'confirmed' ? (
+                <>
+                  {canPostBatch ? (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded border border-sky-800/60 bg-sky-950/40 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-900/50 disabled:opacity-50"
+                      onClick={() => void runBatchAction(b.id, 'post', 'Could not post batch')}
+                      disabled={busy}
+                    >
+                      {pendingBatch?.id === b.id && pendingBatch.action === 'post' ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Send className="h-3 w-3" />
+                      )}
+                      Post to ledger
+                    </button>
+                  ) : null}
+                  {canCancelUnposted ? (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                      onClick={() => void runBatchAction(b.id, 'void', 'Could not cancel batch')}
+                      disabled={busy}
+                    >
+                      {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Ban className="h-3 w-3" />
+                      )}
+                      Cancel
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              {b.status === 'posted' && canVoidPosted ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded border border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
+                  onClick={() => void runBatchAction(b.id, 'void', 'Could not void batch')}
+                  disabled={busy}
+                >
+                  {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Ban className="h-3 w-3" />
+                  )}
+                  Void
+                </button>
+              ) : null}
+            </span>
+            {listError?.batchId === b.id ? (
+              <p className="w-full text-[11px] font-medium text-rose-300" role="alert">
+                {listError.message}
+              </p>
+            ) : null}
+          </li>
+        ))
+    );
+
+  const recentBatchesBlock = (
+    <div className={cn('border-t border-slate-800 pt-3', !recentBatchesOnly && 'mt-4')}>
+      <h3 className="mb-2 text-xs font-bold uppercase text-slate-500">Recent batches</h3>
+      <ul className="space-y-2 text-xs">{recentBatchesList}</ul>
+    </div>
+  );
+
+  if (recentBatchesOnly) {
+    if (!canActOnRecentBatches) return null;
+    return (
+      <section className={cn('rounded-xl border border-slate-800 bg-slate-900/40 p-4', className)}>
+        {error ? (
+          <p className="text-sm font-semibold text-rose-300" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {recentBatchesBlock}
+      </section>
+    );
+  }
 
   if (!canExecuteBom) return null;
 
@@ -252,7 +350,7 @@ export function ProductionBatchKitchenSection({
             />
           </label>
           <div className="mt-3 flex flex-wrap gap-2">
-            {phase === 'idle' && selectedRecipeId ? (
+            {phase === 'idle' && selectedRecipeId && canExecuteBom ? (
               <button
                 type="button"
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
@@ -263,7 +361,7 @@ export function ProductionBatchKitchenSection({
                 Start batch
               </button>
             ) : null}
-            {phase === 'draft' ? (
+            {phase === 'draft' && canExecuteBom ? (
               <button
                 type="button"
                 className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-50"
@@ -318,82 +416,7 @@ export function ProductionBatchKitchenSection({
         </div>
       </div>
 
-      <div className="mt-4 border-t border-slate-800 pt-3">
-        <h3 className="mb-2 text-xs font-bold uppercase text-slate-500">Recent batches</h3>
-        <ul className="space-y-2 text-xs">
-          {batches.length === 0 ? (
-            <li className="text-slate-500">No batches yet.</li>
-          ) : (
-            batches.map((b) => (
-              <li
-                key={b.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/50 px-2 py-1.5"
-              >
-                <span className="text-slate-300">
-                  {b.recipe?.name ?? 'Recipe'} → {b.outputProduct?.name ?? 'Product'}{' '}
-                  <span className="text-slate-500">({b.status})</span>
-                </span>
-                <span className="flex flex-wrap items-center gap-1">
-                  {b.status === 'confirmed' ? (
-                    <>
-                      {canPostBatch ? (
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 rounded border border-sky-800/60 bg-sky-950/40 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-900/50 disabled:opacity-50"
-                        onClick={() => void runBatchAction(b.id, 'post', 'Could not post batch')}
-                        disabled={busy}
-                      >
-                        {pendingBatch?.id === b.id && pendingBatch.action === 'post' ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Send className="h-3 w-3" />
-                        )}
-                        Post to ledger
-                      </button>
-                      ) : null}
-                      {canCancelUnposted ? (
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 rounded border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-                          onClick={() => void runBatchAction(b.id, 'void', 'Could not cancel batch')}
-                          disabled={busy}
-                        >
-                          {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Ban className="h-3 w-3" />
-                          )}
-                          Cancel
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {b.status === 'posted' && canVoidPosted ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded border border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
-                      onClick={() => void runBatchAction(b.id, 'void', 'Could not void batch')}
-                      disabled={busy}
-                    >
-                      {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Ban className="h-3 w-3" />
-                      )}
-                      Void
-                    </button>
-                  ) : null}
-                </span>
-                {listError?.batchId === b.id ? (
-                  <p className="w-full text-[11px] font-medium text-rose-300" role="alert">
-                    {listError.message}
-                  </p>
-                ) : null}
-              </li>
-            ))
-          )}
-        </ul>
-      </div>
+      {recentBatchesBlock}
     </section>
   );
 }

@@ -68,7 +68,7 @@ export default async function AdminStoreSettingsPage() {
         <LiveSettings />
       </Suspense>
 
-      {isLabelPrintingEnabled() ? (
+      {isAdmin(user.role) && isLabelPrintingEnabled() ? (
         <CollapsibleSection
           title="Labels"
           description="Tag size, fields, store logo — deli production printing (Toronto, CAD)."
@@ -80,21 +80,23 @@ export default async function AdminStoreSettingsPage() {
         </CollapsibleSection>
       ) : null}
 
-      <Suspense
-        fallback={
-          <CollapsibleSection
-            title="Connect your POS"
-            description="Square sync for daily sales (Toronto, CAD)."
-            keepMounted
-            sectionId="pos"
-            className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
-          >
-            <PosConnectionEntryCard />
-          </CollapsibleSection>
-        }
-      >
-        <PosConnectionSection />
-      </Suspense>
+      {isAdmin(user.role) ? (
+        <Suspense
+          fallback={
+            <CollapsibleSection
+              title="Connect your POS"
+              description="Square sync for daily sales (Toronto, CAD)."
+              keepMounted
+              sectionId="pos"
+              className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+            >
+              <PosConnectionEntryCard />
+            </CollapsibleSection>
+          }
+        >
+          <PosConnectionSection />
+        </Suspense>
+      ) : null}
 
       <CollapsibleSection
         title="Unit catalog"

@@ -43,6 +43,9 @@ test('INVENTORY_MANAGER role wiring', () => {
     '/inventory/counts',
     '/orders',
     '/profile',
+    '/production',
+    '/kitchen',
+    '/recipes',
   ]) {
     assert.equal(canVisit('INVENTORY_MANAGER', path), true, path);
   }
@@ -52,7 +55,6 @@ test('INVENTORY_MANAGER role wiring', () => {
     '/admin/settings',
     '/admin/executive',
     '/operations',
-    '/production',
   ]) {
     assert.equal(canVisit('INVENTORY_MANAGER', path), false, path);
   }
@@ -65,6 +67,7 @@ test('INVENTORY_MANAGER role wiring', () => {
   assert.ok(hrefs.includes('/orders'));
   assert.ok(hrefs.includes('/admin/suppliers'));
   assert.ok(hrefs.includes('/profile'));
+  assert.ok(hrefs.includes('/production'));
 
   assert.equal(canStartCountSession('INVENTORY_MANAGER'), true);
   assert.equal(canViewPosConnection('INVENTORY_MANAGER'), false);

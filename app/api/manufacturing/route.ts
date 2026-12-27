@@ -19,7 +19,7 @@ import { NO_STORE_HEADERS } from '@/lib/domains/http/noStoreHeaders';
 
 export async function GET() {
   try {
-    await requireRoles(MANUFACTURING_ROLES);
+    await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
     const recipes = await buildManufacturingRecipeCatalog({ bypassCache: true });
     const readOnly = recipes.some((recipe) => recipe.fallback === true || recipe.readOnly === true);
     return NextResponse.json(
