@@ -41,22 +41,7 @@ async function readAuthSession(): Promise<SessionLike> {
  * The signed JWT supplies the user id only. Role and account status come from `staff_users`.
  * A deleted user, a user with no password, an unknown role, or a failed lookup does not authorize.
  */
-type SessionUserTestAuth = () => Promise<AuthSessionUser | null>;
-
-function sessionUserTestAuth(): SessionUserTestAuth | null {
-  if (process.env.NODE_ENV === 'production') return null;
-  const hook = (globalThis as { __freshloopSessionUserTestAuth?: SessionUserTestAuth })
-    .__freshloopSessionUserTestAuth;
-  return typeof hook === 'function' ? hook : null;
-}
-
 async function getSessionUserImpl(deps: SessionDeps): Promise<AuthSessionUser | null> {
-  if (deps.readSession === undefined && deps.loadStaff === undefined) {
-    const hooked = sessionUserTestAuth();
-    if (hooked) {
-      return hooked();
-    }
-  }
   const readSession = deps.readSession ?? readAuthSession;
   const loadStaff = deps.loadStaff ?? loadStaffAuthRow;
   const session = await readSession();
