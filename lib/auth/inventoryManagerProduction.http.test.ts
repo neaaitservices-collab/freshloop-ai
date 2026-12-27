@@ -509,7 +509,7 @@ test('primary INVENTORY_MANAGER posts on both routes and cancels or voids batche
   assert.ok(voidLedger.some((r) => r.referenceId?.endsWith('-VOID')));
 });
 
-test('primary INVENTORY_MANAGER cannot start, confirm, or GET manufacturing routes', async (t) => {
+test('primary INVENTORY_MANAGER cannot start or confirm; GET manufacturing routes are allowed', async (t) => {
   if (skipWithoutDatabase(t)) return;
   const staffId = await createStaffUser({ role: 'INVENTORY_MANAGER' });
   const seeded = await seedFifoBatch(`im-forbid-${Date.now()}`);
@@ -540,9 +540,9 @@ test('primary INVENTORY_MANAGER cannot start, confirm, or GET manufacturing rout
   await assertStatus(confirm, 403, 'confirm');
 
   const getMfg = await getManufacturing();
-  await assertStatus(getMfg, 403, 'GET manufacturing');
+  await assertStatus(getMfg, 200, 'GET manufacturing');
   const getB = await getBatch();
-  await assertStatus(getB, 403, 'GET batch');
+  await assertStatus(getB, 200, 'GET batch');
 });
 
 test('INVENTORY_MANAGER with extra PRODUCTION_STAFF may start and confirm', async (t) => {

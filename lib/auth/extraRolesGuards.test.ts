@@ -47,7 +47,7 @@ test('navItemsForRole(role) is unchanged for each primary role', () => {
   const expected: Record<RoleName, string[]> = {
     ADMIN: navItemsForRole('ADMIN').flatMap((item) => (item.href ? [item.href] : [])),
     STORE_MANAGER: navItemsForRole('STORE_MANAGER').flatMap((item) => (item.href ? [item.href] : [])),
-    INVENTORY_MANAGER: ['/receive', '/admin/suppliers', '/inventory', '/orders', '/profile'],
+    INVENTORY_MANAGER: ['/receive', '/admin/suppliers', '/inventory', '/production', '/orders', '/profile'],
     RECEIVING_CLERK: ['/receive', '/admin/suppliers', '/inventory', '/profile'],
     FLOOR_STAFF: ['/inventory/floor', '/profile'],
     DELI_CHEF: ['/production', '/profile'],

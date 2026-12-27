@@ -57,7 +57,15 @@ test('operational switcher bar shows only for all-stores inventory manager with 
 });
 
 test('all-stores inventory toggle shows for inventory roles when 2+ stores exist', () => {
-  for (const role of ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER'] as const) {
+  assert.equal(
+    operationalStoreSwitcherFlags({
+      role: 'STORE_MANAGER',
+      staffStoreId: 'store-a',
+      storeCount: 2,
+    }).showAllStoresToggle,
+    false
+  );
+  for (const role of ['ADMIN', 'INVENTORY_MANAGER'] as const) {
     assert.equal(
       operationalStoreSwitcherFlags({
         role,

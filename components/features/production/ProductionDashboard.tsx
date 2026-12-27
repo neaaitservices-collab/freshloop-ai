@@ -14,6 +14,7 @@ import {
 import { ProductionDashboardSidebar } from '@/components/features/production/ProductionDashboardSidebar';
 import { ProductionFloorTransfersSection } from '@/components/features/production/ProductionFloorTransfersSection';
 import { ProductionRecipeCatalogSection } from '@/components/features/production/ProductionRecipeCatalogSection';
+import { ProductionBatchKitchenSection } from '@/components/features/production/ProductionBatchKitchenSection';
 import {
   productionMobileVisibility,
   type RecipeCatalogCategory,
@@ -53,6 +54,11 @@ import {
   canEditProductionBom,
   canExecuteProductionBatch,
 } from '@/lib/auth/staffCapabilities';
+import {
+  canCancelUnpostedProductionBatchSubject,
+  canPostProductionBatchSubject,
+  canVoidPostedProductionBatchSubject,
+} from '@/lib/auth/productionBatchAccess';
 function ProductionDashboardContent({
   storePullDays,
   initialBootstrap,
@@ -77,6 +83,11 @@ function ProductionDashboardContent({
   const canExecuteBom =
     Boolean(roleSubject && canExecuteProductionBatch(activeUser?.role, roleSubject)) &&
     !manufacturingReadOnly;
+  const canReviewBatches =
+    Boolean(roleSubject) &&
+    (canPostProductionBatchSubject(roleSubject) ||
+      canCancelUnpostedProductionBatchSubject(roleSubject) ||
+      canVoidPostedProductionBatchSubject(roleSubject));
   const {
     wasteKpi,
     scrapStoreConfig,
@@ -360,6 +371,16 @@ function ProductionDashboardContent({
               onEditRecipe={canEditBom ? openRecipeEditor : undefined}
               className={cn(!sectionVisibility.showRecipeCatalog && 'hidden lg:block')}
             />
+
+            {canReviewBatches ? (
+              <ProductionBatchKitchenSection
+                recentBatchesOnly
+                manufacturingCatalog={manufacturingCatalog}
+                stockLevels={initialTransferLevels}
+                canExecuteBom={canExecuteBom}
+                className={cn(!sectionVisibility.showRecipeCatalog && 'hidden lg:block')}
+              />
+            ) : null}
           </div>
 
           <ProductionDashboardSidebar

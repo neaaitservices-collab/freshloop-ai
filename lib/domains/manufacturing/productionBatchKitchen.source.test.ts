@@ -28,6 +28,15 @@ test('recent batch post, cancel, and void use production capability helpers', ()
   assert.match(source, /b\.status === 'posted' && canVoidPosted/);
 });
 
+test('recent batch actions do not require canExecuteBom; list-only mode hides wizard', () => {
+  assert.doesNotMatch(source, /if \(!canExecuteBom \|\| batchActionLock\.current\) return/);
+  assert.match(source, /if \(batchActionLock\.current\) return/);
+  assert.match(source, /if \(!canActOnRecentBatches\) return/);
+  assert.match(source, /recentBatchesOnly/);
+  assert.match(source, /phase === 'idle' && selectedRecipeId && canExecuteBom/);
+  assert.match(source, /phase === 'draft' && canExecuteBom/);
+});
+
 test('wizard post to ledger holds the batch action lock', () => {
   const handlePost = source.slice(
     source.indexOf('const handlePost'),

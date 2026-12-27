@@ -1,7 +1,8 @@
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db/prisma';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
-import { hasAnyRole, staffHoldsInventoryManager } from '@/lib/auth/effectiveRoles';
+import { staffHoldsInventoryManager } from '@/lib/auth/effectiveRoles';
+import { canViewAllStoresInventorySubject } from '@/lib/auth/sharedCatalogAccess';
 import { type RoleName } from '@/lib/utils/roles';
 import { listStores } from '@/lib/domains/stores/storeAdmin';
 import {
@@ -58,10 +59,10 @@ export function operationalStoreSwitcherFlags(input: {
     canSwitchStore:
       input.role === 'ADMIN' || (holdsIm && input.staffStoreId === null),
     showAllStoresToggle:
-      hasAnyRole(
-        { role: input.role, extraRoles: input.extraRoles },
-        ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']
-      ) && multiStore,
+      canViewAllStoresInventorySubject({
+        role: input.role,
+        extraRoles: input.extraRoles,
+      }) && multiStore,
   };
 }
 

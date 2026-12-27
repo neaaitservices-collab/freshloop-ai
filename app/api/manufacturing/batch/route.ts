@@ -72,7 +72,7 @@ const lifecycleBodySchema = z.discriminatedUnion('action', [
 
 export async function GET() {
   try {
-    await requireRoles(MANUFACTURING_ROLES);
+    await requireRoles([...MANUFACTURING_ROLES, 'INVENTORY_MANAGER']);
     const scope = await getOperationalStoreForRequest();
     const storeWhere = operationalStoreWhere(scope.multiStore ? scope : undefined);
     const rows = await prisma.manufacturingOperation.findMany({

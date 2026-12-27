@@ -319,6 +319,7 @@ export async function upsertCountLine(input: {
   sessionId: string;
   actorId: string;
   actorRole?: RoleName;
+  actorExtraRoles?: readonly RoleName[] | null;
   productId: string;
   location: InventoryLocation;
   quantity: number;
@@ -330,6 +331,7 @@ export async function upsertCountLine(input: {
   if (input.actorRole) {
     assertCountSessionAccess({
       role: input.actorRole,
+      extraRoles: input.actorExtraRoles,
       actorId: input.actorId,
       assignedStaffIds: session.assignedStaffIds,
     });

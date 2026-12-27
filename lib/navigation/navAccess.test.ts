@@ -109,7 +109,7 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/production': {
     ADMIN: true,
     STORE_MANAGER: true,
-    INVENTORY_MANAGER: false,
+    INVENTORY_MANAGER: true,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
@@ -118,11 +118,20 @@ const ROUTE_MATRIX: Record<string, Record<RoleName, boolean>> = {
   '/kitchen': {
     ADMIN: true,
     STORE_MANAGER: true,
-    INVENTORY_MANAGER: false,
+    INVENTORY_MANAGER: true,
     RECEIVING_CLERK: false,
     FLOOR_STAFF: false,
     DELI_CHEF: true,
     PRODUCTION_STAFF: true,
+  },
+  '/recipes': {
+    ADMIN: true,
+    STORE_MANAGER: true,
+    INVENTORY_MANAGER: true,
+    RECEIVING_CLERK: false,
+    FLOOR_STAFF: false,
+    DELI_CHEF: false,
+    PRODUCTION_STAFF: false,
   },
 };
 
@@ -207,6 +216,13 @@ test('every nav link a role is shown passes canVisit for that role', () => {
   assert.ok(imHrefs.includes('/orders'));
   assert.ok(imHrefs.includes('/admin/suppliers'));
   assert.ok(imHrefs.includes('/profile'));
+  assert.ok(imHrefs.includes('/production'));
+
+  const imPhone = phoneBarItems(inventoryManager);
+  assert.deepEqual(
+    imPhone.map((item) => item.label),
+    ['Profile', 'Receive', 'Suppliers', 'Inventory', 'Orders', 'Production']
+  );
 
   const deli = navItemsForRole('DELI_CHEF');
   assert.deepEqual(

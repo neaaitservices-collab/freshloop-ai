@@ -153,7 +153,13 @@ export function canVisit(role: RoleName, pathname: string): boolean {
       path === '/inventory' ||
       path.startsWith('/inventory/') ||
       path === '/orders' ||
-      path.startsWith('/orders/')
+      path.startsWith('/orders/') ||
+      path === '/production' ||
+      path.startsWith('/production/') ||
+      path === '/kitchen' ||
+      path.startsWith('/kitchen/') ||
+      path === '/recipes' ||
+      path.startsWith('/recipes/')
     );
   }
   if (role === 'RECEIVING_CLERK') {

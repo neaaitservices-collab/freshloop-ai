@@ -9,6 +9,8 @@ import {
   settlePendingSelection,
 } from '@/lib/domains/ui/adminPendingSelection';
 import { cn } from '@/lib/utils/cn';
+import { useRole } from '@/components/auth/RoleProvider';
+import { canVisitWithEffectiveRoles } from '@/lib/auth/effectiveRoles';
 
 const TABS = [
   { href: '/admin', label: 'Overview' },
@@ -92,6 +94,18 @@ function tabNavigate(
 function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => string }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { activeUser, loading: roleLoading } = useRole();
+  const roleSubject = activeUser
+    ? { role: activeUser.role, extraRoles: activeUser.extraRoles ?? [] }
+    : null;
+  const visibleTabs =
+    roleLoading || !roleSubject
+      ? TABS
+      : TABS.filter((tab) => canVisitWithEffectiveRoles(roleSubject, tab.href));
+  const showSettingsTab =
+    roleLoading || !roleSubject
+      ? true
+      : canVisitWithEffectiveRoles(roleSubject, ADMIN_SETTINGS_TAB_HREF);
   const committedHref = navSelectionFromPath(pathname);
   const [pendingHref, setPendingHref] = useState<AdminViewHref | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -112,7 +126,7 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
       aria-busy={navBusy}
     >
       <ul className="flex gap-1.5 max-sm:w-full max-sm:justify-between max-sm:gap-0.5">
-        {TABS.map((tab) => {
+        {visibleTabs.map((tab) => {
           const displayedHref = resolveDisplaySelection(committedHref, pendingHref);
           const active =
             displayedHref !== null
@@ -145,22 +159,24 @@ function AdminViewTabLinks({ hrefFor }: { hrefFor: (href: AdminViewHref) => stri
             </li>
           );
         })}
-        <li className="shrink-0">
-          <Link
-            href={ADMIN_SETTINGS_TAB_HREF}
-            aria-current={pathname.startsWith(ADMIN_SETTINGS_TAB_HREF) ? 'page' : undefined}
-            className={cn(
-              'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 py-2 text-[13px] font-bold mr-2.5 max-sm:mr-0',
-              focusRing,
-              pathname.startsWith(ADMIN_SETTINGS_TAB_HREF)
-                ? 'border-emerald-400 text-slate-50'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            )}
-          >
-            <Settings className="size-3.5 shrink-0" aria-hidden />
-            Settings
-          </Link>
-        </li>
+        {showSettingsTab ? (
+          <li className="shrink-0">
+            <Link
+              href={ADMIN_SETTINGS_TAB_HREF}
+              aria-current={pathname.startsWith(ADMIN_SETTINGS_TAB_HREF) ? 'page' : undefined}
+              className={cn(
+                'inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 px-1 py-2 text-[13px] font-bold mr-2.5 max-sm:mr-0',
+                focusRing,
+                pathname.startsWith(ADMIN_SETTINGS_TAB_HREF)
+                  ? 'border-emerald-400 text-slate-50'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              )}
+            >
+              <Settings className="size-3.5 shrink-0" aria-hidden />
+              Settings
+            </Link>
+          </li>
+        ) : null}
       </ul>
     </nav>
   );
