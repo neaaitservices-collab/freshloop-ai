@@ -27,6 +27,7 @@ import {
   settlePendingSelection,
 } from '@/lib/domains/ui/adminPendingSelection';
 import { FOCUS_RING } from '@/lib/ui/focusRing';
+import { isNavHrefActive, resolveCommittedNavHref } from '@/lib/navigation/activeNavHref';
 import { cn } from '@/lib/utils/cn';
 
 type NavIcon = React.ComponentType<{ className?: string }>;
@@ -60,18 +61,6 @@ function withIcon(
 
 function brandHref(role: RoleName | null): string {
   return homePathForRole(role ?? undefined);
-}
-
-function isActive(pathname: string, href: string) {
-  if (href === '/admin' && pathname.startsWith('/admin/executive')) return false;
-  if (href === '/inventory' && pathname.startsWith('/inventory/floor')) return false;
-  if (href === '/inventory/floor' && pathname.startsWith('/inventory/floor')) return true;
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
-
-function committedNavHref(pathname: string, items: ShownNavItem[]): string | null {
-  const match = items.find((item) => item.href && isActive(pathname, item.href));
-  return match?.href ?? null;
 }
 
 function navLinkNavigate(
@@ -117,18 +106,24 @@ export function Navigation() {
   const extraRoles = activeUser?.extraRoles ?? [];
   const items = navItemsForRole(role, extraRoles).map((item) => withIcon(item, role, extraRoles));
   const phoneNav = phoneBarItems(items);
-  const committedHref = committedNavHref(pathname, items);
+  const desktopCommittedHref = resolveCommittedNavHref(pathname, items);
+  const phoneCommittedHref = resolveCommittedNavHref(pathname, phoneNav);
+  const desktopHasFloorItem = items.some((item) => item.href === '/inventory/floor');
+  const phoneHasFloorItem = phoneNav.some((item) => item.href === '/inventory/floor');
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const navBusy = pendingHref !== null && pendingHref !== committedHref;
+  const navBusy =
+    pendingHref !== null &&
+    pendingHref !== desktopCommittedHref &&
+    pendingHref !== phoneCommittedHref;
 
   useEffect(() => {
-    setPendingHref((current) => settlePendingSelection(committedHref, current));
-  }, [committedHref]);
+    setPendingHref((current) => settlePendingSelection(desktopCommittedHref, current));
+  }, [desktopCommittedHref]);
 
   useEffect(() => {
-    setPendingHref((current) => reconcileNavPendingHref(committedHref, current, isPending));
-  }, [isPending, committedHref]);
+    setPendingHref((current) => reconcileNavPendingHref(desktopCommittedHref, current, isPending));
+  }, [isPending, desktopCommittedHref]);
 
   useLayoutEffect(() => {
     const el = mobileNavRef.current;
@@ -153,7 +148,8 @@ export function Navigation() {
     };
   }, [phoneNav.length, pathname]);
 
-  const displayedHref = resolveDisplaySelection(committedHref, pendingHref);
+  const desktopDisplayedHref = resolveDisplaySelection(desktopCommittedHref, pendingHref);
+  const phoneDisplayedHref = resolveDisplaySelection(phoneCommittedHref, pendingHref);
 
   return (
     <>
@@ -177,9 +173,10 @@ export function Navigation() {
               key={item.id}
               item={item}
               pathname={pathname}
-              displayedHref={displayedHref}
+              displayedHref={desktopDisplayedHref}
               pendingHref={pendingHref}
-              committedHref={committedHref}
+              committedHref={desktopCommittedHref}
+              hasFloorItem={desktopHasFloorItem}
               collapsed={collapsed}
               onNavigate={(event, href) =>
                 navLinkNavigate(event, href, setPendingHref, startTransition, (url) => router.push(url))
@@ -228,17 +225,29 @@ export function Navigation() {
           <span className="text-sm font-black text-slate-100">FreshLoop</span>
         </Link>
         {activeUser ? (
-          <button
-            type="button"
-            onClick={() => void signOutUser()}
-            className={cn(
-              'max-w-[11rem] truncate rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-100',
-              FOCUS_RING
-            )}
-            title={`${activeUser.name} · ${ROLE_LABELS[activeUser.role]}`}
-          >
-            {activeUser.name}
-          </button>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Link
+              href="/profile"
+              className={cn(
+                'max-w-[9rem] truncate rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-100',
+                FOCUS_RING
+              )}
+              aria-label="Open profile"
+              title={`${activeUser.name} · ${ROLE_LABELS[activeUser.role]}`}
+            >
+              {activeUser.name}
+            </Link>
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className={cn(
+                'shrink-0 rounded-lg border border-slate-700 bg-slate-900/60 px-2 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800',
+                FOCUS_RING
+              )}
+            >
+              Sign out
+            </button>
+          </div>
         ) : null}
       </header>
 
@@ -259,9 +268,10 @@ export function Navigation() {
               <PhoneNavLink
                 item={shown}
                 pathname={pathname}
-                displayedHref={displayedHref}
+                displayedHref={phoneDisplayedHref}
                 pendingHref={pendingHref}
-                committedHref={committedHref}
+                committedHref={phoneCommittedHref}
+                hasFloorItem={phoneHasFloorItem}
                 onNavigate={(event, href) =>
                   navLinkNavigate(event, href, setPendingHref, startTransition, (url) => router.push(url))
                 }
@@ -280,6 +290,7 @@ function PhoneNavLink({
   displayedHref,
   pendingHref,
   committedHref,
+  hasFloorItem,
   onNavigate,
 }: {
   item: ShownNavItem;
@@ -287,12 +298,17 @@ function PhoneNavLink({
   displayedHref: string | null;
   pendingHref: string | null;
   committedHref: string | null;
+  hasFloorItem: boolean;
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }) {
   const Icon = item.icon;
   const href = item.href ?? '/';
   const active =
-    displayedHref !== null ? displayedHref === href : item.href ? isActive(pathname, href) : false;
+    displayedHref !== null
+      ? displayedHref === href
+      : item.href
+        ? isNavHrefActive(pathname, href, hasFloorItem)
+        : false;
   const showSpinner = pendingHref === href && pendingHref !== committedHref;
   const className = cn(
     'flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-1 text-xs font-bold',
@@ -327,6 +343,7 @@ function NavRow({
   displayedHref,
   pendingHref,
   committedHref,
+  hasFloorItem,
   collapsed,
   onNavigate,
 }: {
@@ -335,13 +352,18 @@ function NavRow({
   displayedHref: string | null;
   pendingHref: string | null;
   committedHref: string | null;
+  hasFloorItem: boolean;
   collapsed: boolean;
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }) {
   const Icon = item.icon;
   const href = item.href ?? '/';
   const active =
-    displayedHref !== null ? displayedHref === href : item.href ? isActive(pathname, href) : false;
+    displayedHref !== null
+      ? displayedHref === href
+      : item.href
+        ? isNavHrefActive(pathname, href, hasFloorItem)
+        : false;
   const showSpinner = pendingHref === href && pendingHref !== committedHref;
   const className = cn(
     'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold transition',

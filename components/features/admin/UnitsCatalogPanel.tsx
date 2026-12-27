@@ -30,6 +30,8 @@ export function UnitsCatalogPanel() {
   const [units, setUnits] = useState<UnitRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [draft, setDraft] = useState({
     name: '',
     abbreviation: '',
@@ -100,14 +102,22 @@ export function UnitsCatalogPanel() {
   const deleteUnit = async (unitId: string) => {
     setMessage(null);
     setError(null);
-    const res = await fetch(`/api/admin/units/${unitId}`, { method: 'DELETE' });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      setError(json.error || 'Unit could not be deleted.');
-      return;
+    setDeletingId(unitId);
+    try {
+      const res = await fetch(`/api/admin/units/${unitId}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setError(json.error || 'Unit could not be deleted.');
+        return;
+      }
+      setMessage('Unit deleted.');
+      setConfirmDeleteId(null);
+      await load();
+    } catch {
+      setError('Unit could not be deleted.');
+    } finally {
+      setDeletingId(null);
     }
-    setMessage('Unit deleted.');
-    await load();
   };
 
   return (
@@ -197,13 +207,33 @@ export function UnitsCatalogPanel() {
                       Archive
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="min-h-11 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
-                    onClick={() => void deleteUnit(unit.id)}
-                  >
-                    Delete
-                  </button>
+                  {confirmDeleteId === unit.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="min-h-11 rounded-lg border border-rose-700 bg-rose-950/60 px-3 text-xs font-bold text-rose-100 disabled:opacity-50"
+                        disabled={deletingId === unit.id}
+                        onClick={() => void deleteUnit(unit.id)}
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        className="min-h-11 rounded-lg border border-slate-700 px-3 text-xs font-bold text-slate-300"
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-lg border border-rose-900/60 px-3 text-xs font-bold text-rose-200"
+                      onClick={() => setConfirmDeleteId(unit.id)}
+                    >
+                      Delete
+                    </button>
+                  )}
                 </span>
               ) : null}
             </li>

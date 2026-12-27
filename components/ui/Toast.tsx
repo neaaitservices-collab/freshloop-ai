@@ -8,11 +8,13 @@ export function Toast({
   onDismiss,
   variant = 'neutral',
   durationMs = 3200,
+  dismissible = false,
 }: {
   message: string | null;
   onDismiss: () => void;
   variant?: 'neutral' | 'success' | 'warning' | 'destructive';
   durationMs?: number;
+  dismissible?: boolean;
 }) {
   useEffect(() => {
     if (!message) return;
@@ -39,7 +41,21 @@ export function Toast({
         tone
       )}
     >
-      {message}
+      {dismissible ? (
+        <div className="flex items-start gap-2">
+          <span className="min-w-0 flex-1">{message}</span>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss notification"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-lg leading-none text-slate-300 hover:bg-slate-800/80"
+          >
+            ×
+          </button>
+        </div>
+      ) : (
+        message
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ export function ProfileForm() {
   const { activeUser, loading, refresh } = useRole();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -21,9 +22,14 @@ export function ProfileForm() {
     if (!activeUser) return;
     setName(activeUser.name);
     setEmail(activeUser.email);
+    setCurrentPassword('');
     setMessage(null);
     setError(null);
   }, [activeUser]);
+
+  const emailChanged = Boolean(
+    activeUser && email.trim().toLowerCase() !== activeUser.email.trim().toLowerCase()
+  );
 
   const save = async () => {
     if (!activeUser) return;
@@ -37,6 +43,7 @@ export function ProfileForm() {
         body: JSON.stringify({
           name,
           email,
+          ...(emailChanged ? { currentPassword } : {}),
         }),
       });
       const json = await response.json();
@@ -45,6 +52,7 @@ export function ProfileForm() {
         return;
       }
       await refresh();
+      setCurrentPassword('');
       setMessage('Personal details saved.');
     } catch {
       setError('Could not save your details.');
@@ -85,6 +93,20 @@ export function ProfileForm() {
           className={FIELD}
         />
       </label>
+      {emailChanged ? (
+        <label className="text-xs font-bold text-slate-400 sm:col-span-2">
+          Current password
+          <input
+            type="password"
+            required
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            className={FIELD}
+          />
+          <span className="mt-1 block font-medium text-slate-500">Required to confirm an email change.</span>
+        </label>
+      ) : null}
       <div className="text-xs font-bold text-slate-400 sm:col-span-2">
         Position
         <p className="mt-1 text-sm font-bold text-white">{activeUser?.position || '—'}</p>

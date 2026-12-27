@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Check, ChevronDown, Mail, Plus, Printer, Search } from 'lucide-react';
+import { useRole } from '@/components/auth/RoleProvider';
+import { canEditSharedCatalogSubject } from '@/lib/auth/sharedCatalogAccess';
 import { LazyPoEmailPanel } from '@/components/modals/lazyModals';
 import { OrderRowMenu } from '@/components/features/orders/OrderRowMenu';
 import { OrdersCompactHeader } from '@/components/features/orders/OrdersCompactHeader';
@@ -192,8 +194,17 @@ export function BuyList({
   alertFocus?: OrderAlertFocus | null;
   initialSuppliers?: SupplierDirectoryEntry[];
 }) {
+  const { activeUser } = useRole();
+  const canEditCatalog = Boolean(
+    activeUser &&
+      canEditSharedCatalogSubject({
+        role: activeUser.role,
+        extraRoles: activeUser.extraRoles,
+      })
+  );
   const loading = initialLevels === null;
   const [levels, setLevels] = useState<StockLevel[]>(() => initialLevels ?? []);
+  const confirmedLevelsRef = useRef<Map<string, StockLevel>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [levelSyncWarning, setLevelSyncWarning] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -444,25 +455,40 @@ export function BuyList({
     [orderingLevels, marks]
   );
 
+  const restoreParLevel = (productId: string) => {
+    const previous = confirmedLevelsRef.current.get(productId);
+    if (!previous) return;
+    setLevels((current) =>
+      current.map((item) => (item.productId === productId ? previous : item))
+    );
+    confirmedLevelsRef.current.delete(productId);
+  };
+
   const changePar = (productId: string, raw: string) => {
+    if (!canEditCatalog) return;
     window.clearTimeout(saveTimers.current[productId]);
     const parsed = parCasesInput.safeParse(raw);
     if (!parsed.success) return;
     const parCases = parsed.data;
     let nextRow: StockLevel | null = null;
-    setLevels((current) =>
-      current.map((row) => {
+    setLevels((current) => {
+      if (!confirmedLevelsRef.current.has(productId)) {
+        const previous = current.find((row) => row.productId === productId);
+        if (previous) confirmedLevelsRef.current.set(productId, previous);
+      }
+      return current.map((row) => {
         if (row.productId !== productId) return row;
         nextRow = withPar(row, parCases, forecastRef.current);
         return nextRow;
-      })
-    );
+      });
+    });
     saveTimers.current[productId] = window.setTimeout(() => {
       if (nextRow) void savePar(nextRow);
     }, 400);
   };
 
   const saveSupplier = async (row: StockLevel, supplier: string) => {
+    if (!canEditCatalog) return false;
     const next = supplier.trim();
     if (!next || next === row.supplier) return true;
     setSavingSupplierId(row.productId);
@@ -507,15 +533,23 @@ export function BuyList({
     marks[row.productId] === 'sent' || manualIds.includes(row.productId) || row.low;
 
   const commitPar = (row: StockLevel, raw: string) => {
+    if (!canEditCatalog) return;
     window.clearTimeout(saveTimers.current[row.productId]);
     const parsed = parCasesInput.safeParse(raw);
     if (!parsed.success) return;
     const next = withPar(row, parsed.data, forecastRef.current);
-    setLevels((current) => current.map((item) => (item.productId === row.productId ? next : item)));
+    setLevels((current) => {
+      if (!confirmedLevelsRef.current.has(row.productId)) {
+        const previous = current.find((item) => item.productId === row.productId);
+        if (previous) confirmedLevelsRef.current.set(row.productId, previous);
+      }
+      return current.map((item) => (item.productId === row.productId ? next : item));
+    });
     void savePar(next);
   };
 
   const savePar = async (row: StockLevel) => {
+    if (!canEditCatalog) return;
     setSavingId(row.productId);
     setError(null);
     try {
@@ -527,13 +561,16 @@ export function BuyList({
       const json = await response.json();
       if (!response.ok || !json.success) {
         setError(json.error || 'The alert level could not be saved.');
+        restoreParLevel(row.productId);
         return;
       }
       const patched = json.level as StockLevel | undefined;
       if (!patched) {
         setError('The alert level could not be saved.');
+        restoreParLevel(row.productId);
         return;
       }
+      confirmedLevelsRef.current.delete(row.productId);
       setLevels((current) =>
         current.map((item) =>
           item.productId === row.productId ? levelFromPatch(item, patched, forecastRef.current) : item
@@ -542,6 +579,7 @@ export function BuyList({
       window.dispatchEvent(new CustomEvent('freshloop-inventory-updated'));
     } catch {
       setError('The alert level could not be saved.');
+      restoreParLevel(row.productId);
     } finally {
       setSavingId(null);
     }
@@ -615,12 +653,16 @@ export function BuyList({
                 <tr key={row.productId} className={row.low ? 'bg-amber-950/15' : undefined}>
                   <td className="px-4 py-2.5">
                     <p className="font-bold text-slate-100">{row.name}</p>
-                    <SupplierField
-                      row={row}
-                      saving={savingSupplierId === row.productId}
-                      onCommit={(value) => void saveSupplier(row, value)}
-                      compact
-                    />
+                    {canEditCatalog ? (
+                      <SupplierField
+                        row={row}
+                        saving={savingSupplierId === row.productId}
+                        onCommit={(value) => saveSupplier(row, value)}
+                        compact
+                      />
+                    ) : (
+                      <p className="mt-1 text-[10px] font-bold text-slate-400">{row.supplier}</p>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs text-slate-300">
                     {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)}
@@ -632,12 +674,16 @@ export function BuyList({
                     <OrderAmount row={row} />
                   </td>
                   <td className="px-4 py-2.5 text-center">
-                    <ParForecastField
-                      row={row}
-                      saving={savingId === row.productId}
-                      onChange={changePar}
-                      onCommit={(value) => commitPar(row, value)}
-                    />
+                    {canEditCatalog ? (
+                      <ParForecastField
+                        row={row}
+                        saving={savingId === row.productId}
+                        onChange={changePar}
+                        onCommit={(value) => commitPar(row, value)}
+                      />
+                    ) : (
+                      <span className="font-mono text-xs font-bold text-slate-300">{row.parCases}</span>
+                    )}
                   </td>
                   <td className="px-4 py-2.5">
                     <StatusBadge row={row} mark={marks[row.productId]} />
@@ -774,6 +820,7 @@ export function BuyList({
   const sheetTotal = sheetOrders.reduce((sum, group) => sum + group.suggested, 0);
 
   const stepPar = (productId: string, direction: -1 | 1) => {
+    if (!canEditCatalog) return;
     const row = levelById.get(productId);
     if (!row) return;
     const next = Math.min(
@@ -837,11 +884,15 @@ export function BuyList({
                       {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)} on hand
                     </p>
                   </div>
-                  <SupplierField
-                    row={row}
-                    saving={savingSupplierId === row.productId}
-                    onCommit={(value) => void saveSupplier(row, value)}
-                  />
+                  {canEditCatalog ? (
+                    <SupplierField
+                      row={row}
+                      saving={savingSupplierId === row.productId}
+                      onCommit={(value) => saveSupplier(row, value)}
+                    />
+                  ) : (
+                    <p className="text-[10px] font-bold text-slate-400">{row.supplier}</p>
+                  )}
                   <Button
                     variant={listed ? 'secondary' : 'success'}
                     className="text-xs"
@@ -885,19 +936,20 @@ export function BuyList({
         saving: savingId === row.productId,
         approveLabel: mark === 'approved' || mark === 'sent' ? 'Approved' : 'Approve',
         approveDisabled: !historyReady || mark === 'sent' || mark === 'approved' || !row.low,
-        supplierControl: (
+        readOnlyQuantity: !canEditCatalog,
+        supplierControl: canEditCatalog ? (
           <OrderRowMenu
             itemName={row.name}
             supplierControl={
               <SupplierField
                 row={row}
                 saving={savingSupplierId === row.productId}
-                onCommit={(value) => void saveSupplier(row, value)}
+                onCommit={(value) => saveSupplier(row, value)}
                 compact
               />
             }
           />
-        ),
+        ) : null,
       };
     };
     const cardRows = preview.visible.flatMap((item) => {
@@ -1249,11 +1301,15 @@ export function BuyList({
                           {formatUnits(row.onHand)} {stockUnitLabel(row.unitType)} on hand
                         </p>
                       </div>
-                      <SupplierField
-                        row={row}
-                        saving={savingSupplierId === row.productId}
-                        onCommit={(value) => void saveSupplier(row, value)}
-                      />
+                      {canEditCatalog ? (
+                        <SupplierField
+                          row={row}
+                          saving={savingSupplierId === row.productId}
+                          onCommit={(value) => saveSupplier(row, value)}
+                        />
+                      ) : (
+                        <p className="text-[10px] font-bold text-slate-400">{row.supplier}</p>
+                      )}
                       <Button
                         variant={listed ? 'secondary' : 'success'}
                         className="text-xs"
@@ -1536,7 +1592,7 @@ function SupplierField({
 }: {
   row: StockLevel;
   saving: boolean;
-  onCommit: (value: string) => void;
+  onCommit: (value: string) => Promise<boolean> | void;
   compact?: boolean;
 }) {
   const [value, setValue] = useState(row.supplier);
@@ -1544,6 +1600,11 @@ function SupplierField({
   useEffect(() => {
     setValue(row.supplier);
   }, [row.supplier]);
+
+  const commitValue = async (next: string) => {
+    const result = await onCommit(next);
+    if (result === false) setValue(row.supplier);
+  };
 
   return (
     <label className={cn('block', compact ? 'mt-1 max-w-[12rem]' : 'min-w-[10rem]')}>
@@ -1553,7 +1614,7 @@ function SupplierField({
         value={value}
         aria-label={`Supplier for ${row.name}`}
         onChange={(event) => setValue(event.target.value)}
-        onBlur={() => onCommit(value)}
+        onBlur={() => void commitValue(value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
         }}

@@ -14,6 +14,7 @@ import {
   torontoToday,
 } from '@/lib/domains/stats/storeTime';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
+import { isRoleName, ROLE_LABELS } from '@/lib/utils/roles';
 
 type StaffPickerUser = {
   id: string;
@@ -58,7 +59,13 @@ function AssignEmployeesChecklist({
               />
               <span className="truncate">
                 {member.name}{' '}
-                <span className="text-xs text-slate-500">({member.role.replace(/_/g, ' ')})</span>
+                <span className="text-xs text-slate-500">
+                  (
+                  {isRoleName(member.role)
+                    ? ROLE_LABELS[member.role]
+                    : member.role.replace(/_/g, ' ')}
+                  )
+                </span>
               </span>
             </label>
           </li>

@@ -17,6 +17,7 @@ export type OrdersCardRow = {
   approveLabel: string;
   approveDisabled: boolean;
   supplierControl: ReactNode;
+  readOnlyQuantity?: boolean;
 };
 
 export function OrdersSupplierCard({
@@ -127,29 +128,35 @@ export function OrdersSupplierCard({
                 <p className="text-xs text-slate-400">{row.onHandLine}</p>
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <p className="font-mono text-sm font-bold tabular-nums text-amber-300">{row.costLabel}</p>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
-                      aria-label={`Decrease case quantity for ${row.name}`}
-                      disabled={!row.canDecrease || row.saving}
-                      onClick={() => onDecrease(row.id)}
-                    >
-                      −
-                    </button>
+                  {row.readOnlyQuantity ? (
                     <span className="min-w-[3.25rem] text-center font-mono text-sm tabular-nums text-slate-100">
                       {row.quantityLabel} cs
                     </span>
-                    <button
-                      type="button"
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
-                      aria-label={`Increase case quantity for ${row.name}`}
-                      disabled={!row.canIncrease || row.saving}
-                      onClick={() => onIncrease(row.id)}
-                    >
-                      +
-                    </button>
-                  </div>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
+                        aria-label={`Decrease case quantity for ${row.name}`}
+                        disabled={!row.canDecrease || row.saving}
+                        onClick={() => onDecrease(row.id)}
+                      >
+                        −
+                      </button>
+                      <span className="min-w-[3.25rem] text-center font-mono text-sm tabular-nums text-slate-100">
+                        {row.quantityLabel} cs
+                      </span>
+                      <button
+                        type="button"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-slate-700 text-lg text-slate-100 disabled:opacity-40"
+                        aria-label={`Increase case quantity for ${row.name}`}
+                        disabled={!row.canIncrease || row.saving}
+                        onClick={() => onIncrease(row.id)}
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
                 </div>
               </li>
             ))}

@@ -10,17 +10,30 @@ export class CountApprovalForbiddenError extends Error {
   }
 }
 
+export function countApprovalBlockReason(input: {
+  actorId: string;
+  actorRole: RoleName;
+  submittedBy: string | null;
+  counterIds: readonly string[];
+}): string | null {
+  if (input.actorRole === 'ADMIN') return null;
+  if (input.submittedBy != null && input.submittedBy === input.actorId) {
+    return 'You cannot approve a count you submitted.';
+  }
+  if (input.counterIds.includes(input.actorId)) {
+    return 'You cannot approve a count you helped count.';
+  }
+  return null;
+}
+
 export function assertMayApproveCountSession(input: {
   actorId: string;
   actorRole: RoleName;
   submittedBy: string | null;
   counterIds: readonly string[];
 }): void {
-  if (input.actorRole === 'ADMIN') return;
-  if (input.submittedBy != null && input.submittedBy === input.actorId) {
-    throw new CountApprovalForbiddenError('You cannot approve a count you submitted.');
-  }
-  if (input.counterIds.includes(input.actorId)) {
-    throw new CountApprovalForbiddenError('You cannot approve a count you helped count.');
+  const reason = countApprovalBlockReason(input);
+  if (reason != null) {
+    throw new CountApprovalForbiddenError(reason);
   }
 }

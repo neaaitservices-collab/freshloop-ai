@@ -32,6 +32,7 @@ export interface RetailFloorTransferPanelProps {
   onError: (message: string) => void;
   departmentFilter?: (row: StockLevel) => boolean;
   performMove?: PerformInventoryMove;
+  hideHeading?: boolean;
 }
 
 export function RetailFloorTransferPanel({
@@ -48,6 +49,7 @@ export function RetailFloorTransferPanel({
   onError,
   departmentFilter,
   performMove,
+  hideHeading = false,
 }: RetailFloorTransferPanelProps) {
   const operations = layoutVariant === 'operations';
   const { activeUser } = useRole();
@@ -94,9 +96,11 @@ export function RetailFloorTransferPanel({
       >
         <Store className="h-4 w-4 text-emerald-400" />
         <div>
-          <h3 className="text-xs font-black text-white sm:text-sm">
-            {priorityOnly ? 'Short-Dated Action Queue' : 'Retail floor'}
-          </h3>
+          {hideHeading ? null : (
+            <h3 className="text-xs font-black text-white sm:text-sm">
+              {priorityOnly ? 'Short-Dated Action Queue' : 'Retail floor'}
+            </h3>
+          )}
           {listDensity !== 'compact' ? (
             <p className="text-[11px] text-slate-400">
               {priorityOnly

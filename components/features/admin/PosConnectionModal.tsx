@@ -63,6 +63,8 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [salesSyncSummary, setSalesSyncSummary] = useState<string | null>(null);
   const [salesSyncFromInput, setSalesSyncFromInput] = useState('');
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!allowed) return;
@@ -126,6 +128,25 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
       setCatalogSyncing(false);
     }
   }
+
+  const runDisconnect = async () => {
+    setDisconnecting(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/pos/square/disconnect', { method: 'POST' });
+      const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      if (!res.ok || json?.success === false) {
+        setError(json?.error || 'Could not disconnect Square.');
+        return;
+      }
+      setConfirmDisconnect(false);
+      await refresh();
+    } catch {
+      setError('Could not disconnect Square.');
+    } finally {
+      setDisconnecting(false);
+    }
+  };
 
   async function runSync() {
     setSyncing(true);
@@ -341,17 +362,31 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     >
                       Preview catalog
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        void fetch('/api/admin/pos/square/disconnect', { method: 'POST' }).then(() =>
-                          refresh()
-                        );
-                      }}
-                    >
-                      Disconnect
-                    </Button>
+                    {confirmDisconnect ? (
+                      <span className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-300">
+                        <span>Disconnect Square?</span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={disconnecting || catalogSyncing}
+                          onClick={() => void runDisconnect()}
+                        >
+                          {disconnecting ? 'Disconnecting…' : 'Confirm disconnect'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          disabled={disconnecting}
+                          onClick={() => setConfirmDisconnect(false)}
+                        >
+                          Cancel
+                        </Button>
+                      </span>
+                    ) : (
+                      <Button type="button" variant="ghost" onClick={() => setConfirmDisconnect(true)}>
+                        Disconnect
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <Button
