@@ -1,6 +1,6 @@
 import { InventoryLocation, TransactionType } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { isLotExpired } from '@/lib/domains/inventory/datedProductRotation';
+import { isLotExpired, isSyntheticExpiration } from '@/lib/domains/inventory/datedProductRotation';
 import type { OrderSuggestionProductInputs } from '@/lib/domains/inventory/orderSuggestion';
 import { loadOpenPoIncomingByProduct } from '@/lib/domains/orders/openPoIncoming';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
@@ -46,7 +46,11 @@ async function loadExpiredStorageByProduct(
     const qty = Number(lot.qtyRemaining);
     const bucket = map.get(lot.productId) ?? { expired: 0, total: 0 };
     bucket.total += qty;
-    if (isLotExpired({ expirationDate: lot.expirationDate }, now)) {
+    if (
+      lot.expirationDate != null &&
+      !isSyntheticExpiration(lot.expirationDate) &&
+      isLotExpired({ expirationDate: lot.expirationDate }, now)
+    ) {
       bucket.expired += qty;
     }
     map.set(lot.productId, bucket);

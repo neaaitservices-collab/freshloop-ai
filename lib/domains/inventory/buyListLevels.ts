@@ -46,7 +46,13 @@ async function enrichWithOrderSuggestions(
       incomingPoCases: 0,
       hasUnparsedOpenPo: false,
     };
-    return applyOrderSuggestionToLevel(row, settings, input);
+    const ledgerStorage = Number(row.storageQty ?? 0);
+    const merged: typeof input = {
+      ...input,
+      storageQty: ledgerStorage > 0 ? ledgerStorage : input.storageQty,
+      expiredStorageQty: Math.min(input.expiredStorageQty, Math.max(ledgerStorage, input.storageQty)),
+    };
+    return applyOrderSuggestionToLevel(row, settings, merged);
   });
 }
 

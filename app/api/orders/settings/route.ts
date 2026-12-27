@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
       defaultStoreId: scope.defaultStoreId,
       targetStoreId: requestedStoreId,
     });
-    if (!perms.canReadDefaults && perms.allowedStoreIds !== 'all') {
+    if (perms.allowedStoreIds !== 'all') {
       if (
         perms.allowedStoreIds.length === 0 ||
         !perms.allowedStoreIds.includes(requestedStoreId)

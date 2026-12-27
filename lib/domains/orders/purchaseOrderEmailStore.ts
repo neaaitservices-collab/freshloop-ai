@@ -205,11 +205,22 @@ async function insertLine(
 ): Promise<boolean> {
   const stamp =
     writeStoreId ?? (await storeIdForWrite()) ?? data.storeId ?? undefined;
-  const created = await db.purchaseOrderEmail.createMany({
-    data: [{ ...data, storeId: stamp }],
-    skipDuplicates: true,
-  });
-  return created.count === 1;
+  const row = { ...data, storeId: stamp };
+  try {
+    const created = await db.purchaseOrderEmail.createMany({
+      data: [row],
+      skipDuplicates: true,
+    });
+    return created.count === 1;
+  } catch (error) {
+    if (prismaErrorCode(error) !== 'P2022') throw error;
+    const { lineQuantities: _omit, ...withoutQty } = row;
+    const created = await db.purchaseOrderEmail.createMany({
+      data: [withoutQty],
+      skipDuplicates: true,
+    });
+    return created.count === 1;
+  }
 }
 
 function asLineRecord(row: LineRow): PurchaseOrderLineRecord {

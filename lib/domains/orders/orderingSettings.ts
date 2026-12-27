@@ -168,14 +168,14 @@ export function orderingSettingsPermissions(input: {
   };
 }
 
-function assertStoreTarget(
+async function assertStoreTarget(
   actor: { role: RoleName; staffStoreId: string | null },
   targetStoreId: string
-): void {
+): Promise<void> {
   const perms = orderingSettingsPermissions({
     role: actor.role,
     staffStoreId: actor.staffStoreId,
-    defaultStoreId: '',
+    defaultStoreId: (await getDefaultStoreId(prisma)) ?? '',
     targetStoreId,
   });
   if (perms.allowedStoreIds !== 'all' && !perms.allowedStoreIds.includes(targetStoreId)) {
@@ -234,7 +234,7 @@ export async function patchOrderingSettings(
   if (!storeExists) {
     throw Object.assign(new Error('Store not found.'), { statusCode: 404 });
   }
-  assertStoreTarget(actor, targetStoreId);
+  await assertStoreTarget(actor, targetStoreId);
   const perms = orderingSettingsPermissions({
     role: actor.role,
     staffStoreId: actor.staffStoreId,
