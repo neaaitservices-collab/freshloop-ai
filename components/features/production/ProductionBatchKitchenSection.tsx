@@ -73,6 +73,10 @@ export function ProductionBatchKitchenSection({
   const [pendingBatch, setPendingBatch] = useState<PendingBatchAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listError, setListError] = useState<BatchListError | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    batchId: string;
+    kind: 'cancel' | 'void';
+  } | null>(null);
   const batchActionLock = useRef(false);
   const busy = loading || pendingBatch !== null;
   const deliLevels = useMemo(() => deliManufacturedLevels(stockLevels), [stockLevels]);
@@ -228,13 +232,13 @@ export function ProductionBatchKitchenSection({
               {b.recipe?.name ?? 'Recipe'} → {b.outputProduct?.name ?? 'Product'}{' '}
               <span className="text-slate-500">({b.status})</span>
             </span>
-            <span className="flex flex-wrap items-center gap-1">
+            <span className="flex flex-wrap items-center gap-2">
               {b.status === 'confirmed' ? (
                 <>
                   {canPostBatch ? (
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 rounded border border-sky-800/60 bg-sky-950/40 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-900/50 disabled:opacity-50"
+                      className="inline-flex min-h-11 items-center gap-1 rounded border border-sky-800/60 bg-sky-950/40 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-900/50 disabled:opacity-50"
                       onClick={() => void runBatchAction(b.id, 'post', 'Could not post batch')}
                       disabled={busy}
                     >
@@ -247,10 +251,59 @@ export function ProductionBatchKitchenSection({
                     </button>
                   ) : null}
                   {canCancelUnposted ? (
+                    confirmAction?.batchId === b.id && confirmAction.kind === 'cancel' ? (
+                      <>
+                        <span className="text-xs font-bold text-slate-300">Cancel batch?</span>
+                        <button
+                          type="button"
+                          className="inline-flex min-h-11 items-center gap-1 rounded border border-slate-600 px-3 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                          onClick={() => {
+                            void runBatchAction(b.id, 'void', 'Could not cancel batch');
+                            setConfirmAction(null);
+                          }}
+                          disabled={busy}
+                        >
+                          {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Ban className="h-3 w-3" />
+                          )}
+                          Confirm cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex min-h-11 items-center rounded border border-slate-700 px-3 py-2 text-xs font-bold text-slate-400 hover:bg-slate-800 disabled:opacity-50"
+                          onClick={() => setConfirmAction(null)}
+                          disabled={busy}
+                        >
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-11 items-center gap-1 rounded border border-slate-600 px-3 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                        onClick={() => setConfirmAction({ batchId: b.id, kind: 'cancel' })}
+                        disabled={busy}
+                      >
+                        <Ban className="h-3 w-3" />
+                        Cancel
+                      </button>
+                    )
+                  ) : null}
+                </>
+              ) : null}
+              {b.status === 'posted' && canVoidPosted ? (
+                confirmAction?.batchId === b.id && confirmAction.kind === 'void' ? (
+                  <>
+                    <span className="text-xs font-bold text-rose-200">Void posted batch?</span>
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 rounded border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-                      onClick={() => void runBatchAction(b.id, 'void', 'Could not cancel batch')}
+                      className="inline-flex min-h-11 items-center gap-1 rounded border border-rose-800/60 px-3 py-2 text-xs font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
+                      onClick={() => {
+                        void runBatchAction(b.id, 'void', 'Could not void batch');
+                        setConfirmAction(null);
+                      }}
                       disabled={busy}
                     >
                       {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
@@ -258,25 +311,28 @@ export function ProductionBatchKitchenSection({
                       ) : (
                         <Ban className="h-3 w-3" />
                       )}
-                      Cancel
+                      Confirm void
                     </button>
-                  ) : null}
-                </>
-              ) : null}
-              {b.status === 'posted' && canVoidPosted ? (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded border border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
-                  onClick={() => void runBatchAction(b.id, 'void', 'Could not void batch')}
-                  disabled={busy}
-                >
-                  {pendingBatch?.id === b.id && pendingBatch.action === 'void' ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded border border-slate-700 px-3 py-2 text-xs font-bold text-slate-400 hover:bg-slate-800 disabled:opacity-50"
+                      onClick={() => setConfirmAction(null)}
+                      disabled={busy}
+                    >
+                      Keep
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-11 items-center gap-1 rounded border border-rose-800/60 px-3 py-2 text-xs font-bold text-rose-300 hover:bg-rose-950/40 disabled:opacity-50"
+                    onClick={() => setConfirmAction({ batchId: b.id, kind: 'void' })}
+                    disabled={busy}
+                  >
                     <Ban className="h-3 w-3" />
-                  )}
-                  Void
-                </button>
+                    Void
+                  </button>
+                )
               ) : null}
             </span>
             {listError?.batchId === b.id ? (

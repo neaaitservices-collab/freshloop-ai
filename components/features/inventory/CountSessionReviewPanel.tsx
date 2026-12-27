@@ -8,7 +8,9 @@ import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
 import { summarizeCountReview } from '@/lib/domains/inventory/countSessions/countReportSummary';
+import { countApprovalBlockReason } from '@/lib/domains/inventory/countSessions/countSessionApprovePolicy';
 import { useDepartmentNames } from '@/hooks/use-department-options';
+import { useRole } from '@/components/auth/RoleProvider';
 import type { CountSessionStatus } from '@prisma/client';
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -36,6 +38,7 @@ export function CountSessionReviewPanel({
   setError: (value: string | null) => void;
   onSessionChange: () => Promise<void>;
 }) {
+  const { activeUser } = useRole();
   const [lines, setLines] = useState<CountReviewLine[]>([]);
   const [sessionMeta, setSessionMeta] = useState<CountSessionSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -136,6 +139,16 @@ export function CountSessionReviewPanel({
 
   const panelStatus = sessionMeta?.status ?? status;
 
+  const approveBlockedReason =
+    status === 'SUBMITTED' && activeUser && sessionMeta
+      ? countApprovalBlockReason({
+          actorId: activeUser.id,
+          actorRole: activeUser.role,
+          submittedBy: sessionMeta.submittedBy,
+          counterIds: lines.map((line) => line.countedBy),
+        })
+      : null;
+
   if (loading) {
     return (
       <section className="rounded-2xl border border-slate-800 p-4">
@@ -160,7 +173,8 @@ export function CountSessionReviewPanel({
         defaultEmail={defaultEmail}
         storeName={storeName || null}
         canApprove={status === 'SUBMITTED'}
-        approveDisabled={busy || loading}
+        approveDisabled={busy || loading || Boolean(approveBlockedReason)}
+        approveBlockedReason={approveBlockedReason}
         onApprove={() => void approve()}
         canReopen={status === 'SUBMITTED'}
         reopenDisabled={busy || loading}

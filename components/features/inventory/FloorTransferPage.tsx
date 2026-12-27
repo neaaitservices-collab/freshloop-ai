@@ -157,6 +157,7 @@ export function FloorTransferPage({
               pullDays={windowDays}
               staffId={activeUser?.id}
               priorityOnly
+              hideHeading
               query={query}
               departmentFilter={departmentFilter}
               layoutVariant="operations"
@@ -203,13 +204,16 @@ export function FloorTransferPage({
         message={errorMessage}
         onDismiss={() => setErrorMessage(null)}
         variant="destructive"
+        dismissible
       />
 
-      {toast ? (
-        <div className="fixed bottom-24 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900/95 px-4 py-3 text-sm font-bold text-slate-100 shadow-xl md:bottom-8">
-          <p>{toast.text}</p>
-        </div>
-      ) : null}
+      <Toast
+        message={toast?.text ?? null}
+        onDismiss={() => setToast(null)}
+        variant="success"
+        durationMs={4000}
+        dismissible
+      />
     </PageMain>
   );
 }

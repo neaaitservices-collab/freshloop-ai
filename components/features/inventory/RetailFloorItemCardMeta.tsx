@@ -8,6 +8,7 @@ import {
   computeBundleDealEconomics,
 } from '@/lib/domains/pricing/bundleDealEconomics';
 import { formatCurrency, formatPercent, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
+import { formatShelfDaysLabel } from '@/lib/domains/inventory/shelfDaysLabel';
 import { cn } from '@/lib/utils/cn';
 
 export type ItemBundlePromoHint = {
@@ -18,7 +19,7 @@ export type ItemBundlePromoHint = {
 };
 
 function shelfCue(days: number): { label: string; className: string; warn: boolean } {
-  const label = `${days} ${days === 1 ? 'day' : 'days'} left`;
+  const label = formatShelfDaysLabel(days);
   if (days < 2) return { label, className: 'text-shelf-urgent', warn: true };
   if (days <= 7) return { label, className: 'text-shelf-soon', warn: true };
   return { label, className: 'text-slate-400', warn: false };

@@ -40,6 +40,7 @@ export function CountReportActions({
   storeName,
   canApprove,
   approveDisabled,
+  approveBlockedReason,
   onApprove,
   canReopen,
   reopenDisabled,
@@ -57,6 +58,7 @@ export function CountReportActions({
   storeName: string | null;
   canApprove: boolean;
   approveDisabled: boolean;
+  approveBlockedReason?: string | null;
   onApprove: () => void;
   canReopen?: boolean;
   reopenDisabled?: boolean;
@@ -175,6 +177,11 @@ export function CountReportActions({
               </Button>
             ) : null}
           </div>
+          {canApprove && approveBlockedReason ? (
+            <p className="text-xs font-medium text-amber-200">
+              {approveBlockedReason} Another manager or Admin must approve it.
+            </p>
+          ) : null}
         </div>
 
         {emailOpen ? (

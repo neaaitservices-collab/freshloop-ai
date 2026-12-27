@@ -30,7 +30,7 @@ import {
 } from '@/lib/domains/inventory/countSessions/countHistoryLabel';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { torontoToday } from '@/lib/domains/stats/storeTime';
-import { canManageInventory } from '@/lib/utils/roles';
+import { canManageInventory, isRoleName, ROLE_LABELS } from '@/lib/utils/roles';
 
 type StaffPickerUser = {
   id: string;
@@ -70,7 +70,13 @@ function AssignEmployeesChecklist({
               />
               <span className="truncate">
                 {member.name}{' '}
-                <span className="text-xs text-slate-500">({member.role.replace(/_/g, ' ')})</span>
+                <span className="text-xs text-slate-500">
+                  (
+                  {isRoleName(member.role)
+                    ? ROLE_LABELS[member.role]
+                    : member.role.replace(/_/g, ' ')}
+                  )
+                </span>
               </span>
             </label>
           </li>
