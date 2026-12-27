@@ -20,8 +20,7 @@ import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalS
 import {
   adminInvoiceDocumentAllowedForHistoryScope,
   resolveAdminInvoiceStoreLabel,
-  resolveInvoiceHistoryScopeMode,
-  shouldAttachInvoiceStoreLabels,
+  resolveInvoiceHistoryScope,
 } from '@/lib/domains/receiving/invoiceHistoryAccess';
 
 /**
@@ -48,6 +47,7 @@ export type AdminInvoiceDetailResult =
 
 interface ListRow {
   id: string;
+  storeId?: string | null;
   invoiceNumber: string;
   invoiceKey: string;
   invoiceDate: string | null;
@@ -60,6 +60,7 @@ interface ListRow {
 
 interface DetailRow {
   id: string;
+  storeId?: string | null;
   invoiceNumber: string;
   invoiceKey: string;
   invoiceDate: string | null;
@@ -78,6 +79,7 @@ export interface AdminInvoiceReader {
 
 const listSelect = {
   id: true,
+  storeId: true,
   invoiceNumber: true,
   invoiceKey: true,
   invoiceDate: true,
@@ -90,6 +92,7 @@ const listSelect = {
 
 const detailSelect = {
   id: true,
+  storeId: true,
   invoiceNumber: true,
   invoiceKey: true,
   invoiceDate: true,
@@ -184,8 +187,8 @@ export async function listAdminInvoices(
 ): Promise<AdminInvoiceListResult> {
   const actor = await requireInvoiceHistoryViewer();
   const staffStoreId = await loadStaffStoreId(actor.id);
-  const historyMode = resolveInvoiceHistoryScopeMode(actor, staffStoreId);
-  const attachStoreLabels = shouldAttachInvoiceStoreLabels(historyMode);
+  const historyScope = resolveInvoiceHistoryScope({ actor, staffStoreId });
+  const attachStoreLabels = historyScope.mode === 'all_stores';
   const built = buildAdminInvoiceListQuery(input);
   if (!built.ok) return built;
   if (built.skipQuery) {
@@ -213,9 +216,7 @@ export async function listAdminInvoices(
 
   let page = rows.slice(0, ADMIN_INVOICE_PAGE_SIZE);
   const operationalScope =
-    historyMode.kind === 'use_operational_store_scope'
-      ? await getOperationalStoreForRequest()
-      : null;
+    historyScope.mode === 'operational_store' ? await getOperationalStoreForRequest() : null;
 
   const filtered: ListRow[] = [];
   for (const row of page) {
@@ -223,7 +224,7 @@ export async function listAdminInvoices(
     const allowed = await adminInvoiceDocumentAllowedForHistoryScope(
       row.id,
       lineIds,
-      historyMode,
+      historyScope,
       operationalScope ?? undefined
     );
     if (allowed) filtered.push(row);
@@ -234,7 +235,10 @@ export async function listAdminInvoices(
   for (const row of page) {
     if (attachStoreLabels) {
       const lineIds = await lineIdsForDocument(row.id);
-      const store = await resolveAdminInvoiceStoreLabel(lineIds);
+      const store = await resolveAdminInvoiceStoreLabel({
+        documentStoreId: row.storeId,
+        lineIds,
+      });
       invoices.push(toListItem(row, store));
     } else {
       invoices.push(toListItem(row));
@@ -257,8 +261,8 @@ export async function getAdminInvoiceDetail(
 ): Promise<AdminInvoiceDetailResult> {
   const actor = await requireInvoiceHistoryViewer();
   const staffStoreId = await loadStaffStoreId(actor.id);
-  const historyMode = resolveInvoiceHistoryScopeMode(actor, staffStoreId);
-  const attachStoreLabels = shouldAttachInvoiceStoreLabels(historyMode);
+  const historyScope = resolveInvoiceHistoryScope({ actor, staffStoreId });
+  const attachStoreLabels = historyScope.mode === 'all_stores';
   const documentId = id.trim();
   if (!isAdminInvoiceRecordId(documentId)) {
     return { ok: false, error: 'That invoice link is not valid.' };
@@ -268,13 +272,11 @@ export async function getAdminInvoiceDetail(
   if (!document) return { ok: true, invoice: null };
 
   const operationalScope =
-    historyMode.kind === 'use_operational_store_scope'
-      ? await getOperationalStoreForRequest()
-      : null;
+    historyScope.mode === 'operational_store' ? await getOperationalStoreForRequest() : null;
   const allowed = await adminInvoiceDocumentAllowedForHistoryScope(
     document.id,
     document.lines.map((line) => line.id),
-    historyMode,
+    historyScope,
     operationalScope ?? undefined
   );
   if (!allowed) return { ok: true, invoice: null };
@@ -285,7 +287,10 @@ export async function getAdminInvoiceDetail(
       : [];
 
   const storeLabel = attachStoreLabels
-    ? await resolveAdminInvoiceStoreLabel(document.lines.map((line) => line.id))
+    ? await resolveAdminInvoiceStoreLabel({
+        documentStoreId: document.storeId,
+        lineIds: document.lines.map((line) => line.id),
+      })
     : null;
 
   return {

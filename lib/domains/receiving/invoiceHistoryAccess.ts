@@ -1,53 +1,64 @@
 import 'server-only';
 
-import type { RoleSubject } from '@/lib/auth/effectiveRoles';
-import { hasAnyRole } from '@/lib/auth/effectiveRoles';
-import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { hasAnyRole, staffHoldsInventoryManager, type RoleSubject } from '@/lib/auth/effectiveRoles';
 import { prisma } from '@/lib/db/prisma';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import { adminInvoiceDocumentInOperationalStore } from '@/lib/domains/receiving/adminInvoiceStoreScope';
+import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
 
-export type InvoiceHistoryScopeMode =
-  | { kind: 'use_operational_store_scope' }
-  | { kind: 'central_inventory_manager_all_stores' }
-  | { kind: 'assigned_store'; storeId: string };
+export type InvoiceHistoryScope =
+  | { mode: 'all_stores' }
+  | { mode: 'assigned_store'; storeId: string }
+  | { mode: 'operational_store' };
 
-/** Primary INVENTORY_MANAGER with no staff store sees invoices across every store. */
-export function isCentralInventoryManagerInvoiceViewer(
-  actor: RoleSubject,
-  staffStoreId: string | null
-): boolean {
-  return actor.role === 'INVENTORY_MANAGER' && staffStoreId === null;
+/** Pure scope resolution for saved invoice history reads. */
+export function resolveInvoiceHistoryScope(input: {
+  actor: RoleSubject;
+  staffStoreId: string | null;
+}): InvoiceHistoryScope {
+  if (staffHoldsInventoryManager(input.actor) && input.staffStoreId === null) {
+    return { mode: 'all_stores' };
+  }
+  if (
+    staffHoldsInventoryManager(input.actor) &&
+    !hasAnyRole(input.actor, ['ADMIN', 'STORE_MANAGER']) &&
+    input.staffStoreId !== null
+  ) {
+    return { mode: 'assigned_store', storeId: input.staffStoreId };
+  }
+  return { mode: 'operational_store' };
 }
 
-export function resolveInvoiceHistoryScopeMode(
-  actor: AuthSessionUser,
-  staffStoreId: string | null
-): InvoiceHistoryScopeMode {
-  if (isCentralInventoryManagerInvoiceViewer(actor, staffStoreId)) {
-    return { kind: 'central_inventory_manager_all_stores' };
+/** document.storeId → delivery.storeId → default store (see allStoresInvoiceList.ts). */
+export function resolveInvoiceDocumentStoreId(
+  documentStoreId: string | null | undefined,
+  lineIds: readonly string[],
+  deliveryStoreByLineId: ReadonlyMap<string, string | null>,
+  defaultStoreId: string
+): string {
+  if (documentStoreId) return documentStoreId;
+  const fromDeliveries = new Set<string>();
+  for (const lineId of lineIds) {
+    const storeId = deliveryStoreByLineId.get(lineId);
+    if (storeId) fromDeliveries.add(storeId);
   }
-  if (hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER'])) {
-    return { kind: 'use_operational_store_scope' };
-  }
-  if (staffStoreId) {
-    return { kind: 'assigned_store', storeId: staffStoreId };
-  }
-  return { kind: 'central_inventory_manager_all_stores' };
+  if (fromDeliveries.size === 1) return [...fromDeliveries][0]!;
+  return defaultStoreId;
 }
 
-export function shouldAttachInvoiceStoreLabels(mode: InvoiceHistoryScopeMode): boolean {
-  return mode.kind === 'central_inventory_manager_all_stores';
-}
-
-async function deliveryStoreIdsForLineIds(lineIds: readonly string[]): Promise<(string | null)[]> {
-  if (lineIds.length === 0) return [];
+async function deliveryStoreMapForLineIds(
+  lineIds: readonly string[]
+): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>();
+  if (lineIds.length === 0) return map;
   const deliveries = await prisma.receivingDelivery.findMany({
     where: { id: { in: [...lineIds] } },
     select: { id: true, storeId: true },
   });
-  const byId = new Map(deliveries.map((row) => [row.id, row.storeId]));
-  return lineIds.map((id) => byId.get(id) ?? null);
+  for (const row of deliveries) {
+    map.set(row.id, row.storeId);
+  }
+  return map;
 }
 
 async function invoiceMatchesAssignedStore(
@@ -55,38 +66,47 @@ async function invoiceMatchesAssignedStore(
   storeId: string
 ): Promise<boolean> {
   if (lineIds.length === 0) return false;
-  const storeIds = await deliveryStoreIdsForLineIds(lineIds);
-  return storeIds.some((id) => id === storeId);
+  const map = await deliveryStoreMapForLineIds(lineIds);
+  for (const lineId of lineIds) {
+    const deliveryStore = map.get(lineId);
+    if (deliveryStore === storeId) return true;
+  }
+  return false;
 }
 
 export async function adminInvoiceDocumentAllowedForHistoryScope(
   documentId: string,
   lineIds: readonly string[],
-  mode: InvoiceHistoryScopeMode,
+  scope: InvoiceHistoryScope,
   operationalScope?: OperationalStoreScope
 ): Promise<boolean> {
-  if (mode.kind === 'central_inventory_manager_all_stores') return true;
-  if (mode.kind === 'assigned_store') {
-    return invoiceMatchesAssignedStore(lineIds, mode.storeId);
+  if (scope.mode === 'all_stores') return true;
+  if (scope.mode === 'assigned_store') {
+    return invoiceMatchesAssignedStore(lineIds, scope.storeId);
   }
   if (!operationalScope) return true;
   return adminInvoiceDocumentInOperationalStore(documentId, lineIds, operationalScope);
 }
 
-export async function resolveAdminInvoiceStoreLabel(
-  lineIds: readonly string[]
-): Promise<{ storeId: string | null; storeName: string | null }> {
-  const storeIds = await deliveryStoreIdsForLineIds(lineIds);
-  const concrete = storeIds.find((id): id is string => id != null && id.trim() !== '');
-  if (!concrete) {
-    return { storeId: null, storeName: null };
-  }
+export async function resolveAdminInvoiceStoreLabel(input: {
+  documentStoreId?: string | null;
+  lineIds: readonly string[];
+}): Promise<{ storeId: string | null; storeName: string | null }> {
+  const fallbackDefault =
+    (await getDefaultStoreId(prisma)) ?? '__default__';
+  const deliveryMap = await deliveryStoreMapForLineIds(input.lineIds);
+  const resolvedId = resolveInvoiceDocumentStoreId(
+    input.documentStoreId,
+    input.lineIds,
+    deliveryMap,
+    fallbackDefault
+  );
   const store = await prisma.store.findUnique({
-    where: { id: concrete },
+    where: { id: resolvedId },
     select: { id: true, name: true },
   });
   return {
-    storeId: store?.id ?? concrete,
+    storeId: store?.id ?? resolvedId,
     storeName: store?.name ?? null,
   };
 }

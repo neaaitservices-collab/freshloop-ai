@@ -11,10 +11,7 @@ import {
   canPostProductionBatch,
   canVoidPostedProductionBatch,
 } from '@/lib/auth/staffCapabilities';
-import {
-  isCentralInventoryManagerInvoiceViewer,
-  resolveInvoiceHistoryScopeMode,
-} from '@/lib/domains/receiving/invoiceHistoryAccess';
+import { resolveInvoiceHistoryScope } from '@/lib/domains/receiving/invoiceHistoryAccess';
 
 test('inventory manager is scoped to inventory routes and saved invoice admin paths', () => {
   for (const path of ['/receive', '/inventory', '/orders', '/admin/invoices', '/admin/invoices/x']) {
@@ -65,51 +62,33 @@ test('phone bar drops profile tab but keeps suppliers for inventory manager', ()
 });
 
 test('central inventory manager invoice history is all-stores', () => {
-  const actor = {
-    id: 'im',
-    role: 'INVENTORY_MANAGER' as const,
-    extraRoles: ['STORE_MANAGER'] as const,
-  };
-  assert.equal(
-    isCentralInventoryManagerInvoiceViewer({ role: actor.role, extraRoles: [...actor.extraRoles] }, null),
-    true
+  assert.deepEqual(
+    resolveInvoiceHistoryScope({
+      actor: { role: 'INVENTORY_MANAGER', extraRoles: ['STORE_MANAGER'] },
+      staffStoreId: null,
+    }),
+    { mode: 'all_stores' }
   );
-  assert.equal(
-    resolveInvoiceHistoryScopeMode(
-      {
-        id: 'im',
-        name: 'IM',
-        email: 'im@test',
-        role: 'INVENTORY_MANAGER',
-        position: 'Staff',
-        hourlyRate: null,
-        extraRoles: ['STORE_MANAGER'],
-      },
-      null
-    ).kind,
-    'central_inventory_manager_all_stores'
+  assert.deepEqual(
+    resolveInvoiceHistoryScope({
+      actor: { role: 'INVENTORY_MANAGER', extraRoles: [] },
+      staffStoreId: 'store-a',
+    }),
+    { mode: 'assigned_store', storeId: 'store-a' }
   );
-  assert.equal(
-    resolveInvoiceHistoryScopeMode(
-      {
-        id: 'im',
-        name: 'IM',
-        email: 'im@test',
-        role: 'INVENTORY_MANAGER',
-        position: 'Staff',
-        hourlyRate: null,
-        extraRoles: [],
-      },
-      'store-a'
-    ).kind,
-    'assigned_store'
+  assert.deepEqual(
+    resolveInvoiceHistoryScope({
+      actor: { role: 'INVENTORY_MANAGER', extraRoles: ['STORE_MANAGER'] },
+      staffStoreId: 'store-a',
+    }),
+    { mode: 'operational_store' }
   );
 });
 
 test('operational store switcher supports all-stores inventory scope option', () => {
   const source = readFileSync('components/features/stores/OperationalStoreSwitcher.tsx', 'utf8');
   assert.match(source, /allowAllStores/);
-  assert.match(source, /ALL_STORES_SCOPE_VALUE/);
+  assert.match(source, /__all__/);
   const toggle = readFileSync('components/features/inventory/InventoryStoreScopeToggle.tsx', 'utf8');
   assert.match(toggle, /allowAllStores/);
   assert.doesNotMatch(toggle, /My store/);

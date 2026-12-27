@@ -14,17 +14,17 @@ export function InventoryStoreScopeToggle({
   enabled,
   canSwitchStore,
   switchApiPath,
-  stores,
-  activeStoreId,
-  showStoreSwitcher,
+  stores = [],
+  activeStoreId = null,
+  showStoreSwitcher = false,
   children,
 }: {
   enabled: boolean;
   canSwitchStore: boolean;
   switchApiPath: string;
-  stores: { id: string; name: string }[];
-  activeStoreId: string | null;
-  showStoreSwitcher: boolean;
+  stores?: { id: string; name: string }[];
+  activeStoreId?: string | null;
+  showStoreSwitcher?: boolean;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -37,20 +37,23 @@ export function InventoryStoreScopeToggle({
       })
     : false;
 
-  const showUnifiedSwitcher =
-    (enabled && mayViewAllStores) || (showStoreSwitcher && stores.length >= 2);
+  const allowAllStores = enabled && mayViewAllStores;
+  const showSwitcher =
+    (showStoreSwitcher || allowAllStores) && stores.length >= 2;
 
-  if (!enabled || !mayViewAllStores) {
-    if (showStoreSwitcher && stores.length >= 2) {
-      return (
-        <div className="space-y-3">
-          <OperationalStoreSwitcher stores={stores} activeStoreId={activeStoreId} />
-          {children}
-        </div>
-      );
-    }
+  if (!showSwitcher) {
     return children;
   }
+
+  const currentStoreId = activeStoreId ?? stores[0]?.id ?? '';
+
+  const onScopeChange = (value: string) => {
+    if (value === ALL_STORES_SCOPE_VALUE) {
+      setScope('all');
+      return;
+    }
+    setScope('mine');
+  };
 
   const selectStore = async (_storeId: string): Promise<boolean> => {
     setScope('mine');
@@ -58,24 +61,21 @@ export function InventoryStoreScopeToggle({
     return true;
   };
 
-  const selectedValue =
-    scope === 'all' ? ALL_STORES_SCOPE_VALUE : (activeStoreId ?? stores[0]?.id ?? '');
+  const selectedValue = scope === 'all' ? ALL_STORES_SCOPE_VALUE : currentStoreId;
 
   return (
     <div className="space-y-3">
-      {showUnifiedSwitcher ? (
-        <OperationalStoreSwitcher
-          stores={stores}
-          activeStoreId={activeStoreId}
-          allowAllStores={enabled && mayViewAllStores}
-          selectedValue={enabled && mayViewAllStores ? selectedValue : undefined}
-          onScopeChange={enabled && mayViewAllStores ? setScope : undefined}
-        />
-      ) : null}
+      <OperationalStoreSwitcher
+        stores={stores}
+        activeStoreId={activeStoreId}
+        allowAllStores={allowAllStores}
+        selectedValue={selectedValue}
+        onScopeChange={onScopeChange}
+      />
       {scope === 'mine' ? (
         children
       ) : (
-        <div className="mx-auto w-full min-w-0 max-w-7xl px-3 sm:px-6">
+        <div className="mx-auto w-full min-w-0 max-w-7xl px-3 pb-28 sm:px-6 sm:pb-12">
           <AllStoresInventoryPanel
             apiPath="/api/inventory/all-stores"
             canSwitchStore={canSwitchStore}
