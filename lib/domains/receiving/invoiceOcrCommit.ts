@@ -4,7 +4,6 @@ import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
-import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
 import { packMeasureUnitFromChoice } from '@/lib/domains/receiving/invoiceNewItemFields';
@@ -546,10 +545,9 @@ function newCatalogCreateFields(line: OcrCommitLine): {
   };
 }
 
-function departmentForConfirmedNewItem(line: OcrCommitLine, supplierName: string): string | null {
-  const name = commitLineItemName(line);
+function departmentForConfirmedNewItem(line: OcrCommitLine, _supplierName: string): string | null {
   if (line.department_assumed === true || !line.department) {
-    return inferLineDepartment(name, supplierName);
+    return null;
   }
   return line.department;
 }
@@ -1084,8 +1082,8 @@ export async function commitInvoiceOcrReceipts(input: {
         unitCost: item.unit_cost,
         quantityKind: item.quantity_kind === 'cases' ? 'cases' : 'units',
         casePackSize: creating ? newCatalogPack(item) : item.case_pack_size,
-        department: item.department_assumed && creating !== true ? undefined : item.department,
-        departmentAssumed: creating === true ? false : item.department_assumed === true,
+        department: item.department_assumed ? undefined : item.department,
+        departmentAssumed: item.department_assumed === true,
         supplierCode: item.supplier_code,
         catalogCreateNew: creating,
         ...(creating

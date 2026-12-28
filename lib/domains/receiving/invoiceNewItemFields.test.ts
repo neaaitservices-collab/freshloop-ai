@@ -118,6 +118,57 @@ test('create-new resolutions keep remember and new-item fields', () => {
   });
 });
 
+test('Needs attention still counts dock Credit and Pick department lines', () => {
+  const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
+  const start = sheet.indexOf('const lineAttentionFacts');
+  const end = sheet.indexOf('const attentionCount', start);
+  assert.ok(start >= 0 && end > start);
+  const block = sheet.slice(start, end);
+  assert.match(block, /pill === 'Pick department'/);
+  assert.match(block, /dockCredit: effectiveDockCredit\(line, dockCredit, index\)/);
+  assert.doesNotMatch(block, /dockCredit: false/);
+});
+
+test('Match existing stops re-saving create_new on a previously new line', () => {
+  const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
+  const start = sheet.indexOf('function newSupplierLineResolutions');
+  const end = sheet.indexOf('function effectiveDockCredit', start);
+  assert.ok(start >= 0 && end > start);
+  const block = sheet.slice(start, end);
+  assert.match(block, /choice\?\.createNew === false \|\| choice\?\.productPicked === true/);
+  assert.match(
+    sheet,
+    /choice\?\.createNew !== false &&\s*choice\?\.productPicked !== true &&\s*\(choice\?\.createNew === true \|\| line\.createNew === true\)/
+  );
+});
+
+test('assumed departments stay unconfirmed until the clerk picks one', () => {
+  const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
+  const commit = readFileSync('lib/domains/receiving/invoiceOcrCommit.ts', 'utf8');
+  const receive = readFileSync('lib/domains/receiving/invoiceOcrReceive.ts', 'utf8');
+  assert.match(sheet, /value=\{line\.departmentAssumed \? '' : \(line\.department \?\? ''\)\}/);
+  const addStart = sheet.indexOf('const addPrintedSupplier');
+  const addEnd = sheet.indexOf('const movePage', addStart);
+  assert.ok(addStart >= 0 && addEnd > addStart);
+  assert.doesNotMatch(sheet.slice(addStart, addEnd), /department: line\.department/);
+  assert.match(commit, /if \(line\.department_assumed === true \|\| !line\.department\) \{\s*return null;/);
+  assert.match(commit, /departmentAssumed: item\.department_assumed === true/);
+  assert.doesNotMatch(commit, /departmentAssumed: creating === true \? false/);
+  assert.match(receive, /line\.department_assumed\s*\?\s*\{ departmentAssumed: true \}/);
+  assert.doesNotMatch(receive, /line\.create_new === true && line\.department/);
+});
+
+test('resume does not let catalog checks overwrite a saved create-new line', () => {
+  const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
+  const start = sheet.indexOf('const noteMatchCheck');
+  const end = sheet.indexOf('useEffect(() => {\n    if (!open || step !== \'scanning\'', start);
+  assert.ok(start >= 0 && end > start);
+  const block = sheet.slice(start, end);
+  const guardAt = block.indexOf('if (currentView.lines[index]?.createNew === true) return;');
+  const presetAt = block.indexOf('applyNewSupplierPreset');
+  assert.ok(guardAt >= 0 && presetAt > guardAt);
+});
+
 test('review sheet wires inline new-item fields for every create-new line', () => {
   const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
   assert.match(sheet, /Item name/);

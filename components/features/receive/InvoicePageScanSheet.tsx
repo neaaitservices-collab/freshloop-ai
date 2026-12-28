@@ -407,12 +407,11 @@ export function InvoicePageScanSheet({
     const currentView = viewRef.current;
     const baseline = supplierBaseline;
     if (!currentView) return;
+    if (currentView.lines[index]?.createNew === true) return;
     if (status === 'strong' || status === 'failed') {
       const source = baseline?.lines[index] ?? currentView.lines[index];
       if (!source) return;
-      const keepCreateNew =
-        currentView.lines[index]?.createNew === true || source.createNew === true;
-      if (keepCreateNew) return;
+      if (source.createNew === true) return;
       rememberView({
         ...currentView,
         lines: currentView.lines.map((row, rowIndex) => (rowIndex === index ? source : row)),
@@ -956,7 +955,6 @@ export function InvoicePageScanSheet({
                 ...(typeof line.case_pack_size === 'number' && line.case_pack_size > 0
                   ? { case_pack_size: line.case_pack_size }
                   : {}),
-                ...(line.department ? { department: line.department } : {}),
               },
             ];
           });
@@ -1167,11 +1165,12 @@ export function InvoicePageScanSheet({
           pill === 'Check match' ||
           pill.startsWith('Check') ||
           pill === 'Name not read' ||
+          pill === 'Pick department' ||
           missingNewItem.length > 0,
         requiresApproval: line.requiresApproval === true,
         priceJump: priceJumpByReviewIndex[index] != null,
         abovePriceList: aboveListAlerts.some((alert) => alert.productId === productId),
-        dockCredit: false,
+        dockCredit: effectiveDockCredit(line, dockCredit, index),
         zeroMisreadNeedsPrice:
           line.suspectedPrice === true &&
           choice?.notStocked !== true &&
@@ -1707,7 +1706,17 @@ export function InvoicePageScanSheet({
                             setSheet(null);
                           }}
                           onChange={() => setSheet({ index, fromCheck: false })}
-                          onMatchExisting={() =>
+                          onMatchExisting={() => {
+                            rememberView(
+                              view
+                                ? {
+                                    ...view,
+                                    lines: view.lines.map((row, rowIndex) =>
+                                      rowIndex === index ? { ...row, createNew: false } : row
+                                    ),
+                                  }
+                                : view
+                            );
                             setLineEdits((current) => ({
                               ...current,
                               [index]: {
@@ -1715,8 +1724,8 @@ export function InvoicePageScanSheet({
                                 createNew: false,
                                 pickerOpen: true,
                               },
-                            }))
-                          }
+                            }));
+                          }}
                           onUnlink={() =>
                             setLineEdits((current) => ({
                               ...current,
@@ -1851,7 +1860,9 @@ export function InvoicePageScanSheet({
                             ) : null}
                           </div>
                         ) : null}
-                        {(choice?.createNew === true || line.createNew === true) &&
+                        {choice?.createNew !== false &&
+                        choice?.productPicked !== true &&
+                        (choice?.createNew === true || line.createNew === true) &&
                         choice?.notStocked !== true &&
                         !credited ? (
                           <NewSupplierLineFields
@@ -2299,7 +2310,7 @@ function presetToReview(line: ReviewLine, preset: NewSupplierPresetLine): Review
     unitCost: typeof preset.unit_cost === 'number' ? preset.unit_cost : line.unitCost,
     casePackSize: typeof preset.case_pack_size === 'number' ? preset.case_pack_size : line.casePackSize,
     department: preset.department ?? undefined,
-    departmentAssumed: preset.department_assumed === true,
+    departmentAssumed: preset.create_new === true ? true : preset.department_assumed === true,
     createNew: preset.create_new === true,
     productId: preset.create_new === true ? null : line.productId,
     packUnit: line.packUnit ?? packUnitChoiceFromMeasure(line.unit),
@@ -2332,6 +2343,7 @@ function newSupplierLineResolutions(
   return lines.flatMap((line, index) => {
     const choice = edits[index];
     if (choice?.notStocked === true) return [];
+    if (choice?.createNew === false || choice?.productPicked === true) return [];
     if (isNonStockCreditLine(factsForLine(line, choice))) return [];
     if (choice?.createNew !== true && line.createNew !== true) return [];
     const department = receivingDepartmentCode(line.department, knownDepartmentCodes);
@@ -2417,7 +2429,7 @@ function NewSupplierLineFields({
       <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
         Department
         <select
-          value={line.department ?? ''}
+          value={line.departmentAssumed ? '' : (line.department ?? '')}
           onChange={(event) => {
             const department = receivingDepartmentCode(event.target.value, knownDepartmentCodes);
             onChange({

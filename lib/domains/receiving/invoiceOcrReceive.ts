@@ -714,13 +714,11 @@ export async function receiveAcceptedInvoiceOcr(input: {
           : client.currentRetailPrice,
       caseRetailPrice: client.caseRetailPrice,
       supplierId: supplierId || client.supplierId,
-      ...(line.create_new === true && line.department
-        ? { department: line.department }
-        : line.department_assumed
-          ? { departmentAssumed: true }
-          : line.department
-            ? { department: line.department }
-            : {}),
+      ...(line.department_assumed
+        ? { departmentAssumed: true }
+        : line.department
+          ? { department: line.department }
+          : {}),
       ...(client.category ? { category: client.category } : {}),
       ...(client.screenDepartment ? { screenDepartment: client.screenDepartment } : {}),
       externalLogId: client.externalLogId,

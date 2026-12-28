@@ -581,14 +581,13 @@ export function applyOcrDraftResolutions(
       line.remember = edit.remember;
     }
     const managerMayClearAssumed = actor.actorIsManager && actor.manualReviewOverride;
-    const clerkMaySetNewItemDepartment = createsNew || line.create_new === true;
-    if (edit.department && (clerkMaySetNewItemDepartment || !line.department_assumed || managerMayClearAssumed)) {
+    const clerkPickedNewItemDepartment =
+      Boolean(edit.department) && (createsNew || line.create_new === true);
+    if (edit.department && (clerkPickedNewItemDepartment || !line.department_assumed || managerMayClearAssumed)) {
       line.department = edit.department;
-      if (clerkMaySetNewItemDepartment || managerMayClearAssumed || !line.department_assumed) {
-        line.department_assumed = clerkMaySetNewItemDepartment || managerMayClearAssumed ? false : line.department_assumed;
-        if (line.department_assumed !== true) {
-          line.review_reasons = withoutReason(line.review_reasons, 'department_assumed');
-        }
+      if (clerkPickedNewItemDepartment || managerMayClearAssumed) {
+        line.department_assumed = false;
+        line.review_reasons = withoutReason(line.review_reasons, 'department_assumed');
       }
     }
     if (typeof edit.not_received === 'boolean') {
