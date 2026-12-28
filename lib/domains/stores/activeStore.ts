@@ -1,8 +1,10 @@
 import { cache } from 'react';
 import { cookies } from 'next/headers';
+import { isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
 import { prisma } from '@/lib/db/prisma';
 import { getSessionUser } from '@/lib/auth/session';
 import type { RoleName } from '@/lib/utils/roles';
+import { pilotInteractiveStoreId } from '@/lib/domains/stores/pilotSingleStore';
 import {
   activeStoreCookieOptions,
   ACTIVE_STORE_COOKIE,
@@ -56,6 +58,7 @@ export type ResolveActiveStoreInput = {
   cookieStoreId: string | null;
   paramStoreId: string | null;
   knownStores: readonly StoreSummary[];
+  multiStoreFeatureEnabled?: boolean;
 };
 
 function holdsInventoryManagerForStoreSwitch(input: {
@@ -82,17 +85,29 @@ export function resolveActiveStore(input: ResolveActiveStoreInput): string | nul
     ? input.staffStoreId!.trim()
     : null;
 
+  const pilotMode = input.multiStoreFeatureEnabled === false;
+  const pilotStoreId = pilotMode ? pilotInteractiveStoreId(knownIds, defaultId) : null;
+
+  if (pilotMode && input.role === 'ADMIN' && pilotStoreId) {
+    return pilotStoreId;
+  }
+
   if (
     holdsInventoryManagerForStoreSwitch(input) &&
     staffValid === null &&
     input.knownStores.length >= 2 &&
     isKnownStoreId(input.cookieStoreId, knownIds)
   ) {
+    if (pilotMode && pilotStoreId) return pilotStoreId;
     return input.cookieStoreId!.trim();
   }
 
   if (input.role !== 'ADMIN') {
     return staffValid ?? defaultId;
+  }
+
+  if (pilotMode && pilotStoreId) {
+    return pilotStoreId;
   }
 
   const cookieValid = isKnownStoreId(input.cookieStoreId, knownIds)
@@ -169,6 +184,7 @@ async function resolveActiveStoreForRequestImpl(): Promise<ActiveStoreContext> {
     cookieStoreId,
     paramStoreId,
     knownStores: stores,
+    multiStoreFeatureEnabled: isMultiStoreFeatureEnabled(),
   });
 
   const store = storeId ? (stores.find((s) => s.id === storeId) ?? null) : null;
