@@ -160,43 +160,18 @@ export function FloorTransferPage({
         </div>
       ) : (
         <>
-          <details open className="rounded-2xl border border-slate-800 bg-slate-950/60">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-slate-300">
-              Short-Dated Action Queue
-            </summary>
-            <RetailFloorTransferPanel
-              levels={levels}
-              pullDays={windowDays}
-              staffId={activeUser?.id}
-              priorityOnly
-              hideHeading
-              query={query}
-              departmentFilter={departmentFilter}
-              layoutVariant="operations"
-              performMove={performMove}
-              onSuccess={handleSuccess}
-              onError={setErrorMessage}
-            />
-          </details>
-          <details open className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/60">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-slate-300">
-              All floor items
-            </summary>
-            <RetailFloorTransferPanel
-              levels={levels}
-              pullDays={windowDays}
-              staffId={activeUser?.id}
-              priorityOnly={false}
-              excludePriority
-              query={query}
-              departmentFilter={departmentFilter}
-              compact
-              layoutVariant="operations"
-              performMove={performMove}
-              onSuccess={handleSuccess}
-              onError={setErrorMessage}
-            />
-          </details>
+          <RetailFloorTransferPanel
+            levels={levels}
+            pullDays={windowDays}
+            staffId={activeUser?.id}
+            query={query}
+            departmentFilter={departmentFilter}
+            layoutVariant="operations"
+            showShortDatedChip
+            performMove={performMove}
+            onSuccess={handleSuccess}
+            onError={setErrorMessage}
+          />
           <IncomingProductionTransfersPanel
             pendingTransfers={pendingTransfers}
             departmentFilter={department}
@@ -212,6 +187,7 @@ export function FloorTransferPage({
               query={query}
               departmentFilter={departmentFilter}
               layoutVariant="operations"
+              collapsible
               performMove={performMove}
               pendingTransfers={pendingTransfers}
               onTransfersChange={setPendingTransfers}

@@ -188,7 +188,7 @@ test('UX fix 10 — shelf day labels and priority floor panel hideHeading', () =
   assert.match(meta, /formatShelfDaysLabel\(days\)/);
 
   const floor = readFileSync('components/features/inventory/FloorTransferPage.tsx', 'utf8');
-  assert.match(floor, /priorityOnly[\s\S]*hideHeading/);
+  assert.match(floor, /<RetailFloorTransferPanel[\s\S]*layoutVariant="operations"/);
   const panel = readFileSync('components/features/inventory/RetailFloorTransferPanel.tsx', 'utf8');
   assert.match(panel, /hideHeading\?: boolean/);
 });
