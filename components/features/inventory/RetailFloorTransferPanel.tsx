@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Store } from 'lucide-react';
 import {
   SubInventoryTransferList,
@@ -34,6 +34,8 @@ export interface RetailFloorTransferPanelProps {
   departmentFilter?: (row: StockLevel) => boolean;
   performMove?: PerformInventoryMove;
   hideHeading?: boolean;
+  /** Clerk floor: pill filter for short-dated rows (does not switch to action-queue mode). */
+  showShortDatedChip?: boolean;
 }
 
 export function RetailFloorTransferPanel({
@@ -51,12 +53,14 @@ export function RetailFloorTransferPanel({
   departmentFilter,
   performMove,
   hideHeading = false,
+  showShortDatedChip = false,
 }: RetailFloorTransferPanelProps) {
   const operations = layoutVariant === 'operations';
   const { activeUser } = useRole();
   const showBundleTools = canManageBundleDeals(activeUser?.role);
   const storeDays = normalizePullSensitivityDays(pullDays);
-  const rows = useMemo(() => {
+  const [shortDatedChipOn, setShortDatedChipOn] = useState(false);
+  const { rows, shortDatedCount } = useMemo(() => {
     let list = expandRowsByFloorDepartment(filterRetailFloorLevels(levels));
     if (departmentFilter) list = list.filter(departmentFilter);
     const needle = query.trim().toLowerCase();
@@ -68,16 +72,34 @@ export function RetailFloorTransferPanel({
           fieldMatchesNeedle(row.origin, needle)
       );
     }
-    const queueMode = priorityOnly ? 'priority' : excludePriority ? 'nonPriority' : 'all';
+    const shortDatedCount = filterFloorQueueRows(list, storeDays, 'priority').length;
+    const queueMode = priorityOnly
+      ? 'priority'
+      : excludePriority
+        ? 'nonPriority'
+        : shortDatedChipOn && showShortDatedChip
+          ? 'priority'
+          : 'all';
     if (queueMode !== 'all') {
       list = filterFloorQueueRows(list, storeDays, queueMode);
     }
-    return list.sort(
+    const sorted = list.sort(
       (a, b) =>
-        (priorityOnly ? a.daysRemaining - b.daysRemaining : 0) ||
-        a.name.localeCompare(b.name)
+        (priorityOnly || (shortDatedChipOn && showShortDatedChip)
+          ? a.daysRemaining - b.daysRemaining
+          : 0) || a.name.localeCompare(b.name)
     );
-  }, [levels, priorityOnly, excludePriority, storeDays, query, departmentFilter]);
+    return { rows: sorted, shortDatedCount };
+  }, [
+    levels,
+    priorityOnly,
+    excludePriority,
+    storeDays,
+    query,
+    departmentFilter,
+    shortDatedChipOn,
+    showShortDatedChip,
+  ]);
 
   return (
     <div
@@ -114,9 +136,25 @@ export function RetailFloorTransferPanel({
             <p className="text-[11px] text-slate-400">Pull window ≤{storeDays} days.</p>
           ) : null}
         </div>
-        <span className="ml-auto rounded-full border border-emerald-500/30 bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
-          {rows.length} SKUs
-        </span>
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {showShortDatedChip ? (
+            <button
+              type="button"
+              aria-pressed={shortDatedChipOn}
+              onClick={() => setShortDatedChipOn((on) => !on)}
+              className={
+                shortDatedChipOn
+                  ? 'min-h-9 rounded-full border border-emerald-400/60 bg-emerald-400/10 px-3 text-[10px] font-bold text-emerald-200'
+                  : 'min-h-9 rounded-full border border-slate-700 bg-slate-950/80 px-3 text-[10px] font-semibold text-slate-400 transition hover:border-emerald-500/40 hover:text-emerald-200/90'
+              }
+            >
+              Short-dated · {shortDatedCount}
+            </button>
+          ) : null}
+          <span className="rounded-full border border-emerald-500/30 bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+            {rows.length} SKUs
+          </span>
+        </div>
       </div>
       <SubInventoryTransferList
         rows={rows}
@@ -129,7 +167,7 @@ export function RetailFloorTransferPanel({
         actionQueue={priorityOnly}
         performMove={performMove}
         emptyMessage={
-          priorityOnly
+          priorityOnly || (showShortDatedChip && shortDatedChipOn)
             ? 'Nothing flagged on the floor for this pull window.'
             : 'No retail floor stock to move.'
         }

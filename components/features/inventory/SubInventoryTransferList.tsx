@@ -172,8 +172,9 @@ export function SubInventoryTransferList({
           order: departmentOrder,
         })
       : null;
-  /** Collapse department sections only on Production floor & prep (operations layout). */
-  const collapsibleDepartmentSections = operations && grouped != null && !actionQueue;
+  /** Collapse retail floor departments on all layouts; prep only on operations floor. */
+  const collapsibleDepartmentSections =
+    grouped != null && !actionQueue && (operations || location === 'retail_floor');
 
   const toggleSection = (sectionKey: string) => {
     setExpandedSections((prev) => {
