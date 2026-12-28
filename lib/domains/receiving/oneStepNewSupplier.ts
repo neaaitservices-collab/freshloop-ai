@@ -1,6 +1,11 @@
-/** Standalone "New supplier" checkbox: only when no saved supplier is selected, or while the preset is already on (so it can be undone). */
-export function showNewSupplierToggle(input: { supplierId: string; newSupplier: boolean }): boolean {
-  return input.newSupplier || input.supplierId.trim() === '';
+/** The standalone New supplier checkbox is gone. The compact add-supplier banner replaces it. */
+export function showNewSupplierToggle(_input: { supplierId: string; newSupplier: boolean }): boolean {
+  return false;
+}
+
+/** Compact amber banner: unrecognized OCR vendor and no saved supplier selected. */
+export function showNewSupplierBanner(input: { supplierId: string; vendorName?: string | null }): boolean {
+  return input.supplierId.trim() === '' && Boolean(input.vendorName?.trim());
 }
 
 export interface AfterSupplierCreatedPlan {
@@ -8,14 +13,19 @@ export interface AfterSupplierCreatedPlan {
   enablePreset: boolean;
 }
 
-/** Called ONLY after the supplier was created and selected. Never enables the preset twice (that would overwrite the undo baseline). */
-export function planAfterSupplierCreated(input: { newSupplier: boolean }): AfterSupplierCreatedPlan {
-  return { enablePreset: !input.newSupplier };
+/** Called ONLY after the supplier was created and selected. Always enable the unmatched-line preset. */
+export function planAfterSupplierCreated(_input: { newSupplier: boolean }): AfterSupplierCreatedPlan {
+  return { enablePreset: true };
 }
 
-/** Helper line under the checkbox while the preset is on; null otherwise. */
-export function newSupplierOnNote(input: { newSupplier: boolean }): string | null {
-  return input.newSupplier
-    ? 'New supplier is on. Lines that are not in the catalog are set up as new products. Untick New supplier to undo.'
-    : null;
+/** Quiet confirmation after the printed vendor was added. */
+export function newSupplierOnNote(input: { newSupplier: boolean; vendorName?: string | null }): string | null {
+  if (!input.newSupplier) return null;
+  const name = input.vendorName?.trim();
+  return name ? `Added ${name}` : 'Added supplier';
+}
+
+export function addedSupplierPill(vendorName: string | null | undefined): string | null {
+  const name = vendorName?.trim();
+  return name ? `✓ Added ${name}` : null;
 }

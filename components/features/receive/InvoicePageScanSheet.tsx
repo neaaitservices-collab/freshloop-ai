@@ -58,11 +58,22 @@ import { receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepart
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import {
   applyNewSupplierPreset,
-  suggestNewSupplier,
   type NewSupplierMatchCheck,
   type NewSupplierPresetLine,
 } from '@/lib/domains/receiving/newSupplierLines';
-import { newSupplierOnNote, planAfterSupplierCreated, showNewSupplierToggle } from '@/lib/domains/receiving/oneStepNewSupplier';
+import {
+  addedSupplierPill,
+  planAfterSupplierCreated,
+  showNewSupplierBanner,
+} from '@/lib/domains/receiving/oneStepNewSupplier';
+import {
+  NEW_ITEM_PACK_UNITS,
+  newItemMarginHint,
+  newItemMissingFields,
+  packUnitChoiceFromMeasure,
+  reviewBlockedStatus,
+  reviewReadyStatus,
+} from '@/lib/domains/receiving/invoiceNewItemFields';
 import { useReceivingUnitPickerOptions } from '@/components/hooks/useReceivingUnitPickerOptions';
 import {
   isInvoiceLevelBlocker,
@@ -129,6 +140,9 @@ interface ReviewLine {
   requiresApproval?: boolean;
   fuzzyAmbiguous?: boolean;
   createNew?: boolean;
+  retailPrice?: number;
+  packUnit?: string;
+  shelfLifeDays?: number;
   /** Unit cost was $0 or less while the printed total was above zero. */
   suspectedPrice?: boolean;
   printedTotal?: number;
@@ -251,6 +265,7 @@ export function InvoicePageScanSheet({
   const [creditPendingId, setCreditPendingId] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState(false);
+  const [addedSupplierName, setAddedSupplierName] = useState('');
   const [supplierBaseline, setSupplierBaseline] = useState<{
     lines: ReviewLine[];
     edits: Record<number, InvoiceMatchChoice>;
@@ -285,6 +300,7 @@ export function InvoicePageScanSheet({
     setPriceJumpByReviewIndex({});
     setAboveListAlerts([]);
     setNewSupplier(false);
+    setAddedSupplierName('');
     setSupplierBaseline(null);
     setMatchCheck({});
     setSheet(null);
@@ -302,6 +318,8 @@ export function InvoicePageScanSheet({
     clientScanId.current = resume.pageScan.clientScanId ?? '';
     const next = viewFromRestored(resume);
     rememberView(next);
+    setLineEdits(seedCreateNewEdits(next.lines));
+    if (next.lines.some((line) => line.createNew === true)) setNewSupplier(true);
     const seeded = prefilledInvoiceDate(next.invoiceDate);
     setDateDraft(seeded.dateDraft);
     setDateConfirmed(seeded.dateConfirmed);
@@ -345,6 +363,7 @@ export function InvoicePageScanSheet({
         next[index] = {
           ...next[index],
           createNew: line.create_new === true,
+          remember: line.create_new === true ? true : next[index]?.remember,
           ...(line.create_new === true ? { productPicked: false, productId: undefined } : {}),
         };
       });
@@ -391,6 +410,9 @@ export function InvoicePageScanSheet({
     if (status === 'strong' || status === 'failed') {
       const source = baseline?.lines[index] ?? currentView.lines[index];
       if (!source) return;
+      const keepCreateNew =
+        currentView.lines[index]?.createNew === true || source.createNew === true;
+      if (keepCreateNew) return;
       rememberView({
         ...currentView,
         lines: currentView.lines.map((row, rowIndex) => (rowIndex === index ? source : row)),
@@ -421,7 +443,7 @@ export function InvoicePageScanSheet({
     });
     setLineEdits((edits) => ({
       ...edits,
-      [index]: { ...edits[index], createNew: true, productPicked: false, productId: undefined },
+      [index]: { ...edits[index], createNew: true, remember: true, productPicked: false, productId: undefined },
     }));
   };
 
@@ -442,6 +464,7 @@ export function InvoicePageScanSheet({
         setView(next);
         if (next.status === 'ready') {
           setDateDraft((current) => current || next.invoiceDate);
+          setLineEdits((current) => (Object.keys(current).length > 0 ? current : seedCreateNewEdits(next.lines)));
           setStep('review');
         }
       } catch {
@@ -507,7 +530,7 @@ export function InvoicePageScanSheet({
     const next = viewFromPost(json);
     if (!next) return;
     rememberView(next);
-    setLineEdits({});
+    setLineEdits(seedCreateNewEdits(next.lines));
     setDockCredit({});
     setLineFilter(null);
     setPriceJumpByReviewIndex({});
@@ -907,10 +930,44 @@ export function InvoicePageScanSheet({
         setError(json.error || 'Could not add that supplier.');
         return;
       }
-      setSupplierId(json.supplier.id);
-      onSupplierCreated?.(json.supplier);
+      const createdSupplier = json.supplier;
+      setSupplierId(createdSupplier.id);
+      setAddedSupplierName(createdSupplier.name);
+      onSupplierCreated?.(createdSupplier);
       if (planAfterSupplierCreated({ newSupplier }).enablePreset) {
-        setNewSupplierMode(true, json.supplier.name);
+        setNewSupplierMode(true, createdSupplier.name);
+        setLineFilter('all');
+        const current = viewRef.current;
+        if (current?.draftId) {
+          const preset = applyNewSupplierPreset(
+            current.lines.map((line) => reviewToPreset(line, createdSupplier.name)),
+            current.lines.map((_, index) => matchCheck[index] ?? 'pending'),
+            true
+          );
+          const lines = preset.flatMap((line, index) => {
+            if (line.create_new !== true) return [];
+            return [
+              {
+                index,
+                line_name: line.line_name ?? line.name ?? current.lines[index]?.name,
+                create_new: true as const,
+                remember: true,
+                ...(typeof line.unit_cost === 'number' ? { unit_cost: line.unit_cost } : {}),
+                ...(typeof line.case_pack_size === 'number' && line.case_pack_size > 0
+                  ? { case_pack_size: line.case_pack_size }
+                  : {}),
+                ...(line.department ? { department: line.department } : {}),
+              },
+            ];
+          });
+          if (lines.length > 0) {
+            await postResolveDraft({
+              resolveDraft: true,
+              draftId: current.draftId,
+              resolutions: { lines },
+            });
+          }
+        }
       }
     } catch {
       setError('Could not add that supplier. Check the connection and try again.');
@@ -1091,17 +1148,30 @@ export function InvoicePageScanSheet({
       const pill = receiveLinePill(facts);
       const productId = String(choice?.productId ?? line.productId ?? '');
       const unitCost = choice?.unitCost ?? line.unitCost ?? 0;
+      const credited = effectiveDockCredit(line, dockCredit, index);
+      const missingNewItem = newItemMissingFields(
+        {
+          name: line.name,
+          department: line.department,
+          departmentAssumed: line.departmentAssumed,
+          unitCost,
+          createNew: choice?.createNew === true || line.createNew === true,
+          credited,
+          notStocked: choice?.notStocked === true,
+        },
+        knownDepartmentCodes
+      );
       return {
         needsCatalog:
           lineStillNeedsCatalog(line, choice) ||
-          pill === 'Pick catalog item' ||
+          pill === 'Check match' ||
           pill.startsWith('Check') ||
           pill === 'Name not read' ||
-          pill === 'Pick department',
+          missingNewItem.length > 0,
         requiresApproval: line.requiresApproval === true,
         priceJump: priceJumpByReviewIndex[index] != null,
         abovePriceList: aboveListAlerts.some((alert) => alert.productId === productId),
-        dockCredit: effectiveDockCredit(line, dockCredit, index),
+        dockCredit: false,
         zeroMisreadNeedsPrice:
           line.suspectedPrice === true &&
           choice?.notStocked !== true &&
@@ -1122,6 +1192,24 @@ export function InvoicePageScanSheet({
   const visibleLineIndexSet = new Set(previewLineIndexes);
   const priceBlocked =
     view?.lines.some((line, index) => isZeroCostMisread(factsForLine(line, lineEdits[index]))) ?? false;
+  const newItemBlocked =
+    view?.lines.some((line, index) => {
+      const credited = effectiveDockCredit(line, dockCredit, index);
+      return (
+        newItemMissingFields(
+          {
+            name: line.name,
+            department: line.department,
+            departmentAssumed: line.departmentAssumed,
+            unitCost: lineEdits[index]?.unitCost ?? line.unitCost,
+            createNew: lineEdits[index]?.createNew === true || line.createNew === true,
+            credited,
+            notStocked: lineEdits[index]?.notStocked === true,
+          },
+          knownDepartmentCodes
+        ).length > 0
+      );
+    }) ?? false;
   const auditNote = priceOverrideAuditNote.trim();
   const auditNoteReady = auditNote.length >= 3 && auditNote.length <= 500;
   const confirmBlocked =
@@ -1129,7 +1217,8 @@ export function InvoicePageScanSheet({
     (showOverride && signoff && !managerApproved) ||
     (signoff && manager && !auditNoteReady) ||
     unresolvedCatalog ||
-    priceBlocked;
+    priceBlocked ||
+    newItemBlocked;
   const reviewWarnings = (view?.reviewFlags ?? []).filter(
     (flag) => flag.trim().length > 0 && !shownBlockers.includes(flag)
   );
@@ -1368,35 +1457,20 @@ export function InvoicePageScanSheet({
                 </div>
               ) : null}
               <SupplierSelect suppliers={suppliers} value={supplierId} onChange={setSupplierId} label="Supplier" />
-              {showNewSupplierToggle({ supplierId, newSupplier }) ? (
-                <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-slate-100">
-                  <input
-                    type="checkbox"
-                    checked={newSupplier}
-                    onChange={(event) => setNewSupplierMode(event.target.checked)}
-                  />
-                  New supplier
-                </label>
-              ) : null}
-              {newSupplierOnNote({ newSupplier }) ? (
-                <p className="text-xs font-semibold text-emerald-200">{newSupplierOnNote({ newSupplier })}</p>
-              ) : null}
-              {suggestNewSupplier({
-                vendorName: view.vendorName,
-                supplierKnown: Boolean(supplierId),
-              }).suggestToggle && !newSupplier ? (
-                <p className="text-xs font-semibold text-amber-200">
-                  This vendor is not a saved supplier yet. New supplier only suggests the toggle. Turn it on to
-                  prefill unmatched lines.
+              {addedSupplierName && supplierId ? (
+                <p className="inline-flex min-h-11 items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-200">
+                  {addedSupplierPill(addedSupplierName)}
                 </p>
               ) : null}
-              <OcrSupplierCreateButton
-                vendorName={view.vendorName}
-                suppliers={suppliers}
-                creating={creatingSupplier}
-                disabled={working}
-                onCreate={() => void addPrintedSupplier()}
-              />
+              {showNewSupplierBanner({ supplierId, vendorName: view.vendorName }) ? (
+                <OcrSupplierCreateButton
+                  vendorName={view.vendorName}
+                  suppliers={suppliers}
+                  creating={creatingSupplier}
+                  disabled={working}
+                  onCreate={() => void addPrintedSupplier()}
+                />
+              ) : null}
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Invoice # · date</p>
                 <p className="mt-1 font-mono text-sm tabular-nums text-slate-100">
@@ -1578,7 +1652,11 @@ export function InvoicePageScanSheet({
                           supplierSaved={Boolean(supplierId)}
                           pickerOpen={sheet?.index === index}
                           remember={choice?.remember !== false}
-                          createNew={choice?.createNew === true}
+                          createNew={
+                            choice?.productPicked !== true &&
+                            (choice?.createNew === true ||
+                              (choice?.createNew !== false && line.createNew === true))
+                          }
                           showRemember={false}
                           presentation="sheet"
                           pill={pill}
@@ -1620,7 +1698,7 @@ export function InvoicePageScanSheet({
                               ...current,
                               [index]: {
                                 productPicked: false,
-                                remember: false,
+                                remember: true,
                                 unlink: current[index]?.unlink === true,
                                 createNew: true,
                                 pickerOpen: false,
@@ -1657,7 +1735,7 @@ export function InvoicePageScanSheet({
                               [index]: { ...(current[index] ?? {}), remember: value },
                             }))
                           }
-                          watchCatalog={newSupplier}
+                          watchCatalog={choice?.createNew === true || line.createNew === true}
                           onMatchCheck={(status) => noteMatchCheck(index, status)}
                           lineQuantityUnit={choice?.lineQuantityUnit ?? line.unit}
                           lineQuantityUnitLowConfidence={
@@ -1773,7 +1851,9 @@ export function InvoicePageScanSheet({
                             ) : null}
                           </div>
                         ) : null}
-                        {newSupplier && choice?.createNew === true && choice?.notStocked !== true ? (
+                        {(choice?.createNew === true || line.createNew === true) &&
+                        choice?.notStocked !== true &&
+                        !credited ? (
                           <NewSupplierLineFields
                             line={line}
                             onChange={(next) => {
@@ -1785,6 +1865,19 @@ export function InvoicePageScanSheet({
                                     }
                                   : view
                               );
+                              setLineEdits((current) => ({
+                                ...current,
+                                [index]: {
+                                  ...(current[index] ?? {}),
+                                  createNew: true,
+                                  remember: current[index]?.remember !== false,
+                                  retailPrice: next.retailPrice,
+                                  packUnit: next.packUnit,
+                                  shelfLifeDays: next.shelfLifeDays,
+                                  department: next.department,
+                                  unitCost: next.unitCost,
+                                },
+                              }));
                             }}
                           />
                         ) : null}
@@ -1889,16 +1982,32 @@ export function InvoicePageScanSheet({
             </label>
           ) : null}
           {step === 'review' ? (
-            priceBlocked ? (
-              <p className="mb-2 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
-                Enter a unit price on each Check line. A manager can mark a line not stocked with a reason.
+            confirmBlocked || !supplierId ? (
+              <button
+                type="button"
+                className="mb-2 min-h-11 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs font-semibold text-amber-100"
+                onClick={() => {
+                  setLineFilter('attention');
+                  const first = attentionIndexes[0];
+                  if (first !== undefined) lineRefs.current.get(first)?.scrollIntoView({ block: 'center' });
+                }}
+              >
+                {reviewBlockedStatus(
+                  [
+                    !supplierId ? 'Add or select a supplier to confirm' : '',
+                    priceBlocked ? 'Enter a unit price on each Check line' : '',
+                    unresolvedCatalog ? '1 Check line' : '',
+                    attentionCount > 0 && !unresolvedCatalog && !priceBlocked
+                      ? `${attentionCount} line${attentionCount === 1 ? '' : 's'} still need attention`
+                      : '',
+                  ].filter(Boolean)
+                )}
+              </button>
+            ) : (
+              <p className="mb-2 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100">
+                {reviewReadyStatus(reviewCounts(view?.lines.map((line, index) => factsForLine(line, lineEdits[index])) ?? []))}
               </p>
-            ) : unresolvedCatalog ? (
-              <p className="mb-2 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
-                Some lines are not matched to the catalog. Search for an existing product or choose Create new item
-                on each line before confirming.
-              </p>
-            ) : null
+            )
           ) : null}
           {(step === 'review' || step === 'scanning') &&
           view?.draftId &&
@@ -2101,7 +2210,10 @@ function flag(value: unknown): boolean {
 }
 
 function factsForLine(line: ReviewLine, choice: InvoiceMatchChoice | undefined): ReceiveLineFacts {
-  const createNew = choice?.createNew === true && choice?.notStocked !== true;
+  const createNew =
+    choice?.notStocked !== true &&
+    choice?.productPicked !== true &&
+    (choice?.createNew === true || (choice?.createNew !== false && line.createNew === true));
   const picked = choice?.productPicked === true && Boolean(choice.productId?.trim());
   const productId = createNew ? '' : picked ? choice?.productId : line.productId;
   const unitCost = typeof choice?.unitCost === 'number' ? choice.unitCost : line.unitCost;
@@ -2150,7 +2262,7 @@ function ReviewSummary({
   const checkLabel = `Check ${counts.check}`;
   return (
     <p className="rounded-full border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-100">
-      {`Matched ${counts.matched} · New ${counts.created} · `}
+      {`Matched ${counts.matched} · `}
       {counts.check > 0 && firstCheck !== undefined ? (
         <button type="button" className="min-h-11 font-semibold underline" onClick={() => onOpenCheck(firstCheck)}>
           {checkLabel}
@@ -2158,6 +2270,7 @@ function ReviewSummary({
       ) : (
         checkLabel
       )}
+      {` · New ${counts.created}`}
       {counts.notStocked > 0 ? ` · Not stocked ${counts.notStocked}` : ''}
     </p>
   );
@@ -2189,7 +2302,26 @@ function presetToReview(line: ReviewLine, preset: NewSupplierPresetLine): Review
     departmentAssumed: preset.department_assumed === true,
     createNew: preset.create_new === true,
     productId: preset.create_new === true ? null : line.productId,
+    packUnit: line.packUnit ?? packUnitChoiceFromMeasure(line.unit),
   };
+}
+
+function seedCreateNewEdits(lines: ReviewLine[]): Record<number, InvoiceMatchChoice> {
+  const edits: Record<number, InvoiceMatchChoice> = {};
+  lines.forEach((line, index) => {
+    if (line.createNew !== true) return;
+    edits[index] = {
+      createNew: true,
+      remember: true,
+      productPicked: false,
+      retailPrice: line.retailPrice,
+      packUnit: line.packUnit,
+      shelfLifeDays: line.shelfLifeDays,
+      department: line.department,
+      unitCost: line.unitCost,
+    };
+  });
+  return edits;
 }
 
 function newSupplierLineResolutions(
@@ -2201,18 +2333,22 @@ function newSupplierLineResolutions(
     const choice = edits[index];
     if (choice?.notStocked === true) return [];
     if (isNonStockCreditLine(factsForLine(line, choice))) return [];
-    if (choice?.createNew !== true) return [];
+    if (choice?.createNew !== true && line.createNew !== true) return [];
     const department = receivingDepartmentCode(line.department, knownDepartmentCodes);
     return [
       {
         index,
         line_name: line.name,
         create_new: true as const,
+        remember: choice?.remember !== false,
         ...(department && line.departmentAssumed !== true ? { department } : {}),
         ...(typeof line.unitCost === 'number' ? { unit_cost: line.unitCost } : {}),
         ...(typeof line.casePackSize === 'number' && line.casePackSize > 0
           ? { case_pack_size: line.casePackSize }
           : {}),
+        ...(typeof line.retailPrice === 'number' ? { retail_price: line.retailPrice } : {}),
+        ...(line.packUnit?.trim() ? { pack_unit: line.packUnit.trim() } : {}),
+        ...(typeof line.shelfLifeDays === 'number' ? { shelf_life_days: line.shelfLifeDays } : {}),
       },
     ];
   });
@@ -2265,10 +2401,13 @@ function NewSupplierLineFields({
     () => new Set(departmentOptions.map((row) => row.code)),
     [departmentOptions]
   );
+  const [shelfLifeOpen, setShelfLifeOpen] = useState(typeof line.shelfLifeDays === 'number');
+  const marginHint = newItemMarginHint(line.unitCost);
+  const packUnit = packUnitChoiceFromMeasure(line.packUnit ?? line.unit);
   return (
-    <div className="mt-2 grid grid-cols-2 gap-2">
-      <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-        Name
+    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 sm:col-span-3">
+        Item name
         <input
           value={line.name}
           onChange={(event) => onChange({ ...line, name: event.target.value })}
@@ -2276,33 +2415,9 @@ function NewSupplierLineFields({
         />
       </label>
       <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-        Pack
-        <input
-          inputMode="decimal"
-          value={line.casePackSize ?? ''}
-          onChange={(event) => {
-            const pack = Number(event.target.value);
-            onChange({ ...line, casePackSize: Number.isFinite(pack) && pack > 0 ? pack : undefined });
-          }}
-          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
-        />
-      </label>
-      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-        Unit cost
-        <input
-          inputMode="decimal"
-          value={line.unitCost ?? ''}
-          onChange={(event) => {
-            const cost = Number(event.target.value);
-            onChange({ ...line, unitCost: Number.isFinite(cost) && cost >= 0 ? cost : undefined });
-          }}
-          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
-        />
-      </label>
-      <label className="col-span-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
         Department
         <select
-          value={line.departmentAssumed ? '' : (line.department ?? '')}
+          value={line.department ?? ''}
           onChange={(event) => {
             const department = receivingDepartmentCode(event.target.value, knownDepartmentCodes);
             onChange({
@@ -2321,6 +2436,90 @@ function NewSupplierLineFields({
           ))}
         </select>
       </label>
+      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Shelf price
+        <input
+          inputMode="decimal"
+          value={line.retailPrice ?? ''}
+          onChange={(event) => {
+            const price = Number(event.target.value);
+            onChange({
+              ...line,
+              retailPrice: Number.isFinite(price) && price >= 0 ? price : undefined,
+            });
+          }}
+          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+        />
+        {marginHint ? (
+          <span className="mt-1 block font-normal normal-case tracking-normal text-slate-500">{marginHint}</span>
+        ) : null}
+      </label>
+      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Pack size & unit
+        <span className="mt-1 flex gap-2">
+          <input
+            inputMode="decimal"
+            value={line.casePackSize ?? ''}
+            onChange={(event) => {
+              const pack = Number(event.target.value);
+              onChange({ ...line, casePackSize: Number.isFinite(pack) && pack > 0 ? pack : undefined });
+            }}
+            className="min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+          />
+          <select
+            value={packUnit}
+            onChange={(event) => onChange({ ...line, packUnit: event.target.value })}
+            className="min-h-11 w-[4.5rem] shrink-0 rounded-xl border border-slate-700 bg-slate-950 px-2 text-sm font-semibold normal-case tracking-normal text-slate-100"
+          >
+            {NEW_ITEM_PACK_UNITS.map((unit) => (
+              <option key={unit} value={unit}>
+                {unit}
+              </option>
+            ))}
+          </select>
+        </span>
+      </label>
+      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Unit cost
+        <input
+          inputMode="decimal"
+          value={line.unitCost ?? ''}
+          onChange={(event) => {
+            const cost = Number(event.target.value);
+            onChange({ ...line, unitCost: Number.isFinite(cost) && cost >= 0 ? cost : undefined });
+          }}
+          className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+        />
+      </label>
+      <div className="col-span-2 flex flex-wrap items-center gap-3 sm:col-span-3">
+        {shelfLifeOpen ? (
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Shelf life (days)
+            <input
+              inputMode="numeric"
+              value={line.shelfLifeDays ?? ''}
+              onChange={(event) => {
+                const days = Number(event.target.value);
+                onChange({
+                  ...line,
+                  shelfLifeDays:
+                    Number.isInteger(days) && days >= 1 && days <= 365 ? days : undefined,
+                });
+              }}
+              className="mt-1 min-h-11 w-28 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-semibold normal-case tracking-normal text-slate-100"
+            />
+          </label>
+        ) : (
+          <button
+            type="button"
+            className="min-h-11 text-xs font-semibold text-slate-300"
+            onClick={() => setShelfLifeOpen(true)}
+          >
+            + Add shelf life (days)
+          </button>
+        )}
+        <p className="text-xs font-semibold text-emerald-200">✓ Saves supplier alias</p>
+      </div>
     </div>
   );
 }
@@ -2388,6 +2587,13 @@ function asLines(value: unknown): ReviewLine[] {
         requiresApproval: flag(line.requires_approval),
         fuzzyAmbiguous: flag(line.fuzzyAmbiguous),
         createNew: flag(line.createNew),
+        ...(typeof line.retailPrice === 'number' ? { retailPrice: line.retailPrice } : {}),
+        ...(typeof line.packUnit === 'string' && line.packUnit.trim()
+          ? { packUnit: line.packUnit.trim() }
+          : typeof line.subUnit === 'string'
+            ? { packUnit: packUnitChoiceFromMeasure(line.subUnit) }
+            : {}),
+        ...(typeof line.shelfLifeDays === 'number' ? { shelfLifeDays: line.shelfLifeDays } : {}),
         ...(line.not_received === true ? { not_received: true } : {}),
         printedTotal: typeof line.printedTotal === 'number' ? line.printedTotal : undefined,
         suspectedPrice: isZeroCostMisread({

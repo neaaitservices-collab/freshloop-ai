@@ -110,7 +110,7 @@ export function matchSupplierByName(
 export function addOcrSupplierLabel(ocrName: string): string | null {
   const name = printedSupplierName(ocrName);
   if (!name) return null;
-  return `Add "${name}" as new supplier`;
+  return `Add "${name}" as supplier`;
 }
 
 /**

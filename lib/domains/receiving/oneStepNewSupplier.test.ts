@@ -3,33 +3,41 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { applyNewSupplierPreset } from '@/lib/domains/receiving/newSupplierLines';
 import {
+  addedSupplierPill,
   newSupplierOnNote,
   planAfterSupplierCreated,
+  showNewSupplierBanner,
   showNewSupplierToggle,
 } from '@/lib/domains/receiving/oneStepNewSupplier';
 
 test('showNewSupplierToggle: no supplier selected shows the checkbox', () => {
-  assert.equal(showNewSupplierToggle({ supplierId: '', newSupplier: false }), true);
-  assert.equal(showNewSupplierToggle({ supplierId: '   ', newSupplier: false }), true);
+  assert.equal(showNewSupplierToggle({ supplierId: '', newSupplier: false }), false);
+  assert.equal(showNewSupplierToggle({ supplierId: '   ', newSupplier: false }), false);
 });
 
 test('showNewSupplierToggle: saved supplier hides checkbox unless preset is on', () => {
   assert.equal(showNewSupplierToggle({ supplierId: 'sup_1', newSupplier: false }), false);
-  assert.equal(showNewSupplierToggle({ supplierId: 'sup_1', newSupplier: true }), true);
-  assert.equal(showNewSupplierToggle({ supplierId: '', newSupplier: true }), true);
+  assert.equal(showNewSupplierToggle({ supplierId: 'sup_1', newSupplier: true }), false);
+  assert.equal(showNewSupplierToggle({ supplierId: '', newSupplier: true }), false);
+});
+
+test('showNewSupplierBanner is only for an unrecognized vendor with no supplier selected', () => {
+  assert.equal(showNewSupplierBanner({ supplierId: '', vendorName: 'GSSBABABA' }), true);
+  assert.equal(showNewSupplierBanner({ supplierId: 'sup_1', vendorName: 'GSSBABABA' }), false);
+  assert.equal(showNewSupplierBanner({ supplierId: '', vendorName: '   ' }), false);
 });
 
 test('planAfterSupplierCreated enables preset only when not already on', () => {
   assert.deepEqual(planAfterSupplierCreated({ newSupplier: false }), { enablePreset: true });
-  assert.deepEqual(planAfterSupplierCreated({ newSupplier: true }), { enablePreset: false });
+  assert.deepEqual(planAfterSupplierCreated({ newSupplier: true }), { enablePreset: true });
 });
 
 test('newSupplierOnNote is null when off and explains undo when on', () => {
   assert.equal(newSupplierOnNote({ newSupplier: false }), null);
-  const on = newSupplierOnNote({ newSupplier: true });
+  const on = newSupplierOnNote({ newSupplier: true, vendorName: 'GSSBABABA' });
   assert.ok(on);
-  assert.match(on, /New supplier is on/);
-  assert.match(on, /Untick New supplier to undo/);
+  assert.match(on, /Added GSSBABABA/);
+  assert.equal(addedSupplierPill('GSSBABABA'), '✓ Added GSSBABABA');
 });
 
 test('one-step preset keeps strong catalog hits and only unmatched lines become create-new', () => {
@@ -55,13 +63,13 @@ test('InvoicePageScanSheet wires addPrintedSupplier to planAfterSupplierCreated 
   const end = sheet.indexOf('const movePage');
   assert.ok(start >= 0 && end > start);
   const block = sheet.slice(start, end);
-  assert.match(block, /setSupplierId\(json\.supplier\.id\)/);
-  assert.match(block, /onSupplierCreated\?\.\(json\.supplier\)/);
+  assert.match(block, /setSupplierId\(createdSupplier\.id\)/);
+  assert.match(block, /onSupplierCreated\?\.\(createdSupplier\)/);
   assert.match(block, /planAfterSupplierCreated\(\{ newSupplier \}\)/);
-  assert.match(block, /setNewSupplierMode\(true, json\.supplier\.name\)/);
+  assert.match(block, /setNewSupplierMode\(true, createdSupplier\.name\)/);
   const errorReturn = block.indexOf('Could not add that supplier.');
-  const setId = block.indexOf('setSupplierId(json.supplier.id)');
-  const setMode = block.indexOf('setNewSupplierMode(true, json.supplier.name)');
+  const setId = block.indexOf('setSupplierId(createdSupplier.id)');
+  const setMode = block.indexOf('setNewSupplierMode(true, createdSupplier.name)');
   assert.ok(errorReturn >= 0 && errorReturn < setId && setId < setMode);
   const modeCount = sheet.match(/setNewSupplierMode\(true/g)?.length ?? 0;
   assert.equal(modeCount, 1);
@@ -69,10 +77,11 @@ test('InvoicePageScanSheet wires addPrintedSupplier to planAfterSupplierCreated 
 
 test('InvoicePageScanSheet JSX orders SupplierSelect, toggle, and create button', () => {
   const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
-  assert.match(sheet, /showNewSupplierToggle\(\{ supplierId, newSupplier \}\)/);
-  assert.match(sheet, /newSupplierOnNote\(\{ newSupplier \}\)/);
+  assert.match(sheet, /showNewSupplierBanner\(\{ supplierId, vendorName: view\.vendorName \}\)/);
+  assert.match(sheet, /addedSupplierPill\(addedSupplierName\)/);
+  assert.doesNotMatch(sheet, /New supplier only suggests the toggle/);
   const supplierAt = sheet.indexOf('<SupplierSelect');
-  const toggleAt = sheet.indexOf('showNewSupplierToggle({ supplierId, newSupplier })');
+  const bannerAt = sheet.indexOf('showNewSupplierBanner({ supplierId, vendorName: view.vendorName })');
   const createAt = sheet.indexOf('<OcrSupplierCreateButton');
-  assert.ok(supplierAt >= 0 && toggleAt > supplierAt && createAt > toggleAt);
+  assert.ok(supplierAt >= 0 && bannerAt > supplierAt && createAt > bannerAt);
 });

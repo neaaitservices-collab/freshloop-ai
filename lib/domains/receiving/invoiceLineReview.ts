@@ -197,7 +197,7 @@ export function receiveLinePill(line: ReceiveLineFacts): string {
   if (line.costUnreadable === true) return 'Check: price not read';
   if (isZeroCostMisread(line)) return 'Check';
   if (line.fuzzyAmbiguous === true && line.matchSource !== 'code' && line.matchSource !== 'learned_name') {
-    return 'Check: pick one';
+    return 'Check match';
   }
   if (nameWasNotRead(line)) return 'Name not read';
   if (line.requiresApproval === true) return 'Price jump';
@@ -210,8 +210,8 @@ export function receiveLinePill(line: ReceiveLineFacts): string {
   }
   if (line.matchSource === 'learned_name' && matched(line)) return 'Matched by saved name';
   if (matched(line)) return 'Matched';
-  if (line.createNew === true) return 'Will create new SKU';
-  return 'Pick catalog item';
+  if (line.createNew === true) return 'New item';
+  return 'Check match';
 }
 
 export type ReviewBucket = 'matched' | 'new' | 'check' | 'not_stocked';
@@ -250,7 +250,7 @@ export function reviewChipLabel(counts: {
   check: number;
   notStocked?: number;
 }): string {
-  const base = `Matched ${counts.matched} · New ${counts.created} · Check ${counts.check}`;
+  const base = `Matched ${counts.matched} · Check ${counts.check} · New ${counts.created}`;
   return counts.notStocked ? `${base} · Not stocked ${counts.notStocked}` : base;
 }
 

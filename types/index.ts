@@ -73,6 +73,9 @@ export interface InvoiceLineItemExtract {
   /** Two fuzzy candidates were too close to auto-pick. */
   fuzzyAmbiguous?: boolean;
   createNew?: boolean;
+  retailPrice?: number;
+  packUnit?: string;
+  shelfLifeDays?: number;
   /** Server delivery UUID. The receiving board posts this id and does not mint another. */
   deliveryId?: string;
   /** Page number on a multi-page invoice. */

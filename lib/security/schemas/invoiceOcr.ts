@@ -30,6 +30,9 @@ export const invoiceOcrResolutionsSchema = z
             remember: z.boolean().optional(),
             unlink: z.boolean().optional(),
             create_new: z.boolean().optional(),
+            retail_price: z.number().finite().nonnegative().max(1_000_000).optional(),
+            pack_unit: z.string().trim().min(1).max(16).optional(),
+            shelf_life_days: z.number().int().min(1).max(365).optional(),
             /** Manager-only. A clerk who sends this is rejected with 409, not a schema error. */
             not_stocked: z.boolean().optional(),
             not_stocked_reason: z.string().trim().max(500).optional(),

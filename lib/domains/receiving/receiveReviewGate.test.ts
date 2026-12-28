@@ -171,7 +171,7 @@ test('an unmatched printed vendor renders the new-supplier button', () => {
       onCreate: () => {},
     })
   );
-  assert.match(unmatched, /Add (&quot;|")Northwind Baking(&quot;|") as new supplier/);
+  assert.match(unmatched, /Add (&quot;|")Northwind Baking(&quot;|") as supplier/);
   assert.equal(unmatched.includes('<button'), true);
   assert.equal(/\bkitchen\b/i.test(unmatched), false);
 
@@ -219,8 +219,8 @@ test('the receive sheet wires the override checkbox and the new-supplier button'
   assert.match(sheet, /aria-label="Price override audit note"/);
   assert.match(sheet, /<OcrSupplierCreateButton/);
   assert.match(sheet, /JSON\.stringify\(\{ name: printedSupplierName\(view\.vendorName\) \}\)/);
-  assert.match(sheet, /setSupplierId\(json\.supplier\.id\)/);
-  assert.match(sheet, /onSupplierCreated\?\.\(json\.supplier\)/);
+  assert.match(sheet, /setSupplierId\(createdSupplier\.id\)/);
+  assert.match(sheet, /onSupplierCreated\?\.\(createdSupplier\)/);
   assert.match(screen, /onSupplierCreated=\{rememberSupplier\}/);
   assert.equal(sheet.includes('kitchen'), false);
   assert.equal(screen.slice(screen.indexOf('function ReceiveScreen')).includes('kitchen'), false);

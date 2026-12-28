@@ -7,6 +7,7 @@ import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryId
 import { inferLineDepartment } from '@/lib/domains/inventory/receivingDepartment';
 import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
+import { packMeasureUnitFromChoice } from '@/lib/domains/receiving/invoiceNewItemFields';
 import {
   loadDepartmentWriteRefs,
   planDepartmentWrite,
@@ -140,6 +141,9 @@ export interface OcrCommitLine {
   line_name?: string;
   department?: string;
   case_pack_size?: number;
+  retail_price?: number;
+  pack_unit?: string;
+  shelf_life_days?: number;
   extraction_confidence?: number;
   match_confidence?: number;
   line_confidence?: number;
@@ -164,7 +168,7 @@ export interface OcrCommitLine {
   remember?: boolean;
   /** Delete this line's supplier link on save. */
   unlink_match?: boolean;
-  /** Post a new catalog product and do not save a link. */
+  /** Post a new catalog product. A remembered alias is saved after the SKU exists. */
   create_new?: boolean;
 }
 
@@ -283,6 +287,9 @@ export interface OcrDraftLine {
   line_name?: string;
   department?: string;
   case_pack_size?: number;
+  retail_price?: number;
+  pack_unit?: string;
+  shelf_life_days?: number;
   /** Set when a resolution changes the scanned pack or uses a split other than 1. */
   split_factor?: number;
   pack_needs_manager?: boolean;
@@ -403,6 +410,9 @@ function commitLineAsDraft(item: OcrCommitLine): OcrDraftLine {
     line_name: item.line_name,
     department: item.department,
     case_pack_size: item.case_pack_size,
+    retail_price: item.retail_price,
+    pack_unit: item.pack_unit,
+    shelf_life_days: item.shelf_life_days,
     line_confidence: item.line_confidence ?? 1,
     requires_approval: false,
     supplier_code: item.supplier_code,
@@ -441,6 +451,9 @@ async function reapplyCommitLines(items: OcrCommitLine[], supplierId: string): P
       remember: line.remember,
       unlink_match: line.unlink_match,
       create_new: line.create_new,
+      retail_price: line.retail_price,
+      pack_unit: line.pack_unit,
+      shelf_life_days: line.shelf_life_days,
     };
   });
 }
@@ -511,6 +524,28 @@ function newCatalogPack(line: OcrCommitLine): number {
   return line.case_pack_size && line.case_pack_size > 0 ? line.case_pack_size : 1;
 }
 
+function newCatalogCreateFields(line: OcrCommitLine): {
+  retailUnit: string;
+  packMeasureUnit: string;
+  retailPrice?: number;
+  shelfLifeDays?: number;
+} {
+  const packMeasureUnit = packMeasureUnitFromChoice(line.pack_unit);
+  return {
+    retailUnit: packMeasureUnit,
+    packMeasureUnit,
+    ...(typeof line.retail_price === 'number' && Number.isFinite(line.retail_price) && line.retail_price >= 0
+      ? { retailPrice: line.retail_price }
+      : {}),
+    ...(typeof line.shelf_life_days === 'number' &&
+    Number.isInteger(line.shelf_life_days) &&
+    line.shelf_life_days >= 1 &&
+    line.shelf_life_days <= 365
+      ? { shelfLifeDays: line.shelf_life_days }
+      : {}),
+  };
+}
+
 function departmentForConfirmedNewItem(line: OcrCommitLine, supplierName: string): string | null {
   const name = commitLineItemName(line);
   if (line.department_assumed === true || !line.department) {
@@ -555,6 +590,7 @@ async function createConfirmedSkus(
     if (claimed.created) {
       const phantom = nameCatalog.findIndex((row) => row.id === claimed.id);
       if (phantom >= 0) nameCatalog.splice(phantom, 1);
+      const catalogFields = newCatalogCreateFields(line);
       const ensured = await findOrCreatePurchaseProduct(
         {
           itemName: name,
@@ -564,6 +600,10 @@ async function createConfirmedSkus(
           receivePackSize: pack,
           unitCost: line.unit_cost,
           catalogCreateNew: true,
+          retailUnit: catalogFields.retailUnit,
+          packMeasureUnit: catalogFields.packMeasureUnit,
+          ...(catalogFields.retailPrice !== undefined ? { retailPrice: catalogFields.retailPrice } : {}),
+          ...(catalogFields.shelfLifeDays !== undefined ? { shelfLifeDays: catalogFields.shelfLifeDays } : {}),
         },
         tx,
         nameCatalog
@@ -667,6 +707,7 @@ export async function bulkCreateConfirmedNewItems(
         if (claimed.created) {
           const phantom = nameCatalog.findIndex((row) => row.id === claimed.id);
           if (phantom >= 0) nameCatalog.splice(phantom, 1);
+          const catalogFields = newCatalogCreateFields(line);
           const ensured = await findOrCreatePurchaseProduct(
             {
               itemName: name,
@@ -676,6 +717,10 @@ export async function bulkCreateConfirmedNewItems(
               receivePackSize: pack,
               unitCost: line.unit_cost,
               catalogCreateNew: true,
+              retailUnit: catalogFields.retailUnit,
+              packMeasureUnit: catalogFields.packMeasureUnit,
+              ...(catalogFields.retailPrice !== undefined ? { retailPrice: catalogFields.retailPrice } : {}),
+              ...(catalogFields.shelfLifeDays !== undefined ? { shelfLifeDays: catalogFields.shelfLifeDays } : {}),
             },
             tx,
             nameCatalog
@@ -699,7 +744,8 @@ export async function bulkCreateConfirmedNewItems(
             caseCost: line.unit_cost,
             packSize: pack,
             splitFactor: 1,
-            retailPrice: 0,
+            retailPrice:
+              typeof line.retail_price === 'number' && line.retail_price > 0 ? line.retail_price : 0,
             staffId: input.staffId,
             supplier: supplierName,
             department,
@@ -896,7 +942,12 @@ export function partitionSupplierMatchCommitLines<T extends SupplierMatchCommitL
   const explicit: T[] = [];
   const implicitAutoLearn: T[] = [];
   for (const line of lines) {
-    if (line.unlink_match === true || line.remember === true || line.product_picked === true) {
+    if (
+      line.unlink_match === true ||
+      line.remember === true ||
+      line.product_picked === true ||
+      (line.create_new === true && line.remember !== false)
+    ) {
       explicit.push(line);
     } else {
       implicitAutoLearn.push(line);
@@ -1033,10 +1084,17 @@ export async function commitInvoiceOcrReceipts(input: {
         unitCost: item.unit_cost,
         quantityKind: item.quantity_kind === 'cases' ? 'cases' : 'units',
         casePackSize: creating ? newCatalogPack(item) : item.case_pack_size,
-        department: item.department_assumed ? undefined : item.department,
-        departmentAssumed: item.department_assumed === true,
+        department: item.department_assumed && creating !== true ? undefined : item.department,
+        departmentAssumed: creating === true ? false : item.department_assumed === true,
         supplierCode: item.supplier_code,
         catalogCreateNew: creating,
+        ...(creating
+          ? {
+              retailUnit: packMeasureUnitFromChoice(item.pack_unit),
+              currentRetailPrice:
+                typeof item.retail_price === 'number' && item.retail_price > 0 ? item.retail_price : 0,
+            }
+          : {}),
       },
       identity.deliveryId,
       supplierId

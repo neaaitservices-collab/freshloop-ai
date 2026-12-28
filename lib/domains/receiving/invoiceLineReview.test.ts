@@ -112,7 +112,7 @@ test('one pill, first reason wins, and raw codes stay off the line', () => {
   assert.equal(receiveLinePill({ ...base, costUnreadable: true }), 'Check: price not read');
   assert.equal(
     receiveLinePill({ productId: 'a', matchSource: 'name', fuzzyAmbiguous: true, name: 'Peppers' }),
-    'Check: pick one'
+    'Check match'
   );
   assert.equal(receiveLinePill({ ...base, nameUnreadable: true, requiresApproval: true }), 'Name not read');
   assert.equal(receiveLinePill({ ...base, requiresApproval: true, lineTotalMismatch: true }), 'Price jump');
@@ -125,10 +125,10 @@ test('one pill, first reason wins, and raw codes stay off the line', () => {
     'Matched by saved name'
   );
   assert.equal(receiveLinePill({ productId: 'lemons', matchSource: 'name', name: 'Lemons' }), 'Matched');
-  assert.equal(receiveLinePill({ name: 'Dragonfruit', supplierCode: 'ZZ9' } as ReceiveLineFacts), 'Pick catalog item');
+  assert.equal(receiveLinePill({ name: 'Dragonfruit', supplierCode: 'ZZ9' } as ReceiveLineFacts), 'Check match');
   assert.equal(
     receiveLinePill({ name: 'Dragonfruit', createNew: true } as ReceiveLineFacts),
-    'Will create new SKU'
+    'New item'
   );
   assert.equal(receiveLinePill({ name: 'Credit', quantity: 1, unitCost: -2 }), 'Not stocked');
   assert.equal(receiveLinePill({ name: 'Return', quantity: -1, unitCost: 4 }), 'Not stocked');
@@ -202,7 +202,7 @@ test('a 35-line Deodato invoice is only Matched or New item, and the chip adds u
   );
   for (const line of lines) {
     const pill = receiveLinePill(line.facts);
-    assert.ok(pill === 'Matched' || pill === 'Pick catalog item', pill);
+    assert.ok(pill === 'Matched' || pill === 'Check match', pill);
     assert.equal(lineNeedsCheck(line.facts), false);
   }
   const counts = reviewCounts(lines.map((line) => line.facts));
@@ -210,7 +210,7 @@ test('a 35-line Deodato invoice is only Matched or New item, and the chip adds u
   assert.equal(counts.check, 0);
   assert.equal(counts.matched, 3);
   assert.equal(counts.created, 32);
-  assert.equal(reviewChipLabel(counts), 'Matched 3 · New 32 · Check 0');
+  assert.equal(reviewChipLabel(counts), 'Matched 3 · Check 0 · New 32');
   assert.equal(isInvoiceLevelBlocker('Vendor name was not read.'), true);
   assert.equal(isInvoiceLevelBlocker('Line 4 is unresolved (quantity_unreadable).'), false);
 });

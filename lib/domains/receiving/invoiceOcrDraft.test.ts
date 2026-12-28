@@ -186,6 +186,42 @@ test('pack and cost edits apply only to a new item, and a zero cost is rejected'
   assert.equal(fresh.lines[0]?.unit_cost, 10);
 });
 
+test('a clerk can set department on a create-new line', () => {
+  const draft = draftFrom([
+    source({
+      product_id: '',
+      item_name: '2% Milk 4L',
+      department: 'PRODUCE',
+      department_assumed: true,
+      unit_cost: 24,
+    }),
+  ]);
+  const staff = applyOcrDraftResolutions(
+    draft,
+    {
+      lines: [
+        {
+          index: 0,
+          create_new: true,
+          department: 'DAIRY',
+          retail_price: 5.99,
+          pack_unit: 'EA',
+          shelf_life_days: 8,
+          remember: true,
+        },
+      ],
+    },
+    { actorIsManager: false, manualReviewOverride: false }
+  );
+  assert.equal(staff.lines[0]?.create_new, true);
+  assert.equal(staff.lines[0]?.department, 'DAIRY');
+  assert.equal(staff.lines[0]?.department_assumed, false);
+  assert.equal(staff.lines[0]?.retail_price, 5.99);
+  assert.equal(staff.lines[0]?.pack_unit, 'EA');
+  assert.equal(staff.lines[0]?.shelf_life_days, 8);
+  assert.equal(staff.lines[0]?.remember, true);
+});
+
 test('a clerk cannot clear an assumed department', () => {
   const draft = draftFrom([
     source({ product_id: 'cream', item_name: 'Cream', department: 'PRODUCE', department_assumed: true }),

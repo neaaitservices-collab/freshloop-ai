@@ -389,6 +389,30 @@ describe('security schemas', () => {
   it('requires an audit note only when the commit sends a price override', () => {
     const base = { confirmCommit: true as const, draftId: 'draft-1', supplierId: 'sup-1' };
     assert.equal(invoiceOcrCommitBodySchema.safeParse(base).success, true);
+    const withNewItem = invoiceOcrCommitBodySchema.safeParse({
+      ...base,
+      resolutions: {
+        lines: [
+          {
+            index: 0,
+            create_new: true,
+            remember: true,
+            department: 'DAIRY',
+            retail_price: 5.99,
+            pack_unit: 'EA',
+            shelf_life_days: 8,
+            case_pack_size: 4,
+            unit_cost: 24,
+          },
+        ],
+      },
+    });
+    assert.equal(withNewItem.success, true);
+    const unknownField = invoiceOcrCommitBodySchema.safeParse({
+      ...base,
+      resolutions: { lines: [{ index: 0, create_new: true, mystery: true }] },
+    });
+    assert.equal(unknownField.success, false);
     const missing = invoiceOcrCommitBodySchema.safeParse({ ...base, manualReviewOverride: true });
     assert.equal(missing.success, false);
     if (!missing.success) {

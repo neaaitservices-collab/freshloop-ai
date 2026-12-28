@@ -15,6 +15,7 @@ import {
   type OcrDraftPayload,
 } from '@/lib/domains/receiving/invoiceOcrCommit';
 import { INVOICE_PRODUCT_RESOLUTION_HINT } from '@/lib/domains/receiving/invoiceLineReview';
+import { packMeasureUnitFromChoice } from '@/lib/domains/receiving/invoiceNewItemFields';
 import { draftLinePostingCatalog } from '@/lib/domains/receiving/draftLineReceivingFields';
 import { postInvoiceReceiptBatch } from '@/lib/domains/receiving/invoiceReceiptBatch';
 import {
@@ -61,6 +62,9 @@ const receiveResolutionsSchema = z
             remember: z.boolean().optional(),
             unlink: z.boolean().optional(),
             create_new: z.boolean().optional(),
+            retail_price: z.number().finite().nonnegative().max(1_000_000).optional(),
+            pack_unit: z.string().trim().min(1).max(16).optional(),
+            shelf_life_days: z.number().int().min(1).max(365).optional(),
           })
           .strict()
       )
@@ -602,6 +606,9 @@ export async function receiveAcceptedInvoiceOcr(input: {
       remember: edit.remember,
       unlink: edit.unlink,
       create_new: edit.create_new,
+      retail_price: edit.retail_price,
+      pack_unit: edit.pack_unit,
+      shelf_life_days: edit.shelf_life_days,
     })),
   };
 
@@ -696,13 +703,24 @@ export async function receiveAcceptedInvoiceOcr(input: {
       packSize: posting.packSize,
       splitFactor,
       catalogCreateNew: posting.catalogCreateNew,
-      retailUnit: client.retailUnit as ReceivingLogPostInput['retailUnit'],
+      retailUnit: (line.create_new === true && line.pack_unit
+        ? packMeasureUnitFromChoice(line.pack_unit)
+        : client.retailUnit) as ReceivingLogPostInput['retailUnit'],
       marginMode: client.marginMode as ReceivingLogPostInput['marginMode'],
       customMarginPercent: client.customMarginPercent,
-      currentRetailPrice: client.currentRetailPrice,
+      currentRetailPrice:
+        line.create_new === true && typeof line.retail_price === 'number'
+          ? line.retail_price
+          : client.currentRetailPrice,
       caseRetailPrice: client.caseRetailPrice,
       supplierId: supplierId || client.supplierId,
-      ...(line.department_assumed ? { departmentAssumed: true } : line.department ? { department: line.department } : {}),
+      ...(line.create_new === true && line.department
+        ? { department: line.department }
+        : line.department_assumed
+          ? { departmentAssumed: true }
+          : line.department
+            ? { department: line.department }
+            : {}),
       ...(client.category ? { category: client.category } : {}),
       ...(client.screenDepartment ? { screenDepartment: client.screenDepartment } : {}),
       externalLogId: client.externalLogId,

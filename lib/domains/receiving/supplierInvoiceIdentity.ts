@@ -826,6 +826,8 @@ export interface NumberedInvoicePostLine {
   screenDepartment?: string | null;
   supplierCode?: string | null;
   catalogCreateNew?: boolean;
+  retailUnit?: string;
+  currentRetailPrice?: number;
 }
 
 export async function invoiceLinePostInput(
@@ -858,9 +860,12 @@ export async function invoiceLinePostInput(
     caseCost: line.unitCost,
     packSize: pack,
     splitFactor: 1,
-    retailUnit: 'units',
+    retailUnit: line.retailUnit?.trim() || 'units',
     marginMode: '40',
-    currentRetailPrice: 0,
+    currentRetailPrice:
+      typeof line.currentRetailPrice === 'number' && Number.isFinite(line.currentRetailPrice)
+        ? line.currentRetailPrice
+        : 0,
     externalLogId: deliveryId,
     supplierId,
     ...(line.department ? { department: line.department } : {}),

@@ -183,7 +183,7 @@ function reapplyOneLine(
       ...line,
       product_id: '',
       product_picked: false,
-      remember: false,
+      remember: line.remember !== false,
       match_source: undefined,
       match_printed_value: undefined,
       matched_product_name: undefined,
@@ -278,7 +278,16 @@ export function planSupplierMatchWrites(
       if (name) writes.push({ action: 'upsert', ...name, productId });
       continue;
     }
-    if ((line.remember !== true && line.product_picked !== true) || line.create_new === true) continue;
+    if (line.create_new === true) {
+      if (line.remember === false) continue;
+      const createdId = line.product_id?.trim() ?? '';
+      if (!createdId) continue;
+      const createdIdentity = codeIdentity(line) ?? nameIdentity(line);
+      if (!createdIdentity) continue;
+      writes.push({ action: 'upsert', ...createdIdentity, productId: createdId });
+      continue;
+    }
+    if (line.remember !== true && line.product_picked !== true) continue;
     const productId = line.product_id?.trim() ?? '';
     if (!productId) continue;
     const identity = codeIdentity(line) ?? nameIdentity(line);
