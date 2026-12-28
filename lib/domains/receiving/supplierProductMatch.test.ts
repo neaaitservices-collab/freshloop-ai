@@ -167,6 +167,21 @@ test('remember writes one code row, or a name row when there is no code', () => 
     planSupplierMatchWrites([{ ...nameLine, create_new: true, product_id: '' }], 'deodato'),
     []
   );
+  assert.deepEqual(
+    planSupplierMatchWrites(
+      [{ ...nameLine, create_new: true, product_id: 'milk-4l', remember: true }],
+      'deodato'
+    ),
+    [
+      {
+        action: 'upsert',
+        matchType: 'name',
+        matchKey: 'hot house tomatoes on',
+        printedValue: 'Hot House Tomatoes, ON',
+        productId: 'milk-4l',
+      },
+    ]
+  );
 });
 
 test('autoLearn upserts code and name without remember, honors opt-out, and still unlinks', () => {
@@ -247,7 +262,7 @@ test('commit keeps a clerk pick and replaces an automatic link for the chosen su
 
   const created = reapplySupplierLinks([draftLine({ product_id: 'apples', create_new: true })], [coded], catalog);
   assert.equal(created[0]?.product_id, '');
-  assert.equal(created[0]?.remember, false);
+  assert.equal(created[0]?.remember, true);
 });
 
 test('a clerk pick is stored on the draft and a rename keeps the printed name', () => {
@@ -348,7 +363,7 @@ test('receive resolutions carry a pick, remember, unlink, and create', () => {
   );
   assert.deepEqual(
     invoiceMatchResolutions([{ id: 'line-1', draftLineIndex: 0 }], { 'line-1': { createNew: true } }, true),
-    { lines: [{ index: 0, create_new: true }] }
+    { lines: [{ index: 0, remember: true, create_new: true }] }
   );
 });
 

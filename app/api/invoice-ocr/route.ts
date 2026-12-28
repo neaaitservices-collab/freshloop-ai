@@ -1105,6 +1105,9 @@ export async function POST(req: NextRequest) {
             remember: line.remember,
             unlink_match: line.unlink_match,
             create_new: line.create_new,
+            retail_price: line.retail_price,
+            pack_unit: line.pack_unit,
+            shelf_life_days: line.shelf_life_days,
           })),
           invoiceMeta: {
             vendorName: payload.vendorName,

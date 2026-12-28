@@ -292,13 +292,31 @@ export function ReceiveLineProductMatch({
     </label>
   );
 
+  const checkLine = unmatched || pill === 'Check match' || pill?.startsWith('Check') === true;
+  const matchedLine = Boolean(productName) && !createNew;
+
   if (presentation === 'sheet') {
     return (
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-        {pill ? (
+        {matchedLine ? (
+          <p className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-200">
+            Matched
+          </p>
+        ) : createNew ? (
+          <p className="rounded-full border border-amber-400/70 px-2.5 py-1 text-xs font-semibold text-amber-100">
+            New item
+          </p>
+        ) : checkLine ? (
+          <p className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-100">
+            Check match
+          </p>
+        ) : pill ? (
           <p className="rounded-full border border-slate-600 px-2.5 py-1 text-xs font-semibold text-slate-200">{pill}</p>
         ) : null}
-        {unmatched && inlineSuggestions.length > 0 && !pickerOpen ? (
+        {matchedLine && productName ? (
+          <p className="text-sm font-semibold text-slate-100">{productName}</p>
+        ) : null}
+        {(unmatched || createNew) && inlineSuggestions.length > 0 && !pickerOpen ? (
           <div className="mt-1 w-full space-y-1">
             {inlineSuggestions.slice(0, 2).map((row) => (
               <button
@@ -307,23 +325,38 @@ export function ReceiveLineProductMatch({
                 className="min-h-11 w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 text-left text-xs font-bold text-emerald-100"
                 onClick={() => onPick({ id: row.id, name: row.name })}
               >
-                Use existing · {row.name}
+                {createNew ? `Use existing · ${row.name}` : `Use: ${row.name}`}
               </button>
             ))}
-            {hideCreateNew ? (
-              <button
-                type="button"
-                className="min-h-11 text-xs font-semibold text-slate-400 underline"
-                onClick={onCreateNew}
-              >
-                Create new item anyway
-              </button>
-            ) : null}
           </div>
         ) : null}
-        <button type="button" className="min-h-11 text-sm font-semibold text-slate-300 underline" onClick={onChange}>
-          {unmatched || createNew ? 'Match product' : 'Change product'}
-        </button>
+        {checkLine && !createNew && !hideCreateNew ? (
+          <button
+            type="button"
+            className="min-h-11 rounded-full border border-slate-600 px-3 text-xs font-semibold text-slate-100"
+            onClick={onCreateNew}
+          >
+            Create new
+          </button>
+        ) : null}
+        {checkLine && !createNew && hideCreateNew ? (
+          <button
+            type="button"
+            className="min-h-11 text-xs font-semibold text-slate-400 underline"
+            onClick={onCreateNew}
+          >
+            Create new item anyway
+          </button>
+        ) : null}
+        {createNew ? (
+          <button type="button" className="min-h-11 text-sm font-semibold text-slate-300 underline" onClick={onMatchExisting}>
+            Match existing
+          </button>
+        ) : (
+          <button type="button" className="min-h-11 text-sm font-semibold text-slate-300 underline" onClick={onChange}>
+            {matchedLine ? 'Change' : 'Match product'}
+          </button>
+        )}
         <ModalShell
           open={pickerOpen}
           onClose={() => onClose?.()}

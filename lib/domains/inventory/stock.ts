@@ -355,6 +355,9 @@ export async function findOrCreatePurchaseProduct(
     yieldMultiplier?: number | null;
     unitCost?: number;
     retailUnit?: string;
+    packMeasureUnit?: string | null;
+    retailPrice?: number;
+    shelfLifeDays?: number;
     catalogCreateNew?: boolean;
   },
   db?: LotTx,
@@ -409,6 +412,45 @@ export async function findOrCreatePurchaseProduct(
   if (!input.department?.trim()) return null;
   const refs = await loadDepartmentWriteRefs(client);
   const plan = planDepartmentWrite(input.department, refs);
+  const packMeasureUnit = input.packMeasureUnit?.trim() || null;
+  const catalogUnits = packMeasureUnit
+    ? await client.catalogUnit.findMany({
+        where: { archived: false },
+        select: {
+          id: true,
+          name: true,
+          abbreviation: true,
+          dimension: true,
+          factorToBase: true,
+          archived: true,
+        },
+      })
+    : [];
+  const resolvedPack =
+    packMeasureUnit && catalogUnits.length > 0
+      ? resolveStoredCatalogUnit(
+          packMeasureUnit,
+          catalogUnits.map((row) => ({
+            id: row.id,
+            name: row.name,
+            abbreviation: row.abbreviation,
+            dimension: row.dimension,
+            factorToBase: Number(row.factorToBase),
+            archived: row.archived,
+          }))
+        )
+      : null;
+  const shelfLifeDays =
+    typeof input.shelfLifeDays === 'number' &&
+    Number.isInteger(input.shelfLifeDays) &&
+    input.shelfLifeDays >= 1 &&
+    input.shelfLifeDays <= 365
+      ? input.shelfLifeDays
+      : 7;
+  const retailPrice =
+    typeof input.retailPrice === 'number' && Number.isFinite(input.retailPrice) && input.retailPrice > 0
+      ? input.retailPrice
+      : undefined;
   const created = await client.product.create({
     data: {
       name,
@@ -420,7 +462,16 @@ export async function findOrCreatePurchaseProduct(
       splitFactor: packFields.splitFactor,
       standardCost: unitCost,
       supplier: input.supplier?.trim() || null,
-      shelfLifeDays: 7,
+      shelfLifeDays,
+      ...(typeof input.shelfLifeDays === 'number' &&
+      Number.isInteger(input.shelfLifeDays) &&
+      input.shelfLifeDays >= 1 &&
+      input.shelfLifeDays <= 365
+        ? { shelfLifeSetAt: new Date() }
+        : {}),
+      ...(retailPrice !== undefined ? { retailPrice } : {}),
+      ...(packMeasureUnit ? { packMeasureUnit, yieldMeasureUnit: packMeasureUnit } : {}),
+      ...(resolvedPack ? { packUnitId: resolvedPack.id, yieldUnitId: resolvedPack.id } : {}),
       parCases: storeDefaultPar,
       isManufactured: false,
     },

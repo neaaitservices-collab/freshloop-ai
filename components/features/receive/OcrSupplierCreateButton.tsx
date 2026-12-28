@@ -25,14 +25,20 @@ export function OcrSupplierCreateButton({
   const label = addOcrSupplierLabel(vendorName);
   if (!label) return null;
   return (
-    <Button
-      type="button"
-      variant="secondary"
-      className="w-full"
-      disabled={disabled || creating}
-      onClick={onCreate}
-    >
-      {creating ? 'Adding supplier…' : label}
-    </Button>
+    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2">
+      <p className="mb-2 flex items-center gap-2 text-xs font-semibold text-amber-100">
+        <span aria-hidden>⚠</span>
+        New supplier from invoice: &quot;{vendorName.trim()}&quot;
+      </p>
+      <Button
+        type="button"
+        variant="secondary"
+        className="min-h-11 w-full border-amber-500/40 bg-amber-500/15 text-amber-50"
+        disabled={disabled || creating}
+        onClick={onCreate}
+      >
+        {creating ? 'Adding supplier…' : label}
+      </Button>
+    </div>
   );
 }

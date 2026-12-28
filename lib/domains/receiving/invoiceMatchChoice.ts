@@ -16,6 +16,14 @@ export interface InvoiceMatchChoice {
   /** Manager marks a misread line not stocked. */
   notStocked?: boolean;
   notStockedReason?: string;
+  /** Clerk-entered shelf price for a new catalog item. */
+  retailPrice?: number;
+  /** Compact pack unit chip: EA, LB, KG, CS, L, ML, G. */
+  packUnit?: string;
+  /** Optional shelf life in days for a new catalog item. */
+  shelfLifeDays?: number;
+  /** Clerk-selected department on a create-new line. */
+  department?: string;
 }
 
 export interface InvoiceMatchResolutionLine {
@@ -27,6 +35,12 @@ export interface InvoiceMatchResolutionLine {
   unit_cost?: number;
   not_stocked?: boolean;
   not_stocked_reason?: string;
+  retail_price?: number;
+  pack_unit?: string;
+  shelf_life_days?: number;
+  department?: string;
+  case_pack_size?: number;
+  line_name?: string;
 }
 
 /** Clerk picks sent with a receive save. Blank product ids are left off. */
@@ -47,15 +61,32 @@ export function invoiceMatchResolutions(
     const createNew = choice.createNew === true && !picked && !notStocked;
     const reason = choice.notStockedReason?.trim() ?? '';
     const priced = typeof choice.unitCost === 'number' && Number.isFinite(choice.unitCost) && choice.unitCost > 0;
+    const retail =
+      typeof choice.retailPrice === 'number' && Number.isFinite(choice.retailPrice) && choice.retailPrice >= 0
+        ? choice.retailPrice
+        : undefined;
+    const packUnit = choice.packUnit?.trim() ?? '';
+    const shelfLife =
+      typeof choice.shelfLifeDays === 'number' &&
+      Number.isInteger(choice.shelfLifeDays) &&
+      choice.shelfLifeDays >= 1 &&
+      choice.shelfLifeDays <= 365
+        ? choice.shelfLifeDays
+        : undefined;
+    const department = choice.department?.trim() ?? '';
     if (!picked && !unlink && !createNew && !notStocked && !priced) continue;
     lines.push({
       index: log.draftLineIndex,
       ...(picked ? { product_id: productId } : {}),
-      ...(picked ? { remember: supplierSaved && choice.remember !== false } : {}),
+      ...(picked || createNew ? { remember: supplierSaved && choice.remember !== false } : {}),
       ...(unlink ? { unlink: true } : {}),
       ...(createNew ? { create_new: true } : {}),
       ...(priced ? { unit_cost: choice.unitCost } : {}),
       ...(notStocked ? { not_stocked: true, ...(reason ? { not_stocked_reason: reason } : {}) } : {}),
+      ...(createNew && retail !== undefined ? { retail_price: retail } : {}),
+      ...(createNew && packUnit ? { pack_unit: packUnit } : {}),
+      ...(createNew && shelfLife !== undefined ? { shelf_life_days: shelfLife } : {}),
+      ...(createNew && department ? { department } : {}),
     });
   }
   return lines.length > 0 ? { lines } : undefined;

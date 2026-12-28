@@ -46,8 +46,8 @@ test('an unmatched or ambiguous printed name stays unmatched', () => {
   const suppliers = [SPRUCEWOOD, ACME];
   const none = matchSupplierByName('Northwind Baking', suppliers);
   assert.equal(none.status, 'none');
-  assert.equal(addOcrSupplierLabel('Northwind Baking'), 'Add "Northwind Baking" as new supplier');
-  assert.equal(addOcrSupplierLabel('  Northwind   Baking  '), 'Add "Northwind Baking" as new supplier');
+  assert.equal(addOcrSupplierLabel('Northwind Baking'), 'Add "Northwind Baking" as supplier');
+  assert.equal(addOcrSupplierLabel('  Northwind   Baking  '), 'Add "Northwind Baking" as supplier');
 
   const ambiguous = matchSupplierByName('Acme Foods', [
     { id: 'sup_inc', name: 'Acme Foods Inc' },

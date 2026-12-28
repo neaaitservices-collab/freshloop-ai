@@ -221,6 +221,9 @@ function responseFor(draftId: string, payload: OcrDraftPayload, actorIsManager: 
         departmentAssumed: line.department_assumed === true,
         fuzzyAmbiguous: line.fuzzy_ambiguous === true,
         createNew: line.create_new === true,
+        ...(typeof line.retail_price === 'number' ? { retailPrice: line.retail_price } : {}),
+        ...(line.pack_unit?.trim() ? { packUnit: line.pack_unit.trim() } : {}),
+        ...(typeof line.shelf_life_days === 'number' ? { shelfLifeDays: line.shelf_life_days } : {}),
         lineConfidence: line.line_confidence,
         needsManualReview:
           line.requires_approval === true ||

@@ -86,6 +86,9 @@ export interface OcrDraftResolution {
     create_new?: boolean;
     unit_cost?: number;
     case_pack_size?: number;
+    retail_price?: number;
+    pack_unit?: string;
+    shelf_life_days?: number;
     /** Manager marks a $0 misread as not stocked. A clerk's attempt is ignored. */
     not_stocked?: boolean;
     not_stocked_reason?: string;
@@ -535,15 +538,35 @@ export function applyOcrDraftResolutions(
         delete line.not_stocked_reason;
       }
     }
-    if (createsNew && typeof edit.case_pack_size === 'number' && edit.case_pack_size > 0) {
+    if (edit.create_new === true && typeof edit.case_pack_size === 'number' && edit.case_pack_size > 0) {
       line.case_pack_size = edit.case_pack_size;
+    }
+    if (
+      edit.create_new === true &&
+      typeof edit.retail_price === 'number' &&
+      Number.isFinite(edit.retail_price) &&
+      edit.retail_price >= 0
+    ) {
+      line.retail_price = edit.retail_price;
+    }
+    if (edit.create_new === true && edit.pack_unit?.trim()) {
+      line.pack_unit = edit.pack_unit.trim();
+    }
+    if (
+      edit.create_new === true &&
+      typeof edit.shelf_life_days === 'number' &&
+      Number.isInteger(edit.shelf_life_days) &&
+      edit.shelf_life_days >= 1 &&
+      edit.shelf_life_days <= 365
+    ) {
+      line.shelf_life_days = edit.shelf_life_days;
     }
     if (edit.unlink === true) line.unlink_match = true;
     if (edit.create_new === true && !isNonStockCreditLine(line)) {
       line.create_new = true;
       line.product_id = '';
       line.product_picked = false;
-      line.remember = false;
+      line.remember = edit.remember !== false;
     } else if (edit.create_new === true && isNonStockCreditLine(line)) {
       line.create_new = false;
       line.remember = false;
@@ -554,18 +577,18 @@ export function applyOcrDraftResolutions(
       line.product_picked = true;
       line.create_new = false;
     }
-    if (typeof edit.remember === 'boolean' && line.create_new !== true) {
+    if (typeof edit.remember === 'boolean') {
       line.remember = edit.remember;
     }
     const managerMayClearAssumed = actor.actorIsManager && actor.manualReviewOverride;
-    if (edit.department && line.department_assumed) {
-      if (managerMayClearAssumed) {
-        line.department = edit.department;
+    const clerkPickedNewItemDepartment =
+      Boolean(edit.department) && (createsNew || line.create_new === true);
+    if (edit.department && (clerkPickedNewItemDepartment || !line.department_assumed || managerMayClearAssumed)) {
+      line.department = edit.department;
+      if (clerkPickedNewItemDepartment || managerMayClearAssumed) {
         line.department_assumed = false;
         line.review_reasons = withoutReason(line.review_reasons, 'department_assumed');
       }
-    } else if (edit.department && !line.department_assumed) {
-      line.department = edit.department;
     }
     if (typeof edit.not_received === 'boolean') {
       applyDockCreditResolution(line, edit, actor);
