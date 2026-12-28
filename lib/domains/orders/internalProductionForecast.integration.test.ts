@@ -476,6 +476,8 @@ test('expired production and floor lots are excluded from forecast stock', {
   const dairy = row.departments.find((d) => d.department === Department.DAIRY);
   assert.ok(dairy);
   assert.equal(dairy.floorStockUnits, 3);
+  const produce = row.departments.find((d) => d.department === Department.PRODUCE);
+  assert.ok(produce === undefined || produce.floorStockUnits === 0);
 });
 
 test('par fallback fills catalog department deptNeedUnits without sales', {
@@ -844,15 +846,17 @@ test('supplier add-ons respect Production_Consume and buy list enrichment', {
       },
     },
   });
+  const extraOutputIds: string[] = [];
   t.after(async () => {
-    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: output.id } });
+    const outputIds = [output.id, ...extraOutputIds];
+    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: { in: outputIds } } });
     await prisma.inventoryTransaction.deleteMany({
-      where: { productId: { in: [output.id, addOnIngredient.id, consumeIngredient.id] } },
+      where: { productId: { in: [...outputIds, addOnIngredient.id, consumeIngredient.id] } },
     });
-    await prisma.inventoryLot.deleteMany({ where: { productId: output.id } });
-    await prisma.recipe.deleteMany({ where: { outputProductId: output.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: { in: outputIds } } });
+    await prisma.recipe.deleteMany({ where: { outputProductId: { in: outputIds } } });
     await prisma.product.deleteMany({
-      where: { id: { in: [output.id, addOnIngredient.id, consumeIngredient.id] } },
+      where: { id: { in: [...outputIds, addOnIngredient.id, consumeIngredient.id] } },
     });
   });
   await prisma.$transaction(async (tx) => {
@@ -972,12 +976,93 @@ test('supplier add-ons respect Production_Consume and buy list enrichment', {
     hasUnparsedOpenPo: false,
     extraProductionDemandUnits: freeRow.addOnUnits,
   });
-  assert.ok(withAddOn.suggestedCases >= withoutAddOn.suggestedCases);
-  assert.ok(withAddOn.orderCases >= withoutAddOn.orderCases);
+  assert.ok(withAddOn.suggestedCases > withoutAddOn.suggestedCases);
+  assert.ok(withAddOn.orderCases > withoutAddOn.orderCases);
   const buyList = await getBuyListLevelsWithForecast(undefined, { bypassCache: true });
   const buyRow = buyList.find((r) => r.productId === addOnIngredient.id);
   assert.ok(buyRow);
-  assert.ok((buyRow.suggestedCases ?? 0) >= withoutAddOn.suggestedCases);
+  assert.ok((buyRow.suggestedCases ?? 0) > withoutAddOn.suggestedCases);
+
+  const coveredOutput = await seedProductionOutput({ stamp: `${stamp}-covered`, qty: 20 });
+  extraOutputIds.push(coveredOutput.id);
+  await prisma.recipe.create({
+    data: {
+      name: `IPF addon covered recipe ${stamp}`,
+      outputProductId: coveredOutput.id,
+      yieldPortions: 1,
+      targetRetailPrice: 6,
+      laborHours: 0,
+      packagingCostPerUnit: 0,
+      instructions: '',
+      bomLines: {
+        create: [
+          {
+            ingredientProductId: addOnIngredient.id,
+            quantityRequired: 1,
+            unit: 'UNIT',
+            allowVariance: true,
+          },
+          {
+            ingredientProductId: consumeIngredient.id,
+            quantityRequired: 1,
+            unit: 'UNIT',
+            allowVariance: true,
+          },
+        ],
+      },
+    },
+  });
+  await prisma.$transaction(async (tx) => {
+    const lot = await createLotOnReceive(tx, {
+      productId: coveredOutput.id,
+      location: InventoryLocation.Retail_Floor,
+      qty: 10,
+      unitCostAtTime: 2,
+      receiveReferenceId: `${stamp}-covered-floor`,
+      department: Department.PRODUCE,
+    });
+    const sale = await tx.inventoryTransaction.create({
+      data: {
+        productId: coveredOutput.id,
+        staffId: `staff-${stamp}`,
+        qtyChange: -7,
+        transactionType: TransactionType.Sale,
+        fromLocation: InventoryLocation.Retail_Floor,
+        toLocation: InventoryLocation.Customer_Out,
+        unitCostAtTime: 2,
+        timestamp: new Date(),
+      },
+    });
+    await tx.inventoryLotConsumption.create({
+      data: {
+        transactionId: sale.id,
+        lotId: lot.id,
+        productId: coveredOutput.id,
+        qty: 7,
+        unitCost: 2,
+      },
+    });
+    await tx.inventoryLot.update({ where: { id: lot.id }, data: { qtyRemaining: 0 } });
+  });
+  invalidateInventoryCaches();
+  const covered = await computeInternalProductionForecast(
+    [
+      manufacturedLevel({
+        productId: coveredOutput.id,
+        name: coveredOutput.name,
+        department: 'DELI_KITCHEN',
+        productionQty: 20,
+      }),
+    ],
+    DEFAULT_SETTINGS,
+    undefined
+  );
+  assert.equal(covered.products[0]?.totalNewProductionUnits, 0);
+  for (const id of [addOnIngredient.id, consumeIngredient.id] as const) {
+    const ing = covered.ingredients.find((r) => r.ingredientProductId === id);
+    assert.ok(ing === undefined || (ing.extraDemandUnits === 0 && ing.addOnUnits === 0));
+    assert.equal(covered.extraProductionDemandByIngredient.get(id) ?? 0, 0);
+  }
 });
 
 test('BOM conversion failure is flagged and excluded from supplier demand', {

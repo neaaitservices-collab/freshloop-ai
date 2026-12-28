@@ -625,7 +625,21 @@ test('department-specific waste and sales hit only the matching floor slice', {
     include: { lot: { select: { department: true } } },
   });
   assert.equal(consumptions.length, 1);
-  assert.ok(consumptions[0]?.lot.department);
+  const consumed = consumptions[0];
+  assert.ok(consumed);
+  const consumedDept = consumed.lot.department;
+  assert.ok(consumedDept === Department.PRODUCE || consumedDept === Department.DAIRY);
+  assert.equal(Number(consumed.qty), 1);
+  invalidateInventoryCaches();
+  const produceAfter = await sumLotQty(product.id, InventoryLocation.Retail_Floor, Department.PRODUCE);
+  const dairyAfter = await sumLotQty(product.id, InventoryLocation.Retail_Floor, Department.DAIRY);
+  if (consumedDept === Department.PRODUCE) {
+    assert.equal(produceAfter, 1);
+    assert.equal(dairyAfter, 4);
+  } else {
+    assert.equal(dairyAfter, 3);
+    assert.equal(produceAfter, 2);
+  }
 });
 
 test('concurrent confirm allows only one floor credit', {
