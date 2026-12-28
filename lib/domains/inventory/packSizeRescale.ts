@@ -117,7 +117,6 @@ async function rescaleOnHandForPackChangeInStore(
       ? `PACK-RESIZE-${productId}-${Date.now()}:${stampStoreId}`
       : `PACK-RESIZE-${productId}-${Date.now()}`;
   const snapshot = ledgerSnapshotForNewPack(q);
-  const qtyCasesValue = q > 0 ? Number((delta / q).toFixed(6)) : 0;
 
   const writeStoreId = stampStoreId ?? (await storeIdForWrite()) ?? undefined;
 
@@ -125,7 +124,7 @@ async function rescaleOnHandForPackChangeInStore(
     productId,
     staffId: PACK_RESCALE_STAFF_ID,
     qtyChange: delta,
-    qtyCases: caseDecimal(qtyCasesValue),
+    qtyCases: snapshot.qtyCases,
     snapshotPackSize: snapshot.snapshotPackSize,
     snapshotPackUnit: snapshot.snapshotPackUnit,
     snapshotYieldMultiplier: snapshot.snapshotYieldMultiplier,
