@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils/cn';
 import { isGroupOpen, summarizeGroup, type GroupCollapseState } from '@/lib/domains/ui/collapsibleGroups';
 import {
   catalogStockTotals,
-  formatCatalogStockBreakdown,
+  type CatalogStockTotals,
 } from '@/lib/domains/inventory/catalogStockTotals';
 
 const CATALOG_COLUMN_COUNT = 8;
@@ -48,7 +48,7 @@ function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
   return {
     cell: cn(
       row.shelfLifeMuted ? 'text-slate-500' : 'font-mono tabular-nums',
-      !row.shelfLifeMuted && (expired || inPullWindow)
+      !row.shelfLifeMuted && expired
         ? 'font-bold text-rose-300'
         : !row.shelfLifeMuted && inPullWindow
           ? 'font-bold text-amber-300'
@@ -63,16 +63,28 @@ function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
   };
 }
 
+function formatInventoryCardBreakdown(totals: CatalogStockTotals): string {
+  const parts = [
+    `Floor ${formatUnits(totals.floor)}`,
+    `Prep ${formatUnits(totals.rescue)}`,
+    `Finished ${formatUnits(totals.production)}`,
+  ];
+  if (totals.storage > 0) {
+    parts.push(`Storage ${formatUnits(totals.storage)}`);
+  }
+  return parts.join(' · ');
+}
+
 function CatalogOnHandBreakdown({ row }: { row: StockLevel }) {
   const totals = catalogStockTotals(row);
   return (
     <span className="block truncate text-[10px] font-normal text-slate-500">
-      {formatCatalogStockBreakdown(totals)}
+      {formatInventoryCardBreakdown(totals)}
     </span>
   );
 }
 
-function OnHandBadges({ row }: { row: StockLevel }) {
+function OnHandBadges({ row, hideLow = false }: { row: StockLevel; hideLow?: boolean }) {
   const totals = catalogStockTotals(row);
   return (
     <>
@@ -81,7 +93,7 @@ function OnHandBadges({ row }: { row: StockLevel }) {
           Out
         </span>
       ) : null}
-      {row.low && row.onHand > 0 ? (
+      {row.low && row.onHand > 0 && !hideLow ? (
         <span className="ml-2 rounded-md bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
           Low
         </span>
@@ -141,7 +153,7 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
             ) : (
               <span className="text-slate-500">—</span>
             )}
-            <OnHandBadges row={row} />
+            <OnHandBadges row={row} hideLow />
             {catalogStockTotals(row).total > 0 ? <CatalogOnHandBreakdown row={row} /> : null}
           </dd>
         </div>
@@ -150,7 +162,7 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
           <dd className="font-mono tabular-nums text-slate-300">{displayCaseCost(row)}</dd>
         </div>
         <div>
-          <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Floor</dt>
+          <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Shelf price</dt>
           <dd className="font-mono tabular-nums text-slate-300">{formatCurrency(row.retailPrice)}</dd>
         </div>
         <div>
@@ -245,7 +257,7 @@ export function InventoryDataGrid({
                 Case cost
               </th>
               <th scope="col" className={cn(TH, 'text-right')}>
-                Floor
+                Shelf price
               </th>
               <th scope="col" className={cn(TH, 'text-right')}>
                 Shelf life
