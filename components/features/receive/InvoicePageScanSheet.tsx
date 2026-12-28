@@ -68,6 +68,7 @@ import {
 } from '@/lib/domains/receiving/oneStepNewSupplier';
 import {
   NEW_ITEM_PACK_UNITS,
+  clerkDepartmentForCreateNew,
   newItemMarginHint,
   newItemMissingFields,
   packUnitChoiceFromMeasure,
@@ -1887,7 +1888,7 @@ export function InvoicePageScanSheet({
                                   retailPrice: next.retailPrice,
                                   packUnit: next.packUnit,
                                   shelfLifeDays: next.shelfLifeDays,
-                                  department: next.department,
+                                  department: clerkDepartmentForCreateNew(next.department, next.departmentAssumed),
                                   unitCost: next.unitCost,
                                 },
                               }));
@@ -2330,7 +2331,7 @@ function seedCreateNewEdits(lines: ReviewLine[]): Record<number, InvoiceMatchCho
       retailPrice: line.retailPrice,
       packUnit: line.packUnit,
       shelfLifeDays: line.shelfLifeDays,
-      department: line.department,
+      department: clerkDepartmentForCreateNew(line.department, line.departmentAssumed),
       unitCost: line.unitCost,
     };
   });

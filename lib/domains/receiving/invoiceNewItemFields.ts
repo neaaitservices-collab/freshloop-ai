@@ -68,6 +68,16 @@ export interface NewItemFieldFacts {
   notStocked?: boolean;
 }
 
+/** Only a clerk pick is saved. An assumed department stays off the resolution. */
+export function clerkDepartmentForCreateNew(
+  department: string | null | undefined,
+  departmentAssumed: boolean | undefined
+): string | undefined {
+  if (departmentAssumed === true) return undefined;
+  const code = department?.trim() ?? '';
+  return code || undefined;
+}
+
 /** Required gaps on a create-new line. Shelf price and shelf life stay optional. */
 export function newItemMissingFields(
   line: NewItemFieldFacts,

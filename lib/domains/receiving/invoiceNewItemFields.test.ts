@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { invoiceOcrResolutionsSchema } from '@/lib/security/schemas/invoiceOcr';
 import {
+  clerkDepartmentForCreateNew,
   newItemMarginHint,
   newItemMissingFields,
   packMeasureUnitFromChoice,
@@ -11,6 +12,10 @@ import {
   reviewReadyStatus,
 } from '@/lib/domains/receiving/invoiceNewItemFields';
 import { invoiceMatchResolutions } from '@/lib/domains/receiving/invoiceMatchChoice';
+import {
+  applyOcrDraftResolutions,
+  buildAuthoritativeOcrDraft,
+} from '@/lib/domains/receiving/invoiceOcrDraft';
 
 test('strict resolution schema accepts retail price, pack unit, and shelf life', () => {
   const parsed = invoiceOcrResolutionsSchema.safeParse({
@@ -116,6 +121,61 @@ test('create-new resolutions keep remember and new-item fields', () => {
     shelf_life_days: 8,
     department: 'DAIRY',
   });
+});
+
+test('Save for later omits an assumed department and keeps department_assumed', () => {
+  const seededDepartment = clerkDepartmentForCreateNew('DAIRY', true);
+  assert.equal(seededDepartment, undefined);
+  const resolutions = invoiceMatchResolutions(
+    [{ id: '0', draftLineIndex: 0 }],
+    {
+      '0': {
+        createNew: true,
+        remember: true,
+        department: seededDepartment,
+        unitCost: 24,
+      },
+    },
+    true
+  );
+  assert.equal(resolutions?.lines[0]?.create_new, true);
+  assert.equal(resolutions?.lines[0]?.department, undefined);
+
+  const draft = buildAuthoritativeOcrDraft({
+    vendorName: 'GSSBABABA',
+    invoiceNumber: '906149',
+    invoiceDate: '2026-12-28',
+    totalAmount: 96,
+    departmentBreakdown: { DAIRY: 96 },
+    lines: [
+      {
+        item_name: '2% Milk 4L',
+        product_id: null,
+        quantity: 4,
+        unit: 'cases',
+        unit_cost: 24,
+        department: 'DAIRY',
+        department_assumed: true,
+        case_pack_size: 4,
+        line_confidence: 0.99,
+        requires_approval: false,
+      },
+    ],
+  });
+  const saved = applyOcrDraftResolutions(
+    draft,
+    { lines: resolutions?.lines ?? [] },
+    { actorIsManager: false, manualReviewOverride: false }
+  );
+  assert.equal(saved.lines[0]?.create_new, true);
+  assert.equal(saved.lines[0]?.department, 'DAIRY');
+  assert.equal(saved.lines[0]?.department_assumed, true);
+
+  const picked = clerkDepartmentForCreateNew('DAIRY', false);
+  assert.equal(picked, 'DAIRY');
+  const sheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
+  assert.match(sheet, /department: clerkDepartmentForCreateNew\(line\.department, line\.departmentAssumed\)/);
+  assert.match(sheet, /department: clerkDepartmentForCreateNew\(next\.department, next\.departmentAssumed\)/);
 });
 
 test('Needs attention still counts dock Credit and Pick department lines', () => {
