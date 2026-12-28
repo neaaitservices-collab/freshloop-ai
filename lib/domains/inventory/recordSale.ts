@@ -61,6 +61,8 @@ export async function recordProductSale(input: {
   allowNegativeStock?: boolean;
   /** When set, stamps ledger rows instead of storeIdForWrite(). */
   storeId?: string | null;
+  /** Optional floor department slice for manual sales. POS omits this. */
+  department?: import('@prisma/client').Department;
 }): Promise<RecordSaleResult> {
   const qty = Number(input.quantity);
   if (!Number.isFinite(qty) || qty <= 0) {
@@ -141,6 +143,9 @@ export async function recordProductSale(input: {
         excludeExpired: true,
         skipLock: true,
         storeScope: writeCtx.storeScope,
+        ...(input.department
+          ? { department: input.department, catalogDepartment: product.department }
+          : {}),
       });
     }
     const stampedStoreId =

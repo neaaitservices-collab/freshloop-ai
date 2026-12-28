@@ -8,6 +8,7 @@ import {
 import type { PerformInventoryMove } from '@/components/features/inventory/SubInventoryTransferBar';
 import { filterFloorQueueRows } from '@/lib/domains/inventory/floorQueueFilter';
 import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
+import { expandRowsByFloorDepartment } from '@/lib/domains/inventory/floorDepartmentBreakdown';
 import { filterRetailFloorLevels } from '@/lib/domains/inventory/subInventoryView';
 import { useRole } from '@/components/auth/RoleProvider';
 import { canManageBundleDeals } from '@/lib/auth/staffCapabilities';
@@ -56,7 +57,7 @@ export function RetailFloorTransferPanel({
   const showBundleTools = canManageBundleDeals(activeUser?.role);
   const storeDays = normalizePullSensitivityDays(pullDays);
   const rows = useMemo(() => {
-    let list = filterRetailFloorLevels(levels);
+    let list = expandRowsByFloorDepartment(filterRetailFloorLevels(levels));
     if (departmentFilter) list = list.filter(departmentFilter);
     const needle = query.trim().toLowerCase();
     if (needle) {

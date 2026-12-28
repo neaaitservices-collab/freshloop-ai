@@ -15,6 +15,7 @@ import {
   type SubInventoryTab,
 } from '@/lib/domains/inventory/subInventoryView';
 import type { PerformInventoryMove } from '@/components/features/inventory/SubInventoryTransferBar';
+import type { PendingProductionTransferRow } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 
 export interface SubInventoryWorkspaceProps {
@@ -37,6 +38,7 @@ export interface SubInventoryWorkspaceProps {
   onSuccess: (message: string, level: StockLevel) => void;
   onError: (message: string) => void;
   performMove?: PerformInventoryMove;
+  initialPendingTransfers?: PendingProductionTransferRow[];
 }
 
 export function SubInventoryWorkspace({
@@ -56,7 +58,11 @@ export function SubInventoryWorkspace({
   onSuccess,
   onError,
   performMove,
+  initialPendingTransfers,
 }: SubInventoryWorkspaceProps) {
+  const [pendingTransfers, setPendingTransfers] = useState(
+    initialPendingTransfers ?? []
+  );
   const { activeUser } = useRole();
   const tabs = useMemo(
     () => subInventoryTabsForRole(activeUser?.role),
@@ -190,6 +196,8 @@ export function SubInventoryWorkspace({
           onSuccess={onSuccess}
           onError={onError}
           performMove={performMove}
+          pendingTransfers={pendingTransfers}
+          onTransfersChange={setPendingTransfers}
         />
       ) : null}
     </div>

@@ -46,6 +46,8 @@ import {
   resolveOperationalWriteStoreContext,
   transferLotsFifoForStore,
 } from '@/lib/domains/stores/operationalWriteStoreScope';
+import { attachFloorDepartmentBreakdowns } from '@/lib/domains/inventory/floorDepartmentBreakdown';
+import { assertProductionMoveWithinAvailable } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
 import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
@@ -307,6 +309,10 @@ export interface StockLevel {
   hasUnparsedOpenPo?: boolean;
   suggestedCases?: number;
   orderBreakdown?: OrderBreakdown;
+  /** Per-department retail floor slices (sum reconciled to onHand). */
+  floorDepartmentBreakdown?: Array<{ department: string; qty: number }>;
+  /** When a row is expanded for a specific floor department slice. */
+  floorDepartmentKey?: string;
 }
 
 export interface PostedReceipt {
@@ -1552,12 +1558,14 @@ async function loadStockLevelById(productId: string): Promise<StockLevel> {
   const row = rows[0];
   if (!row) throw new Error('Item was not found.');
   const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(rows);
-  return stockLevelFromRow(
+  const level = stockLevelFromRow(
     row,
     storeDefaults.pullDays,
     storeDefaults.defaultParCases,
     departmentDefaultsForStockRow(row, deptDefaultsLookup)
   );
+  const [withBreakdown] = await attachFloorDepartmentBreakdowns([level]);
+  return withBreakdown;
 }
 
 async function loadStockLevels(): Promise<StockLevel[]> {
@@ -1566,16 +1574,16 @@ async function loadStockLevels(): Promise<StockLevel[]> {
     loadStoreStockDefaults(),
   ]);
   const deptDefaultsLookup = await loadDepartmentDefaultsForStockRows(rows);
-  return rows
-    .map((row) =>
-      stockLevelFromRow(
-        row,
-        storeDefaults.pullDays,
-        storeDefaults.defaultParCases,
-        departmentDefaultsForStockRow(row, deptDefaultsLookup)
-      )
+  const levels = rows.map((row) =>
+    stockLevelFromRow(
+      row,
+      storeDefaults.pullDays,
+      storeDefaults.defaultParCases,
+      departmentDefaultsForStockRow(row, deptDefaultsLookup)
     )
-    .sort(compareStockLevels);
+  );
+  const withBreakdown = await attachFloorDepartmentBreakdowns(levels.sort(compareStockLevels));
+  return withBreakdown;
 }
 
 export function getStockLevels(options?: LedgerReadOptions): Promise<StockLevel[]> {
@@ -2831,7 +2839,8 @@ export async function moveRetailStock(
   action: 'waste' | 'rescue',
   staffId: string,
   quantity: number,
-  clientMutationId?: string | null
+  clientMutationId?: string | null,
+  department?: Department | null
 ): Promise<{ level: StockLevel; units: number }> {
   if (clientMutationId?.trim()) {
     const ref = offlineReferenceId(clientMutationId);
@@ -2897,6 +2906,7 @@ export async function moveRetailStock(
       fromLocation: InventoryLocation.Retail_Floor,
     };
     if (action === 'waste') {
+      const deptFilter = department ?? undefined;
       const allocations = await consumeLotsFifo(tx, {
         productId,
         location: InventoryLocation.Retail_Floor,
@@ -2905,6 +2915,9 @@ export async function moveRetailStock(
         excludeExpired: false,
         expiredFirst: true,
         storeScope: wasteStore?.storeScope,
+        ...(deptFilter
+          ? { department: deptFilter, catalogDepartment: product.department }
+          : {}),
       });
       const wasteUnitCost = await resolveConsumedUnitCostForStore(tx, {
         productId,
@@ -2940,6 +2953,7 @@ export async function moveRetailStock(
       rescueStore?.storeId !== undefined
         ? rescueStore.storeId
         : ((await storeIdForWrite()) ?? undefined);
+    const deptFilter = department ?? undefined;
     const rescueAllocations = await transferLotsFifoForStore(
       tx,
       {
@@ -2950,6 +2964,9 @@ export async function moveRetailStock(
         receiveReferenceId: referenceId,
         unitCost: cost,
         excludeExpired: false,
+        ...(deptFilter
+          ? { fromDepartment: deptFilter, catalogDepartment: product.department }
+          : {}),
       },
       rescueStore?.storeScope
     );
@@ -3123,14 +3140,19 @@ export async function moveProductionToFloor(
         await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
       }
       const moveStore = await resolveWasteWriteStoreContext();
-      qty = await readLockedMoveQuantity(
+      await lockProductInventory(tx, productId, InventoryLocation.Deli_Grab_N_Go);
+      const prodOnHand = await readScopedLocationOnHand(
         tx,
         productId,
         InventoryLocation.Deli_Grab_N_Go,
-        quantity,
-        'production',
-        'Nothing is in production stock to move.',
         moveStore.storeScope
+      );
+      qty = await assertProductionMoveWithinAvailable(
+        tx,
+        productId,
+        quantity,
+        prodOnHand,
+        moveStore.storeId ?? ''
       );
       const moveStoreId =
         moveStore.storeId !== undefined ? moveStore.storeId : ((await storeIdForWrite()) ?? undefined);
@@ -3246,14 +3268,19 @@ export async function moveProductionToWaste(
         await tx.ledgerIdempotencyKey.create({ data: { key: referenceId } });
       }
       const wasteStore = await resolveWasteWriteStoreContext();
-      qty = await readLockedWasteMoveQuantity(
+      await lockProductInventory(tx, productId, InventoryLocation.Deli_Grab_N_Go);
+      const prodOnHand = await readScopedLocationOnHand(
         tx,
         productId,
         InventoryLocation.Deli_Grab_N_Go,
-        quantity,
-        'production',
-        'Nothing is in production stock to discard.',
         wasteStore.storeScope
+      );
+      qty = await assertProductionMoveWithinAvailable(
+        tx,
+        productId,
+        quantity,
+        prodOnHand,
+        wasteStore.storeId ?? ''
       );
       const allocations = await consumeLotsFifo(tx, {
         productId,

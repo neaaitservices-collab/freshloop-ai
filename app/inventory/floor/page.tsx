@@ -6,6 +6,7 @@ import {
   normalizePullSensitivityDays,
 } from '@/lib/domains/inventory/pullSensitivity';
 import { PLATFORM_DEFAULTS } from '@/lib/domains/stats/platformSettings';
+import { listPendingProductionTransfersForCurrentStore } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import { getPlatformSettingsRsc, getStockLevelsRsc } from '@/lib/domains/serverDataCache';
 
 export const dynamic = 'force-dynamic';
@@ -14,9 +15,19 @@ const skeletonPullDays = normalizePullSensitivityDays(PLATFORM_DEFAULTS.pullSens
 
 async function LiveFloor({ settingsPromise }: { settingsPromise: ReturnType<typeof getPlatformSettingsRsc> }) {
   await guardFreshPage('/inventory/floor');
-  const [settings, levels] = await Promise.all([settingsPromise, getStockLevelsRsc()]);
+  const [settings, levels, initialPendingTransfers] = await Promise.all([
+    settingsPromise,
+    getStockLevelsRsc(),
+    listPendingProductionTransfersForCurrentStore(),
+  ]);
   const storePullDays = normalizePullSensitivityDays(settings.pullSensitivityDays);
-  return <FloorTransferPage levels={levels} storePullDays={storePullDays} />;
+  return (
+    <FloorTransferPage
+      levels={levels}
+      storePullDays={storePullDays}
+      initialPendingTransfers={initialPendingTransfers}
+    />
+  );
 }
 
 export default async function InventoryFloorPage() {
@@ -25,7 +36,11 @@ export default async function InventoryFloorPage() {
   return (
     <>
       <FreshSessionSync user={user} />
-      <Suspense fallback={<FloorTransferPage levels={null} storePullDays={skeletonPullDays} />}>
+      <Suspense
+        fallback={
+          <FloorTransferPage levels={null} storePullDays={skeletonPullDays} initialPendingTransfers={[]} />
+        }
+      >
         <LiveFloor settingsPromise={settingsPromise} />
       </Suspense>
     </>

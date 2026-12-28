@@ -1,5 +1,9 @@
 import type { Department } from '@prisma/client';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
+import {
+  expandRowsByFloorDepartment,
+  matchesRowDepartment,
+} from '@/lib/domains/inventory/floorDepartmentBreakdown';
 import type { DepartmentType } from '@/lib/types';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
 
@@ -134,9 +138,10 @@ export function applyInventoryFilters(
   opts?: { inStockOnly?: boolean }
 ): StockLevel[] {
   const needle = filters.query.trim().toLowerCase();
-  return levels.filter((row) => {
+  const expanded = expandRowsByFloorDepartment(levels);
+  return expanded.filter((row) => {
     if (opts?.inStockOnly && row.onHand <= 0) return false;
-    if (!matchesStoredDepartment(row.department, filters.department)) return false;
+    if (!matchesRowDepartment(row, filters.department)) return false;
     if (filters.category !== 'ALL' && categoryForRow(row) !== filters.category) return false;
     if (filters.productType !== 'ALL' && row.productType !== filters.productType) return false;
     if (filters.origin !== 'ALL' && (row.origin?.trim() ?? '') !== filters.origin) return false;
@@ -162,13 +167,14 @@ export function groupInventoryRows(
   if (groupBy === 'none') {
     return [{ key: 'all', label: 'All items', rows }];
   }
+  const sourceRows = groupBy === 'department' ? expandRowsByFloorDepartment(rows) : rows;
   const map = new Map<string, StockLevel[]>();
-  for (const row of rows) {
+  for (const row of sourceRows) {
     const key =
       groupBy === 'supplier'
         ? row.supplier.trim() || 'Unassigned supplier'
         : groupBy === 'department'
-          ? canonicalDepartmentCode(row.department)
+          ? canonicalDepartmentCode(row.floorDepartmentKey ?? row.department)
           : 'all';
     const bucket = map.get(key) ?? [];
     bucket.push(row);

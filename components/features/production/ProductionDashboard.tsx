@@ -325,6 +325,7 @@ function ProductionDashboardContent({
             <ProductionFloorTransfersSection
               pullDays={pullSensitivityDays}
               initialLevels={initialTransferLevels}
+              initialPendingTransfers={initialBootstrap?.pendingDepartmentTransfers}
               mobileFillViewport={mobileSection === 'floor'}
               className={cn(!sectionVisibility.showFloorTransfers && 'hidden lg:block')}
             />

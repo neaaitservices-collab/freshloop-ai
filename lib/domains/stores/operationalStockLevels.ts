@@ -34,6 +34,7 @@ import {
   applyScopedLotShelfFields,
   loadOperationalLotShelfDates,
 } from '@/lib/domains/stores/operationalLotShelfScope';
+import { attachFloorDepartmentBreakdowns } from '@/lib/domains/inventory/floorDepartmentBreakdown';
 
 function toStatsStore(scope: OperationalStoreScope): Extract<StatsStoreScope, { kind: 'store' }> {
   return { kind: 'store', storeId: scope.storeId, isDefaultStore: scope.isDefaultStore };
@@ -232,9 +233,10 @@ async function mergeScopedLevels(
     scope,
     overlaid.map((row) => row.productId)
   );
-  return overlaid.map((level) =>
+  const withShelf = overlaid.map((level) =>
     applyScopedLotShelfFields(level, shelfDates.get(level.productId), defaults.pullDays)
   );
+  return attachFloorDepartmentBreakdowns(withShelf, scope);
 }
 
 export async function getOperationalStockLevels(
@@ -280,7 +282,13 @@ export async function getOperationalStockLevel(
       })
     : overlayScopedQuantities(base, scoped);
   const shelfDates = await loadOperationalLotShelfDates(scope, [productId]);
-  return applyScopedLotShelfFields(overlaid, shelfDates.get(productId), defaults.pullDays);
+  const withShelf = applyScopedLotShelfFields(
+    overlaid,
+    shelfDates.get(productId),
+    defaults.pullDays
+  );
+  const [withBreakdown] = await attachFloorDepartmentBreakdowns([withShelf], scope);
+  return withBreakdown;
 }
 
 export async function lookupOperationalOnHand(

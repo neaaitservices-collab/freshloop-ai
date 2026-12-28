@@ -44,6 +44,7 @@ export interface LiveSubInventoryTransfersProps {
   mobileFillViewport?: boolean;
   /** Hydrated from `/api/production/bootstrap` to skip mount `GET /api/inventory/levels`. */
   initialLevels?: StockLevel[] | null;
+  initialPendingTransfers?: import('@/lib/domains/inventory/productionDepartmentTransfers').PendingProductionTransferRow[];
 }
 
 /** Live ledger levels + operations-style tap-to-modal transfer UI. */
@@ -57,6 +58,7 @@ export function LiveSubInventoryTransfers({
   compact = false,
   mobileFillViewport = false,
   initialLevels = null,
+  initialPendingTransfers,
 }: LiveSubInventoryTransfersProps) {
   const { activeUser } = useRole();
   const { levels, setLevels, performMove } = useOptimisticInventoryLevels(initialLevels);
@@ -245,6 +247,7 @@ export function LiveSubInventoryTransfers({
                 setError(null);
               }}
               onError={(message) => setError(message)}
+              initialPendingTransfers={initialPendingTransfers}
             />
           ) : null}
           {error ? (

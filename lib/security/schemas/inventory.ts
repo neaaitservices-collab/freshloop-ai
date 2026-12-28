@@ -1,3 +1,4 @@
+import { Department } from '@prisma/client';
 import { z } from 'zod';
 import { rotationModeSchema } from '@/lib/domains/inventory/rotationMode';
 import { numericInput } from '@/lib/security/numericInput';
@@ -42,9 +43,12 @@ function yieldFactorSchema(label: string) {
   });
 }
 
+const optionalFloorDepartmentSchema = z.nativeEnum(Department).optional();
+
 const moveIdentity = {
   productId: productIdSchema,
   clientMutationId: clientMutationIdSchema,
+  department: optionalFloorDepartmentSchema,
 };
 
 /** Rescue, waste, production waste, and production-to-floor require a positive quantity. Markdown does not. */
