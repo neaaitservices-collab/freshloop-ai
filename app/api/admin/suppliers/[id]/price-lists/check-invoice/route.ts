@@ -7,6 +7,7 @@ import {
   loadActivePriceListLines,
 } from '@/lib/domains/suppliers/abovePriceList';
 import { prisma } from '@/lib/db/prisma';
+import { computeInvoicePriceJumps } from '@/lib/domains/receiving/receivePriceJumpAlert.server';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -52,7 +53,20 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       listLines,
       productNames,
     });
-    return NextResponse.json({ success: true, alerts, hasActiveList: listLines.length > 0 });
+    const { priceJumps, priceJumpThresholdPct } = await computeInvoicePriceJumps(
+      json.lines.map((line) => ({
+        productId: line.productId,
+        invoiceUnitCost: line.invoiceUnitCost,
+        lineName: line.lineName,
+      }))
+    );
+    return NextResponse.json({
+      success: true,
+      alerts,
+      hasActiveList: listLines.length > 0,
+      priceJumps,
+      priceJumpThresholdPct,
+    });
   } catch (error) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;

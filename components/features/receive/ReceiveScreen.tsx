@@ -55,6 +55,8 @@ import {
 } from '@/lib/domains/inventory/receivingDepartment';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { PendingInvoiceQueue } from '@/components/features/receive/PendingInvoiceQueue';
+import { CostShelfPriceChangesCard } from '@/components/features/receive/CostShelfPriceChangesCard';
+import { ShelfRetagTasksCard } from '@/components/features/receive/ShelfRetagTasksCard';
 import {
   pendingDiscardMessage,
   readPendingQueueResponse,
@@ -74,6 +76,13 @@ export function ReceiveScreen({
   initialSuppliers?: SupplierRecord[];
 }) {
   const { activeUser } = useRole();
+  const [lastReceivedInvoiceId, setLastReceivedInvoiceId] = useState<string | null>(null);
+  const isInventoryManager =
+    activeUser != null &&
+    hasAnyRole(activeUser, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']);
+  const isStoreManagerOnly =
+    activeUser != null && activeUser.role === 'STORE_MANAGER';
+  const isReceivingClerk = activeUser != null && activeUser.role === 'RECEIVING_CLERK';
   const canPost = Boolean(
     activeUser &&
       (canPostReceiving(activeUser.role) ||
@@ -609,6 +618,13 @@ export function ReceiveScreen({
             </CardBody>
           </Card>
         ) : null}
+        {lastReceivedInvoiceId && isInventoryManager && !isReceivingClerk ? (
+          <CostShelfPriceChangesCard
+            invoiceId={lastReceivedInvoiceId}
+            showDelegate={!isStoreManagerOnly}
+          />
+        ) : null}
+        {!isReceivingClerk ? <ShelfRetagTasksCard /> : null}
         <div className="mt-4">
           <YieldPricingDashboard
             embedded
@@ -651,6 +667,7 @@ export function ReceiveScreen({
         }}
         onReceived={(vendorName, result) => {
           setLiveScan(null);
+          if (result?.invoiceId) setLastReceivedInvoiceId(result.invoiceId);
           if (result?.transactionsCreated === 0) {
             setScanNote('Already received — no stock added.');
           } else {
@@ -662,7 +679,11 @@ export function ReceiveScreen({
           freshStartNeeded.current = true;
           setInvoiceOpen(false);
           void refreshPending();
-          setScanNote('Invoice saved for later. Find it under Pending invoices.');
+          setScanNote(
+            canPost
+              ? 'Invoice saved for later. Find it under Pending invoices.'
+              : 'Saved for manager review. Find it under Pending invoices.'
+          );
         }}
         onScanAnother={() => {
           freshStartNeeded.current = false;

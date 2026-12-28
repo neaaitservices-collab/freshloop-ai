@@ -13,6 +13,11 @@ import {
   draftVisibleInOperationalStore,
   loadOperationalDraftScope,
 } from '@/lib/domains/receiving/invoiceDraftStoreScope';
+import {
+  countDraftPriceJumps,
+  loadReceiveCaseCostsForProductIds,
+} from '@/lib/domains/receiving/receivePriceJumpAlert.server';
+import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 
 export async function loadPendingInvoiceQueue(
   viewerId: string,
@@ -51,7 +56,40 @@ export async function loadPendingInvoiceQueue(
       logServerError('loadPendingInvoiceQueue.names', nameError, { viewerId });
     }
 
-    return buildPendingInvoiceQueue(rows, { viewerId, names, now });
+    const queue = buildPendingInvoiceQueue(rows, { viewerId, names, now });
+    const productIds = [
+      ...new Set(
+        rows.flatMap((row) => {
+          const payload = row.payload;
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+          const lines = (payload as { lines?: unknown }).lines;
+          if (!Array.isArray(lines)) return [];
+          return lines
+            .map((line) =>
+              line && typeof line === 'object' && !Array.isArray(line)
+                ? (line as { product_id?: string }).product_id?.trim()
+                : ''
+            )
+            .filter((id): id is string => Boolean(id));
+        })
+      ),
+    ];
+    const [receiveCosts, threshold] = await Promise.all([
+      loadReceiveCaseCostsForProductIds(productIds),
+      getPriceChangeThresholdPct(),
+    ]);
+    return queue.map((item) => {
+      const row = rows.find((entry) => entry.id === item.draftId);
+      const payload = row?.payload;
+      const lines =
+        payload && typeof payload === 'object' && !Array.isArray(payload) && Array.isArray((payload as { lines?: unknown }).lines)
+          ? ((payload as { lines: Array<{ product_id?: string; unit_cost?: number; create_new?: boolean }> }).lines ?? [])
+          : [];
+      return {
+        ...item,
+        priceJumpCount: countDraftPriceJumps(lines, receiveCosts, threshold),
+      };
+    });
   } catch (error) {
     logServerError('loadPendingInvoiceQueue', error, { viewerId });
     return [];

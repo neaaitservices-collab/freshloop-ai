@@ -77,6 +77,8 @@ export interface InvoiceLineItemExtract {
   deliveryId?: string;
   /** Page number on a multi-page invoice. */
   page?: number;
+  /** Dock Credit saved on the draft; skips stock and opens vendor credit on confirm. */
+  not_received?: boolean;
 }
 
 export interface InvoiceOcrResult {

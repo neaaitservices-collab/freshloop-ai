@@ -65,6 +65,7 @@ import {
 } from '@/lib/domains/receiving/invoiceLineReview';
 import { formatCad, roundCad } from '@/lib/utils/money';
 import { enforcePriceGuardForCommitLine } from '@/lib/domains/receiving/catalogItemPricing';
+import { createDockCreditDisposition } from '@/lib/domains/receiving/dockCreditDisposition';
 import {
   invoiceLinePostInput,
   resolveSupplierInvoice,
@@ -301,6 +302,10 @@ export interface OcrDraftLine {
   /** Manager accepted a misread as not stocked. The reason is required. */
   not_stocked?: boolean;
   not_stocked_reason?: string;
+  /** Dock Credit from receive review. Skips stock and opens vendor credit on confirm. */
+  not_received?: boolean;
+  not_received_by?: string;
+  not_received_at?: string;
   /** A clerk tried to mark the line not stocked. Confirm stays blocked. */
   not_stocked_rejected?: boolean;
   review_reasons?: OcrReviewReasonCode[];
@@ -589,16 +594,22 @@ export async function bulkCreateConfirmedNewItems(
     invoiceNumber: string;
     invoiceDate: string;
     lines: OcrCommitLine[];
+    dockCreditLineIndexes?: ReadonlySet<number>;
   },
   db?: Prisma.TransactionClient
 ): Promise<BulkCreateNewItemsResult> {
   if (input.confirm !== true) return emptyBulkCreate(input.lines.length);
-  assertCommitLinesProductResolved(input.lines);
+  const catalogLines = input.dockCreditLineIndexes
+    ? input.lines.filter((_, index) => !input.dockCreditLineIndexes?.has(index))
+    : input.lines;
+  assertCommitLinesProductResolved(catalogLines);
   const targets = input.lines
     .map((line, index) => ({ line, index }))
     .filter(
-      ({ line }) =>
-        ocrLinePostsAsNewCatalogItem(line) && !lineSkipsStockPost(line)
+      ({ line, index }) =>
+        !input.dockCreditLineIndexes?.has(index) &&
+        ocrLinePostsAsNewCatalogItem(line) &&
+        !lineSkipsStockPost(line)
     );
   if (targets.length === 0) return emptyBulkCreate(input.lines.length);
 
@@ -737,6 +748,13 @@ interface StoredDraftLine {
   cost_unreadable?: boolean;
   not_stocked?: boolean;
   not_stocked_reason?: string;
+  not_received?: boolean;
+  not_received_by?: string;
+  not_received_at?: string;
+}
+
+function isDockCreditLine(line: Pick<StoredDraftLine, 'not_received'> | undefined): boolean {
+  return line?.not_received === true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -780,6 +798,9 @@ export function readStoredDraftLines(
       cost_unreadable: entry.cost_unreadable === true,
       not_stocked: entry.not_stocked === true,
       not_stocked_reason: optionalText(entry.not_stocked_reason),
+      not_received: entry.not_received === true,
+      not_received_by: optionalText(entry.not_received_by),
+      not_received_at: optionalText(entry.not_received_at),
     };
   });
 }
@@ -907,8 +928,19 @@ export async function commitInvoiceOcrReceipts(input: {
     ? await reapplyCommitLines(input.confirmedItems, supplierIdEarly)
     : input.confirmedItems;
   const confirmedItems = relinked;
+  let commitStoredLines: StoredDraftLine[] = [];
+  if (input.draftId) {
+    const receivingDepartmentRefs = await loadDepartmentWriteRefs(prisma);
+    const knownDepartmentCodes = activeReceivingDepartmentCodes(receivingDepartmentRefs);
+    const draftRow = await prisma.invoiceOcrDraft.findUnique({
+      where: { id: input.draftId },
+      select: { payload: true },
+    });
+    commitStoredLines = readStoredDraftLines(draftRow?.payload, knownDepartmentCodes);
+  }
+  const catalogCommittable = confirmedItems.filter((_, index) => !isDockCreditLine(commitStoredLines[index]));
   try {
-    assertCommitLinesProductResolved(confirmedItems);
+    assertCommitLinesProductResolved(catalogCommittable);
   } catch (error) {
     const message = error instanceof Error ? error.message : INVOICE_PRODUCT_RESOLUTION_HINT;
     throw new InventoryLedgerError(message, 'PRODUCT_UNRESOLVED', 400, { committed: false });
@@ -935,7 +967,9 @@ export async function commitInvoiceOcrReceipts(input: {
     : [];
   const productNames = new Map(prefetchedNames.map((row) => [row.id, row.name]));
   assertInvoiceOcrCommitAllowed({
-    confirmedItems: confirmedItems.filter((item) => !lineSkipsStockPost(item)),
+    confirmedItems: confirmedItems.filter(
+      (item, index) => !lineSkipsStockPost(item) && !isDockCreditLine(commitStoredLines[index])
+    ),
     productNames,
     manualReviewOverride: input.manualReviewOverride,
     actorIsManager: Boolean(input.actorIsManager),
@@ -1018,11 +1052,17 @@ export async function commitInvoiceOcrReceipts(input: {
       post.managerPriceOverride = true;
       post.priceOverrideAuditNote = priceOverrideNote;
     }
+    if (isDockCreditLine(commitStoredLines[index])) {
+      post.skipStock = true;
+    }
     posts.push(post);
   }
 
   const supplierName = await getSupplierNameById(supplierId);
-  await assertReceivingDepartmentsChosen(posts, supplierName);
+  await assertReceivingDepartmentsChosen(
+    posts.filter((post) => post.skipStock !== true),
+    supplierName
+  );
 
   let result: {
     invoiceId: string | null;
@@ -1068,6 +1108,9 @@ export async function commitInvoiceOcrReceipts(input: {
           );
         }
         await tx.$queryRaw`SELECT id FROM "supplier_invoice_documents" WHERE id = ${resolved.documentId} FOR UPDATE`;
+        const dockCreditIndexes = new Set(
+          storedLines.flatMap((line, index) => (isDockCreditLine(line) ? [index] : []))
+        );
         const createdNew = await bulkCreateConfirmedNewItems(
           {
             confirm: true,
@@ -1076,6 +1119,7 @@ export async function commitInvoiceOcrReceipts(input: {
             invoiceNumber: input.invoiceMeta?.invoiceNumber ?? '',
             invoiceDate: dateKey,
             lines: confirmedItems,
+            dockCreditLineIndexes: dockCreditIndexes,
           },
           tx
         );
@@ -1197,7 +1241,11 @@ export async function commitInvoiceOcrReceipts(input: {
             const draftLine = storedLines[index];
             const lineFacts = draftLine?.unit_cost != null ? draftLine : item;
             if (isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })) continue;
-            if (lineSkipsStockPost(lineFacts) || isMarkedNotStocked(lineFacts)) {
+            if (
+              lineSkipsStockPost(lineFacts) ||
+              isMarkedNotStocked(lineFacts) ||
+              isDockCreditLine(draftLine)
+            ) {
               const amounts = signedInvoiceAmounts(item, draftLine);
               const lineDepartment =
                 draftLine?.department || item.department || 'PRODUCE';
@@ -1251,8 +1299,28 @@ export async function commitInvoiceOcrReceipts(input: {
           }
         }
 
+        if (input.draftId && supplierId) {
+          for (let index = 0; index < storedLines.length; index += 1) {
+            const draftLine = storedLines[index];
+            if (!isDockCreditLine(draftLine)) continue;
+            const item = confirmedItems[index];
+            if (!item) continue;
+            const amounts = signedInvoiceAmounts(item, draftLine);
+            await createDockCreditDisposition(tx, {
+              externalLogId: `draft:${input.draftId}:line:${index}`,
+              itemName: draftLine?.line_name || item.line_name || `Line ${index + 1}`,
+              casesReceived: amounts.quantity,
+              caseCost: amounts.unitCost,
+              supplierId,
+              actorId: input.staffId,
+              storeId: invoiceStoreId,
+            });
+          }
+        }
+
         const matchLearnLines = confirmedItems
           .map((item, index) => {
+            if (isDockCreditLine(storedLines[index])) return null;
             if (
               lineSkipsStockPost(item) ||
               isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })

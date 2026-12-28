@@ -151,6 +151,7 @@ export function invoiceResultFromStoredDraft(row: {
       needsManualReview: line.requires_approval === true,
       ...(typeof line.page === 'number' ? { page: line.page } : {}),
       ...(line.unit ? { unit: line.quantity_kind === 'cases' ? 'cases' : line.unit } : {}),
+      ...(line.not_received === true ? { not_received: true } : {}),
     };
   });
   const restoredPage = pageScanOf(row.payload);

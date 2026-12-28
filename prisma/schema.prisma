@@ -1173,6 +1173,7 @@ model ReceivingDisposition {
   supplierId    String?   @map("supplier_id")
   supplier      Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   note          String?
+  creditReason  String?   @map("credit_reason")
   createdAt     DateTime  @default(now())
   resolvedAt    DateTime?
   storeId       String?   @map("store_id")
@@ -1187,6 +1188,40 @@ model ReceivingDisposition {
   @@index([supplierId, createdAt])
   @@index([storeId])
   @@map("receiving_dispositions")
+}
+
+model PriceRetagTask {
+  id              String   @id @default(uuid())
+  storeId         String?  @map("store_id")
+  vendorInvoiceId String   @unique @map("vendor_invoice_id")
+  createdBy       String   @map("created_by")
+  assignedRole    String   @default("STORE_MANAGER") @map("assigned_role")
+  status          String   @default("OPEN")
+  createdAt       DateTime @default(now()) @map("created_at")
+  completedAt     DateTime? @map("completed_at")
+
+  lines PriceRetagTaskLine[]
+
+  @@index([storeId, status])
+  @@map("price_retag_tasks")
+}
+
+model PriceRetagTaskLine {
+  id              String    @id @default(uuid())
+  taskId          String    @map("task_id")
+  task            PriceRetagTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  productId       String    @map("product_id")
+  itemName        String    @map("item_name")
+  oldUnitCost     Float     @map("old_unit_cost")
+  newUnitCost     Float     @map("new_unit_cost")
+  shelfPriceAtPost Float?   @map("shelf_price_at_post")
+  suggested35     Float?    @map("suggested_35")
+  suggested40     Float?    @map("suggested_40")
+  doneAt          DateTime? @map("done_at")
+  doneBy          String?   @map("done_by")
+
+  @@unique([taskId, productId])
+  @@map("price_retag_task_lines")
 }
 
 /// Server-side invoice scan. Commit posts this payload, not numbers supplied by the browser.

@@ -33,6 +33,7 @@ export const invoiceOcrResolutionsSchema = z
             /** Manager-only. A clerk who sends this is rejected with 409, not a schema error. */
             not_stocked: z.boolean().optional(),
             not_stocked_reason: z.string().trim().max(500).optional(),
+            not_received: z.boolean().optional(),
           })
           .strict()
       )

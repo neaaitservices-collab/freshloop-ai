@@ -925,15 +925,26 @@ export function YieldPricingDashboard({
     }
   };
 
-  const handleMarkCredited = async (id: string) => {
+  const handleMarkCredited = async (
+    id: string,
+    creditReason: import('@/lib/domains/receiving/vendorCreditReason').VendorCreditReason
+  ) => {
     setResolvingCreditId(id);
     try {
-      const response = await fetch(`/api/receiving-dispositions/${id}`, { method: 'PATCH' });
+      const response = await fetch(`/api/receiving-dispositions/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ creditReason }),
+      });
       const json = await response.json();
       if (response.ok && json.success) {
         setPendingCredits(Array.isArray(json.pendingCredits) ? json.pendingCredits : []);
         setMovedNotice('Vendor credit marked as received from supplier.');
+      } else {
+        setErrorMessage('Could not mark credited. Try again.');
       }
+    } catch {
+      setErrorMessage('Could not mark credited. Try again.');
     } finally {
       setResolvingCreditId(null);
     }
@@ -1317,7 +1328,7 @@ export function YieldPricingDashboard({
         items={pendingCredits}
         resolvingId={resolvingCreditId}
         canResolve={canResolveVendorCredit}
-        onMarkCredited={(id) => void handleMarkCredited(id)}
+        onMarkCredited={(id, creditReason) => void handleMarkCredited(id, creditReason)}
       />
 
       {invoiceGate.saveAvailable && listPresentation === 'rows' ? (

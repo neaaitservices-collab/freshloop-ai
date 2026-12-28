@@ -271,7 +271,7 @@ test('pendingInvoiceAgeLabel and title helpers', () => {
     }),
     'Invoice (reading…)'
   );
-  assert.equal(pendingInvoiceStatusLabel('ready'), 'Ready');
+  assert.equal(pendingInvoiceStatusLabel('ready'), 'Waiting for manager');
   assert.equal(pendingInvoiceStatusLabel('scanning'), 'Scanning');
   assert.equal(pendingInvoiceStatusLabel('failed'), 'Failed');
 });

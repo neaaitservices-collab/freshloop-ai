@@ -49,6 +49,7 @@ export interface ReceivingDispositionRow {
   reason: ReceivingDispositionReason;
   status: ReceivingDispositionStatus;
   note: string | null;
+  creditReason: string | null;
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -62,6 +63,7 @@ function toRow(row: {
   reason: string;
   status: string;
   note: string | null;
+  creditReason: string | null;
   createdAt: Date;
   resolvedAt: Date | null;
 }): ReceivingDispositionRow {
@@ -74,6 +76,7 @@ function toRow(row: {
     reason: row.reason as ReceivingDispositionReason,
     status: row.status as ReceivingDispositionStatus,
     note: row.note,
+    creditReason: row.creditReason,
     createdAt: row.createdAt.toISOString(),
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
   };
@@ -209,7 +212,8 @@ export async function createReceivingDisposition(
 
 export async function resolveVendorCredit(
   id: string,
-  scope?: OperationalStoreScope
+  scope?: OperationalStoreScope,
+  creditReason?: string | null
 ): Promise<ReceivingDispositionRow | null> {
   try {
     const resolved = await operationalScope(scope);
@@ -220,9 +224,14 @@ export async function resolveVendorCredit(
     if (!existing || !supplierRecordOwnsRow(existing.storeId, resolved)) {
       return null;
     }
+    const reason = creditReason?.trim();
     const row = await prisma.receivingDisposition.update({
       where: { id },
-      data: { status: 'RESOLVED', resolvedAt: new Date() },
+      data: {
+        status: 'RESOLVED',
+        resolvedAt: new Date(),
+        ...(reason ? { creditReason: reason } : {}),
+      },
     });
     await markCreditReceivedForDisposition(id);
     return toRow(row);

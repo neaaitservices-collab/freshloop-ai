@@ -89,6 +89,8 @@ export interface OcrDraftResolution {
     /** Manager marks a $0 misread as not stocked. A clerk's attempt is ignored. */
     not_stocked?: boolean;
     not_stocked_reason?: string;
+    /** Dock Credit on receive review. */
+    not_received?: boolean;
   }>;
 }
 
@@ -362,7 +364,7 @@ export function draftPostingBlockers(
   }
   const managerMayResolve = options.manualReviewOverride && options.actorIsManager;
   for (const blocker of productResolutionBlockers(
-    payload.lines.filter((line) => !lineSkipsCatalogResolution(line))
+    payload.lines.filter((line) => !lineSkipsCatalogResolution(line) && line.not_received !== true)
   )) {
     blockers.push(blocker);
   }
@@ -397,6 +399,7 @@ function withoutReason(reasons: OcrReviewReason[] | undefined, reason: OcrReview
 export interface DraftResolutionActor {
   actorIsManager: boolean;
   manualReviewOverride: boolean;
+  actorId?: string;
 }
 
 const DENY_MANAGER_RESOLUTION: DraftResolutionActor = {
@@ -564,6 +567,29 @@ export function applyOcrDraftResolutions(
     } else if (edit.department && !line.department_assumed) {
       line.department = edit.department;
     }
+    if (typeof edit.not_received === 'boolean') {
+      applyDockCreditResolution(line, edit, actor);
+    }
   }
   return recomputeDraftEconomics(next);
+}
+
+/** Persist dock Credit toggles from receive review (clerks and managers). */
+function applyDockCreditResolution(
+  line: OcrDraftLine,
+  edit: { not_received?: boolean },
+  actor: DraftResolutionActor
+): void {
+  if (edit.not_received === true) {
+    line.not_received = true;
+    line.not_received_at = new Date().toISOString();
+    const by = actor.actorId?.trim();
+    if (by) line.not_received_by = by;
+    return;
+  }
+  if (edit.not_received === false) {
+    line.not_received = false;
+    delete line.not_received_by;
+    delete line.not_received_at;
+  }
 }

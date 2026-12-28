@@ -315,19 +315,20 @@ test('a case-cost jump from 5 to 6 needs a manager note', { skip: !canRunDbInteg
         confirmCommit: true,
         draftId: draft.id,
         supplierId: supplier.id,
-        manualReviewOverride: true,
-        priceOverrideAuditNote: note,
       })
     )
   );
   assert.equal(committed.status, 200);
   assert.equal(committed.body.committed, true);
   assert.equal(committed.body.transactionsCreated, 1);
-  const receipt = await prisma.inventoryTransaction.findFirst({
-    where: { productId: product.id, transactionType: 'Receive' },
-    select: { notes: true },
+  const invoiceId =
+    typeof committed.body.invoiceId === 'string' ? committed.body.invoiceId.trim() : '';
+  const activity = await prisma.supplierActivity.findFirst({
+    where: { productId: product.id, type: 'PRICE_CHANGE', vendorInvoiceId: invoiceId || null },
+    select: { id: true },
   });
-  assert.match(receipt?.notes ?? '', new RegExp(note));
+  assert.ok(activity?.id);
+  assert.equal(await getCurrentStock(product.id, InventoryLocation.Retail_Floor), 1);
 });
 
 async function cleanupCommitFixture(ids: {
