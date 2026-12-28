@@ -408,6 +408,7 @@ export function InvoicePageScanSheet({
     const baseline = supplierBaseline;
     if (!currentView) return;
     if (currentView.lines[index]?.createNew === true) return;
+    if (lineEdits[index]?.createNew === false || lineEdits[index]?.productPicked === true) return;
     if (status === 'strong' || status === 'failed') {
       const source = baseline?.lines[index] ?? currentView.lines[index];
       if (!source) return;
@@ -1725,6 +1726,7 @@ export function InvoicePageScanSheet({
                                 pickerOpen: true,
                               },
                             }));
+                            setSheet({ index, fromCheck: false });
                           }}
                           onUnlink={() =>
                             setLineEdits((current) => ({

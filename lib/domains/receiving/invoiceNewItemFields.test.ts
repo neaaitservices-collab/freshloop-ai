@@ -165,8 +165,9 @@ test('resume does not let catalog checks overwrite a saved create-new line', () 
   assert.ok(start >= 0 && end > start);
   const block = sheet.slice(start, end);
   const guardAt = block.indexOf('if (currentView.lines[index]?.createNew === true) return;');
+  const optedOutAt = block.indexOf('lineEdits[index]?.createNew === false');
   const presetAt = block.indexOf('applyNewSupplierPreset');
-  assert.ok(guardAt >= 0 && presetAt > guardAt);
+  assert.ok(guardAt >= 0 && optedOutAt > guardAt && presetAt > optedOutAt);
 });
 
 test('review sheet wires inline new-item fields for every create-new line', () => {
