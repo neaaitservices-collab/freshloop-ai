@@ -179,6 +179,7 @@ export async function postInvoiceReceiptBatch(
   const writeCtx = await resolveOperationalWriteStoreContext();
 
   for (const [index, post] of posts.entries()) {
+    if (post.skipStock === true) continue;
     if (isSkippedInvoiceReceipt(post)) continue;
     const sampleReason = sampleReceivingRejection(post);
     if (sampleReason) {

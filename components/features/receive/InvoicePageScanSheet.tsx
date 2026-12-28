@@ -165,7 +165,10 @@ export function InvoicePageScanSheet({
   suppliers: SupplierRecord[];
   resume?: RestoredInvoiceScan | null;
   onDiscarded?: (draftId: string) => void;
-  onReceived?: (vendorName: string, result?: { transactionsCreated?: number }) => void;
+  onReceived?: (
+    vendorName: string,
+    result?: { transactionsCreated?: number; invoiceId?: string }
+  ) => void;
   onSupplierCreated?: (supplier: SupplierRecord) => void;
   onSaveForLater?: (draftId: string) => void;
   onScanAnother?: (draftId: string) => void;
@@ -210,6 +213,17 @@ export function InvoicePageScanSheet({
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
+  const [priceJumps, setPriceJumps] = useState<
+    Array<{
+      lineIndex: number;
+      productId: string;
+      productName: string;
+      priorReceiveCaseCost: number;
+      invoiceCost: number;
+      changePct: number;
+    }>
+  >([]);
+  const [priceJumpThresholdPct, setPriceJumpThresholdPct] = useState(8);
   const [aboveListAlerts, setAboveListAlerts] = useState<
     Array<{
       productId: string;
@@ -652,6 +666,47 @@ export function InvoicePageScanSheet({
     }
   };
 
+  const draftResolutionsPayload = () => {
+    if (!view?.lines) return undefined;
+    const dateResolution = confirmInvoiceDateResolution({ dateConfirmed, dateDraft });
+    const lineResolution = invoiceMatchResolutions(
+      view.lines.map((line, index) => ({ id: String(index), draftLineIndex: index })),
+      Object.fromEntries(Object.entries(lineEdits).map(([index, choice]) => [index, choice])),
+      Boolean(supplierId)
+    );
+    const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits, knownDepartmentCodes);
+    const mergedLines = mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions);
+    if (!dateResolution && mergedLines.length === 0) return undefined;
+    return {
+      ...(dateResolution ? { invoiceDate: dateResolution.invoiceDate } : {}),
+      ...(mergedLines.length > 0 ? { lines: mergedLines } : {}),
+    };
+  };
+
+  const persistDraftThen = async (done: () => void) => {
+    if (!view?.draftId) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const resolutions = draftResolutionsPayload();
+      if (resolutions) {
+        const json = await postJson({
+          resolveDraft: true,
+          draftId: view.draftId,
+          resolutions,
+        });
+        if (json.success === false && json.saved !== true) {
+          throw new Error(typeof json.error === 'string' ? json.error : 'Draft could not be saved.');
+        }
+      }
+      done();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Credit could not be saved. Try again.');
+    } finally {
+      setWorking(false);
+    }
+  };
+
   const discardScan = async () => {
     const draftId = view?.draftId ?? '';
     if (!draftId) {
@@ -746,6 +801,7 @@ export function InvoicePageScanSheet({
       onReceived?.(view.vendorName, {
         transactionsCreated:
           typeof json.transactionsCreated === 'number' ? json.transactionsCreated : undefined,
+        invoiceId: typeof json.invoiceId === 'string' ? json.invoiceId : undefined,
       });
       router.refresh();
       resetLocal();
@@ -838,9 +894,22 @@ export function InvoicePageScanSheet({
         const json = (await response.json()) as {
           success?: boolean;
           alerts?: typeof aboveListAlerts;
+          priceJumps?: Array<{
+            lineIndex: number;
+            productId: string;
+            productName: string;
+            priorReceiveCaseCost: number;
+            invoiceCost: number;
+            changePct: number;
+          }>;
+          priceJumpThresholdPct?: number;
         };
-        if (cancelled || !response.ok || !json.success || !json.alerts) return;
-        setAboveListAlerts(json.alerts);
+        if (cancelled || !response.ok || !json.success) return;
+        setAboveListAlerts(json.alerts ?? []);
+        setPriceJumps(json.priceJumps ?? []);
+        if (typeof json.priceJumpThresholdPct === 'number') {
+          setPriceJumpThresholdPct(json.priceJumpThresholdPct);
+        }
       })
       .catch(() => {
         if (!cancelled) setAboveListAlerts([]);
@@ -1236,9 +1305,26 @@ export function InvoicePageScanSheet({
                   setSheet({ index, fromCheck: true });
                 }}
               />
-              {aboveListAlerts.length > 0 ? (
+              {(priceJumps.length > 0 || aboveListAlerts.length > 0) ? (
                 <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-                  <p className="text-xs font-bold uppercase tracking-wider text-amber-100">Above price list</p>
+                  <p className="text-xs font-bold text-amber-100">
+                    {[
+                      priceJumps.length > 0
+                        ? `⚠ ${priceJumps.length} price jumps (>${priceJumpThresholdPct}%)`
+                        : null,
+                      aboveListAlerts.length > 0 ? `${aboveListAlerts.length} above price list` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                  {priceJumps.map((jump) => (
+                    <p key={`jump-${jump.lineIndex}-${jump.productId}`} className="text-xs text-amber-50">
+                      {jump.productName}{' '}
+                      {formatCad(jump.priorReceiveCaseCost)} → {formatCad(jump.invoiceCost)} (
+                      {jump.changePct >= 0 ? '+' : ''}
+                      {jump.changePct.toFixed(1)}%)
+                    </p>
+                  ))}
                   {aboveListAlerts.map((alert) => (
                     <div
                       key={alert.productId}
@@ -1588,9 +1674,9 @@ export function InvoicePageScanSheet({
                 <Button
                   variant="secondary"
                   className="min-h-11 flex-1"
-                  onClick={() => onSaveForLater(view.draftId)}
+                  onClick={() => void persistDraftThen(() => onSaveForLater(view.draftId))}
                 >
-                  Save for later
+                  {manager ? 'Save for later' : 'Save for manager review'}
                 </Button>
               ) : null}
               {onScanAnother ? (
@@ -1606,7 +1692,7 @@ export function InvoicePageScanSheet({
           ) : null}
           {step === 'review' && !canPost ? (
             <p className="mb-2 text-xs text-slate-300">
-              Queued for Inventory manager — stock posts after review.
+              Waiting for manager review — stock posts after a manager confirms.
             </p>
           ) : null}
           <div className="flex gap-2">

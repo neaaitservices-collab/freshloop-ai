@@ -33,3 +33,9 @@ export const receivingDispositionIdSchema = z
   .max(128);
 
 export type ReceivingDispositionBody = z.output<typeof receivingDispositionBodySchema>;
+
+export const receivingDispositionResolveBodySchema = z
+  .object({
+    creditReason: z.enum(['QUALITY', 'DAMAGE', 'INCORRECT_ITEM', 'CREDIT']).optional(),
+  })
+  .strict();

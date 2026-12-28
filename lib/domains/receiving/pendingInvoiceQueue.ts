@@ -24,6 +24,7 @@ export interface PendingInvoiceQueueItem {
   ownedByViewer: boolean;
   createdAt: string;
   expiresAt: string;
+  priceJumpCount?: number;
 }
 
 export interface PendingQueueRow {
@@ -137,7 +138,7 @@ export function pendingInvoiceTitle(item: PendingInvoiceQueueItem): string {
 }
 
 export function pendingInvoiceStatusLabel(status: PendingInvoiceStatus): string {
-  if (status === 'ready') return 'Ready';
+  if (status === 'ready') return 'Waiting for manager';
   if (status === 'scanning') return 'Scanning';
   return 'Failed';
 }
@@ -170,6 +171,10 @@ function parseQueueItem(raw: unknown): PendingInvoiceQueueItem | null {
     ownedByViewer: row.ownedByViewer === true,
     createdAt,
     expiresAt,
+    priceJumpCount:
+      typeof row.priceJumpCount === 'number' && Number.isFinite(row.priceJumpCount)
+        ? row.priceJumpCount
+        : undefined,
   };
 }
 

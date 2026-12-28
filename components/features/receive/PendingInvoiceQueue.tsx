@@ -133,16 +133,28 @@ export function PendingInvoiceQueue({
                       {meta ? <p className="mt-0.5 text-xs text-slate-400">{meta}</p> : null}
                       <p className="mt-0.5 text-xs text-slate-500">
                         Scanned by {scanner} · {pendingInvoiceAgeLabel(item.createdAt)}
+                        {item.status === 'ready' ? (
+                          <span className="text-emerald-300"> · Waiting for manager</span>
+                        ) : null}
                       </p>
                     </div>
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold',
-                        statusPillClass(item.status)
-                      )}
-                    >
-                      {pendingInvoiceStatusLabel(item.status)}
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {(item.priceJumpCount ?? 0) > 0 ? (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-200">
+                          ⚠ {item.priceJumpCount} price jumps
+                        </span>
+                      ) : null}
+                      {item.status !== 'ready' ? (
+                        <span
+                          className={cn(
+                            'rounded-full border px-2 py-0.5 text-xs font-semibold',
+                            statusPillClass(item.status)
+                          )}
+                        >
+                          {pendingInvoiceStatusLabel(item.status)}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                   {confirming && canDiscard ? (
                     <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3">

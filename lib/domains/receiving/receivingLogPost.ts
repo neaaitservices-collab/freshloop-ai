@@ -31,13 +31,10 @@ import {
 import type { RetailUnit } from '@/lib/domains/receiving/units';
 import { normalizeRetailUnitAbbrev } from '@/lib/domains/receiving/units';
 import { loadReceivingUnitCatalog } from '@/lib/domains/receiving/unitCatalogServer';
-import { priceJumpGuardApplies } from '@/lib/domains/receiving/catalogItemPricing';
 import {
   ReceiveUnitMismatchError,
   sellableUnitsPerCaseFromCatalog,
-  unitCostExceedsPriceChangeThreshold,
 } from '@/lib/domains/receiving/receiveUnitMath';
-import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import {
   activeReceivingDepartmentCodes,
   receivingDepartmentCode,
@@ -219,6 +216,8 @@ export interface ReceivingLogPostInput {
   catalogCreateNew?: boolean;
   /** Set on the human-confirmed OCR commit path. Other posts keep the existing cost. */
   enforcePriceGuard?: boolean;
+  /** Dock Credit: skip inventory post but keep invoice line alignment. */
+  skipStock?: boolean;
   /** Manager acknowledged a large unit-cost move on human-confirmed OCR commit. */
   managerPriceOverride?: boolean;
   /** Required when managerPriceOverride is true (stored on the receipt audit trail). */
@@ -571,29 +570,6 @@ export async function assertReceivingLogUnits(input: ReceivingLogPostInput): Pro
     splitFactor: input.splitFactor,
     units,
   });
-  if (input.enforcePriceGuard === true && input.productId?.trim() && input.caseCost >= 0) {
-    const product = await prisma.product.findUnique({
-      where: { id: input.productId.trim() },
-      select: { receiveCaseCost: true },
-    });
-    const benchmark = product?.receiveCaseCost ?? null;
-    if (typeof benchmark === 'number' && priceJumpGuardApplies(benchmark)) {
-      const threshold = await getPriceChangeThresholdPct();
-      const exceeds = unitCostExceedsPriceChangeThreshold({
-        newUnitCost: input.caseCost,
-        benchmarkUnitCost: benchmark,
-        thresholdPct: threshold,
-      });
-      const overrideNote = input.priceOverrideAuditNote?.trim() ?? '';
-      if (exceeds && !(input.managerPriceOverride === true && overrideNote.length > 0)) {
-        throw new InventoryLedgerError(
-          `Unit cost moved more than ${threshold}% from the catalog baseline. Manager review is required before posting.`,
-          'PRICE_CHANGE_GUARD',
-          409
-        );
-      }
-    }
-  }
 }
 
 export async function postReceivingLogToInventory(

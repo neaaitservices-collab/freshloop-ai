@@ -105,5 +105,5 @@ test('receiving segregation and guard source wiring', () => {
   assert.match(pendingUi, /canDiscard/);
 
   const scanSheet = readFileSync('components/features/receive/InvoicePageScanSheet.tsx', 'utf8');
-  assert.match(scanSheet, /Queued for Inventory manager — stock posts after review\./);
+  assert.match(scanSheet, /Waiting for manager review — stock posts after a manager confirms\./);
 });
