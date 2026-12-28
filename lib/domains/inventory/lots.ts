@@ -258,6 +258,7 @@ export async function createLotOnReceive(
     skipLock?: boolean;
     priorOnHand?: number;
     storeId?: string | null;
+    department?: Department | null;
   }
 ) {
   const qty = Number(Math.abs(input.qty).toFixed(4));
@@ -283,6 +284,7 @@ export async function createLotOnReceive(
       ...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
       receiveReferenceId: input.receiveReferenceId ?? null,
       receiveTransactionId: input.receiveTransactionId ?? null,
+      ...(input.department !== undefined ? { department: input.department } : {}),
     },
   });
 }
@@ -295,6 +297,7 @@ export type OpenLotRow = {
   unitCostAtTime: number;
   expirationDate: Date | null;
   receivedAt: Date;
+  department?: Department | null;
 };
 
 export function openLotKey(productId: string, location: InventoryLocation): string {
@@ -566,6 +569,12 @@ export async function consumeLotsFifo(
      */
     prefetchedLots?: OpenLotRow[];
     storeScope?: OperationalStoreScope;
+    /**
+     * When set, only lots for this floor department are consumed:
+     * lot.department === department, or lot.department is null and department matches catalog.
+     */
+    department?: Department;
+    catalogDepartment?: Department;
   }
 ): Promise<LotAllocation[]> {
   const now = input.now ?? new Date();
@@ -636,9 +645,18 @@ export async function consumeLotsFifo(
     });
   }
 
+  const departmentFilter = input.department;
+  const catalogDept = input.catalogDepartment;
+  const departmentEligible = (lot: OpenLotRow) => {
+    if (!departmentFilter) return true;
+    const lotDept = lot.department ?? catalogDept;
+    if (lotDept == null) return false;
+    return lotDept === departmentFilter;
+  };
+  const baseLots = lots.filter(departmentEligible);
   const eligibleLots = input.excludeExpired
-    ? lots.filter((lot) => !isLotExpired(lot, now))
-    : lots;
+    ? baseLots.filter((lot) => !isLotExpired(lot, now))
+    : baseLots;
   const eligibleAvailable = Number(
     eligibleLots.reduce((sum, lot) => sum + lot.qtyRemaining, 0).toFixed(4)
   );
@@ -740,6 +758,10 @@ export async function transferLotsFifo(
     receiveReferenceId?: string;
     unitCost?: number;
     excludeExpired?: boolean;
+    destinationDepartment?: Department | null;
+    /** Department slice to consume on the from location (retail floor rows). */
+    fromDepartment?: Department;
+    catalogDepartment?: Department;
   }
 ): Promise<LotAllocation[]> {
   const allocations = await consumeLotsFifo(tx, {
@@ -748,6 +770,12 @@ export async function transferLotsFifo(
     qty: input.qty,
     unitCost: input.unitCost,
     excludeExpired: input.excludeExpired,
+    ...(input.fromDepartment
+      ? {
+          department: input.fromDepartment,
+          catalogDepartment: input.catalogDepartment,
+        }
+      : {}),
   });
 
   await lockProductInventory(tx, input.productId, input.toLocation);
@@ -764,6 +792,9 @@ export async function transferLotsFifo(
       receivedAt: alloc.receivedAt,
       receiveReferenceId: input.receiveReferenceId ?? `XFER-${alloc.lotId.slice(0, 8)}`,
       skipLock: true,
+      ...(input.destinationDepartment !== undefined
+        ? { department: input.destinationDepartment }
+        : {}),
     });
   }
   return allocations;

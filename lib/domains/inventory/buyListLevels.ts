@@ -10,6 +10,7 @@ import {
 } from '@/lib/domains/inventory/forecasting';
 import { loadBuyListInputs } from '@/lib/domains/inventory/buyListInputs';
 import { applyOrderSuggestionToLevel } from '@/lib/domains/inventory/orderSuggestion';
+import { computeInternalProductionForecast } from '@/lib/domains/orders/internalProductionForecast';
 import {
   applyBuyForecastQueryToSettings,
   buyForecastOverridesToSettingsPartial,
@@ -52,7 +53,8 @@ async function resolveOrderingSettingsForBuyList(
 
 async function enrichWithOrderSuggestions(
   levels: StockLevel[],
-  forecastOverrides?: BuyListForecastQueryOverrides
+  forecastOverrides?: BuyListForecastQueryOverrides,
+  extraProductionByProduct?: Map<string, number>
 ): Promise<StockLevel[]> {
   const { scope, settings } = await resolveOrderingSettingsForBuyList(forecastOverrides);
   const productIds = levels.map((row) => row.productId);
@@ -77,6 +79,7 @@ async function enrichWithOrderSuggestions(
       ...input,
       storageQty: ledgerStorage > 0 ? ledgerStorage : input.storageQty,
       expiredStorageQty: Math.min(input.expiredStorageQty, Math.max(ledgerStorage, input.storageQty)),
+      extraProductionDemandUnits: extraProductionByProduct?.get(row.productId) ?? 0,
     };
     return applyOrderSuggestionToLevel(row, settings, merged);
   });
@@ -92,11 +95,16 @@ async function loadBuyListLevelsWithForecast(
   );
   const { scope, settings } = await resolveOrderingSettingsForBuyList(forecastOverrides);
   const ledgerOptions: LedgerReadOptions | undefined = options;
-  const levels = (
+  const allLevels =
     scope.multiStore
       ? await getOperationalStockLevelsWithPosSales(scope, settings.lookbackDays, ledgerOptions)
-      : await getStockLevelsWithPosSales(settings.lookbackDays, ledgerOptions)
-  ).filter((row) => !row.isManufactured);
+      : await getStockLevelsWithPosSales(settings.lookbackDays, ledgerOptions);
+  const internalForecast = await computeInternalProductionForecast(
+    allLevels,
+    settings,
+    scope.multiStore ? scope : undefined
+  );
+  const levels = allLevels.filter((row) => !row.isManufactured);
 
   const batchConfig = resolveBuyForecastConfig({
     velocityLookbackDays: settings.lookbackDays,
@@ -109,7 +117,11 @@ async function loadBuyListLevelsWithForecast(
 
   let forecasted: StockLevel[];
   try {
-    forecasted = await enrichWithOrderSuggestions(levels, forecastOverrides);
+    forecasted = await enrichWithOrderSuggestions(
+      levels,
+      forecastOverrides,
+      internalForecast.extraProductionDemandByIngredient
+    );
   } catch {
     forecasted = applyBuyForecastBatch(levels, batchConfig);
   }

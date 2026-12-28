@@ -17,7 +17,11 @@ import {
   STOCK_REFRESH_NETWORK_ERROR,
   listLoadFailure,
 } from '@/lib/domains/http/clientLoadFailure';
+import { IncomingProductionTransfersPanel } from '@/components/features/inventory/IncomingProductionTransfersPanel';
+import { matchesRowDepartment } from '@/lib/domains/inventory/floorDepartmentShared';
 import { matchesStoredDepartment } from '@/lib/domains/inventory/inventoryCatalog';
+import type { PendingProductionTransferRow } from '@/lib/domains/inventory/productionDepartmentTransfers';
+import { applyStockLevelPatch } from '@/lib/domains/inventory/subInventoryView';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { useOptimisticInventoryLevels } from '@/hooks/use-optimistic-inventory-levels';
@@ -26,9 +30,11 @@ import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEven
 export function FloorTransferPage({
   levels: initialLevels,
   storePullDays,
+  initialPendingTransfers,
 }: {
   levels: StockLevel[] | null;
   storePullDays: PullSensitivityDays;
+  initialPendingTransfers?: PendingProductionTransferRow[];
 }) {
   const loading = initialLevels === null;
   const router = useRouter();
@@ -41,6 +47,9 @@ export function FloorTransferPage({
   const [toast, setToast] = useState<{ text: string; kitchen?: boolean } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [pendingTransfers, setPendingTransfers] = useState(
+    initialPendingTransfers ?? []
+  );
   const { activeUser } = useRole();
 
   useEffect(() => {
@@ -71,7 +80,10 @@ export function FloorTransferPage({
   }, [setLevels, windowDays]);
 
   const departmentFilter = useCallback(
-    (row: StockLevel) => matchesStoredDepartment(row.department, department),
+    (row: StockLevel) =>
+      row.floorDepartmentKey
+        ? matchesRowDepartment(row, department)
+        : matchesStoredDepartment(row.department, department),
     [department]
   );
 
@@ -185,6 +197,14 @@ export function FloorTransferPage({
               onError={setErrorMessage}
             />
           </details>
+          <IncomingProductionTransfersPanel
+            pendingTransfers={pendingTransfers}
+            departmentFilter={department}
+            onTransfersChange={setPendingTransfers}
+            onLevelPatch={(level) => setLevels((cur) => applyStockLevelPatch(cur, level))}
+            onSuccess={handleSuccess}
+            onError={setErrorMessage}
+          />
           <div className="mt-4">
             <ProductionOutputTransferPanel
               levels={levels}
@@ -193,6 +213,8 @@ export function FloorTransferPage({
               departmentFilter={departmentFilter}
               layoutVariant="operations"
               performMove={performMove}
+              pendingTransfers={pendingTransfers}
+              onTransfersChange={setPendingTransfers}
               onSuccess={handleSuccess}
               onError={setErrorMessage}
             />

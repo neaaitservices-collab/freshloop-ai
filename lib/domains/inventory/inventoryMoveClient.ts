@@ -38,6 +38,7 @@ export interface SubInventoryTransferRow {
   unitCost?: number;
   posSoldInWindow?: number;
   posSalesDays?: number;
+  floorDepartmentKey?: string;
 }
 
 export interface InventoryMoveResult {
@@ -57,7 +58,8 @@ export function stockLevelToTransferRow(level: StockLevel): SubInventoryTransfer
     kitchenPrepQty: level.kitchenPrepQty,
     productionQty: level.productionQty ?? 0,
     isManufactured: level.isManufactured,
-    department: level.department,
+    department: level.floorDepartmentKey ?? level.department,
+    floorDepartmentKey: level.floorDepartmentKey,
     isMarkdown: level.isMarkdown,
     markdownPct: level.markdownPct,
     regularRetailPrice: level.regularRetailPrice,
@@ -125,6 +127,7 @@ export async function executeInventoryMove(input: {
   clientMutationId?: string;
   /** When false, caller owns `freshloop-inventory-updated` (avoids double UI patches). */
   broadcast?: boolean;
+  department?: string;
 }): Promise<InventoryMoveResult & { queuedOffline?: boolean }> {
   const clientMutationId = input.clientMutationId ?? createClientMutationId();
   if (
@@ -172,6 +175,7 @@ export async function executeInventoryMove(input: {
       quantity: input.quantity,
       discountPct: input.discountPct,
       clientMutationId,
+      ...(input.department ? { department: input.department } : {}),
     },
   });
 

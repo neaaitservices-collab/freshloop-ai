@@ -86,7 +86,8 @@ export async function POST(req: NextRequest) {
       action,
       actor.id,
       body.quantity,
-      body.clientMutationId
+      body.clientMutationId,
+      body.department
     );
     return NextResponse.json({
       success: true,

@@ -20,6 +20,8 @@ import type { KitchenRecipeDefinition } from '@/lib/domains/manufacturing/types'
 import { getPlatformSettings, type PlatformSettings } from '@/lib/domains/stats/platformSettings';
 import type { RecipeFusionResult } from '@/lib/types';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
+import { listPendingProductionTransfersForCurrentStore } from '@/lib/domains/inventory/productionDepartmentTransfers';
+import type { PendingProductionTransferRow } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import { getOperationalStockLevels } from '@/lib/domains/stores/operationalStockLevels';
 import {
   mergeInventoryTransactionWhere,
@@ -34,6 +36,7 @@ export interface ProductionBootstrapData {
   wasteKpi: WasteKpiReport;
   storeSettings: PlatformSettings;
   levelsSummary: StockLevel[];
+  pendingDepartmentTransfers: PendingProductionTransferRow[];
 }
 
 async function loadBootstrapRecipes(): Promise<RecipeApiListRow[]> {
@@ -120,11 +123,13 @@ async function loadProductionBootstrapDataUncached(
         )
       : loadProductionInStockLevels();
 
-  const [storeSettings, dbRecipes, wasteKpi, rawLevels] = await Promise.all([
+  const [storeSettings, dbRecipes, wasteKpi, rawLevels, pendingDepartmentTransfers] =
+    await Promise.all([
     storeSettingsPromise,
     loadBootstrapRecipes(),
     getCachedRealTimeWastePct(options, wasteScope),
     levelsPromise,
+    listPendingProductionTransfersForCurrentStore(),
   ]);
 
   const activeBomRecipes = dbRecipes.filter((r) => r.status !== 'COMPLETED');
@@ -148,6 +153,7 @@ async function loadProductionBootstrapDataUncached(
     wasteKpi,
     storeSettings,
     levelsSummary,
+    pendingDepartmentTransfers,
   };
 }
 

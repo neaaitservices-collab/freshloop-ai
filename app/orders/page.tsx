@@ -9,6 +9,12 @@ import type { SupplierDirectoryEntry } from '@/components/features/orders/suppli
 import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
 import { getOperationalOrderingSettings } from '@/lib/domains/orders/orderingSettings';
 import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
+import { InternalProductionSection } from '@/components/features/orders/InternalProductionSection';
+import { getStockLevelsWithPosSales } from '@/lib/domains/inventory/stock';
+import { getOperationalStockLevelsWithPosSales } from '@/lib/domains/stores/operationalStockLevels';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { getEffectiveOrderingSettingsForStore } from '@/lib/domains/orders/orderingSettings';
+import { computeInternalProductionForecast } from '@/lib/domains/orders/internalProductionForecast';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,18 +45,35 @@ async function LiveOrders({
 }: {
   alertFocus: ReturnType<typeof parseOrderAlertSearch>;
 }) {
-  const [levels, suppliers, initialOrderingSettings] = await Promise.all([
+  const [levels, suppliers, initialOrderingSettings, scope, orderingSettings] =
+    await Promise.all([
     loadOrdersBuyList(),
     listSuppliers(),
     getOperationalOrderingSettings(),
+    getOperationalStoreForRequest(),
+    getOperationalStoreForRequest().then((s) =>
+      getEffectiveOrderingSettingsForStore(s.storeId)
+    ),
   ]);
+  const stockLevels =
+    scope.multiStore
+      ? await getOperationalStockLevelsWithPosSales(scope, orderingSettings.lookbackDays)
+      : await getStockLevelsWithPosSales(orderingSettings.lookbackDays);
+  const initialForecast = await computeInternalProductionForecast(
+    stockLevels,
+    orderingSettings,
+    scope.multiStore ? scope : undefined
+  );
   return (
-    <BuyList
-      levels={levels}
-      alertFocus={alertFocus}
-      initialSuppliers={supplierDirectoryEntries(suppliers)}
-      initialOrderingSettings={initialOrderingSettings}
-    />
+    <>
+      <BuyList
+        levels={levels}
+        alertFocus={alertFocus}
+        initialSuppliers={supplierDirectoryEntries(suppliers)}
+        initialOrderingSettings={initialOrderingSettings}
+      />
+      <InternalProductionSection initialForecast={initialForecast} />
+    </>
   );
 }
 

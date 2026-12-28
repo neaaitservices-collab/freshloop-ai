@@ -21,6 +21,7 @@ export type OrderBreakdown = {
   suggestedCases: number;
   casePackSize: number;
   shortReason: string;
+  internalProductionAddOnUnits?: number;
 };
 
 export type EffectiveOrderingSettings = {
@@ -42,6 +43,7 @@ export type OrderSuggestionProductInputs = {
   storageQty: number;
   incomingPoCases: number;
   hasUnparsedOpenPo: boolean;
+  extraProductionDemandUnits?: number;
 };
 
 export type OrderSuggestionResult = {
@@ -130,12 +132,23 @@ export function computeOrderSuggestion(
     inputs.primaryWindowUnits <= 0 && inputs.slowWindowUnits <= 0;
 
   if (noHistory) {
+    const addOnUnitsNoHistory = inputs.usesProductionConsume
+      ? 0
+      : Math.max(0, inputs.extraProductionDemandUnits ?? 0);
     const parLine = stockFromPar({
       onHand: usableTotalStock,
       casePackSize,
       unitCost,
       parCases: row.parCases,
     });
+    const parNeededUnits = Math.max(parLine.parUnits, addOnUnitsNoHistory);
+    const parOrderCases =
+      addOnUnitsNoHistory > parLine.parUnits
+        ? Math.max(
+            parLine.orderCases,
+            Math.ceil((parNeededUnits - usableTotalStock) / casePackSize)
+          )
+        : parLine.orderCases;
     const breakdown: OrderBreakdown = {
       basis: 'par_no_history',
       demandSource: inputs.usesProductionConsume ? 'production_consume' : 'sales',
@@ -143,7 +156,7 @@ export function computeOrderSuggestion(
       lookbackDaysUsed: settings.lookbackDays,
       coverageDays:
         settings.deliveryDays + settings.nextOrderDays + settings.safetyDays,
-      neededUnits: parLine.parUnits,
+      neededUnits: parNeededUnits,
       usableFloorUnits: usableFloorQty,
       usableStorageUnits: usableStorageQty,
       usableTotalUnits: usableTotalStock,
@@ -152,16 +165,17 @@ export function computeOrderSuggestion(
       hasUnparsedOpenPo,
       perishableCapped: false,
       perishableCapCases: null,
-      suggestedCases: parLine.orderCases,
+      suggestedCases: parOrderCases,
       casePackSize,
       shortReason: 'No sales history',
+      internalProductionAddOnUnits: addOnUnitsNoHistory > 0 ? addOnUnitsNoHistory : undefined,
     };
     return {
-      orderCases: parLine.orderCases,
-      orderCost: parLine.orderCost,
-      low: parLine.low,
+      orderCases: parOrderCases,
+      orderCost: Number((parOrderCases * casePackSize * unitCost).toFixed(2)),
+      low: parLine.low || parOrderCases > parLine.orderCases,
       forecastDriven: false,
-      suggestedCases: parLine.orderCases,
+      suggestedCases: parOrderCases,
       forecastRationale: 'Par fallback (no sales history)',
       forecastDailyVelocity: null,
       usableStorageQty,
@@ -189,7 +203,10 @@ export function computeOrderSuggestion(
 
   const coverageDays =
     settings.deliveryDays + settings.nextOrderDays + settings.safetyDays;
-  const neededUnits = demandPerDay * coverageDays;
+  const addOnUnits = inputs.usesProductionConsume
+    ? 0
+    : Math.max(0, inputs.extraProductionDemandUnits ?? 0);
+  const neededUnits = demandPerDay * coverageDays + addOnUnits;
   let rawCases = Math.max(
     0,
     Math.ceil((neededUnits - usableTotalStock - incomingUnits) / casePackSize)
@@ -238,6 +255,7 @@ export function computeOrderSuggestion(
     suggestedCases,
     casePackSize,
     shortReason,
+    internalProductionAddOnUnits: addOnUnits > 0 ? addOnUnits : undefined,
   };
 
   return {

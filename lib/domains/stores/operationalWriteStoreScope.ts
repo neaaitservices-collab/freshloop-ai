@@ -217,6 +217,9 @@ export async function transferLotsFifoForStore(
     receiveReferenceId?: string;
     unitCost?: number;
     excludeExpired?: boolean;
+    destinationDepartment?: import('@prisma/client').Department | null;
+    fromDepartment?: import('@prisma/client').Department;
+    catalogDepartment?: import('@prisma/client').Department;
   },
   storeScope: OperationalStoreScope | undefined
 ): Promise<LotAllocation[]> {
@@ -230,6 +233,12 @@ export async function transferLotsFifoForStore(
     unitCost: input.unitCost,
     excludeExpired: input.excludeExpired,
     storeScope,
+    ...(input.fromDepartment
+      ? {
+          department: input.fromDepartment,
+          catalogDepartment: input.catalogDepartment,
+        }
+      : {}),
   });
   await lockProductInventory(tx, input.productId, input.toLocation);
   const priorToOnHand = await readLocationOnHand(tx, input.productId, input.toLocation, storeScope);
@@ -246,6 +255,9 @@ export async function transferLotsFifoForStore(
       receiveReferenceId: input.receiveReferenceId ?? `XFER-${alloc.lotId.slice(0, 8)}`,
       skipLock: true,
       storeId: storeScope?.multiStore ? storeScope.storeId : undefined,
+      ...(input.destinationDepartment !== undefined
+        ? { department: input.destinationDepartment }
+        : {}),
     });
   }
   return allocations;

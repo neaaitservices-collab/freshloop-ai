@@ -378,7 +378,7 @@ export function SubInventoryTransferList({
 
     return (
       <li
-        key={row.productId}
+        key={`${row.productId}:${row.floorDepartmentKey ?? row.department ?? ''}`}
         data-pull-window={actionQueue ? labeledPullDays : undefined}
         className={cn(
           operations &&

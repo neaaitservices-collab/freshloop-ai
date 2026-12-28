@@ -112,6 +112,12 @@ enum InventoryStatus {
   DISCARDED
 }
 
+enum ProductionDepartmentTransferStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
 enum TargetAction {
   KITCHEN_RESCUE
   MARKDOWN
@@ -250,6 +256,7 @@ model Product {
   countLines                  CountLine[]
   supplierPriceListLines      SupplierPriceListLine[]
   posItemMatches              PosItemMatch[]
+  productionDepartmentTransfers ProductionDepartmentTransfer[]
 
   @@index([department])
   @@index([departmentId])
@@ -280,11 +287,14 @@ model InventoryLot {
   receiveTransactionId String?           @map("receive_transaction_id")
   storeId              String?           @map("store_id")
   store                Store?            @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  /// Floor department attribution when location is Retail_Floor. Null uses catalog Product.department.
+  department           Department?
 
   @@index([storeId])
   lotConsumptions     InventoryLotConsumption[]
 
   @@index([productId, location, expirationDate, receivedAt])
+  @@index([productId, location, department])
   @@map("inventory_lots")
 }
 
@@ -401,8 +411,33 @@ model Store {
   supplierActivities    SupplierActivity[]
   priceVarianceLogs     PriceVarianceLog[]
   supplierQualityEvents SupplierQualityEvent[]
+  productionDepartmentTransfers ProductionDepartmentTransfer[]
 
   @@map("stores")
+}
+
+/// Reserved production stock sent to a food department; ledger moves on confirm only.
+model ProductionDepartmentTransfer {
+  id                    String                             @id @default(uuid())
+  storeId               String                             @map("store_id")
+  store                 Store                              @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  productId             String                             @map("product_id")
+  product               Product                            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  destinationDepartment Department                         @map("destination_department")
+  quantitySent          Float                              @map("quantity_sent")
+  quantityReceived      Float?                             @map("quantity_received")
+  status                ProductionDepartmentTransferStatus
+  sentByStaffId         String                             @map("sent_by_staff_id")
+  sentAt                DateTime                           @default(now()) @map("sent_at")
+  confirmedByStaffId    String?                            @map("confirmed_by_staff_id")
+  confirmedAt           DateTime?                          @map("confirmed_at")
+  note                  String?
+  clientMutationId      String?                            @unique @map("client_mutation_id")
+  confirmMutationId     String?                            @unique @map("confirm_mutation_id")
+
+  @@index([storeId, status])
+  @@index([productId, status])
+  @@map("production_department_transfers")
 }
 
 model StoreLaborWeek {

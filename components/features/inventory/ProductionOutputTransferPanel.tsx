@@ -5,6 +5,8 @@ import { PackageCheck } from 'lucide-react';
 import { SubInventoryTransferList } from '@/components/features/inventory/SubInventoryTransferList';
 import type { PerformInventoryMove } from '@/components/features/inventory/SubInventoryTransferBar';
 import { filterProductionOutputLevels } from '@/lib/domains/inventory/subInventoryView';
+import { ProductionDepartmentSendControl } from '@/components/features/inventory/ProductionDepartmentSendControl';
+import type { PendingProductionTransferRow } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
 
@@ -19,6 +21,8 @@ export interface ProductionOutputTransferPanelProps {
   onError: (message: string) => void;
   departmentFilter?: (row: StockLevel) => boolean;
   performMove?: PerformInventoryMove;
+  pendingTransfers?: PendingProductionTransferRow[];
+  onTransfersChange?: (rows: PendingProductionTransferRow[]) => void;
 }
 
 export function ProductionOutputTransferPanel({
@@ -32,6 +36,8 @@ export function ProductionOutputTransferPanel({
   onError,
   departmentFilter,
   performMove,
+  pendingTransfers,
+  onTransfersChange,
 }: ProductionOutputTransferPanelProps) {
   const operations = layoutVariant === 'operations';
   const rows = useMemo(() => {
@@ -91,6 +97,15 @@ export function ProductionOutputTransferPanel({
         onSuccess={onSuccess}
         onError={onError}
       />
+      {pendingTransfers && onTransfersChange ? (
+        <ProductionDepartmentSendControl
+          rows={rows}
+          pendingTransfers={pendingTransfers}
+          onTransfersChange={onTransfersChange}
+          onError={onError}
+          onSuccess={onSuccess}
+        />
+      ) : null}
     </div>
   );
 }

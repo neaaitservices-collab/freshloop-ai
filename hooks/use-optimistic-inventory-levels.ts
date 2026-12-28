@@ -88,6 +88,7 @@ export function useOptimisticInventoryLevels(initialLevels: StockLevel[] | null)
           staffId: input.staffId,
           discountPct: input.discountPct,
           clientMutationId: input.clientMutationId,
+          department: input.row.floorDepartmentKey,
           broadcast: false,
         });
       } finally {
