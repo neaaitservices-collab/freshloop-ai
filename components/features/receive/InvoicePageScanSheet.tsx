@@ -54,7 +54,6 @@ import {
   type InvoiceMatchChoice,
 } from '@/lib/domains/receiving/invoiceMatchChoice';
 import { ReceiveLineProductMatch } from '@/components/features/receive/ReceiveLineProductMatch';
-import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { receivingDepartmentCode } from '@/lib/domains/inventory/receivingDepartment';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import {
@@ -83,6 +82,14 @@ import {
 import { mapWithConcurrency } from '@/lib/utils/ocrConcurrency';
 import { canPostReceiving } from '@/lib/utils/roles';
 import { hasAnyRole } from '@/lib/auth/effectiveRoles';
+import {
+  attentionCountForLines,
+  attentionLineIndexes,
+  defaultLineFilter,
+  visibleLineIndexes,
+  type LineAttentionFacts,
+  type ReceiveLineFilter,
+} from '@/lib/domains/receiving/receiveAttentionFilter';
 
 type Step = 'choose' | 'pages' | 'scanning' | 'review';
 
@@ -125,6 +132,8 @@ interface ReviewLine {
   /** Unit cost was $0 or less while the printed total was above zero. */
   suspectedPrice?: boolean;
   printedTotal?: number;
+  /** Dock Credit saved on the draft. */
+  not_received?: boolean;
 }
 
 interface ScanView {
@@ -213,16 +222,21 @@ export function InvoicePageScanSheet({
   const [creatingSupplier, setCreatingSupplier] = useState(false);
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
-  const [priceJumps, setPriceJumps] = useState<
-    Array<{
-      lineIndex: number;
-      productId: string;
-      productName: string;
-      priorReceiveCaseCost: number;
-      invoiceCost: number;
-      changePct: number;
-    }>
-  >([]);
+  const [dockCredit, setDockCredit] = useState<Record<number, boolean>>({});
+  const [lineFilter, setLineFilter] = useState<ReceiveLineFilter | null>(null);
+  const [priceJumpByReviewIndex, setPriceJumpByReviewIndex] = useState<
+    Record<
+      number,
+      {
+        lineIndex: number;
+        productId: string;
+        productName: string;
+        priorReceiveCaseCost: number;
+        invoiceCost: number;
+        changePct: number;
+      }
+    >
+  >({});
   const [priceJumpThresholdPct, setPriceJumpThresholdPct] = useState(8);
   const [aboveListAlerts, setAboveListAlerts] = useState<
     Array<{
@@ -235,6 +249,7 @@ export function InvoicePageScanSheet({
     }>
   >([]);
   const [creditPendingId, setCreditPendingId] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState(false);
   const [supplierBaseline, setSupplierBaseline] = useState<{
     lines: ReviewLine[];
@@ -265,11 +280,16 @@ export function InvoicePageScanSheet({
     setPriceOverrideAuditNote('');
     setCreatingSupplier(false);
     setLineEdits({});
+    setDockCredit({});
+    setLineFilter(null);
+    setPriceJumpByReviewIndex({});
+    setAboveListAlerts([]);
     setNewSupplier(false);
     setSupplierBaseline(null);
     setMatchCheck({});
     setSheet(null);
     setContinueAt(null);
+    setSaveNotice(null);
     localImages.current = new Map();
     clientScanId.current = '';
   };
@@ -488,6 +508,9 @@ export function InvoicePageScanSheet({
     if (!next) return;
     rememberView(next);
     setLineEdits({});
+    setDockCredit({});
+    setLineFilter(null);
+    setPriceJumpByReviewIndex({});
     if (next.status === 'ready') {
       setDateDraft((current) => current || next.invoiceDate);
       setStep('review');
@@ -538,6 +561,27 @@ export function InvoicePageScanSheet({
     setContinueAt(null);
     setError(null);
     return json;
+  };
+
+  const postResolveDraft = async (body: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const response = await fetch('/api/invoice-ocr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let json: Record<string, unknown> = {};
+    try {
+      json = (await response.json()) as Record<string, unknown>;
+    } catch {
+      json = {};
+    }
+    if (response.status === 409 && json.saved === true) {
+      return { ok: true };
+    }
+    if (!response.ok || json.success === false) {
+      return { ok: false, error: invoiceRequestErrorMessage(response.status, json) };
+    }
+    return { ok: true };
   };
 
   const runWaves = async (pageCount: number, startIndexes: number[]) => {
@@ -675,7 +719,11 @@ export function InvoicePageScanSheet({
       Boolean(supplierId)
     );
     const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits, knownDepartmentCodes);
-    const mergedLines = mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions);
+    const mergedLines = mergeDockCreditIntoLines(
+      mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions),
+      view.lines,
+      dockCredit
+    );
     if (!dateResolution && mergedLines.length === 0) return undefined;
     return {
       ...(dateResolution ? { invoiceDate: dateResolution.invoiceDate } : {}),
@@ -687,23 +735,40 @@ export function InvoicePageScanSheet({
     if (!view?.draftId) return;
     setWorking(true);
     setError(null);
+    setSaveNotice(null);
+    let deferDone = false;
     try {
       const resolutions = draftResolutionsPayload();
       if (resolutions) {
-        const json = await postJson({
+        const result = await postResolveDraft({
           resolveDraft: true,
           draftId: view.draftId,
           resolutions,
         });
-        if (json.success === false && json.saved !== true) {
-          throw new Error(typeof json.error === 'string' ? json.error : 'Draft could not be saved.');
+        if (!result.ok) {
+          throw new Error(result.error);
         }
       }
-      done();
+      const creditCount = view.lines.filter((line, index) =>
+        effectiveDockCredit(line, dockCredit, index)
+      ).length;
+      if (!manager && creditCount > 0) {
+        setSaveNotice(
+          `Saved for manager review. ${creditCount} line${creditCount === 1 ? '' : 's'} marked Credit.`
+        );
+        deferDone = true;
+        window.setTimeout(() => {
+          setSaveNotice(null);
+          done();
+          setWorking(false);
+        }, 2000);
+      } else {
+        done();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Credit could not be saved. Try again.');
     } finally {
-      setWorking(false);
+      if (!deferDone) setWorking(false);
     }
   };
 
@@ -739,6 +804,7 @@ export function InvoicePageScanSheet({
     if (!view?.draftId || !supplierId) return;
     if (
       view.lines.some((line, index) => {
+        if (effectiveDockCredit(line, dockCredit, index)) return false;
         if (lineSkipsCatalogResolution(factsForLine(line, lineEdits[index]))) return false;
         return lineUnresolvedForReceive(line.productId, lineEdits[index]);
       })
@@ -758,7 +824,11 @@ export function InvoicePageScanSheet({
         Boolean(supplierId)
       );
       const presetResolutions = newSupplierLineResolutions(view.lines, lineEdits, knownDepartmentCodes);
-      const mergedLines = mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions);
+      const mergedLines = mergeDockCreditIntoLines(
+        mergeLineResolutions(lineResolution?.lines ?? [], presetResolutions),
+        view.lines,
+        dockCredit
+      );
       const resolutions =
         dateResolution || mergedLines.length > 0
           ? {
@@ -774,12 +844,15 @@ export function InvoicePageScanSheet({
         auditNote: priceOverrideAuditNote,
       });
       if (resolutions) {
-        await postJson({
+        const resolveResult = await postResolveDraft({
           resolveDraft: true,
           draftId: view.draftId,
           resolutions,
           ...(priceOverride ? { manualReviewOverride: true } : {}),
         });
+        if (!resolveResult.ok) {
+          throw new Error(resolveResult.error);
+        }
       }
       const json = await postJson({
         confirmCommit: true,
@@ -860,31 +933,37 @@ export function InvoicePageScanSheet({
   useEffect(() => {
     if (!open || step !== 'review' || !supplierId || !view?.lines.length) {
       setAboveListAlerts([]);
+      setPriceJumpByReviewIndex({});
       return;
     }
     let cancelled = false;
-    const payload = {
-      lines: view.lines
-        .map((line, index) => {
-          const facts = factsForLine(line, lineEdits[index]);
-          const productId = lineEdits[index]?.productId ?? line.productId ?? undefined;
-          const unitCost =
-            typeof lineEdits[index]?.unitCost === 'number' ? lineEdits[index].unitCost : line.unitCost;
-          if (!productId || unitCost == null || unitCost <= 0) return null;
-          return {
-            productId: String(productId),
-            supplierCode: line.supplierCode ?? undefined,
-            lineName: line.name,
-            quantity: facts.quantity ?? line.quantity ?? 0,
-            invoiceUnitCost: unitCost,
-          };
-        })
-        .filter((row): row is NonNullable<typeof row> => row != null),
-    };
-    if (payload.lines.length === 0) {
+    const requestLines = view.lines.flatMap((line, reviewIndex) => {
+      const facts = factsForLine(line, lineEdits[reviewIndex]);
+      const productId = lineEdits[reviewIndex]?.productId ?? line.productId ?? undefined;
+      const unitCost =
+        typeof lineEdits[reviewIndex]?.unitCost === 'number'
+          ? lineEdits[reviewIndex].unitCost
+          : line.unitCost;
+      if (!productId || unitCost == null || unitCost <= 0) return [];
+      return [
+        {
+          reviewIndex,
+          productId: String(productId),
+          supplierCode: line.supplierCode ?? undefined,
+          lineName: line.name,
+          quantity: facts.quantity ?? line.quantity ?? 0,
+          invoiceUnitCost: unitCost,
+        },
+      ];
+    });
+    if (requestLines.length === 0) {
       setAboveListAlerts([]);
+      setPriceJumpByReviewIndex({});
       return;
     }
+    const payload = {
+      lines: requestLines.map(({ reviewIndex: _reviewIndex, ...row }) => row),
+    };
     void fetch(`/api/admin/suppliers/${supplierId}/price-lists/check-invoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -904,15 +983,29 @@ export function InvoicePageScanSheet({
           }>;
           priceJumpThresholdPct?: number;
         };
-        if (cancelled || !response.ok || !json.success) return;
+        if (cancelled) return;
+        if (!response.ok || !json.success) {
+          setAboveListAlerts([]);
+          setPriceJumpByReviewIndex({});
+          return;
+        }
         setAboveListAlerts(json.alerts ?? []);
-        setPriceJumps(json.priceJumps ?? []);
+        const byReview: typeof priceJumpByReviewIndex = {};
+        for (const jump of json.priceJumps ?? []) {
+          const mapped = requestLines[jump.lineIndex];
+          if (!mapped) continue;
+          byReview[mapped.reviewIndex] = { ...jump, lineIndex: mapped.reviewIndex };
+        }
+        setPriceJumpByReviewIndex(byReview);
         if (typeof json.priceJumpThresholdPct === 'number') {
           setPriceJumpThresholdPct(json.priceJumpThresholdPct);
         }
       })
       .catch(() => {
-        if (!cancelled) setAboveListAlerts([]);
+        if (!cancelled) {
+          setAboveListAlerts([]);
+          setPriceJumpByReviewIndex({});
+        }
       });
     return () => {
       cancelled = true;
@@ -986,7 +1079,47 @@ export function InvoicePageScanSheet({
       })
     : false;
   const unresolvedCatalog =
-    view?.lines.some((line, index) => lineStillNeedsCatalog(line, lineEdits[index])) ?? false;
+    view?.lines.some((line, index) => {
+      if (effectiveDockCredit(line, dockCredit, index)) return false;
+      return lineStillNeedsCatalog(line, lineEdits[index]);
+    }) ?? false;
+  const priceJumpList = Object.values(priceJumpByReviewIndex);
+  const lineAttentionFacts: LineAttentionFacts[] =
+    view?.lines.map((line, index) => {
+      const choice = lineEdits[index];
+      const facts = factsForLine(line, choice);
+      const pill = receiveLinePill(facts);
+      const productId = String(choice?.productId ?? line.productId ?? '');
+      const unitCost = choice?.unitCost ?? line.unitCost ?? 0;
+      return {
+        needsCatalog:
+          lineStillNeedsCatalog(line, choice) ||
+          pill === 'Pick catalog item' ||
+          pill.startsWith('Check') ||
+          pill === 'Name not read' ||
+          pill === 'Pick department',
+        requiresApproval: line.requiresApproval === true,
+        priceJump: priceJumpByReviewIndex[index] != null,
+        abovePriceList: aboveListAlerts.some((alert) => alert.productId === productId),
+        dockCredit: effectiveDockCredit(line, dockCredit, index),
+        zeroMisreadNeedsPrice:
+          line.suspectedPrice === true &&
+          choice?.notStocked !== true &&
+          !(unitCost > 0),
+      };
+    }) ?? [];
+  const attentionCount = attentionCountForLines(lineAttentionFacts);
+  const effectiveLineFilter = lineFilter ?? defaultLineFilter(attentionCount);
+  const attentionIndexes = attentionLineIndexes(lineAttentionFacts);
+  const previewLineIndexes =
+    effectiveLineFilter === 'all' && showAllLines
+      ? view?.lines.map((_, index) => index) ?? []
+      : visibleLineIndexes({
+          filter: effectiveLineFilter,
+          totalLineCount: view?.lines.length ?? 0,
+          attentionIndexes,
+        });
+  const visibleLineIndexSet = new Set(previewLineIndexes);
   const priceBlocked =
     view?.lines.some((line, index) => isZeroCostMisread(factsForLine(line, lineEdits[index]))) ?? false;
   const auditNote = priceOverrideAuditNote.trim();
@@ -1046,6 +1179,11 @@ export function InvoicePageScanSheet({
         </header>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {saveNotice ? (
+            <p className="mb-2 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100">
+              {saveNotice}
+            </p>
+          ) : null}
           {error ? (
             <p className="rounded-xl border border-amber-800/60 bg-amber-950/40 px-3 py-2 text-sm text-amber-100">{error}</p>
           ) : null}
@@ -1305,19 +1443,19 @@ export function InvoicePageScanSheet({
                   setSheet({ index, fromCheck: true });
                 }}
               />
-              {(priceJumps.length > 0 || aboveListAlerts.length > 0) ? (
+              {(priceJumpList.length > 0 || aboveListAlerts.length > 0) ? (
                 <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
                   <p className="text-xs font-bold text-amber-100">
                     {[
-                      priceJumps.length > 0
-                        ? `⚠ ${priceJumps.length} price jumps (>${priceJumpThresholdPct}%)`
+                      priceJumpList.length > 0
+                        ? `⚠ ${priceJumpList.length} price jumps (>${priceJumpThresholdPct}%)`
                         : null,
                       aboveListAlerts.length > 0 ? `${aboveListAlerts.length} above price list` : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
-                  {priceJumps.map((jump) => (
+                  {priceJumpList.map((jump) => (
                     <p key={`jump-${jump.lineIndex}-${jump.productId}`} className="text-xs text-amber-50">
                       {jump.productName}{' '}
                       {formatCad(jump.priorReceiveCaseCost)} → {formatCad(jump.invoiceCost)} (
@@ -1356,13 +1494,54 @@ export function InvoicePageScanSheet({
                   ))}
                 </ul>
               ) : null}
+              <div className="flex gap-2" role="group" aria-label="Filter invoice lines">
+                <button
+                  type="button"
+                  aria-pressed={effectiveLineFilter === 'attention'}
+                  className={
+                    effectiveLineFilter === 'attention'
+                      ? 'min-h-11 rounded-full border border-emerald-400/60 bg-emerald-400/10 px-3 text-xs font-semibold text-emerald-200'
+                      : 'min-h-11 rounded-full border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-300'
+                  }
+                  onClick={() => setLineFilter('attention')}
+                >
+                  Needs attention · {attentionCount}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={effectiveLineFilter === 'all'}
+                  className={
+                    effectiveLineFilter === 'all'
+                      ? 'min-h-11 rounded-full border border-emerald-400/60 bg-emerald-400/10 px-3 text-xs font-semibold text-emerald-200'
+                      : 'min-h-11 rounded-full border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-300'
+                  }
+                  onClick={() => setLineFilter('all')}
+                >
+                  All lines · {view.lines.length}
+                </button>
+              </div>
+              {effectiveLineFilter === 'attention' && attentionCount === 0 ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-3 text-sm text-slate-200">
+                  <p>Nothing needs attention. All lines are matched.</p>
+                  <button
+                    type="button"
+                    className="mt-2 min-h-11 text-sm font-bold text-emerald-300"
+                    onClick={() => setLineFilter('all')}
+                  >
+                    Show all lines
+                  </button>
+                </div>
+              ) : null}
               <ul className="divide-y divide-slate-800 rounded-2xl border border-slate-800">
                 {view.lines.map((line, index) => ({ line, index }))
-                  .filter(({ index }) => showAllLines || index < 3)
+                  .filter(({ index }) => visibleLineIndexSet.has(index))
                   .map(({ line, index }) => {
                     const choice = lineEdits[index];
+                    const credited = effectiveDockCredit(line, dockCredit, index);
+                    const lineJump = priceJumpByReviewIndex[index];
                     const supplierLabel = suppliers.find((row) => row.id === supplierId)?.name ?? '';
                     const facts = factsForLine(line, choice);
+                    const pill = receiveLinePill(facts);
                     const checkIndexes = reviewCheckIndexes(view.lines, lineEdits);
                     const checkAt = checkIndexes.indexOf(index);
                     const fromCheck = sheet?.fromCheck === true && sheet.index === index;
@@ -1385,7 +1564,8 @@ export function InvoicePageScanSheet({
                             ? ` · ${line.quantity} ${line.unit} × ${money(line.unitCost)}`
                             : ''}
                         </p>
-                        <ReceiveLineProductMatch
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ReceiveLineProductMatch
                           productName={
                             choice?.createNew
                               ? null
@@ -1401,7 +1581,7 @@ export function InvoicePageScanSheet({
                           createNew={choice?.createNew === true}
                           showRemember={false}
                           presentation="sheet"
-                          pill={receiveLinePill(facts)}
+                          pill={pill}
                           onClose={() => setSheet(null)}
                           checkStep={
                             fromCheck
@@ -1495,6 +1675,20 @@ export function InvoicePageScanSheet({
                             }))
                           }
                         />
+                          {lineJump ? (
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                                lineJump.changePct >= 0
+                                  ? 'bg-rose-500/20 text-rose-200'
+                                  : 'bg-emerald-500/20 text-emerald-200'
+                              }`}
+                            >
+                              {lineJump.changePct >= 0 ? '+' : ''}
+                              {lineJump.changePct.toFixed(1)}% (was{' '}
+                              {formatCad(lineJump.priorReceiveCaseCost)})
+                            </span>
+                          ) : null}
+                        </div>
                         {line.suspectedPrice && choice?.notStocked !== true ? (
                           <label className="mt-2 block text-[11px] font-bold uppercase tracking-wider text-slate-400">
                             Unit price
@@ -1594,11 +1788,51 @@ export function InvoicePageScanSheet({
                             }}
                           />
                         ) : null}
+                        <div className="mt-2 flex min-h-11 items-center justify-between gap-3 border-t border-slate-800/70 pt-1">
+                          <button
+                            type="button"
+                            aria-pressed={credited}
+                            disabled={working}
+                            onClick={() => {
+                              setDockCredit((current) => {
+                                const next = { ...current };
+                                if (effectiveDockCredit(line, current, index)) {
+                                  if (line.not_received === true) {
+                                    next[index] = false;
+                                  } else {
+                                    delete next[index];
+                                  }
+                                } else {
+                                  next[index] = true;
+                                }
+                                return next;
+                              });
+                            }}
+                            className={
+                              credited
+                                ? 'inline-flex min-h-11 min-w-[104px] items-center justify-center gap-1.5 rounded-full border border-amber-400 bg-amber-400 px-5 text-sm font-bold text-slate-950'
+                                : 'inline-flex min-h-11 min-w-[104px] items-center justify-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/70 px-5 text-sm font-semibold text-slate-300'
+                            }
+                          >
+                            {credited ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
+                            Credit
+                          </button>
+                        </div>
+                        {credited ? (
+                          <p className="mt-1 text-xs text-amber-200">
+                            Skips stock ·{' '}
+                            {formatCad(
+                              (line.quantity ?? 0) *
+                                (choice?.unitCost ?? line.unitCost ?? 0)
+                            )}{' '}
+                            vendor credit on confirm
+                          </p>
+                        ) : null}
                       </li>
                     );
                   })}
               </ul>
-              {view.lines.length > 3 && !showAllLines ? (
+              {effectiveLineFilter === 'all' && view.lines.length > 3 && !showAllLines ? (
                 <button type="button" className="min-h-11 text-sm font-bold text-slate-200" onClick={() => setShowAllLines(true)}>
                   + {view.lines.length - 3} more lines
                 </button>
@@ -1683,7 +1917,7 @@ export function InvoicePageScanSheet({
                 <Button
                   variant="secondary"
                   className="min-h-11 flex-1"
-                  onClick={() => onScanAnother(view.draftId)}
+                  onClick={() => void persistDraftThen(() => onScanAnother(view.draftId))}
                 >
                   Save & scan another
                 </Button>
@@ -1984,6 +2218,31 @@ function newSupplierLineResolutions(
   });
 }
 
+function effectiveDockCredit(
+  line: ReviewLine,
+  dockCredit: Record<number, boolean>,
+  index: number
+): boolean {
+  if (Object.hasOwn(dockCredit, index)) return dockCredit[index] === true;
+  return line.not_received === true;
+}
+
+function mergeDockCreditIntoLines(
+  mergedLines: Array<{ index: number; not_received?: boolean }>,
+  lines: ReviewLine[],
+  dockCredit: Record<number, boolean>
+): Array<{ index: number; not_received?: boolean }> {
+  const byIndex = new Map(mergedLines.map((line) => [line.index, { ...line }]));
+  lines.forEach((line, index) => {
+    const stored = line.not_received === true;
+    const effective = effectiveDockCredit(line, dockCredit, index);
+    if (effective === stored) return;
+    const current = byIndex.get(index) ?? { index };
+    byIndex.set(index, { ...current, index, not_received: effective });
+  });
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
 function mergeLineResolutions<T extends { index: number }>(base: readonly T[], extra: readonly T[]): T[] {
   const byIndex = new Map<number, T>();
   for (const line of base) byIndex.set(line.index, { ...line });
@@ -2129,6 +2388,7 @@ function asLines(value: unknown): ReviewLine[] {
         requiresApproval: flag(line.requires_approval),
         fuzzyAmbiguous: flag(line.fuzzyAmbiguous),
         createNew: flag(line.createNew),
+        ...(line.not_received === true ? { not_received: true } : {}),
         printedTotal: typeof line.printedTotal === 'number' ? line.printedTotal : undefined,
         suspectedPrice: isZeroCostMisread({
           quantity: typeof line.quantity === 'number' ? line.quantity : undefined,

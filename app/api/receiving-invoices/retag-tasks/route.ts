@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireInventoryManagerStaff } from '@/lib/auth/guardRoute';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import {
   createPriceRetagTaskForInvoice,
@@ -15,6 +16,12 @@ const postSchema = z.object({ invoiceId: z.string().trim().min(1).max(128) }).st
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireInventoryManagerStaff();
+    if (!hasAnyRole(actor, ['ADMIN', 'INVENTORY_MANAGER'])) {
+      return NextResponse.json(
+        { success: false, error: 'Only an inventory manager or admin can delegate re-tag tasks.' },
+        { status: 403 }
+      );
+    }
     const body = postSchema.parse(await req.json());
     const task = await createPriceRetagTaskForInvoice({
       invoiceId: body.invoiceId,

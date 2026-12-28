@@ -364,7 +364,7 @@ export function draftPostingBlockers(
   }
   const managerMayResolve = options.manualReviewOverride && options.actorIsManager;
   for (const blocker of productResolutionBlockers(
-    payload.lines.filter((line) => !lineSkipsCatalogResolution(line))
+    payload.lines.filter((line) => !lineSkipsCatalogResolution(line) && line.not_received !== true)
   )) {
     blockers.push(blocker);
   }

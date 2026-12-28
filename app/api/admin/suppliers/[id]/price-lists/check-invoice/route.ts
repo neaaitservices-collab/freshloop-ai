@@ -54,7 +54,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       productNames,
     });
     const { priceJumps, priceJumpThresholdPct } = await computeInvoicePriceJumps(
-      json.lines.map((line, lineIndex) => ({
+      json.lines.map((line) => ({
         productId: line.productId,
         invoiceUnitCost: line.invoiceUnitCost,
         lineName: line.lineName,

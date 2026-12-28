@@ -42,3 +42,16 @@ test('price jump flags above threshold only', () => {
     false
   );
 });
+
+test('exactly threshold does not flag', () => {
+  const threshold = 8;
+  // Same +8% / −8% as 5 → 5.40 / 4.60 without IEEE edge above the threshold.
+  assert.equal(
+    isReceivePriceJump({ priorReceiveCaseCost: 50, invoiceCaseCost: 54, thresholdPct: threshold }),
+    false
+  );
+  assert.equal(
+    isReceivePriceJump({ priorReceiveCaseCost: 50, invoiceCaseCost: 46, thresholdPct: threshold }),
+    false
+  );
+});

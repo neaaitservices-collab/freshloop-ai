@@ -62,6 +62,13 @@ async function snapshotRowsForInvoice(invoiceId: string): Promise<InvoicePriceCh
   return loaded?.rows ?? [];
 }
 
+async function taskInOperationalScope(taskStoreId: string | null): Promise<boolean> {
+  const scope = await getOperationalStoreForRequest();
+  if (taskStoreId == null) return true;
+  if (!scope.storeId) return true;
+  return taskStoreId === scope.storeId;
+}
+
 export async function createPriceRetagTaskForInvoice(input: {
   invoiceId: string;
   createdBy: string;
@@ -77,6 +84,7 @@ export async function createPriceRetagTaskForInvoice(input: {
     include: { lines: true },
   });
   if (existing) {
+    if (!(await taskInOperationalScope(existing.storeId))) return null;
     return hydrateTaskView(existing);
   }
 
@@ -181,6 +189,11 @@ export async function markPriceRetagLineDone(input: {
   lineId: string;
   actorId: string;
 }): Promise<PriceRetagTaskView | null> {
+  const taskScope = await prisma.priceRetagTask.findUnique({
+    where: { id: input.taskId },
+    select: { id: true, storeId: true },
+  });
+  if (!taskScope || !(await taskInOperationalScope(taskScope.storeId))) return null;
   const line = await prisma.priceRetagTaskLine.findFirst({
     where: { id: input.lineId, taskId: input.taskId },
     select: { id: true, taskId: true },
@@ -208,9 +221,9 @@ export async function markAllPriceRetagLinesDone(input: {
 }): Promise<PriceRetagTaskView | null> {
   const task = await prisma.priceRetagTask.findUnique({
     where: { id: input.taskId },
-    select: { id: true },
+    select: { id: true, storeId: true },
   });
-  if (!task) return null;
+  if (!task || !(await taskInOperationalScope(task.storeId))) return null;
 
   const now = new Date();
   await prisma.$transaction(async (tx) => {

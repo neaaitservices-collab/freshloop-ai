@@ -1,8 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
-import {
-  isReceivePriceJump,
-  signedReceiveCaseCostChangePct,
-} from '@/lib/domains/receiving/receivePriceJumpAlert';
+import { signedReceiveCaseCostChangePct } from '@/lib/domains/receiving/receivePriceJumpAlert';
 import { unitFloorPriceForMarginPreset } from '@/lib/domains/receiving/yieldPricing';
 import { getPriceChangeThresholdPct } from '@/lib/domains/suppliers/priceChangeThreshold';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
@@ -75,15 +72,9 @@ export async function loadInvoicePriceChanges(invoiceId: string): Promise<{
     if (!productId) continue;
     const oldUnitCost = activity.oldCost ?? 0;
     const newUnitCost = activity.newCost ?? 0;
-    if (
-      !isReceivePriceJump({
-        priorReceiveCaseCost: oldUnitCost,
-        invoiceCaseCost: newUnitCost,
-        thresholdPct: threshold,
-      })
-    ) {
-      continue;
-    }
+    if (!(oldUnitCost > 0)) continue;
+    const absPct = Math.abs(((newUnitCost - oldUnitCost) / oldUnitCost) * 100);
+    if (absPct < threshold) continue;
     const changePct = signedReceiveCaseCostChangePct(newUnitCost, oldUnitCost) ?? 0;
     const product = productById.get(productId);
     rows.push({

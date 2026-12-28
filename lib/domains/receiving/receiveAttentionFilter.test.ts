@@ -34,3 +34,32 @@ test('attention reasons and defaults', () => {
     [0, 1, 2]
   );
 });
+
+test('each attention reason alone counts', () => {
+  const reasons: Array<keyof typeof clear> = [
+    'needsCatalog',
+    'requiresApproval',
+    'priceJump',
+    'abovePriceList',
+    'dockCredit',
+    'zeroMisreadNeedsPrice',
+  ];
+  for (const key of reasons) {
+    const facts = [{ ...clear, [key]: true }];
+    assert.equal(attentionCountForLines(facts), 1, key);
+    assert.deepEqual(attentionLineIndexes(facts), [0], key);
+  }
+});
+
+test('needs attention returns every matching index beyond three lines', () => {
+  const facts = Array.from({ length: 6 }, (_, index) => ({
+    ...clear,
+    priceJump: index % 2 === 0,
+  }));
+  const indexes = attentionLineIndexes(facts);
+  assert.deepEqual(indexes, [0, 2, 4]);
+  assert.deepEqual(
+    visibleLineIndexes({ filter: 'attention', totalLineCount: 6, attentionIndexes: indexes }),
+    indexes
+  );
+});
