@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { NextRequest } from 'next/server';
@@ -11,7 +12,188 @@ import {
   markAllPriceRetagLinesDone,
   markPriceRetagLineDone,
 } from '@/lib/domains/receiving/priceRetagTasks';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+
+function setScopeAuth(user: {
+  id: string;
+  name: string;
+  email: string;
+  role: 'ADMIN' | 'INVENTORY_MANAGER';
+  position: string;
+  hourlyRate: null;
+} | null) {
+  (
+    globalThis as {
+      __freshloopOperationalScopeTestAuth?: (() => Promise<typeof user>) | null;
+    }
+  ).__freshloopOperationalScopeTestAuth = async () => user;
+}
+
+function setScopeCookie(storeId: string | null) {
+  (globalThis as { __freshloopActiveStoreCookieTest?: string | null }).__freshloopActiveStoreCookieTest =
+    storeId;
+}
+
+function clearScopeTestHooks() {
+  (
+    globalThis as {
+      __freshloopOperationalScopeTestAuth?: (() => Promise<unknown>) | null;
+    }
+  ).__freshloopOperationalScopeTestAuth = null;
+  delete (globalThis as { __freshloopActiveStoreCookieTest?: string | null })
+    .__freshloopActiveStoreCookieTest;
+}
+
+test('retag tasks are isolated by store', { skip: !canRunDbIntegrationTests() }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+
+  const stamp = `retag-store-${Date.now()}`;
+  const storeA = await prisma.store.create({
+    data: {
+      name: `Retag A ${stamp}`,
+      slug: `rt-a-${randomUUID().slice(0, 8)}`,
+      timezone: 'America/Toronto',
+    },
+  });
+  const storeB = await prisma.store.create({
+    data: {
+      name: `Retag B ${stamp}`,
+      slug: `rt-b-${randomUUID().slice(0, 8)}`,
+      timezone: 'America/Toronto',
+    },
+  });
+
+  const scopeUser = await prisma.user.create({
+    data: {
+      name: 'Scope IM',
+      email: `${stamp}-scope@example.com`,
+      position: 'Receiver',
+      role: 'INVENTORY_MANAGER',
+      storeId: storeA.id,
+    },
+  });
+
+  async function invoiceFixture(storeId: string | null, label: string) {
+    const supplier = await prisma.supplier.create({ data: { name: `S ${label} ${stamp}` } });
+    const invoice = await prisma.vendorInvoice.create({
+      data: {
+        vendorName: `S ${label} ${stamp}`,
+        supplierId: supplier.id,
+        ...(storeId ? { storeId } : {}),
+        invoiceNumber: `INV-${label}-${stamp}`,
+        invoiceDate: new Date('2026-01-05T00:00:00.000Z'),
+        totalAmount: 2,
+        departmentBreakdown: { PRODUCE: 2 },
+        status: 'RECEIVED',
+      },
+    });
+    const product = await prisma.product.create({
+      data: {
+        name: `P ${label} ${stamp}`,
+        department: 'PRODUCE',
+        standardCost: 1,
+        retailPrice: 2,
+        shelfLifeDays: 1,
+      },
+    });
+    await prisma.supplierActivity.create({
+      data: {
+        supplierId: supplier.id,
+        type: 'PRICE_CHANGE',
+        source: 'AUTO',
+        productId: product.id,
+        vendorInvoiceId: invoice.id,
+        oldCost: 1,
+        newCost: 2,
+        actorId: 'system',
+      },
+    });
+    return { supplier, invoice, product };
+  }
+
+  setScopeAuth({
+    id: scopeUser.id,
+    name: scopeUser.name,
+    email: scopeUser.email,
+    role: 'INVENTORY_MANAGER',
+    position: scopeUser.position,
+    hourlyRate: null,
+  });
+  setScopeCookie(storeA.id);
+
+  const fixtureA = await invoiceFixture(storeA.id, 'A');
+  const fixtureB = await invoiceFixture(storeA.id, 'B');
+
+  const taskA = await createPriceRetagTaskForInvoice({
+    invoiceId: fixtureA.invoice.id,
+    createdBy: scopeUser.id,
+  });
+  const taskB = await createPriceRetagTaskForInvoice({
+    invoiceId: fixtureB.invoice.id,
+    createdBy: scopeUser.id,
+  });
+
+  t.after(async () => {
+    clearScopeTestHooks();
+    const invoiceIds = [fixtureA.invoice.id, fixtureB.invoice.id];
+    await prisma.priceRetagTaskLine.deleteMany({ where: { task: { vendorInvoiceId: { in: invoiceIds } } } });
+    await prisma.priceRetagTask.deleteMany({ where: { vendorInvoiceId: { in: invoiceIds } } });
+    await prisma.supplierActivity.deleteMany({ where: { vendorInvoiceId: { in: invoiceIds } } });
+    await prisma.vendorInvoice.deleteMany({ where: { id: { in: invoiceIds } } });
+    await prisma.supplier.deleteMany({ where: { id: { in: [fixtureA.supplier.id, fixtureB.supplier.id] } } });
+    await prisma.product.deleteMany({ where: { id: { in: [fixtureA.product.id, fixtureB.product.id] } } });
+    await prisma.user.deleteMany({ where: { id: scopeUser.id } });
+    await prisma.store.deleteMany({ where: { id: { in: [storeA.id, storeB.id] } } });
+  });
+  assert.ok(taskA?.id);
+  assert.ok(taskB?.id);
+  await prisma.priceRetagTask.update({
+    where: { id: taskA!.id },
+    data: { storeId: storeA.id },
+  });
+  await prisma.priceRetagTask.update({
+    where: { id: taskB!.id },
+    data: { storeId: storeB.id },
+  });
+
+  const scope = await getOperationalStoreForRequest();
+  assert.equal(scope.storeId, storeA.id);
+
+  const listed = await listOpenPriceRetagTasks();
+  assert.ok(listed.some((row) => row.id === taskA!.id));
+  assert.ok(!listed.some((row) => row.id === taskB!.id));
+
+  const lineB = taskB!.lines[0];
+  assert.ok(lineB?.id);
+  assert.equal(
+    await markPriceRetagLineDone({
+      taskId: taskB!.id,
+      lineId: lineB.id,
+      actorId: scopeUser.id,
+    }),
+    null
+  );
+  assert.equal(
+    await markAllPriceRetagLinesDone({
+      taskId: taskB!.id,
+      actorId: scopeUser.id,
+    }),
+    null
+  );
+
+  const reloaded = await prisma.priceRetagTask.findUnique({
+    where: { id: taskB!.id },
+    include: { lines: true },
+  });
+  assert.equal(reloaded?.status, 'OPEN');
+  assert.ok(reloaded?.lines.every((line) => line.doneAt == null));
+});
 
 test('retag task create is idempotent per invoice', { skip: !canRunDbIntegrationTests() }, async (t) => {
   try {
