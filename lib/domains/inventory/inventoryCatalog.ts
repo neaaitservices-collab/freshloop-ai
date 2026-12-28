@@ -1,10 +1,13 @@
-import type { Department } from '@prisma/client';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import {
+  canonicalDepartmentCode,
+  DEPARTMENT_LABELS,
   expandRowsByFloorDepartment,
   matchesRowDepartment,
-} from '@/lib/domains/inventory/floorDepartmentBreakdown';
+} from '@/lib/domains/inventory/floorDepartmentShared';
 import type { DepartmentType } from '@/lib/types';
+
+export { canonicalDepartmentCode, DEPARTMENT_LABELS };
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
 
 export type InventoryGroupBy = 'none' | 'department' | 'supplier';
@@ -48,17 +51,6 @@ export function inventoryFiltersAreDefault(filters: InventoryFilters): boolean {
   );
 }
 
-export const DEPARTMENT_LABELS = {
-  PRODUCE: 'Produce',
-  DAIRY: 'Dairy',
-  BAKERY: 'Bakery',
-  PANTRY: 'Pantry',
-  DELI_KITCHEN: 'Deli / Production',
-  GROCERY: 'Grocery',
-  BEER_ALCOHOL: 'Beer & Alcohol',
-  UNCATEGORIZED: 'Uncategorized',
-} satisfies Record<Department, string>;
-
 /** Every catalogue department, in label order. Prompts must use this list. */
 export const CATALOG_DEPARTMENTS = Object.keys(DEPARTMENT_LABELS) as DepartmentType[];
 
@@ -71,36 +63,6 @@ export function departmentLabel(code: string): string {
   const canonical = canonicalDepartmentCode(code);
   if (canonical in DEPARTMENT_LABELS) return DEPARTMENT_LABELS[canonical as DepartmentType];
   return canonical.replace(/_/g, ' ');
-}
-
-const DEPARTMENT_LABEL_TO_CODE = (() => {
-  const map = new Map<string, string>();
-  for (const [code, label] of Object.entries(DEPARTMENT_LABELS)) {
-    map.set(code.toLowerCase(), code);
-    map.set(label.toLowerCase(), code);
-    map.set(code.replace(/_/g, ' ').toLowerCase(), code);
-  }
-  return map;
-})();
-
-/**
- * One grouping key per catalogue department. Merges enum codes, labels (`Produce`),
- * stray whitespace, and common casing (`produce` → `PRODUCE`).
- */
-export function canonicalDepartmentCode(raw: string | null | undefined): string {
-  const trimmed = (raw ?? '').trim();
-  if (!trimmed) return 'PRODUCE';
-  if (trimmed in DEPARTMENT_LABELS) return trimmed;
-  const upper = trimmed.toUpperCase();
-  if (upper in DEPARTMENT_LABELS) return upper;
-  const byLabel = DEPARTMENT_LABEL_TO_CODE.get(trimmed.toLowerCase());
-  if (byLabel) return byLabel;
-  const underscored = upper
-    .replace(/\s*\/\s*/g, '_')
-    .replace(/[\s-]+/g, '_')
-    .replace(/_+/g, '_');
-  if (underscored in DEPARTMENT_LABELS) return underscored;
-  return upper;
 }
 
 export function categoryForRow(row: StockLevel): string {

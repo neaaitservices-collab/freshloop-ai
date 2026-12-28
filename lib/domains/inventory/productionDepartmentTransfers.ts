@@ -18,6 +18,9 @@ import { readScopedLocationOnHand } from '@/lib/domains/stores/operationalWriteS
 import { resolveWasteWriteStoreContext } from '@/lib/domains/inventory/wasteMoveStoreScope';
 import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
+import { FOOD_TRANSFER_DEPARTMENTS } from '@/lib/domains/inventory/floorDepartmentShared';
+
+export { FOOD_TRANSFER_DEPARTMENTS };
 
 const SEND_ROLES: RoleName[] = ['DELI_CHEF', 'PRODUCTION_STAFF', 'STORE_MANAGER', 'ADMIN'];
 const CONFIRM_ROLES: RoleName[] = [
@@ -26,15 +29,6 @@ const CONFIRM_ROLES: RoleName[] = [
   'INVENTORY_MANAGER',
   'FLOOR_STAFF',
   'RECEIVING_CLERK',
-];
-
-export const FOOD_TRANSFER_DEPARTMENTS: Department[] = [
-  Department.PRODUCE,
-  Department.DAIRY,
-  Department.BAKERY,
-  Department.DELI_KITCHEN,
-  Department.GROCERY,
-  Department.PANTRY,
 ];
 
 const LEDGER_WRITE_TX = { maxWait: 15_000, timeout: 30_000 } as const;
@@ -175,6 +169,9 @@ export async function sendProductionDepartmentTransfer(input: {
       include: { product: { select: { name: true } } },
     });
     if (existing) {
+      if (existing.storeId !== storeId) {
+        throw new InventoryLedgerError('Transfer not found.', 'NOT_FOUND', 404);
+      }
       const pending = await listPendingProductionTransfersForStore(storeId);
       return { transfer: mapPendingRow(existing), pendingTransfers: pending };
     }
@@ -182,6 +179,18 @@ export async function sendProductionDepartmentTransfer(input: {
 
   const transfer = await prisma.$transaction(async (tx) => {
     await lockProductInventory(tx, input.productId, InventoryLocation.Deli_Grab_N_Go);
+    if (input.clientMutationId?.trim()) {
+      const duplicate = await tx.productionDepartmentTransfer.findUnique({
+        where: { clientMutationId: input.clientMutationId.trim() },
+        include: { product: { select: { name: true } } },
+      });
+      if (duplicate) {
+        if (duplicate.storeId !== storeId) {
+          throw new InventoryLedgerError('Transfer not found.', 'NOT_FOUND', 404);
+        }
+        return mapPendingRow(duplicate);
+      }
+    }
     const onHand = await readScopedLocationOnHand(
       tx,
       input.productId,
@@ -227,6 +236,7 @@ export async function cancelProductionDepartmentTransfer(input: {
   if (!storeId) throw new InventoryLedgerError('Store context is required.', 'NO_STORE', 400);
 
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "production_department_transfers" WHERE "id" = ${input.transferId} FOR UPDATE`;
     const row = await tx.productionDepartmentTransfer.findUnique({ where: { id: input.transferId } });
     if (!row || row.storeId !== storeId) {
       throw new InventoryLedgerError('Transfer not found.', 'NOT_FOUND', 404);
@@ -267,6 +277,9 @@ export async function confirmProductionDepartmentTransfer(input: {
       include: { product: { select: { name: true } } },
     });
     if (prior && prior.status === ProductionDepartmentTransferStatus.CONFIRMED) {
+      if (prior.storeId !== storeId) {
+        throw new InventoryLedgerError('Transfer not found.', 'NOT_FOUND', 404);
+      }
       const pending = await listPendingProductionTransfersForStore(storeId);
       const level = await reloadLevelAfterPdtConfirm(prior.productId);
       return { transfer: mapPendingRow(prior), pendingTransfers: pending, level };
@@ -279,6 +292,7 @@ export async function confirmProductionDepartmentTransfer(input: {
 
   let productId = '';
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "production_department_transfers" WHERE "id" = ${input.transferId} FOR UPDATE`;
     const row = await tx.productionDepartmentTransfer.findUnique({ where: { id: input.transferId } });
     if (!row || row.storeId !== storeId) {
       throw new InventoryLedgerError('Transfer not found.', 'NOT_FOUND', 404);

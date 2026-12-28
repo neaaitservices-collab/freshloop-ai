@@ -44,3 +44,18 @@ ALTER TABLE "production_department_transfers" ADD CONSTRAINT "production_departm
 
 -- AddForeignKey
 ALTER TABLE "production_department_transfers" ADD CONSTRAINT "production_department_transfers_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+ALTER TABLE "public"."production_department_transfers" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+  api_role text;
+BEGIN
+  FOREACH api_role IN ARRAY ARRAY['anon', 'authenticated']
+  LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = api_role) THEN
+      CONTINUE;
+    END IF;
+    EXECUTE format('REVOKE ALL ON TABLE public.production_department_transfers FROM %I', api_role);
+  END LOOP;
+END $$;

@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { Truck } from 'lucide-react';
 import { CATALOG_DEPARTMENTS, departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
-import { FOOD_TRANSFER_DEPARTMENTS } from '@/lib/domains/inventory/productionDepartmentTransfers';
+import { FOOD_TRANSFER_DEPARTMENTS } from '@/lib/domains/inventory/floorDepartmentShared';
 import type { PendingProductionTransferRow } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { createClientMutationId } from '@/lib/offline/queue';

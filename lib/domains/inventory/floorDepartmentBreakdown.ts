@@ -1,6 +1,12 @@
 import { Department, InventoryLocation } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { canonicalDepartmentCode } from '@/lib/domains/inventory/inventoryCatalog';
+import {
+  canonicalDepartmentCode,
+  expandRowsByFloorDepartment,
+  matchesRowDepartment,
+} from '@/lib/domains/inventory/floorDepartmentShared';
+
+export { expandRowsByFloorDepartment, matchesRowDepartment };
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
 import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
@@ -56,7 +62,7 @@ export async function attachFloorDepartmentBreakdowns(
       return {
         ...row,
         floorDepartmentBreakdown: [{ department: key, qty: onHand }],
-        floorDepartmentKey: undefined,
+        floorDepartmentKey: key,
       };
     }
     let breakdown: FloorDepartmentSlice[] = Array.from(byDept.entries()).map(([department, qty]) => ({
@@ -77,42 +83,13 @@ export async function attachFloorDepartmentBreakdowns(
     breakdown = breakdown.filter((b) => b.qty > 0.0001);
     if (breakdown.length <= 1) {
       const only = breakdown[0]?.department ?? canonicalDepartmentCode(row.department);
+      const finalBreakdown = breakdown.length ? breakdown : [{ department: only, qty: onHand }];
       return {
         ...row,
-        floorDepartmentBreakdown: breakdown.length ? breakdown : [{ department: only, qty: onHand }],
-        floorDepartmentKey: undefined,
+        floorDepartmentBreakdown: finalBreakdown,
+        floorDepartmentKey: finalBreakdown[0]?.department,
       };
     }
     return { ...row, floorDepartmentBreakdown: breakdown, floorDepartmentKey: undefined };
   });
-}
-
-export function matchesRowDepartment(row: StockLevel, selectedDepartment: string): boolean {
-  if (selectedDepartment === 'ALL') return true;
-  const selected = canonicalDepartmentCode(selectedDepartment);
-  if (row.floorDepartmentKey) {
-    return canonicalDepartmentCode(row.floorDepartmentKey) === selected;
-  }
-  return canonicalDepartmentCode(row.department) === selected;
-}
-
-export function expandRowsByFloorDepartment(rows: StockLevel[]): StockLevel[] {
-  const out: StockLevel[] = [];
-  for (const row of rows) {
-    const breakdown = row.floorDepartmentBreakdown;
-    if (!breakdown || breakdown.length <= 1) {
-      out.push(row);
-      continue;
-    }
-    for (const slice of breakdown) {
-      if (slice.qty <= 0) continue;
-      out.push({
-        ...row,
-        onHand: slice.qty,
-        floorDepartmentKey: slice.department,
-        floorDepartmentBreakdown: [slice],
-      });
-    }
-  }
-  return out;
 }

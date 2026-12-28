@@ -18,7 +18,7 @@ import {
   listLoadFailure,
 } from '@/lib/domains/http/clientLoadFailure';
 import { IncomingProductionTransfersPanel } from '@/components/features/inventory/IncomingProductionTransfersPanel';
-import { matchesRowDepartment } from '@/lib/domains/inventory/floorDepartmentBreakdown';
+import { matchesRowDepartment } from '@/lib/domains/inventory/floorDepartmentShared';
 import { matchesStoredDepartment } from '@/lib/domains/inventory/inventoryCatalog';
 import type { PendingProductionTransferRow } from '@/lib/domains/inventory/productionDepartmentTransfers';
 import { applyStockLevelPatch } from '@/lib/domains/inventory/subInventoryView';

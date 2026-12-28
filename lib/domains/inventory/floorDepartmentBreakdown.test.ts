@@ -3,7 +3,12 @@ import test from 'node:test';
 import {
   expandRowsByFloorDepartment,
   matchesRowDepartment,
-} from '@/lib/domains/inventory/floorDepartmentBreakdown';
+} from '@/lib/domains/inventory/floorDepartmentShared';
+import {
+  applyInventoryFilters,
+  EMPTY_INVENTORY_FILTERS,
+  groupInventoryRows,
+} from '@/lib/domains/inventory/inventoryCatalog';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 
 function row(partial: Partial<StockLevel> & Pick<StockLevel, 'productId' | 'name'>): StockLevel {
@@ -72,4 +77,30 @@ test('expandRowsByFloorDepartment splits without double-counting onHand', () => 
     expanded.reduce((sum, r) => sum + r.onHand, 0),
     10
   );
+});
+
+test('single-slice row gets floorDepartmentKey for filters and grouping', () => {
+  const catalogDeli = row({
+    productId: 'p2',
+    name: 'Salad',
+    department: 'DELI_KITCHEN',
+    onHand: 7,
+    floorDepartmentBreakdown: [{ department: 'PRODUCE', qty: 7 }],
+  });
+  const expanded = expandRowsByFloorDepartment([catalogDeli]);
+  assert.equal(expanded.length, 1);
+  assert.equal(expanded[0].floorDepartmentKey, 'PRODUCE');
+  assert.equal(matchesRowDepartment(expanded[0], 'PRODUCE'), true);
+  assert.equal(matchesRowDepartment(expanded[0], 'DELI_KITCHEN'), false);
+  const filtered = applyInventoryFilters(expanded, {
+    ...EMPTY_INVENTORY_FILTERS,
+    department: 'PRODUCE',
+  });
+  assert.equal(filtered.length, 1);
+  const grouped = groupInventoryRows([catalogDeli], 'department');
+  const produceGroup = grouped.find((g) => g.key === 'PRODUCE');
+  assert.ok(produceGroup);
+  assert.equal(produceGroup.rows.length, 1);
+  const allOnHand = grouped.reduce((sum, g) => sum + g.rows.reduce((s, r) => s + r.onHand, 0), 0);
+  assert.equal(allOnHand, 7);
 });

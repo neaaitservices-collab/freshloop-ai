@@ -8,7 +8,7 @@ import {
 import type { PerformInventoryMove } from '@/components/features/inventory/SubInventoryTransferBar';
 import { filterFloorQueueRows } from '@/lib/domains/inventory/floorQueueFilter';
 import { normalizePullSensitivityDays } from '@/lib/domains/inventory/pullSensitivity';
-import { expandRowsByFloorDepartment } from '@/lib/domains/inventory/floorDepartmentBreakdown';
+import { expandRowsByFloorDepartment } from '@/lib/domains/inventory/floorDepartmentShared';
 import { filterRetailFloorLevels } from '@/lib/domains/inventory/subInventoryView';
 import { useRole } from '@/components/auth/RoleProvider';
 import { canManageBundleDeals } from '@/lib/auth/staffCapabilities';

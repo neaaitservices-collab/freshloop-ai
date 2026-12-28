@@ -14,7 +14,7 @@ import { Input, Select } from '@/components/ui/Input';
 import { Toast } from '@/components/ui/Toast';
 import { Button } from '@/components/ui/Button';
 import { departmentFilterLabel } from '@/lib/domains/catalog/departmentFilterLabel';
-import { matchesRowDepartment } from '@/lib/domains/inventory/floorDepartmentBreakdown';
+import { matchesRowDepartment } from '@/lib/domains/inventory/floorDepartmentShared';
 import { matchesStoredDepartment } from '@/lib/domains/inventory/inventoryCatalog';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import type { StockLevel } from '@/lib/domains/inventory/stock';
