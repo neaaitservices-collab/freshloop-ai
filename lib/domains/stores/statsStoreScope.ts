@@ -1,8 +1,10 @@
 import { cache } from 'react';
 import { Prisma } from '@prisma/client';
 import { cookies } from 'next/headers';
+import { isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
 import { prisma } from '@/lib/db/prisma';
 import { getSessionUser } from '@/lib/auth/session';
+import { pilotInteractiveStoreId } from '@/lib/domains/stores/pilotSingleStore';
 import type { RoleName } from '@/lib/utils/roles';
 import { getDefaultStoreId, type StoreSummary } from '@/lib/domains/stores/activeStore';
 import {
@@ -21,6 +23,7 @@ export type ResolveStatsStoreScopeInput = {
   cookieStoreId: string | null;
   knownStores: readonly StoreSummary[];
   defaultStoreId: string | null;
+  multiStoreFeatureEnabled?: boolean;
 };
 
 export function statsScopeCacheKey(scope?: StatsStoreScope): string {
@@ -52,6 +55,12 @@ export function resolveStatsStoreScope(input: ResolveStatsStoreScopeInput): Stat
       ? input.staffStoreId!.trim()
       : null;
     return toStoreScope(staffId ?? defaultId ?? known[0]!.id);
+  }
+
+  if (input.multiStoreFeatureEnabled === false) {
+    const pilotId = pilotInteractiveStoreId(knownIds, defaultId);
+    const storeId = pilotId ?? defaultId ?? known[0]!.id;
+    return toStoreScope(storeId);
   }
 
   const cookie = input.cookieStoreId?.trim() ?? '';
@@ -193,6 +202,7 @@ async function resolveStatsStoreScopeForRequestImpl(): Promise<StatsStoreScope> 
     cookieStoreId,
     knownStores: stores,
     defaultStoreId,
+    multiStoreFeatureEnabled: isMultiStoreFeatureEnabled(),
   });
 }
 

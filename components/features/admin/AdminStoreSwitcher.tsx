@@ -27,7 +27,13 @@ function scopeFromInitial(initial: AdminStoreSwitchInitial): {
   };
 }
 
-export function AdminStoreSwitcher({ initial }: { initial?: AdminStoreSwitchInitial }) {
+export function AdminStoreSwitcher({
+  initial,
+  multiStoreFeatureEnabled = true,
+}: {
+  initial?: AdminStoreSwitchInitial;
+  multiStoreFeatureEnabled?: boolean;
+}) {
   const { activeUser, loading } = useRole();
   const storeSwitch = useAdminStoreSwitch();
   const hasInitial = Boolean(initial?.isAdmin && initial.stores.length > 0);
@@ -95,6 +101,7 @@ export function AdminStoreSwitcher({ initial }: { initial?: AdminStoreSwitchInit
   }, [open]);
 
   if (resolvedNotAdmin) return null;
+  if (multiStoreFeatureEnabled === false) return null;
 
   if (!hasInitial) {
     if (loading || !isAdmin || !stores?.length) return null;

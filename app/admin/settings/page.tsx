@@ -15,7 +15,7 @@ import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
-import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
+import { isLabelPrintingEnabled, isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
 import { isSquarePosConnected } from '@/lib/domains/pos/posEntryCardStatus';
 import { isAdmin } from '@/lib/utils/roles';
@@ -120,7 +120,7 @@ export default async function AdminStoreSettingsPage() {
         <UnitsCatalogPanel />
       </CollapsibleSection>
 
-      {isAdmin(user.role) ? (
+      {isAdmin(user.role) && isMultiStoreFeatureEnabled() ? (
         <CollapsibleSection
           title="Stores"
           description="Pilot locations, retail floor, and transfer capability."

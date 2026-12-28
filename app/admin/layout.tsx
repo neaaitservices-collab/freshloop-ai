@@ -6,6 +6,7 @@ import {
   type AdminStoreSwitchInitial,
 } from '@/components/features/admin/AdminStoreSwitchProvider';
 import ProtectedShell from '@/components/layout/ProtectedShell';
+import { isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
 import { getSessionUser } from '@/lib/auth/session';
 import { getActiveStoreForRequest } from '@/lib/domains/stores/activeStore';
 import { listStores } from '@/lib/domains/stores/storeAdmin';
@@ -57,7 +58,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <AdminStoreSwitchProvider initial={initial}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <AdminSectionHeader />
-          <AdminStoreSwitcher initial={initial} />
+          <AdminStoreSwitcher initial={initial} multiStoreFeatureEnabled={isMultiStoreFeatureEnabled()} />
         </div>
         <AdminStoreScopedContent scopeKey={scopeKey}>{children}</AdminStoreScopedContent>
       </AdminStoreSwitchProvider>

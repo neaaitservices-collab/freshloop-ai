@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
 import { prisma } from '@/lib/db/prisma';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { staffHoldsInventoryManager } from '@/lib/auth/effectiveRoles';
@@ -115,10 +116,14 @@ export async function loadOperationalStoreSwitcherForUser(
       staffStoreId,
       storeCount: stores.length,
     });
+    const multiStoreUi = isMultiStoreFeatureEnabled();
+    const resolvedFlags = multiStoreUi
+      ? flags
+      : { ...flags, show: false, showAllStoresToggle: false };
     const knownIds = new Set(stores.map((store) => store.id));
     const defaultStoreId = stores[0]?.id ?? null;
     return {
-      ...flags,
+      ...resolvedFlags,
       stores: stores.map((store) => ({ id: store.id, name: store.name })),
       activeStoreId: concreteActiveStoreId({
         cookieStoreId,

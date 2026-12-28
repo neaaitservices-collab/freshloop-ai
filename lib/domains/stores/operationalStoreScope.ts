@@ -1,7 +1,9 @@
 import { cache } from 'react';
 import { cookies } from 'next/headers';
+import { isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
 import { prisma } from '@/lib/db/prisma';
 import { getSessionUser } from '@/lib/auth/session';
+import { pilotInteractiveStoreId } from '@/lib/domains/stores/pilotSingleStore';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import type { RoleName } from '@/lib/utils/roles';
 import { getDefaultStoreId, resolveActiveStore, type StoreSummary } from '@/lib/domains/stores/activeStore';
@@ -24,6 +26,7 @@ export type ResolveOperationalStoreInput = {
   activeStoreId: string | null;
   knownStores: readonly StoreSummary[];
   defaultStoreId: string;
+  multiStoreFeatureEnabled?: boolean;
 };
 
 function holdsInventoryManagerForStoreSwitch(input: {
@@ -57,8 +60,23 @@ export function resolveOperationalStore(input: ResolveOperationalStoreInput): Op
       ? input.staffStoreId.trim()
       : null;
 
+  const pilotMode = input.multiStoreFeatureEnabled === false;
+  const pilotStoreId = pilotMode
+    ? pilotInteractiveStoreId(knownIds, defaultStoreId)
+    : null;
+
   let storeId: string;
-  if (
+  if (pilotMode && input.role === 'ADMIN' && pilotStoreId) {
+    storeId = pilotStoreId;
+  } else if (
+    pilotMode &&
+    holdsInventoryManagerForStoreSwitch(input) &&
+    staffValid === null &&
+    multiStore &&
+    pilotStoreId
+  ) {
+    storeId = pilotStoreId;
+  } else if (
     holdsInventoryManagerForStoreSwitch(input) &&
     staffValid === null &&
     multiStore &&
@@ -174,6 +192,7 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
     }
   }
   const extraRoles = sessionUser.extraRoles ?? [];
+  const multiStoreFeatureEnabled = isMultiStoreFeatureEnabled();
   const activeStoreId = resolveActiveStore({
     role: sessionUser.role,
     extraRoles,
@@ -181,6 +200,7 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
     cookieStoreId,
     paramStoreId: null,
     knownStores: stores,
+    multiStoreFeatureEnabled,
   });
 
   return resolveOperationalStore({
@@ -190,6 +210,7 @@ async function resolveOperationalStoreForRequestImpl(): Promise<OperationalStore
     activeStoreId,
     knownStores: stores,
     defaultStoreId,
+    multiStoreFeatureEnabled,
   });
 }
 
