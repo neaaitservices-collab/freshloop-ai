@@ -42,6 +42,7 @@ export type InternalProductionIngredientRow = {
   extraDemandUnits: number;
   usesProductionConsume: boolean;
   addOnUnits: number;
+  conversionFailed?: boolean;
 };
 
 export type InternalProductionForecastResult = {
@@ -294,7 +295,7 @@ export async function computeInternalProductionForecast(
   const products: InternalProductionProductForecast[] = [];
   const ingredientDemand = new Map<
     string,
-    { name: string; units: number; productUnits: number }
+    { name: string; units: number; productUnits: number; conversionFailed?: boolean }
   >();
 
   for (const recipe of recipes) {
@@ -393,6 +394,7 @@ export async function computeInternalProductionForecast(
         const apNeeded = apQtyFromEpQty(epNeeded, yieldPct);
         const ingredientProduct = line.ingredientProduct;
         let sellableNeeded = apNeeded;
+        let lineConversionFailed = false;
         if (ingredientProduct) {
           try {
             sellableNeeded = sellableQtyFromBomQty({
@@ -402,7 +404,8 @@ export async function computeInternalProductionForecast(
               units: unitCatalog,
             });
           } catch {
-            sellableNeeded = apNeeded;
+            sellableNeeded = 0;
+            lineConversionFailed = true;
           }
         }
         const prior = ingredientDemand.get(line.ingredientProductId);
@@ -410,6 +413,7 @@ export async function computeInternalProductionForecast(
           name: prior?.name ?? line.ingredientProductId,
           units: Number(((prior?.units ?? 0) + sellableNeeded).toFixed(4)),
           productUnits: totalNewProductionUnits,
+          conversionFailed: (prior?.conversionFailed ?? false) || lineConversionFailed,
         });
       }
     }
@@ -462,6 +466,7 @@ export async function computeInternalProductionForecast(
       extraDemandUnits: row.units,
       usesProductionConsume,
       addOnUnits,
+      ...(row.conversionFailed ? { conversionFailed: true } : {}),
     });
   }
 

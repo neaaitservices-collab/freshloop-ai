@@ -66,8 +66,9 @@ export function InternalProductionSection({
               <li key={row.ingredientProductId} className="flex justify-between gap-2">
                 <span className="truncate">{row.ingredientName}</span>
                 <span className="font-mono tabular-nums text-slate-400">
-                  +{row.addOnUnits.toFixed(2)} order add-on
-                  {row.usesProductionConsume ? ' (in prep forecast)' : ''}
+                  {row.conversionFailed
+                    ? 'Unit conversion failed — not added to supplier order'
+                    : `+${row.addOnUnits.toFixed(2)} order add-on${row.usesProductionConsume ? ' (in prep forecast)' : ''}`}
                 </span>
               </li>
             ))}
