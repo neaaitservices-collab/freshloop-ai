@@ -1009,10 +1009,6 @@ export function InvoicePageScanSheet({
   };
 
   useEffect(() => {
-    setUnusualPriceCheckedKey({});
-  }, [view?.draftId, supplierId]);
-
-  useEffect(() => {
     if (!open || step !== 'review' || !supplierId || !view?.lines.length) {
       setAboveListAlerts([]);
       setPriceJumpByReviewIndex({});
@@ -1303,7 +1299,7 @@ export function InvoicePageScanSheet({
     const unit = choice?.lineQuantityUnit ?? line?.unit ?? '';
     const createNew =
       choice?.createNew === true || (choice?.createNew !== false && line?.createNew === true);
-    return `${productId}|${unitCost}|${unit}|${createNew ? '1' : '0'}`;
+    return `${view?.draftId ?? ''}|${supplierId}|${productId}|${unitCost}|${unit}|${createNew ? '1' : '0'}`;
   };
   const unusualPriceUnackedCount =
     view?.lines.filter((_, index) => {

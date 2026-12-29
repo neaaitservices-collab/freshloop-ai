@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { signedReceiveCaseCostChangePct } from '@/lib/domains/receiving/receivePriceJumpAlert';
 import { unitCostVariancePct } from '@/lib/domains/receiving/receiveUnitMath';
@@ -15,6 +16,7 @@ export type UnusualPriceProduct = {
   receiveCaseCost: number | null;
   receivePackSize: number | null;
   packMeasureUnit: string | null;
+  unitType?: string | null;
 };
 
 export type UnusualPriceQuotedCost = {
@@ -102,9 +104,18 @@ export function setUnusualInvoicePriceTestFailure(fail: boolean) {
 }
 
 function canonicalWeighedUnit(unit: string | null | undefined): WeighedKind | null {
-  const raw = unit?.trim().toLowerCase() ?? '';
+  const raw = (unit ?? '').trim().toLowerCase().replace(/\.+$/g, '');
   if (raw === 'lb' || raw === 'lbs') return 'lb';
   if (raw === 'kg') return 'kg';
+  return null;
+}
+
+function packMeasureForProduct(product: UnusualPriceProduct | null | undefined): string | null {
+  const measured = product?.packMeasureUnit?.trim() ?? '';
+  if (measured) return measured;
+  const unitType = (product?.unitType ?? '').trim().toUpperCase();
+  if (unitType === 'LBS') return 'lb';
+  if (unitType === 'KG') return 'kg';
   return null;
 }
 
@@ -181,7 +192,7 @@ function productUsualCost(
   const caseCost = product.receiveCaseCost;
   if (typeof caseCost !== 'number' || !Number.isFinite(caseCost) || !(caseCost > 0)) return null;
   if (kind === 'weighed') {
-    const pounds = packWeightLb(product.receivePackSize, product.packMeasureUnit);
+    const pounds = packWeightLb(product.receivePackSize, packMeasureForProduct(product));
     if (pounds == null) return null;
     return { usual: roundCost(caseCost / pounds), basis: 'per lb' };
   }
@@ -282,7 +293,13 @@ async function loadProductsById(productIds: string[]): Promise<Map<string, Unusu
   if (productIds.length === 0) return new Map();
   const rows = await prisma.product.findMany({
     where: { id: { in: productIds } },
-    select: { id: true, receiveCaseCost: true, receivePackSize: true, packMeasureUnit: true },
+    select: {
+      id: true,
+      receiveCaseCost: true,
+      receivePackSize: true,
+      packMeasureUnit: true,
+      unitType: true,
+    },
   });
   return new Map(
     rows.map((row) => [
@@ -291,6 +308,7 @@ async function loadProductsById(productIds: string[]): Promise<Map<string, Unusu
         receiveCaseCost: row.receiveCaseCost,
         receivePackSize: row.receivePackSize,
         packMeasureUnit: row.packMeasureUnit,
+        unitType: row.unitType,
       },
     ])
   );
@@ -314,27 +332,46 @@ type LastDeliveryCost = {
   caseCost: number;
   packSize: number;
   packUnitAbbrev: string | null;
+  originalUnitAbbrev: string | null;
 };
 
-async function loadLastDeliveries(productIds: string[]): Promise<LastDeliveryCost[]> {
+type LastDeliveryRow = {
+  catalogProductId: string | null;
+  productId: string | null;
+  caseCost: number;
+  packSize: number;
+  packUnitAbbrev: string | null;
+  originalUnitAbbrev: string | null;
+  storeId: string | null;
+};
+
+async function loadLastDeliveries(supplierId: string, productIds: string[]): Promise<LastDeliveryCost[]> {
   if (productIds.length === 0) return [];
   const scope = await getOperationalStoreForRequest();
-  const rows = await prisma.receivingDelivery.findMany({
-    where: {
-      catalogProductId: { in: productIds },
-      ...(scope.storeId ? { OR: [{ storeId: scope.storeId }, { storeId: null }] } : {}),
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: 200,
-    select: {
-      catalogProductId: true,
-      productId: true,
-      caseCost: true,
-      packSize: true,
-      packUnitAbbrev: true,
-      storeId: true,
-    },
-  });
+  const storeFilter = scope.storeId
+    ? Prisma.sql`AND (d.store_id = ${scope.storeId} OR d.store_id IS NULL)`
+    : Prisma.empty;
+  const rows = await prisma.$queryRaw<LastDeliveryRow[]>`
+    SELECT
+      d.catalog_product_id AS "catalogProductId",
+      d.product_id AS "productId",
+      d.case_cost AS "caseCost",
+      d.pack_size AS "packSize",
+      d.pack_unit_abbrev AS "packUnitAbbrev",
+      d.original_unit_abbrev AS "originalUnitAbbrev",
+      d.store_id AS "storeId"
+    FROM receiving_deliveries d
+    INNER JOIN supplier_invoice_lines l ON l.id = d.id
+    INNER JOIN supplier_invoice_documents doc ON doc.id = l.document_id
+    WHERE doc.supplier_id = ${supplierId}
+      AND (
+        d.catalog_product_id IN (${Prisma.join(productIds)})
+        OR d.product_id IN (${Prisma.join(productIds)})
+      )
+      ${storeFilter}
+    ORDER BY d.created_at DESC, d.id DESC
+    LIMIT 200
+  `;
   const out: LastDeliveryCost[] = [];
   for (const row of rows) {
     if (scope.storeId && row.storeId && row.storeId !== scope.storeId) continue;
@@ -345,9 +382,17 @@ async function loadLastDeliveries(productIds: string[]): Promise<LastDeliveryCos
       caseCost: row.caseCost,
       packSize: row.packSize,
       packUnitAbbrev: row.packUnitAbbrev,
+      originalUnitAbbrev: row.originalUnitAbbrev,
     });
   }
   return out;
+}
+
+function deliveryBasisUnit(delivery: LastDeliveryCost): string | null {
+  const original = delivery.originalUnitAbbrev?.trim() ?? '';
+  if (original) return original;
+  const pack = delivery.packUnitAbbrev?.trim() ?? '';
+  return pack || null;
 }
 
 function quotedFromDelivery(
@@ -356,19 +401,36 @@ function quotedFromDelivery(
   product: UnusualPriceProduct | null
 ): UnusualPriceQuotedCost | null {
   if (!Number.isFinite(delivery.caseCost) || !(delivery.caseCost > 0)) return null;
-  const kind = invoiceUnitKind(invoiceUnit);
-  if (kind === 'weighed') {
+  const basisUnit = deliveryBasisUnit(delivery);
+  if (!basisUnit) return null;
+  const invoiceKind = invoiceUnitKind(invoiceUnit);
+  const deliveryKind = invoiceUnitKind(basisUnit);
+
+  if (invoiceKind === 'weighed') {
+    if (deliveryKind === 'weighed') {
+      const perLb = costPerLb(delivery.caseCost, basisUnit);
+      return perLb == null ? null : { unitCost: roundCost(perLb), unit: 'lb' };
+    }
+    if (deliveryKind !== 'case') return null;
     const pounds =
       packWeightLb(delivery.packSize, delivery.packUnitAbbrev) ??
-      packWeightLb(product?.receivePackSize, product?.packMeasureUnit);
+      packWeightLb(product?.receivePackSize, packMeasureForProduct(product));
     if (pounds == null) return null;
     return { unitCost: roundCost(delivery.caseCost / pounds), unit: 'lb' };
   }
-  if (kind === 'each') {
+
+  if (deliveryKind === 'weighed') return null;
+
+  if (invoiceKind === 'each') {
+    if (deliveryKind === 'each') {
+      return { unitCost: delivery.caseCost, unit: basisUnit };
+    }
     const count = packCount(delivery.packSize) ?? packCount(product?.receivePackSize);
     if (count == null) return null;
     return { unitCost: roundCost(delivery.caseCost / count), unit: invoiceUnit?.trim() || 'units' };
   }
+
+  if (deliveryKind !== 'case') return null;
   return { unitCost: delivery.caseCost, unit: 'case' };
 }
 
@@ -415,7 +477,7 @@ export async function computeInvoiceUnusualPrices(input: {
   }
   const [products, lastDeliveries] = await Promise.all([
     loadProductsById(productIds),
-    loadLastDeliveries(productIds),
+    loadLastDeliveries(input.supplierId, productIds),
   ]);
 
   const unusualPrices: InvoiceUnusualPriceRow[] = [];

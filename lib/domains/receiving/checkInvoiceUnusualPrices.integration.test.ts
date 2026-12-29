@@ -22,6 +22,57 @@ function user(role: AuthSessionUser['role'], id: string): AuthSessionUser {
   };
 }
 
+async function postSupplierDelivery(input: {
+  supplierId: string;
+  storeId: string | null;
+  deliveryId: string;
+  productId: string;
+  productName: string;
+  caseCost: number;
+  packSize: number;
+  packUnitAbbrev: string;
+  originalUnitAbbrev?: string | null;
+  stamp: string;
+}) {
+  await prisma.supplierInvoiceDocument.create({
+    data: {
+      supplierId: input.supplierId,
+      storeId: input.storeId,
+      invoiceKey: `INV-${input.stamp}-${input.deliveryId}`,
+      invoiceKeyCompact: `INV${input.stamp}${input.deliveryId}`.replace(/[^A-Z0-9]/gi, '').slice(0, 40),
+      invoiceNumber: `INV-${input.stamp}`,
+      invoiceDate: '2026-12-01',
+      invoiceDateKey: '2026-12-01',
+      lines: {
+        create: {
+          id: input.deliveryId,
+          printedKey: input.productName.toLowerCase(),
+          occurrence: 1,
+          ordinal: 0,
+        },
+      },
+    },
+  });
+  await prisma.receivingDelivery.create({
+    data: {
+      id: input.deliveryId,
+      payloadHash: `hash-${input.deliveryId}`,
+      itemName: input.productName,
+      productId: input.productId,
+      catalogProductId: input.productId,
+      casesReceived: 1,
+      caseCost: input.caseCost,
+      packSize: input.packSize,
+      splitFactor: 1,
+      packUnitAbbrev: input.packUnitAbbrev,
+      originalUnitAbbrev: input.originalUnitAbbrev ?? null,
+      unitsAdded: 1,
+      productName: input.productName,
+      storeId: input.storeId,
+    },
+  });
+}
+
 test(
   'check-invoice returns unusualPrices for a create-new price-list code and leaves priceJumps unchanged',
   { skip: !hasDb },
@@ -181,27 +232,22 @@ test(
       },
     });
     const deliveryId = `del-unusual-${stamp}`;
-    await prisma.receivingDelivery.create({
-      data: {
-        id: deliveryId,
-        payloadHash: `hash-${stamp}`,
-        itemName: product.name,
-        productId: product.id,
-        catalogProductId: product.id,
-        casesReceived: 1,
-        caseCost: 4,
-        packSize: 1,
-        splitFactor: 1,
-        packUnitAbbrev: 'case',
-        unitsAdded: 1,
-        productName: product.name,
-        storeId,
-      },
+    await postSupplierDelivery({
+      supplierId: supplier.id,
+      storeId,
+      deliveryId,
+      productId: product.id,
+      productName: product.name,
+      caseCost: 4,
+      packSize: 1,
+      packUnitAbbrev: 'case',
+      stamp,
     });
 
     t.after(async () => {
       setReceivingStaffTestAuth(null);
       await prisma.receivingDelivery.deleteMany({ where: { id: deliveryId } }).catch(() => undefined);
+      await prisma.supplierInvoiceDocument.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
       await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
       await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
     });
@@ -272,44 +318,33 @@ test(
     });
     const inScopeId = `del-in-${stamp}`;
     const outScopeId = `del-out-${stamp}`;
-    await prisma.receivingDelivery.create({
-      data: {
-        id: inScopeId,
-        payloadHash: `in-${stamp}`,
-        itemName: product.name,
-        productId: product.id,
-        catalogProductId: product.id,
-        casesReceived: 1,
-        caseCost: 10,
-        packSize: 1,
-        splitFactor: 1,
-        packUnitAbbrev: 'case',
-        unitsAdded: 1,
-        productName: product.name,
-        storeId: defaultStoreId,
-      },
+    await postSupplierDelivery({
+      supplierId: supplier.id,
+      storeId: defaultStoreId,
+      deliveryId: inScopeId,
+      productId: product.id,
+      productName: product.name,
+      caseCost: 10,
+      packSize: 1,
+      packUnitAbbrev: 'case',
+      stamp: `${stamp}-in`,
     });
-    await prisma.receivingDelivery.create({
-      data: {
-        id: outScopeId,
-        payloadHash: `out-${stamp}`,
-        itemName: product.name,
-        productId: product.id,
-        catalogProductId: product.id,
-        casesReceived: 1,
-        caseCost: 20,
-        packSize: 1,
-        splitFactor: 1,
-        packUnitAbbrev: 'case',
-        unitsAdded: 1,
-        productName: product.name,
-        storeId: otherStore.id,
-      },
+    await postSupplierDelivery({
+      supplierId: supplier.id,
+      storeId: otherStore.id,
+      deliveryId: outScopeId,
+      productId: product.id,
+      productName: product.name,
+      caseCost: 20,
+      packSize: 1,
+      packUnitAbbrev: 'case',
+      stamp: `${stamp}-out`,
     });
 
     t.after(async () => {
       setReceivingStaffTestAuth(null);
       await prisma.receivingDelivery.deleteMany({ where: { id: { in: [inScopeId, outScopeId] } } }).catch(() => undefined);
+      await prisma.supplierInvoiceDocument.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
       await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
       await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
       await prisma.store.delete({ where: { id: otherStore.id } }).catch(() => undefined);
@@ -321,12 +356,12 @@ test(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          lines: [{ productId: product.id, quantity: 1, invoiceUnitCost: 10.2 }],
+          lines: [{ productId: product.id, quantity: 1, invoiceUnitCost: 20 }],
           unusualLines: [
             {
               productId: product.id,
               quantity: 1,
-              invoiceUnitCost: 10.2,
+              invoiceUnitCost: 20,
               invoiceUnit: 'CASE',
             },
           ],
@@ -337,11 +372,13 @@ test(
     const json = (await response.json()) as {
       success?: boolean;
       unusualPriceCheck?: string;
-      unusualPrices?: Array<{ usual: number }>;
+      unusualPrices?: Array<{ usual: number; invoice: number; source: string }>;
     };
     assert.equal(response.status, 200);
     assert.equal(json.unusualPriceCheck, 'ok');
-    assert.equal(json.unusualPrices?.length ?? 0, 0);
+    assert.equal(json.unusualPrices?.[0]?.source, 'last_invoice');
+    assert.equal(json.unusualPrices?.[0]?.usual, 10);
+    assert.equal(json.unusualPrices?.[0]?.invoice, 20);
   }
 );
 
@@ -410,5 +447,92 @@ test(
     assert.equal(json.priceJumps?.[0]?.invoiceCost, 10);
     assert.equal(json.unusualPriceCheck, 'error');
     assert.equal(json.unusualPrices, undefined);
+  }
+);
+
+test(
+  'weighed delivery history uses original lb cost instead of packSize 1 units',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+      await prisma.receivingDelivery.count();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const clerkId = `clerk-weighed-${stamp}`;
+    const storeId = (await getDefaultStoreId(prisma)) ?? (
+      await prisma.store.create({
+        data: { slug: `weighed-store-${stamp}`, name: `Weighed store ${stamp}` },
+      })
+    ).id;
+    const supplier = await prisma.supplier.create({ data: { name: `Weighed supplier ${stamp}` } });
+    const product = await prisma.product.create({
+      data: {
+        name: `Weighed product ${stamp}`,
+        department: 'PRODUCE',
+        unitType: 'LBS',
+        receiveCaseCost: null,
+        receivePackSize: 10,
+        packMeasureUnit: 'lb',
+        retailPrice: 8,
+        catalogActive: true,
+      },
+    });
+    const deliveryId = `del-weighed-${stamp}`;
+    await postSupplierDelivery({
+      supplierId: supplier.id,
+      storeId,
+      deliveryId,
+      productId: product.id,
+      productName: product.name,
+      caseCost: 1.4,
+      packSize: 1,
+      packUnitAbbrev: 'units',
+      originalUnitAbbrev: 'lb',
+      stamp,
+    });
+
+    t.after(async () => {
+      setReceivingStaffTestAuth(null);
+      await prisma.receivingDelivery.deleteMany({ where: { id: deliveryId } }).catch(() => undefined);
+      await prisma.supplierInvoiceDocument.deleteMany({ where: { supplierId: supplier.id } }).catch(() => undefined);
+      await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+      await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    });
+
+    setReceivingStaffTestAuth(async () => user('RECEIVING_CLERK', clerkId));
+    const response = await checkInvoice(
+      new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists/check-invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lines: [{ productId: product.id, quantity: 5, invoiceUnitCost: 1.98 }],
+          unusualLines: [
+            {
+              productId: product.id,
+              quantity: 5,
+              invoiceUnitCost: 1.98,
+              invoiceUnit: 'LB',
+            },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ id: supplier.id }) }
+    );
+    const json = (await response.json()) as {
+      success?: boolean;
+      unusualPriceCheck?: string;
+      unusualPrices?: Array<{ source: string; usual: number; invoice: number; basis: string }>;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(json.unusualPriceCheck, 'ok');
+    assert.equal(json.unusualPrices?.[0]?.source, 'last_invoice');
+    assert.equal(json.unusualPrices?.[0]?.usual, 1.4);
+    assert.equal(json.unusualPrices?.[0]?.invoice, 1.98);
+    assert.equal(json.unusualPrices?.[0]?.basis, 'per lb');
   }
 );
