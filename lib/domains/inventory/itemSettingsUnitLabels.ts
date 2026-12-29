@@ -1,0 +1,109 @@
+import { formatFractionalCases } from '@/lib/domains/receiving/yieldPricing';
+
+export type PurchaseContainerNoun = {
+  singular: string;
+  plural: string;
+};
+
+const FALLBACK_PURCHASE: PurchaseContainerNoun = { singular: 'case', plural: 'cases' };
+const FALLBACK_SELLABLE = 'units';
+
+/** Units that stay the same in singular and plural on Overview. */
+const INVARIANT_UNITS = new Set(['each', 'lb', 'lbs', 'kg', 'g', 'oz', 'ml', 'l']);
+
+const PRICING_UNIT_SAVE_KEYS = new Set([
+  'productType',
+  'unitType',
+  'packMeasureUnit',
+  'yieldMeasureUnit',
+  'packUnit',
+  'yieldUnit',
+  'retailUnit',
+  'packUnitId',
+  'yieldUnitId',
+]);
+
+function trimmedUnit(unit: string | null | undefined): string {
+  return (unit ?? '').trim();
+}
+
+function pluralizeNoun(singular: string): string {
+  const key = singular.toLowerCase();
+  if (INVARIANT_UNITS.has(key)) return singular;
+  if (singular.length > 1 && key.endsWith('s')) return singular;
+  if (/(?:s|x|z|ch|sh)$/i.test(singular)) return `${singular}es`;
+  return `${singular}s`;
+}
+
+/** Purchase-container noun for Overview. Missing pack unit falls back to case / cases. */
+export function purchaseContainerNoun(packUnit: string | null | undefined): PurchaseContainerNoun {
+  const raw = trimmedUnit(packUnit);
+  if (!raw) return FALLBACK_PURCHASE;
+  return { singular: raw, plural: pluralizeNoun(raw) };
+}
+
+/** Sellable unit for Overview. Prefer the Pricing split-into unit, then pack unit, then units. */
+export function sellableUnitLabel(
+  yieldUnit: string | null | undefined,
+  packUnit?: string | null
+): string {
+  return trimmedUnit(yieldUnit) || trimmedUnit(packUnit) || FALLBACK_SELLABLE;
+}
+
+export function purchaseContainerCountLabel(
+  countLabel: string,
+  count: number,
+  packUnit: string | null | undefined
+): string {
+  const noun = purchaseContainerNoun(packUnit);
+  const word = Math.abs(count) === 1 ? noun.singular : noun.plural;
+  return `${countLabel} ${word}`;
+}
+
+/**
+ * Same label the Pricing tab Unit select shows (`Each (each)`, `Pound (lb)`).
+ * Falls back to the stored pack unit when the catalog option is not loaded yet.
+ */
+export function overviewTypeLabelFromPricingUnit(
+  packUnit: string | null | undefined,
+  options: readonly { value: string; label: string }[]
+): string {
+  const raw = trimmedUnit(packUnit);
+  if (!raw) return '';
+  const exact = options.find((option) => option.value === raw);
+  if (exact) return exact.label;
+  const lower = raw.toLowerCase();
+  const matched = options.find((option) => option.value.toLowerCase() === lower);
+  return matched?.label ?? raw;
+}
+
+function replaceCaseWords(text: string, noun: PurchaseContainerNoun): string {
+  return text.replace(/\bcases\b/g, noun.plural).replace(/\bcase\b/g, noun.singular);
+}
+
+/** Keep fractional case math; swap only the case / cases words. */
+export function formatFractionalPurchaseContainers(
+  unitsOnHand: number,
+  unitsPerCase: number,
+  packUnit: string | null | undefined
+): { primary: string; decimal: string; detail: string } {
+  const formatted = formatFractionalCases(unitsOnHand, unitsPerCase);
+  const noun = purchaseContainerNoun(packUnit);
+  return {
+    primary: replaceCaseWords(formatted.primary, noun),
+    decimal: formatted.decimal,
+    detail: replaceCaseWords(formatted.detail, noun),
+  };
+}
+
+export function purchaseDecimalCaption(
+  decimal: string,
+  packUnit: string | null | undefined
+): string {
+  return `${decimal} ${purchaseContainerNoun(packUnit).singular} decimal`;
+}
+
+/** True when an Overview save payload would write a Pricing unit field. */
+export function overviewSaveTouchesPricingUnit(keys: readonly string[]): boolean {
+  return keys.some((key) => PRICING_UNIT_SAVE_KEYS.has(key));
+}

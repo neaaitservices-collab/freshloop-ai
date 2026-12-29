@@ -11,6 +11,8 @@ export function ParCasesToggle({
   storeDefault,
   idPrefix = 'par',
   className,
+  containerSingular = 'case',
+  containerPlural = 'cases',
 }: {
   followStoreDefault: boolean;
   onFollowStoreDefaultChange: (follow: boolean) => void;
@@ -19,6 +21,8 @@ export function ParCasesToggle({
   storeDefault: number;
   idPrefix?: string;
   className?: string;
+  containerSingular?: string;
+  containerPlural?: string;
 }) {
   return (
     <div className={cn('flex flex-col gap-3 sm:flex-row sm:items-end', className)}>
@@ -35,7 +39,7 @@ export function ParCasesToggle({
       >
         Store default
         <span className="mt-0.5 block font-mono text-[10px] font-medium text-slate-500">
-          {storeDefault} {storeDefault === 1 ? 'case' : 'cases'}
+          {storeDefault} {storeDefault === 1 ? containerSingular : containerPlural}
         </span>
       </button>
       <button
@@ -57,7 +61,7 @@ export function ParCasesToggle({
           followStoreDefault && 'pointer-events-none opacity-45'
         )}
       >
-        <span className="sr-only">Alert level in cases</span>
+        <span className="sr-only">Alert level in {containerPlural}</span>
         <input
           type="number"
           min={0}
