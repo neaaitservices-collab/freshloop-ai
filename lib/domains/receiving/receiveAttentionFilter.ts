@@ -7,6 +7,7 @@ export type LineAttentionFacts = {
   abovePriceList: boolean;
   dockCredit: boolean;
   zeroMisreadNeedsPrice: boolean;
+  unusualPrice?: boolean;
 };
 
 export function lineNeedsAttention(facts: LineAttentionFacts): boolean {
@@ -16,7 +17,8 @@ export function lineNeedsAttention(facts: LineAttentionFacts): boolean {
     facts.priceJump ||
     facts.abovePriceList ||
     facts.dockCredit ||
-    facts.zeroMisreadNeedsPrice
+    facts.zeroMisreadNeedsPrice ||
+    facts.unusualPrice === true
   );
 }
 

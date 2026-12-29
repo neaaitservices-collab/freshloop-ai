@@ -253,6 +253,20 @@ export function InvoicePageScanSheet({
     >
   >({});
   const [priceJumpThresholdPct, setPriceJumpThresholdPct] = useState(8);
+  const [unusualPriceByReviewIndex, setUnusualPriceByReviewIndex] = useState<
+    Record<
+      number,
+      {
+        lineIndex: number;
+        usual: number;
+        invoice: number;
+        pctChange: number;
+        basis: 'case' | 'per lb';
+        source: string;
+      }
+    >
+  >({});
+  const [unusualPriceCheckedKey, setUnusualPriceCheckedKey] = useState<Record<number, string>>({});
   const [aboveListAlerts, setAboveListAlerts] = useState<
     Array<{
       productId: string;
@@ -991,31 +1005,38 @@ export function InvoicePageScanSheet({
     if (!open || step !== 'review' || !supplierId || !view?.lines.length) {
       setAboveListAlerts([]);
       setPriceJumpByReviewIndex({});
+      setUnusualPriceByReviewIndex({});
       return;
     }
     let cancelled = false;
     const requestLines = view.lines.flatMap((line, reviewIndex) => {
       const facts = factsForLine(line, lineEdits[reviewIndex]);
-      const productId = lineEdits[reviewIndex]?.productId ?? line.productId ?? undefined;
+      const choice = lineEdits[reviewIndex];
+      const productId = choice?.productId ?? line.productId ?? undefined;
       const unitCost =
-        typeof lineEdits[reviewIndex]?.unitCost === 'number'
-          ? lineEdits[reviewIndex].unitCost
-          : line.unitCost;
-      if (!productId || unitCost == null || unitCost <= 0) return [];
+        typeof choice?.unitCost === 'number' ? choice.unitCost : line.unitCost;
+      if (unitCost == null || unitCost <= 0) return [];
+      const invoiceUnit = (choice?.lineQuantityUnit ?? line.unit)?.trim();
+      const createNew =
+        choice?.productPicked !== true &&
+        (choice?.createNew === true || (choice?.createNew !== false && line.createNew === true));
       return [
         {
           reviewIndex,
-          productId: String(productId),
+          ...(productId && !createNew ? { productId: String(productId) } : {}),
           supplierCode: line.supplierCode ?? undefined,
           lineName: line.name,
           quantity: facts.quantity ?? line.quantity ?? 0,
           invoiceUnitCost: unitCost,
+          ...(invoiceUnit ? { invoiceUnit: invoiceUnit.slice(0, 32) } : {}),
+          createNew,
         },
       ];
     });
     if (requestLines.length === 0) {
       setAboveListAlerts([]);
       setPriceJumpByReviewIndex({});
+      setUnusualPriceByReviewIndex({});
       return;
     }
     const payload = {
@@ -1039,11 +1060,20 @@ export function InvoicePageScanSheet({
             changePct: number;
           }>;
           priceJumpThresholdPct?: number;
+          unusualPrices?: Array<{
+            lineIndex: number;
+            usual: number;
+            invoice: number;
+            pctChange: number;
+            basis: 'case' | 'per lb';
+            source: string;
+          }>;
         };
         if (cancelled) return;
         if (!response.ok || !json.success) {
           setAboveListAlerts([]);
           setPriceJumpByReviewIndex({});
+          setUnusualPriceByReviewIndex({});
           return;
         }
         setAboveListAlerts(json.alerts ?? []);
@@ -1054,6 +1084,13 @@ export function InvoicePageScanSheet({
           byReview[mapped.reviewIndex] = { ...jump, lineIndex: mapped.reviewIndex };
         }
         setPriceJumpByReviewIndex(byReview);
+        const unusualByReview: typeof unusualPriceByReviewIndex = {};
+        for (const row of json.unusualPrices ?? []) {
+          const mapped = requestLines[row.lineIndex];
+          if (!mapped) continue;
+          unusualByReview[mapped.reviewIndex] = { ...row, lineIndex: mapped.reviewIndex };
+        }
+        setUnusualPriceByReviewIndex(unusualByReview);
         if (typeof json.priceJumpThresholdPct === 'number') {
           setPriceJumpThresholdPct(json.priceJumpThresholdPct);
         }
@@ -1062,6 +1099,7 @@ export function InvoicePageScanSheet({
         if (!cancelled) {
           setAboveListAlerts([]);
           setPriceJumpByReviewIndex({});
+          setUnusualPriceByReviewIndex({});
         }
       });
     return () => {
@@ -1171,6 +1209,7 @@ export function InvoicePageScanSheet({
           missingNewItem.length > 0,
         requiresApproval: line.requiresApproval === true,
         priceJump: priceJumpByReviewIndex[index] != null,
+        unusualPrice: unusualPriceByReviewIndex[index] != null,
         abovePriceList: aboveListAlerts.some((alert) => alert.productId === productId),
         dockCredit: effectiveDockCredit(line, dockCredit, index),
         zeroMisreadNeedsPrice:
@@ -1213,13 +1252,31 @@ export function InvoicePageScanSheet({
     }) ?? false;
   const auditNote = priceOverrideAuditNote.trim();
   const auditNoteReady = auditNote.length >= 3 && auditNote.length <= 500;
+  const unusualPriceAckKey = (index: number): string => {
+    const line = view?.lines[index];
+    const choice = lineEdits[index];
+    const productId = String(choice?.productId ?? line?.productId ?? '');
+    const unitCost = choice?.unitCost ?? line?.unitCost ?? '';
+    const unit = choice?.lineQuantityUnit ?? line?.unit ?? '';
+    const createNew =
+      choice?.createNew === true || (choice?.createNew !== false && line?.createNew === true);
+    return `${productId}|${unitCost}|${unit}|${createNew ? '1' : '0'}`;
+  };
+  const unusualPriceUnackedCount =
+    view?.lines.filter((_, index) => {
+      if (unusualPriceByReviewIndex[index] == null) return false;
+      if (effectiveDockCredit(view.lines[index]!, dockCredit, index)) return false;
+      return unusualPriceCheckedKey[index] !== unusualPriceAckKey(index);
+    }).length ?? 0;
+  const unusualPriceBlocked = unusualPriceUnackedCount > 0;
   const confirmBlocked =
     clerkBlocked ||
     (showOverride && signoff && !managerApproved) ||
     (signoff && manager && !auditNoteReady) ||
     unresolvedCatalog ||
     priceBlocked ||
-    newItemBlocked;
+    newItemBlocked ||
+    unusualPriceBlocked;
   const reviewWarnings = (view?.reviewFlags ?? []).filter(
     (flag) => flag.trim().length > 0 && !shownBlockers.includes(flag)
   );
@@ -1518,12 +1575,15 @@ export function InvoicePageScanSheet({
                   setSheet({ index, fromCheck: true });
                 }}
               />
-              {(priceJumpList.length > 0 || aboveListAlerts.length > 0) ? (
+              {(priceJumpList.length > 0 || aboveListAlerts.length > 0 || Object.keys(unusualPriceByReviewIndex).length > 0) ? (
                 <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
                   <p className="text-xs font-bold text-amber-100">
                     {[
                       priceJumpList.length > 0
                         ? `⚠ ${priceJumpList.length} price jumps (>${priceJumpThresholdPct}%)`
+                        : null,
+                      Object.keys(unusualPriceByReviewIndex).length > 0
+                        ? `⚠ ${Object.keys(unusualPriceByReviewIndex).length} unusual prices`
                         : null,
                       aboveListAlerts.length > 0 ? `${aboveListAlerts.length} above price list` : null,
                     ]
@@ -1614,6 +1674,9 @@ export function InvoicePageScanSheet({
                     const choice = lineEdits[index];
                     const credited = effectiveDockCredit(line, dockCredit, index);
                     const lineJump = priceJumpByReviewIndex[index];
+                    const lineUnusual = unusualPriceByReviewIndex[index];
+                    const unusualAcked =
+                      lineUnusual != null && unusualPriceCheckedKey[index] === unusualPriceAckKey(index);
                     const supplierLabel = suppliers.find((row) => row.id === supplierId)?.name ?? '';
                     const facts = factsForLine(line, choice);
                     const pill = receiveLinePill(facts);
@@ -1778,7 +1841,45 @@ export function InvoicePageScanSheet({
                               {formatCad(lineJump.priorReceiveCaseCost)})
                             </span>
                           ) : null}
+                          {lineUnusual ? (
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                                lineUnusual.pctChange >= 0
+                                  ? 'bg-rose-500/20 text-rose-200'
+                                  : 'bg-emerald-500/20 text-emerald-200'
+                              }`}
+                            >
+                              {lineUnusual.pctChange >= 0 ? '+' : ''}
+                              {lineUnusual.pctChange.toFixed(1)}%
+                            </span>
+                          ) : null}
                         </div>
+                        {lineUnusual ? (
+                          <div className="mt-2 space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+                            <p className="text-xs text-amber-50">
+                              Unusual price: usual {formatCad(lineUnusual.usual)} → invoice{' '}
+                              {formatCad(lineUnusual.invoice)} ({lineUnusual.pctChange >= 0 ? '+' : ''}
+                              {lineUnusual.pctChange.toFixed(1)}%)
+                              {lineUnusual.basis === 'per lb' ? ' [per lb]' : ''}
+                            </p>
+                            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-amber-50">
+                              <input
+                                type="checkbox"
+                                checked={unusualAcked}
+                                onChange={(event) => {
+                                  const checked = event.target.checked;
+                                  setUnusualPriceCheckedKey((current) => {
+                                    const next = { ...current };
+                                    if (checked) next[index] = unusualPriceAckKey(index);
+                                    else delete next[index];
+                                    return next;
+                                  });
+                                }}
+                              />
+                              Price checked
+                            </label>
+                          </div>
+                        ) : null}
                         {line.suspectedPrice && choice?.notStocked !== true ? (
                           <label className="mt-2 block text-[11px] font-bold uppercase tracking-wider text-slate-400">
                             Unit price
@@ -2011,6 +2112,9 @@ export function InvoicePageScanSheet({
                     !supplierId ? 'Add or select a supplier to confirm' : '',
                     priceBlocked ? 'Enter a unit price on each Check line' : '',
                     unresolvedCatalog ? '1 Check line' : '',
+                    unusualPriceBlocked
+                      ? `${unusualPriceUnackedCount} unusual price${unusualPriceUnackedCount === 1 ? '' : 's'} need Price checked`
+                      : '',
                     attentionCount > 0 && !unresolvedCatalog && !priceBlocked
                       ? `${attentionCount} line${attentionCount === 1 ? '' : 's'} still need attention`
                       : '',

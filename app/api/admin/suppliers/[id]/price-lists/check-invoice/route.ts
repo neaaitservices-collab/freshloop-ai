@@ -8,6 +8,7 @@ import {
 } from '@/lib/domains/suppliers/abovePriceList';
 import { prisma } from '@/lib/db/prisma';
 import { computeInvoicePriceJumps } from '@/lib/domains/receiving/receivePriceJumpAlert.server';
+import { computeInvoiceUnusualPrices } from '@/lib/domains/receiving/unusualInvoicePrice';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,7 @@ const lineSchema = z
     quantity: z.number().finite().nonnegative(),
     invoiceUnitCost: z.number().finite().nonnegative(),
     invoiceUnit: z.string().trim().min(1).max(32).optional(),
+    createNew: z.boolean().optional(),
   })
   .strict();
 
@@ -60,12 +62,19 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
         lineName: line.lineName,
       }))
     );
+    const unusualPrices = await computeInvoiceUnusualPrices({
+      supplierId,
+      lines: json.lines,
+      listLines,
+      thresholdPct: priceJumpThresholdPct,
+    });
     return NextResponse.json({
       success: true,
       alerts,
       hasActiveList: listLines.length > 0,
       priceJumps,
       priceJumpThresholdPct,
+      unusualPrices,
     });
   } catch (error) {
     const authRes = authErrorResponse(error);
