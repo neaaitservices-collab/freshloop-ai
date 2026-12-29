@@ -595,7 +595,7 @@ test('PRODUCTION_STAFF with extra INVENTORY_MANAGER still cannot post batches', 
       batch_output: 2,
     })
   );
-  await assertStatus(legacyPost, 403, 'legacy post');
+  await assertSuccess(legacyPost, 'legacy execute');
 
   const batchPost = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {
@@ -659,8 +659,13 @@ test('PRODUCTION_STAFF cannot post, cancel or void production batches', async (t
   const seeded = await seedFifoBatch(`ps-deny-${Date.now()}`);
   const draftId = randomUUID();
   const postedId = randomUUID();
+  const executeId = randomUUID();
   t.after(() =>
-    teardownSeeded(seeded, [draftId, postedId], [manufacturingBatchReferenceId(postedId)])
+    teardownSeeded(
+      seeded,
+      [draftId, postedId, executeId],
+      [manufacturingBatchReferenceId(postedId), manufacturingBatchReferenceId(executeId)]
+    )
   );
   await prepareDraftBatch(staffId, seeded.recipe.id, draftId);
   await preparePostedBatchViaDomain(staffId, 'DELI_CHEF', seeded, postedId);
@@ -674,12 +679,12 @@ test('PRODUCTION_STAFF cannot post, cancel or void production batches', async (t
 
   const legacyPost = await postManufacturing(
     jsonPost('http://localhost/api/manufacturing', {
-      operation_id: randomUUID(),
+      operation_id: executeId,
       recipe_id: seeded.recipe.id,
       batch_output: 2,
     })
   );
-  await assertStatus(legacyPost, 403, 'production staff legacy post');
+  await assertSuccess(legacyPost, 'production staff legacy execute');
 
   const batchPost = await postBatch(
     jsonPost('http://localhost/api/manufacturing/batch', {

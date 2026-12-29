@@ -193,7 +193,7 @@ export async function requireRecipeReader() {
   return user;
 }
 
-const RECIPE_EDITOR_ROLES: RoleName[] = ['ADMIN'];
+const RECIPE_EDITOR_ROLES: RoleName[] = ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF'];
 
 export async function requireRecipeEditor() {
   const hooked = await userFromTestHook(managerStaffTestAuth(), RECIPE_EDITOR_ROLES);
