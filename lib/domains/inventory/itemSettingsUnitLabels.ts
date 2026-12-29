@@ -108,10 +108,32 @@ export function formatFractionalPurchaseContainers(
   };
 }
 
-/** "flats" vs "each counts" so invariant units still read cleanly. */
+/**
+ * Phrase for "on-hand ___ fall" / "Partial ___ show".
+ * Count nouns that do not pluralize (`each`) use "each counts".
+ * Weight and volume units stay as the unit (`lb`, `kg`), never "lb counts".
+ */
 export function purchaseContainerCountPhrase(packUnit: string | null | undefined): string {
   const noun = purchaseContainerNoun(packUnit);
-  return noun.singular === noun.plural ? `${noun.singular} counts` : noun.plural;
+  if (noun.singular !== noun.plural) return noun.plural;
+  if (noun.singular.toLowerCase() === 'each') return 'each counts';
+  return noun.singular;
+}
+
+/** Catalog card pack count. Unset pack unit falls back to case / cases. */
+export function inventoryCardPackCountLabel(
+  countLabel: string,
+  count: number,
+  packMeasureUnit: string | null | undefined
+): string {
+  return purchaseContainerCountLabel(countLabel, count, packMeasureUnit);
+}
+
+/** Catalog card sellable unit. Unset yield unit falls back to units. */
+export function inventoryCardSellableUnitLabel(
+  yieldMeasureUnit: string | null | undefined
+): string {
+  return sellableUnitLabel(yieldMeasureUnit, null);
 }
 
 export function purchaseDecimalCaption(
