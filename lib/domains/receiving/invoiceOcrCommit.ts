@@ -4,7 +4,8 @@ import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
-import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
+import { claimPurchaseProduct, normalizeProductNameForMatch } from '@/lib/domains/inventory/productMatching';
+import { shouldSkipSameCommitProductReuse } from '@/lib/domains/receiving/weighedInvoiceLine';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
 import { packMeasureUnitFromChoice } from '@/lib/domains/receiving/invoiceNewItemFields';
 import {
@@ -142,6 +143,8 @@ export interface OcrCommitLine {
   case_pack_size?: number;
   retail_price?: number;
   pack_unit?: string;
+  /** Printed invoice unit (BAG, LBS, KG). Used to keep weighed lines off bag/case SKUs. */
+  unit?: string;
   shelf_life_days?: number;
   extraction_confidence?: number;
   match_confidence?: number;
@@ -411,6 +414,7 @@ function commitLineAsDraft(item: OcrCommitLine): OcrDraftLine {
     case_pack_size: item.case_pack_size,
     retail_price: item.retail_price,
     pack_unit: item.pack_unit,
+    unit: item.unit,
     shelf_life_days: item.shelf_life_days,
     line_confidence: item.line_confidence ?? 1,
     requires_approval: false,
@@ -452,6 +456,7 @@ async function reapplyCommitLines(items: OcrCommitLine[], supplierId: string): P
       create_new: line.create_new,
       retail_price: line.retail_price,
       pack_unit: line.pack_unit,
+      unit: item.unit ?? line.unit,
       shelf_life_days: line.shelf_life_days,
     };
   });
@@ -518,6 +523,63 @@ function commitLineItemName(line: OcrCommitLine): string {
   return line.line_name?.trim() || '';
 }
 
+function claimPurchaseProductForCommit(
+  name: string,
+  nameCatalog: { id: string; name: string }[],
+  line: OcrCommitLine,
+  createdThisCommit: ReadonlyMap<string, { supplierCode: string | null; unit: string | undefined }>
+): { id: string; name: string; created: boolean } {
+  const claimed = claimPurchaseProduct(name, nameCatalog, () => randomUUID(), { exactName: true });
+  if (claimed.created) return claimed;
+  const prior = createdThisCommit.get(claimed.id);
+  if (!prior) return claimed;
+  if (
+    !shouldSkipSameCommitProductReuse({
+      reusedProductCreatedEarlierInThisCommit: true,
+      currentSupplierCode: line.supplier_code,
+      priorSupplierCode: prior.supplierCode,
+      currentUnit: line.unit,
+      priorUnit: prior.unit,
+    })
+  ) {
+    return claimed;
+  }
+  const key = normalizeProductNameForMatch(name);
+  for (const row of nameCatalog) {
+    if (!key || normalizeProductNameForMatch(row.name) !== key) continue;
+    const candidate = createdThisCommit.get(row.id);
+    if (!candidate) continue;
+    if (
+      shouldSkipSameCommitProductReuse({
+        reusedProductCreatedEarlierInThisCommit: true,
+        currentSupplierCode: line.supplier_code,
+        priorSupplierCode: candidate.supplierCode,
+        currentUnit: line.unit,
+        priorUnit: candidate.unit,
+      })
+    ) {
+      continue;
+    }
+    return { id: row.id, name: row.name, created: false };
+  }
+  const created = { id: randomUUID(), name: name.trim(), created: true as const };
+  nameCatalog.push({ id: created.id, name: created.name });
+  return created;
+}
+
+function rememberCreatedCommitProduct(
+  createdThisCommit: Map<string, { supplierCode: string | null; unit: string | undefined }>,
+  claimedCreated: boolean,
+  productId: string,
+  line: OcrCommitLine
+): void {
+  if (!claimedCreated) return;
+  createdThisCommit.set(productId, {
+    supplierCode: line.supplier_code?.trim() || null,
+    unit: line.unit,
+  });
+}
+
 /** One pack for the new catalog row and the receipt that posts it. */
 function newCatalogPack(line: OcrCommitLine): number {
   return line.case_pack_size && line.case_pack_size > 0 ? line.case_pack_size : 1;
@@ -568,6 +630,7 @@ async function createConfirmedSkus(
     select: { id: true, name: true },
   });
   const nameCatalog = catalog.map((row) => ({ id: row.id, name: row.name }));
+  const createdThisCommit = new Map<string, { supplierCode: string | null; unit: string | undefined }>();
   let skusCreated = 0;
   const productIds: string[] = [];
   const lineProductIds: Array<string | null> = lines.map(() => null);
@@ -583,7 +646,7 @@ async function createConfirmedSkus(
         { committed: false }
       );
     }
-    const claimed = claimPurchaseProduct(name, nameCatalog, () => randomUUID(), { exactName: true });
+    const claimed = claimPurchaseProductForCommit(name, nameCatalog, line, createdThisCommit);
     let productId = claimed.id;
     if (claimed.created) {
       const phantom = nameCatalog.findIndex((row) => row.id === claimed.id);
@@ -617,6 +680,7 @@ async function createConfirmedSkus(
       productId = ensured.id;
       if (ensured.created) skusCreated += 1;
     }
+    rememberCreatedCommitProduct(createdThisCommit, claimed.created, productId, line);
     productIds.push(productId);
     lineProductIds[index] = productId;
   }
@@ -671,6 +735,7 @@ export async function bulkCreateConfirmedNewItems(
         select: { id: true, name: true },
       });
       const nameCatalog = catalog.map((row) => ({ id: row.id, name: row.name }));
+      const createdThisCommit = new Map<string, { supplierCode: string | null; unit: string | undefined }>();
       let skusCreated = 0;
       let receiptsPosted = 0;
       const productIds: string[] = [];
@@ -700,7 +765,7 @@ export async function bulkCreateConfirmedNewItems(
             { committed: false }
           );
         }
-        const claimed = claimPurchaseProduct(name, nameCatalog, () => randomUUID(), { exactName: true });
+        const claimed = claimPurchaseProductForCommit(name, nameCatalog, line, createdThisCommit);
         let productId = claimed.id;
         if (claimed.created) {
           const phantom = nameCatalog.findIndex((row) => row.id === claimed.id);
@@ -734,6 +799,7 @@ export async function bulkCreateConfirmedNewItems(
           productId = ensured.id;
           if (ensured.created) skusCreated += 1;
         }
+        rememberCreatedCommitProduct(createdThisCommit, claimed.created, productId, line);
         const posted = await postReceipt(
           {
             itemName: name,
@@ -744,6 +810,7 @@ export async function bulkCreateConfirmedNewItems(
             splitFactor: 1,
             retailPrice:
               typeof line.retail_price === 'number' && line.retail_price > 0 ? line.retail_price : 0,
+            invoiceUnit: line.unit,
             staffId: input.staffId,
             supplier: supplierName,
             department,
@@ -785,6 +852,7 @@ interface StoredDraftLine {
   line_name?: string;
   department?: string;
   unit?: string;
+  pack_unit?: string;
   case_pack_size?: number;
   line_total_mismatch?: boolean;
   line_total_note?: string;
@@ -835,6 +903,7 @@ export function readStoredDraftLines(
       line_name: optionalText(entry.line_name),
       department: departmentCode(entry.department, knownDepartmentCodes),
       unit: optionalText(entry.unit),
+      pack_unit: optionalText(entry.pack_unit),
       case_pack_size: optionalNumber(entry.case_pack_size),
       line_total_mismatch: entry.line_total_mismatch === true,
       line_total_note: optionalText(entry.line_total_note),
@@ -976,7 +1045,7 @@ export async function commitInvoiceOcrReceipts(input: {
   const relinked = supplierIdEarly
     ? await reapplyCommitLines(input.confirmedItems, supplierIdEarly)
     : input.confirmedItems;
-  const confirmedItems = relinked;
+  const confirmedItemsFromRelink = relinked;
   let commitStoredLines: StoredDraftLine[] = [];
   if (input.draftId) {
     const receivingDepartmentRefs = await loadDepartmentWriteRefs(prisma);
@@ -987,6 +1056,11 @@ export async function commitInvoiceOcrReceipts(input: {
     });
     commitStoredLines = readStoredDraftLines(draftRow?.payload, knownDepartmentCodes);
   }
+  const confirmedItems = confirmedItemsFromRelink.map((item, index) => {
+    const storedUnit = commitStoredLines[index]?.unit?.trim();
+    if (!storedUnit || item.unit?.trim()) return item;
+    return { ...item, unit: storedUnit };
+  });
   const catalogCommittable = confirmedItems.filter((_, index) => !isDockCreditLine(commitStoredLines[index]));
   try {
     assertCommitLinesProductResolved(catalogCommittable);
@@ -1098,6 +1172,8 @@ export async function commitInvoiceOcrReceipts(input: {
       supplierId
     );
     if (creating) post.packSize = newCatalogPack(item);
+    const invoiceUnit = item.unit?.trim() || commitStoredLines[index]?.unit?.trim();
+    if (invoiceUnit) post.originalUnitAbbrev = invoiceUnit;
     const priorCost = creating
       ? null
       : priorReceiveCaseCost.get(String(item.product_id ?? '').trim());
@@ -1398,10 +1474,40 @@ export async function commitInvoiceOcrReceipts(input: {
               create_new: item.create_new,
               product_picked: item.product_picked,
               match_source: item.match_source,
+              unit: item.unit ?? storedLines[index]?.unit,
             };
           })
           .filter((line): line is NonNullable<typeof line> => line !== null);
-        const { explicit, implicitAutoLearn } = partitionSupplierMatchCommitLines(matchLearnLines);
+        const matchProductIds = [
+          ...new Set(
+            matchLearnLines
+              .map((line) => line.product_id?.trim() ?? '')
+              .filter((id) => id.length > 0)
+          ),
+        ];
+        const matchProducts = matchProductIds.length
+          ? await tx.product.findMany({
+              where: { id: { in: matchProductIds } },
+              select: {
+                id: true,
+                packMeasureUnit: true,
+                receivePackSize: true,
+                unitType: true,
+              },
+            })
+          : [];
+        const matchProductById = new Map(matchProducts.map((row) => [row.id, row]));
+        const matchLearnLinesWithPack = matchLearnLines.map((line) => {
+          const product = matchProductById.get(line.product_id?.trim() ?? '');
+          if (!product) return line;
+          return {
+            ...line,
+            pack_measure_unit: product.packMeasureUnit,
+            receive_pack_size: product.receivePackSize,
+            unit_type: product.unitType,
+          };
+        });
+        const { explicit, implicitAutoLearn } = partitionSupplierMatchCommitLines(matchLearnLinesWithPack);
         await applySupplierMatchWrites(
           tx,
           supplierId,

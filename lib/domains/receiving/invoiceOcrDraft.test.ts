@@ -142,7 +142,7 @@ test('a bag with a printed pack is reviewed as cases and a pound line stays unit
   assert.equal(beet.quantity_kind, 'cases');
   assert.equal(beet.case_pack_size, 10);
   const shown = beet.unit || (beet.quantity_kind === 'cases' ? 'cases' : 'units');
-  assert.equal(shown, 'cases');
+  assert.equal(shown, 'BAG');
 
   const onions = draftFrom([
     source({
@@ -157,7 +157,7 @@ test('a bag with a printed pack is reviewed as cases and a pound line stays unit
   const onion = onions.lines[0];
   assert.ok(onion);
   assert.equal(onion.quantity_kind, 'units');
-  assert.equal(onion.unit, undefined);
+  assert.equal(onion.unit, 'lb');
 });
 
 test('pack and cost edits apply only to a new item, and a zero cost is rejected', () => {

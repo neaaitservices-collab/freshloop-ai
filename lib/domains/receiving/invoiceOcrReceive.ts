@@ -465,11 +465,31 @@ async function postDraftLines(input: {
         const remembered = postedNow
           .map((index) => input.resolved.lines[index])
           .filter((line): line is OcrDraftLine => Boolean(line));
+        const rememberedIds = [
+          ...new Set(remembered.map((line) => line.product_id.trim()).filter((id) => id.length > 0)),
+        ];
+        const rememberedProducts = rememberedIds.length
+          ? await tx.product.findMany({
+              where: { id: { in: rememberedIds } },
+              select: { id: true, packMeasureUnit: true, receivePackSize: true, unitType: true },
+            })
+          : [];
+        const rememberedById = new Map(rememberedProducts.map((row) => [row.id, row]));
+        const rememberedWithPack = remembered.map((line) => {
+          const product = rememberedById.get(line.product_id.trim());
+          if (!product) return line;
+          return {
+            ...line,
+            pack_measure_unit: product.packMeasureUnit,
+            receive_pack_size: product.receivePackSize,
+            unit_type: product.unitType,
+          };
+        });
         await applySupplierMatchWrites(
           tx,
           supplierId,
           input.actorId,
-          planSupplierMatchWrites(remembered, supplierId)
+          planSupplierMatchWrites(rememberedWithPack, supplierId)
         );
       }
       if (postedNow.length > 0 || skippedChanged || fullyPosted) {
@@ -722,6 +742,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
       ...(client.category ? { category: client.category } : {}),
       ...(client.screenDepartment ? { screenDepartment: client.screenDepartment } : {}),
       externalLogId: client.externalLogId,
+      ...(line.unit?.trim() ? { originalUnitAbbrev: line.unit.trim() } : {}),
     }, knownDepartmentCodes);
     if (!validated.ok) return failure(400, validated.error, 'OCR_LINE_INVALID');
     entries.push({ line: validated.input, draftLineIndex: client.index });

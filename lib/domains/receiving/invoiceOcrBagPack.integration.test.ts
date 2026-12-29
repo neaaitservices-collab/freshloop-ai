@@ -53,7 +53,8 @@ test('a confirmed bag line posts the printed pack as sellable pounds', { skip: !
   const line = draftPayload.lines[0];
   assert.ok(line);
   assert.equal(line.quantity_kind, 'cases');
-  assert.equal(line.unit || (line.quantity_kind === 'cases' ? 'cases' : 'units'), 'cases');
+  assert.equal(line.unit, 'BAG');
+  assert.equal(line.quantity_kind, 'cases');
   assert.equal(await prisma.product.count({ where: { name } }), 0);
 
   const created: { productId: string } = { productId: '' };

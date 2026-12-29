@@ -50,6 +50,11 @@ import {
 } from '@/lib/domains/receiving/receivingLogPost';
 import { resolveTargetMargin } from '@/lib/domains/receiving/yieldPricing';
 import { resolveSafeReceivingUnitCost } from '@/lib/domains/receiving/unitCostGuard';
+import {
+  shouldPreserveCasePackOnWeighedReceipt,
+  shouldSkipWeighedSupplierCodeLearn,
+  weighedLineUnitFromPost,
+} from '@/lib/domains/receiving/weighedInvoiceLine';
 
 export interface InvoiceReceiptSlot {
   posted: boolean;
@@ -101,6 +106,8 @@ interface CatalogProduct {
   yieldMultiplier: number;
   standardCost: number | null;
   receiveCaseCost: number | null;
+  packMeasureUnit: string | null;
+  unitType: UnitType;
 }
 
 const productSelect = {
@@ -115,6 +122,8 @@ const productSelect = {
   yieldMultiplier: true,
   standardCost: true,
   receiveCaseCost: true,
+  packMeasureUnit: true,
+  unitType: true,
 } as const;
 
 function unitTypeFor(retailUnit: string): UnitType {
@@ -382,6 +391,8 @@ export async function postInvoiceReceiptBatch(
         yieldMultiplier: 1,
         standardCost: line.unitCost,
         receiveCaseCost: line.post.caseCost,
+        packMeasureUnit: null,
+        unitType: unitTypeFor(line.post.retailUnit),
       });
       assignment.set(line.index, { key: pendingName, existingId: null });
       creates.set(pendingName, economicsOf(line, label, parCases, department, departmentRefs, id));
@@ -429,6 +440,8 @@ export async function postInvoiceReceiptBatch(
       yieldMultiplier: 1,
       standardCost: line.unitCost,
       receiveCaseCost: line.post.caseCost,
+      packMeasureUnit: null,
+      unitType: unitTypeFor(line.post.retailUnit),
     });
     assignment.set(line.index, { key, existingId: null });
     creates.set(key, economicsOf(line, label, parCases, department, departmentRefs, id));
@@ -487,7 +500,19 @@ export async function postInvoiceReceiptBatch(
       existingStandardCost: existing.standardCost,
       existingReceiveCaseCost: existing.receiveCaseCost,
     });
-    if (guarded.normalizedFromCaseCost) {
+    const preserveCasePack = shouldPreserveCasePackOnWeighedReceipt(
+      weighedLineUnitFromPost({
+        originalUnitAbbrev: line.post.originalUnitAbbrev,
+        retailUnit: line.post.retailUnit,
+      }),
+      {
+        packMeasureUnit: existing.packMeasureUnit,
+        unitType: existing.unitType,
+        receivePackSize: existing.receivePackSize,
+        receiveCaseCost: existing.receiveCaseCost,
+      }
+    );
+    if (!preserveCasePack && guarded.normalizedFromCaseCost) {
       const packSizeForSave =
         existing.receivePackSize > 1 ? existing.receivePackSize : existing.casePackSize;
       line.pack = packFieldsPreservingMultiplier({
@@ -717,6 +742,8 @@ function normalizeProduct(row: {
   yieldMultiplier?: Prisma.Decimal | number | null;
   standardCost: number | null;
   receiveCaseCost: number | null;
+  packMeasureUnit?: string | null;
+  unitType?: UnitType;
 }): CatalogProduct {
   return {
     id: row.id,
@@ -731,6 +758,8 @@ function normalizeProduct(row: {
       row.yieldMultiplier != null && Number(row.yieldMultiplier) > 0 ? Number(row.yieldMultiplier) : 1,
     standardCost: row.standardCost,
     receiveCaseCost: row.receiveCaseCost,
+    packMeasureUnit: row.packMeasureUnit ?? null,
+    unitType: row.unitType ?? UnitType.UNIT,
   };
 }
 
@@ -826,14 +855,31 @@ function catalogRowsFor(
   for (const line of work) {
     const product = productFor(line.index);
     if (createdIds.has(product.id)) continue;
+    const preserveCasePack = shouldPreserveCasePackOnWeighedReceipt(
+      weighedLineUnitFromPost({
+        originalUnitAbbrev: line.post.originalUnitAbbrev,
+        retailUnit: line.post.retailUnit,
+      }),
+      {
+        packMeasureUnit: product.packMeasureUnit,
+        unitType: product.unitType,
+        receivePackSize: product.receivePackSize,
+        receiveCaseCost: product.receiveCaseCost,
+      }
+    );
+    if (preserveCasePack && byId.has(product.id)) continue;
     byId.set(product.id, {
       id: product.id,
-      standardCost: Number(line.unitCost.toFixed(4)),
-      receiveCaseCost: Number(line.post.caseCost.toFixed(4)),
-      casePackSize: line.pack.casePackSize,
-      receivePackSize: line.pack.receivePackSize,
-      splitFactor: line.pack.splitFactor,
-      unitType: unitTypeFor(line.post.retailUnit),
+      standardCost: preserveCasePack
+        ? Number((product.standardCost ?? line.unitCost).toFixed(4))
+        : Number(line.unitCost.toFixed(4)),
+      receiveCaseCost: preserveCasePack
+        ? Number((product.receiveCaseCost ?? line.post.caseCost).toFixed(4))
+        : Number(line.post.caseCost.toFixed(4)),
+      casePackSize: preserveCasePack ? product.casePackSize : line.pack.casePackSize,
+      receivePackSize: preserveCasePack ? product.receivePackSize : line.pack.receivePackSize,
+      splitFactor: preserveCasePack ? product.splitFactor : line.pack.splitFactor,
+      unitType: preserveCasePack ? product.unitType : unitTypeFor(line.post.retailUnit),
       supplier: label,
       targetMargin: resolveTargetMargin(line.post.marginMode, line.post.customMarginPercent ?? 0),
       retailPrice: line.post.currentRetailPrice > 0 ? line.post.currentRetailPrice : null,
@@ -926,13 +972,29 @@ async function saveSupplierCodeLinks(
     if (!matchKey || rows.has(matchKey)) continue;
     const createdHere = assignment.get(line.index)?.existingId == null;
     if (!createdHere && line.post.catalogCreateNew !== true && !rememberSupplierCode(line.post)) continue;
+    const product = productFor(line.index);
+    if (
+      shouldSkipWeighedSupplierCodeLearn(
+        weighedLineUnitFromPost({
+          originalUnitAbbrev: line.post.originalUnitAbbrev,
+          retailUnit: line.post.retailUnit,
+        }),
+        {
+          packMeasureUnit: product.packMeasureUnit,
+          unitType: product.unitType,
+          receivePackSize: product.receivePackSize,
+        }
+      )
+    ) {
+      continue;
+    }
     const printed = (line.post.supplierCode ?? matchKey).trim().slice(0, 160);
     rows.set(matchKey, {
       supplierId,
       matchType: 'code',
       matchKey,
       printedValue: printed || matchKey,
-      productId: productFor(line.index).id,
+      productId: product.id,
       createdById: staffId,
       updatedById: staffId,
     });
