@@ -52,6 +52,7 @@ import { resolveTargetMargin } from '@/lib/domains/receiving/yieldPricing';
 import { resolveSafeReceivingUnitCost } from '@/lib/domains/receiving/unitCostGuard';
 import {
   shouldPreserveCasePackOnWeighedReceipt,
+  shouldSkipWeighedSupplierCodeLearn,
   weighedLineUnitFromPost,
 } from '@/lib/domains/receiving/weighedInvoiceLine';
 
@@ -866,6 +867,7 @@ function catalogRowsFor(
         receiveCaseCost: product.receiveCaseCost,
       }
     );
+    if (preserveCasePack && byId.has(product.id)) continue;
     byId.set(product.id, {
       id: product.id,
       standardCost: preserveCasePack
@@ -970,13 +972,29 @@ async function saveSupplierCodeLinks(
     if (!matchKey || rows.has(matchKey)) continue;
     const createdHere = assignment.get(line.index)?.existingId == null;
     if (!createdHere && line.post.catalogCreateNew !== true && !rememberSupplierCode(line.post)) continue;
+    const product = productFor(line.index);
+    if (
+      shouldSkipWeighedSupplierCodeLearn(
+        weighedLineUnitFromPost({
+          originalUnitAbbrev: line.post.originalUnitAbbrev,
+          retailUnit: line.post.retailUnit,
+        }),
+        {
+          packMeasureUnit: product.packMeasureUnit,
+          unitType: product.unitType,
+          receivePackSize: product.receivePackSize,
+        }
+      )
+    ) {
+      continue;
+    }
     const printed = (line.post.supplierCode ?? matchKey).trim().slice(0, 160);
     rows.set(matchKey, {
       supplierId,
       matchType: 'code',
       matchKey,
       printedValue: printed || matchKey,
-      productId: productFor(line.index).id,
+      productId: product.id,
       createdById: staffId,
       updatedById: staffId,
     });

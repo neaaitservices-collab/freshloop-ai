@@ -36,6 +36,7 @@ function packUnitKey(product: ProductPackFacts): string {
   if (measured) return measured;
   const unitType = (product.unitType ?? '').trim().toUpperCase();
   if (unitType === 'LBS') return 'lb';
+  if (unitType === 'KG') return 'kg';
   return '';
 }
 

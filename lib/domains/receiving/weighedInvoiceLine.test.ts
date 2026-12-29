@@ -75,6 +75,17 @@ test('a weighed receipt preserves an existing bag case cost and pack', () => {
   assert.equal(shouldPreserveCasePackOnWeighedReceipt('BAG', bag), false);
 });
 
+test('legacy unitType KG is a weight pack', () => {
+  assert.equal(
+    productHasNonWeightPack({
+      packMeasureUnit: null,
+      unitType: 'KG',
+      receivePackSize: 1,
+    }),
+    false
+  );
+});
+
 test('a weighed supplier code is not learned onto a bag or case item', () => {
   const bag = {
     packMeasureUnit: 'each',

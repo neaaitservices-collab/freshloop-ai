@@ -272,3 +272,212 @@ test(
     assert.equal(roundCad(caseAfter?.receiveCaseCost ?? 0), 16);
   }
 );
+
+test(
+  'same-name bag and two weighed lines keep one weighed SKU and the bag case cost',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const token = letterToken();
+    const bagName = `10LB GOLDEN BEETS ${token}`;
+    const weighedName = `GOLDEN BEETS ${token}`;
+    const bagCode = 'BE02Q';
+    const weighedCode = 'BE02QL';
+    const supplier = await prisma.supplier.create({ data: { name: `Deodato batch ${token}` } });
+    const staffId = `staff-batch-${token}`;
+    const createdIds: string[] = [];
+    t.after(async () => {
+      const named = await prisma.product.findMany({
+        where: { name: { in: [bagName, weighedName] } },
+        select: { id: true },
+      });
+      await cleanupProducts(
+        [...new Set([...createdIds, ...named.map((row) => row.id)])],
+        supplier.id,
+        staffId
+      );
+    });
+
+    const committed = await commitInvoiceOcrReceipts({
+      staffId,
+      referenceId: `907196-${token}`,
+      actorIsManager: true,
+      manualReviewOverride: true,
+      confirmedItems: [
+        {
+          product_id: '',
+          create_new: true,
+          remember: true,
+          quantity: 1,
+          quantity_kind: 'cases',
+          unit: 'BAG',
+          unit_cost: 16,
+          line_name: bagName,
+          printed_name: bagName,
+          department: 'PRODUCE',
+          case_pack_size: 10,
+          supplier_code: bagCode,
+          line_confidence: 0.99,
+        },
+        {
+          product_id: '',
+          create_new: true,
+          remember: true,
+          quantity: 5.73,
+          quantity_kind: 'units',
+          unit: 'LBS',
+          unit_cost: 1.98,
+          line_name: weighedName,
+          printed_name: weighedName,
+          department: 'PRODUCE',
+          case_pack_size: 1,
+          pack_unit: 'LB',
+          supplier_code: weighedCode,
+          line_confidence: 0.99,
+        },
+        {
+          product_id: '',
+          create_new: true,
+          remember: true,
+          quantity: 2.5,
+          quantity_kind: 'units',
+          unit: 'LBS',
+          unit_cost: 1.98,
+          line_name: weighedName,
+          printed_name: weighedName,
+          department: 'PRODUCE',
+          case_pack_size: 1,
+          pack_unit: 'LB',
+          supplier_code: weighedCode,
+          line_confidence: 0.99,
+        },
+      ],
+      invoiceMeta: {
+        vendorName: supplier.name,
+        supplierId: supplier.id,
+        invoiceNumber: `907196-${token}`,
+        invoiceDate: '2026-12-29',
+        totalAmount: 32.3,
+        departmentBreakdown: { PRODUCE: 32.3 },
+      },
+    });
+
+    const bagId = committed.receipts[0]?.productId ?? '';
+    const weighedId = committed.receipts[1]?.productId ?? '';
+    const secondWeighedId = committed.receipts[2]?.productId ?? '';
+    assert.ok(bagId);
+    assert.ok(weighedId);
+    assert.equal(weighedId, secondWeighedId);
+    assert.notEqual(bagId, weighedId);
+    createdIds.push(bagId, weighedId);
+
+    const named = await prisma.product.findMany({
+      where: { name: { in: [bagName, weighedName] } },
+      select: { id: true },
+    });
+    assert.equal(named.length, 2);
+
+    const bag = await prisma.product.findUnique({
+      where: { id: bagId },
+      select: { receiveCaseCost: true, standardCost: true, receivePackSize: true },
+    });
+    assert.equal(roundCad(bag?.receiveCaseCost ?? 0), 16);
+    assert.equal(roundCad(bag?.standardCost ?? 0), 1.6);
+    assert.equal(bag?.receivePackSize, 10);
+
+    const learned = await prisma.supplierProductMatch.findMany({
+      where: { supplierId: supplier.id, matchType: 'code', matchKey: weighedCode },
+    });
+    assert.equal(
+      learned.some((row) => row.productId === bagId),
+      false
+    );
+  }
+);
+
+test(
+  'a weighed line in the same batch does not undo an earlier case cost update',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const token = letterToken();
+    const supplier = await prisma.supplier.create({ data: { name: `Deodato keep ${token}` } });
+    const staffId = `staff-keep-${token}`;
+    const bag = await prisma.product.create({
+      data: {
+        name: `CASE BEETS ${token}`,
+        department: 'PRODUCE',
+        casePackSize: 10,
+        receivePackSize: 10,
+        splitFactor: 1,
+        standardCost: 1.4,
+        receiveCaseCost: 14,
+        packMeasureUnit: 'each',
+        retailPrice: 2,
+        shelfLifeDays: 7,
+      },
+    });
+    t.after(async () => {
+      await cleanupProducts([bag.id], supplier.id, staffId);
+    });
+
+    await commitInvoiceOcrReceipts({
+      staffId,
+      referenceId: `907197-${token}`,
+      actorIsManager: true,
+      manualReviewOverride: true,
+      confirmedItems: [
+        {
+          product_id: bag.id,
+          create_new: false,
+          quantity: 1,
+          quantity_kind: 'cases',
+          unit: 'CASE',
+          unit_cost: 16,
+          line_name: bag.name,
+          department: 'PRODUCE',
+          case_pack_size: 10,
+          line_confidence: 0.99,
+        },
+        {
+          product_id: bag.id,
+          create_new: false,
+          quantity: 5.73,
+          quantity_kind: 'units',
+          unit: 'LBS',
+          unit_cost: 1.98,
+          line_name: bag.name,
+          department: 'PRODUCE',
+          case_pack_size: 1,
+          line_confidence: 0.99,
+        },
+      ],
+      invoiceMeta: {
+        vendorName: supplier.name,
+        supplierId: supplier.id,
+        invoiceNumber: `907197-${token}`,
+        invoiceDate: '2026-12-30',
+        totalAmount: 27.35,
+        departmentBreakdown: { PRODUCE: 27.35 },
+      },
+    });
+    const after = await prisma.product.findUnique({
+      where: { id: bag.id },
+      select: { receiveCaseCost: true, standardCost: true },
+    });
+    assert.equal(roundCad(after?.receiveCaseCost ?? 0), 16);
+    assert.equal(roundCad(after?.standardCost ?? 0), 1.6);
+  }
+);

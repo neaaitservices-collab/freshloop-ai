@@ -4,7 +4,7 @@ import { storeIdForWrite } from '@/lib/domains/stores/storeStamp';
 import { InventoryLocation, Prisma } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
-import { claimPurchaseProduct } from '@/lib/domains/inventory/productMatching';
+import { claimPurchaseProduct, normalizeProductNameForMatch } from '@/lib/domains/inventory/productMatching';
 import { shouldSkipSameCommitProductReuse } from '@/lib/domains/receiving/weighedInvoiceLine';
 import { findOrCreatePurchaseProduct, postReceipt } from '@/lib/domains/inventory/stock';
 import { packMeasureUnitFromChoice } from '@/lib/domains/receiving/invoiceNewItemFields';
@@ -532,16 +532,35 @@ function claimPurchaseProductForCommit(
   const claimed = claimPurchaseProduct(name, nameCatalog, () => randomUUID(), { exactName: true });
   if (claimed.created) return claimed;
   const prior = createdThisCommit.get(claimed.id);
+  if (!prior) return claimed;
   if (
     !shouldSkipSameCommitProductReuse({
-      reusedProductCreatedEarlierInThisCommit: prior != null,
+      reusedProductCreatedEarlierInThisCommit: true,
       currentSupplierCode: line.supplier_code,
-      priorSupplierCode: prior?.supplierCode,
+      priorSupplierCode: prior.supplierCode,
       currentUnit: line.unit,
-      priorUnit: prior?.unit,
+      priorUnit: prior.unit,
     })
   ) {
     return claimed;
+  }
+  const key = normalizeProductNameForMatch(name);
+  for (const row of nameCatalog) {
+    if (!key || normalizeProductNameForMatch(row.name) !== key) continue;
+    const candidate = createdThisCommit.get(row.id);
+    if (!candidate) continue;
+    if (
+      shouldSkipSameCommitProductReuse({
+        reusedProductCreatedEarlierInThisCommit: true,
+        currentSupplierCode: line.supplier_code,
+        priorSupplierCode: candidate.supplierCode,
+        currentUnit: line.unit,
+        priorUnit: candidate.unit,
+      })
+    ) {
+      continue;
+    }
+    return { id: row.id, name: row.name, created: false };
   }
   const created = { id: randomUUID(), name: name.trim(), created: true as const };
   nameCatalog.push({ id: created.id, name: created.name });
