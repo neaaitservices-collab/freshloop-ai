@@ -8,6 +8,11 @@ import {
   PRICE_LIST_NEEDS_REVIEW_UNIT,
   type ParsedPriceListRow,
 } from '@/lib/domains/suppliers/priceListParse';
+import {
+  parsePriceListPdfLayout,
+  PRICE_LIST_LAYOUT_DEFAULT_UNIT,
+  type PriceListPdfLayoutPage,
+} from '@/lib/domains/suppliers/priceListPdfLayout';
 
 export const PRICE_LIST_PDF_MAX_BYTES = 10 * 1024 * 1024;
 export const PRICE_LIST_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
@@ -164,7 +169,9 @@ async function openPdfDocument(bytes: Uint8Array) {
   }).promise;
 }
 
-export async function extractTextFromPriceListPdf(buffer: Buffer): Promise<{ text: string; pageCount: number }> {
+async function extractPriceListPdfPages(
+  buffer: Buffer
+): Promise<{ pages: PriceListPdfLayoutPage[]; text: string; pageCount: number }> {
   assertPriceListPdfBuffer(buffer);
   const doc = await openPdfDocument(new Uint8Array(buffer));
   try {
@@ -174,9 +181,11 @@ export async function extractTextFromPriceListPdf(buffer: Buffer): Promise<{ tex
     if (doc.numPages < 1) {
       throw new Error('This PDF has no pages.');
     }
+    const pages: PriceListPdfLayoutPage[] = [];
     const chunks: string[] = [];
     for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
       const page = await doc.getPage(pageNumber);
+      const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
       const textItems: PdfTextItemLike[] = [];
       for (const item of content.items) {
@@ -187,12 +196,18 @@ export async function extractTextFromPriceListPdf(buffer: Buffer): Promise<{ tex
           width: typeof item.width === 'number' ? item.width : undefined,
         });
       }
+      pages.push({ items: textItems, width: viewport.width, height: viewport.height });
       chunks.push(joinPdfTextItemsIntoPageText(textItems));
     }
-    return { text: chunks.join('\n'), pageCount: doc.numPages };
+    return { pages, text: chunks.join('\n'), pageCount: doc.numPages };
   } finally {
     await doc.destroy().catch(() => undefined);
   }
+}
+
+export async function extractTextFromPriceListPdf(buffer: Buffer): Promise<{ text: string; pageCount: number }> {
+  const extracted = await extractPriceListPdfPages(buffer);
+  return { text: extracted.text, pageCount: extracted.pageCount };
 }
 
 export function priceListPdfLooksScanned(text: string, pageCount: number): boolean {
@@ -239,6 +254,49 @@ function finalizePdfRow(row: PdfParsedPriceListRow, lineNumber: number): PdfPars
   };
 }
 
+const PRICE_LIST_DECIMAL_COST = /^\$?\d+[.,]\d{1,2}$/;
+const PRICE_LIST_NUMERIC_CELL = /^\$?\d+([.,]\d{1,2})?$/;
+
+function isPriceListSizeOrPackCell(cell: string): boolean {
+  if (PRICE_LIST_DECIMAL_COST.test(cell)) return false;
+  if (/^\d+$/.test(cell)) return true;
+  if (/^\d+x\d+/i.test(cell)) return true;
+  if (/^\d+(\.\d+)?\s*(lb|lbs|kg|oz|g|ml|l|lt)$/i.test(cell)) return true;
+  if (/^\d+\/\d+$/.test(cell)) return true;
+  return false;
+}
+
+/** Pick the unit-price cell by position. A later decimal wins only after a size/pack token. */
+export function findPriceListExtractedCostIndex(cells: string[]): number {
+  const numericIndexes: number[] = [];
+  for (let index = 0; index < cells.length; index += 1) {
+    if (PRICE_LIST_NUMERIC_CELL.test(cells[index] ?? '')) numericIndexes.push(index);
+  }
+  if (numericIndexes.length === 0) return -1;
+  const firstIndex = numericIndexes[0]!;
+  const firstCell = cells[firstIndex] ?? '';
+  if (PRICE_LIST_DECIMAL_COST.test(firstCell) && !isPriceListSizeOrPackCell(firstCell)) {
+    return firstIndex;
+  }
+  for (const index of numericIndexes) {
+    if (index === firstIndex) continue;
+    if (PRICE_LIST_DECIMAL_COST.test(cells[index] ?? '')) return index;
+  }
+  return firstIndex;
+}
+
+function resolveExtractedPriceListUnit(after: string[]): { unit: string; packDescription: string | null } {
+  const trailing = after[after.length - 1] ?? '';
+  if (/^[A-Za-z]{2,24}$/.test(trailing)) {
+    const unit = after.pop()!;
+    return { unit, packDescription: after.length > 0 ? after.join(' ') : null };
+  }
+  return {
+    unit: PRICE_LIST_LAYOUT_DEFAULT_UNIT,
+    packDescription: after.length > 0 ? after.join(' ') : null,
+  };
+}
+
 /** Parse supplier price list tables from text extracted from a digital PDF. */
 export function parsePriceListFromExtractedText(text: string): PdfParsedPriceListRow[] {
   const normalized = text.replace(/\r/g, '');
@@ -265,15 +323,14 @@ export function parsePriceListFromExtractedText(text: string): PdfParsedPriceLis
     if (!/[\d]/.test(rawLine) || !/[A-Za-z]/.test(rawLine)) continue;
     const cells = rawLine.split(/\s{2,}|\t+/).map((cell) => cell.trim()).filter(Boolean);
     if (cells.length < 2) continue;
-    const costCell = cells.find((cell) => /^\$?\d+([.,]\d{1,2})?$/.test(cell));
-    if (!costCell) continue;
+    const costIndex = findPriceListExtractedCostIndex(cells);
+    if (costIndex < 0) continue;
+    const costCell = cells[costIndex]!;
     const unitCost = Number(costCell.replace(/[^0-9.-]/g, '').replace(',', '.'));
-    const costIndex = cells.indexOf(costCell);
     const nameCells = cells.slice(0, costIndex).filter((cell) => !/^sku$/i.test(cell));
     const rawName = nameCells.join(' ').trim();
     const after = cells.slice(costIndex + 1);
-    const unit = after[after.length - 1]?.match(/^[A-Za-z]{2,24}$/) ? after.pop()! : 'units';
-    const packDescription = after.length > 0 ? after.join(' ') : null;
+    const { unit, packDescription } = resolveExtractedPriceListUnit(after);
     const supplierSku =
       nameCells.length > 1 && /^[A-Z0-9-]{2,32}$/i.test(nameCells[0] ?? '') ? nameCells[0]! : null;
     lineNumber += 1;
@@ -369,8 +426,24 @@ export async function parsePriceListPdfBuffer(
   options?: { ocr?: PriceListOcrRunner; ocrTimeoutMs?: number }
 ): Promise<{ rows: PdfParsedPriceListRow[]; byteLength: number }> {
   assertPriceListPdfBuffer(buffer);
-  const { text, pageCount } = await extractTextFromPriceListPdf(buffer);
+  const { pages, text, pageCount } = await extractPriceListPdfPages(buffer);
   if (!priceListPdfLooksScanned(text, pageCount)) {
+    const layoutRows = parsePriceListPdfLayout(pages).map((row, index) =>
+      finalizePdfRow(
+        {
+          ...row,
+          needsReview: Boolean(row.error),
+          error: row.error,
+        },
+        row.line || index + 1
+      )
+    );
+    if (layoutRows.length > 0) {
+      const sparseLayout = priceListPdfDigitalExtractionInsufficient(text, pageCount, layoutRows.length);
+      if (!sparseLayout) {
+        return { rows: layoutRows, byteLength: buffer.byteLength };
+      }
+    }
     const rows = parsePriceListFromExtractedText(text);
     const sparse = priceListPdfDigitalExtractionInsufficient(text, pageCount, rows.length);
     if (rows.length > 0 && !sparse) {
