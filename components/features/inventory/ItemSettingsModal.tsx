@@ -45,6 +45,7 @@ import {
   formatFractionalPurchaseContainers,
   overviewTypeLabelFromPricingUnit,
   purchaseContainerCountLabel,
+  purchaseContainerCountPhrase,
   purchaseContainerNoun,
   purchaseDecimalCaption,
   sellableUnitLabel,
@@ -665,6 +666,7 @@ export function ItemSettingsModal({
 
   const ledgerUnitsPerCase = row.casePackSize > 0 ? row.casePackSize : 1;
   const purchaseNoun = purchaseContainerNoun(packUnit);
+  const purchaseCountPhrase = purchaseContainerCountPhrase(packUnit);
   const sellUnit = sellableUnitLabel(yieldUnit, packUnit);
   const overviewTypeLabel = overviewTypeLabelFromPricingUnit(packUnit, unitCatalog.options);
   const systemUnits = shopperShelfUnits(row);
@@ -687,7 +689,8 @@ export function ItemSettingsModal({
       : formatFractionalPurchaseContainers(
           physicalCasesNum * ledgerUnitsPerCase,
           ledgerUnitsPerCase,
-          packUnit
+          packUnit,
+          yieldUnit
         );
 
   return (
@@ -1074,7 +1077,7 @@ export function ItemSettingsModal({
                 <div className="mt-5 border-t border-slate-800/80 pt-5">
                   <p className={LABEL}>Order minimum ({purchaseNoun.plural})</p>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    Orders and low-stock alerts when on-hand {purchaseNoun.plural} fall below this level. Use store
+                    Orders and low-stock alerts when on-hand {purchaseCountPhrase} fall below this level. Use store
                     default unless this SKU needs a different par.
                   </p>
                   <ParCasesToggle
@@ -1205,7 +1208,7 @@ export function ItemSettingsModal({
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">On-hand snapshot</p>
                     <p className="mt-1 text-xs text-slate-500">
                       1 {purchaseNoun.singular} = {formatUnits(ledgerUnitsPerCase)} {sellUnit}. Partial{' '}
-                      {purchaseNoun.plural} show as fractions
+                      {purchaseCountPhrase} show as fractions
                       (e.g. 8 of 12 = 2/3 {purchaseNoun.singular}).
                     </p>
                   </div>

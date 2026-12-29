@@ -7,6 +7,7 @@ import {
   overviewSaveTouchesPricingUnit,
   overviewTypeLabelFromPricingUnit,
   purchaseContainerCountLabel,
+  purchaseContainerCountPhrase,
   purchaseContainerNoun,
   purchaseDecimalCaption,
   sellableUnitLabel,
@@ -73,11 +74,17 @@ test('sellable unit prefers Pricing split-into, then pack unit', () => {
 
 test('fractional purchase labels keep case math and swap only the noun', () => {
   const math = formatFractionalCases(8, 12);
-  const labeled = formatFractionalPurchaseContainers(8, 12, 'flat');
+  const labeled = formatFractionalPurchaseContainers(8, 12, 'flat', 'each');
   assert.equal(labeled.decimal, math.decimal);
   assert.equal(labeled.primary, math.primary.replace(/\bcases\b/g, 'flats').replace(/\bcase\b/g, 'flat'));
+  assert.equal(labeled.detail, '8 of 12 each per flat');
+  assert.equal(formatFractionalPurchaseContainers(24, 12, 'flat', 'each').detail, '24 each');
   assert.equal(purchaseDecimalCaption(labeled.decimal, 'flat'), `${math.decimal} flat decimal`);
   assert.equal(formatFractionalPurchaseContainers(24, 12, null).primary, formatFractionalCases(24, 12).primary);
+  assert.equal(formatFractionalPurchaseContainers(24, 12, null).detail, '24 units');
+  assert.equal(purchaseContainerCountPhrase('flat'), 'flats');
+  assert.equal(purchaseContainerCountPhrase('each'), 'each counts');
+  assert.equal(purchaseContainerCountPhrase(null), 'cases');
 });
 
 test('Overview save keys do not include Pricing unit fields', () => {

@@ -81,19 +81,37 @@ function replaceCaseWords(text: string, noun: PurchaseContainerNoun): string {
   return text.replace(/\bcases\b/g, noun.plural).replace(/\bcase\b/g, noun.singular);
 }
 
-/** Keep fractional case math; swap only the case / cases words. */
+function replaceSellableWords(
+  text: string,
+  sellable: string,
+  noun: PurchaseContainerNoun
+): string {
+  return text
+    .replace(/\bsellable units\b/g, sellable)
+    .replace(/\bunits per case\b/g, `${sellable} per ${noun.singular}`);
+}
+
+/** Keep fractional case math; swap only the case / sellable unit words. */
 export function formatFractionalPurchaseContainers(
   unitsOnHand: number,
   unitsPerCase: number,
-  packUnit: string | null | undefined
+  packUnit: string | null | undefined,
+  yieldUnit?: string | null
 ): { primary: string; decimal: string; detail: string } {
   const formatted = formatFractionalCases(unitsOnHand, unitsPerCase);
   const noun = purchaseContainerNoun(packUnit);
+  const sellable = sellableUnitLabel(yieldUnit, packUnit);
   return {
     primary: replaceCaseWords(formatted.primary, noun),
     decimal: formatted.decimal,
-    detail: replaceCaseWords(formatted.detail, noun),
+    detail: replaceCaseWords(replaceSellableWords(formatted.detail, sellable, noun), noun),
   };
+}
+
+/** "flats" vs "each counts" so invariant units still read cleanly. */
+export function purchaseContainerCountPhrase(packUnit: string | null | undefined): string {
+  const noun = purchaseContainerNoun(packUnit);
+  return noun.singular === noun.plural ? `${noun.singular} counts` : noun.plural;
 }
 
 export function purchaseDecimalCaption(
