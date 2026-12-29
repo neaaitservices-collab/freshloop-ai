@@ -583,6 +583,9 @@ export function SupplierPriceListPanel({
                   ) : (
                     <>
                       <span className="font-semibold text-white">{line.rawName}</span>
+                      {line.packDescription ? (
+                        <span className="text-slate-400"> · {line.packDescription}</span>
+                      ) : null}
                       <span className="text-slate-400">
                         {' '}
                         · {formatCad(line.unitCost)}/{line.unit}
