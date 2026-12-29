@@ -17,7 +17,8 @@ import {
   catalogStockTotals,
   formatCatalogStockBreakdown,
 } from '@/lib/domains/inventory/catalogStockTotals';
-import { formatCurrency, formatUnits, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
+import { formatCurrency, formatUnits } from '@/lib/domains/receiving/yieldPricing';
+import { inventoryCardSellableUnitLabel } from '@/lib/domains/inventory/itemSettingsUnitLabels';
 import { cn } from '@/lib/utils/cn';
 import { fieldMatchesNeedle } from '@/lib/utils/searchNeedle';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
@@ -173,7 +174,8 @@ export function ClerkStockView({
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-right">
                     <span className="min-w-0 font-mono text-sm font-bold text-slate-200">
-                      {formatUnits(catalogStockTotals(row).total)} {stockUnitLabel(row.unitType)}
+                      {formatUnits(catalogStockTotals(row).total)}{' '}
+                      {inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType)}
                       <span className="block truncate text-[10px] font-normal text-slate-500">
                         {formatCatalogStockBreakdown(catalogStockTotals(row))}
                       </span>

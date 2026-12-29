@@ -2294,11 +2294,13 @@ export async function updateCase(input: {
       throw new YieldPricingError(warning, true);
     }
   }
+  const oldMultiplier =
+    Number.isFinite(storedMultiplier) && storedMultiplier > 0 ? storedMultiplier : 1;
   const oldPackFields = normalizeProductPackFields({
     receivePackSize: existing.receivePackSize,
     splitFactor: existing.splitFactor,
     casePackSize: existing.casePackSize,
-    multiplier,
+    multiplier: oldMultiplier,
   });
   const packSizeChanged =
     Math.abs(oldPackFields.casePackSize - packData.casePackSize) >= 0.000_000_1;
