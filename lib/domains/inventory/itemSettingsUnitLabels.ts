@@ -1,4 +1,5 @@
 import { formatFractionalCases } from '@/lib/domains/receiving/yieldPricing';
+import { catalogUnitFromLegacy } from '@/lib/domains/receiving/units';
 
 export type PurchaseContainerNoun = {
   singular: string;
@@ -120,20 +121,40 @@ export function purchaseContainerCountPhrase(packUnit: string | null | undefined
   return noun.singular;
 }
 
-/** Catalog card pack count. Unset pack unit falls back to case / cases. */
+/**
+ * Same stored-or-legacy measure Item Settings hydrates:
+ * `row.packMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType)`.
+ * Legacy `units` matches the Pricing catalog alias and reads as `each`.
+ */
+export function inventoryCardMeasureUnit(
+  stored: string | null | undefined,
+  unitType: string | null | undefined
+): string {
+  const raw = trimmedUnit(stored) || (trimmedUnit(unitType) ? catalogUnitFromLegacy(unitType ?? '') : '');
+  if (!raw) return '';
+  return raw.toLowerCase() === 'units' ? 'each' : raw;
+}
+
+/** Catalog card pack count. Missing pack and unitType fall back to case / cases. */
 export function inventoryCardPackCountLabel(
   countLabel: string,
   count: number,
-  packMeasureUnit: string | null | undefined
+  packMeasureUnit: string | null | undefined,
+  unitType?: string | null
 ): string {
-  return purchaseContainerCountLabel(countLabel, count, packMeasureUnit);
+  return purchaseContainerCountLabel(
+    countLabel,
+    count,
+    inventoryCardMeasureUnit(packMeasureUnit, unitType) || null
+  );
 }
 
-/** Catalog card sellable unit. Unset yield unit falls back to units. */
+/** Catalog card sellable unit. Missing yield and unitType fall back to units. */
 export function inventoryCardSellableUnitLabel(
-  yieldMeasureUnit: string | null | undefined
+  yieldMeasureUnit: string | null | undefined,
+  unitType?: string | null
 ): string {
-  return sellableUnitLabel(yieldMeasureUnit, null);
+  return sellableUnitLabel(inventoryCardMeasureUnit(yieldMeasureUnit, unitType) || null, null);
 }
 
 export function purchaseDecimalCaption(

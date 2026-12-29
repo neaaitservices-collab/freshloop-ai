@@ -80,7 +80,7 @@ function formatInventoryCardBreakdown(totals: CatalogStockTotals, sellableUnit: 
 
 function CatalogOnHandBreakdown({ row }: { row: StockLevel }) {
   const totals = catalogStockTotals(row);
-  const sellableUnit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit);
+  const sellableUnit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
   return (
     <span className="block truncate text-[10px] font-normal text-slate-500">
       {formatInventoryCardBreakdown(totals, sellableUnit)}
@@ -107,7 +107,7 @@ function OnHandBadges({ row, hideLow = false }: { row: StockLevel; hideLow?: boo
 }
 
 function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => void }) {
-  const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit);
+  const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
   const shelf = shelfTone(row);
 
   return (
@@ -145,7 +145,12 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
           <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">On packs</dt>
           <dd className="font-mono tabular-nums text-slate-300">
             {row.onHandCases > 0
-              ? inventoryCardPackCountLabel(formatUnits(row.onHandCases), row.onHandCases, row.packMeasureUnit)
+              ? inventoryCardPackCountLabel(
+                  formatUnits(row.onHandCases),
+                  row.onHandCases,
+                  row.packMeasureUnit,
+                  row.unitType
+                )
               : '—'}
           </dd>
         </div>
@@ -383,7 +388,7 @@ function GroupTableBlock({
       {open
         ? group.rows.map((row, index) => {
             const shelf = shelfTone(row);
-            const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit);
+            const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
 
             return (
               <tr
@@ -419,7 +424,8 @@ function GroupTableBlock({
                     ? inventoryCardPackCountLabel(
                         formatUnits(row.onHandCases),
                         row.onHandCases,
-                        row.packMeasureUnit
+                        row.packMeasureUnit,
+                        row.unitType
                       )
                     : '—'}
                 </td>

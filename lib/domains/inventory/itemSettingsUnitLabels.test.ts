@@ -4,6 +4,7 @@ import test from 'node:test';
 import { formatFractionalCases } from '@/lib/domains/receiving/yieldPricing';
 import {
   formatFractionalPurchaseContainers,
+  inventoryCardMeasureUnit,
   inventoryCardPackCountLabel,
   inventoryCardSellableUnitLabel,
   overviewSaveTouchesPricingUnit,
@@ -112,6 +113,21 @@ test('inventory card labels use pack and yield units with case/units fallback', 
   assert.equal(inventoryCardSellableUnitLabel(''), 'units');
 });
 
+test('null measure units fall back to legacy unitType like Item Settings', () => {
+  assert.equal(inventoryCardMeasureUnit(null, 'LBS'), 'lb');
+  assert.equal(inventoryCardMeasureUnit(null, 'KG'), 'kg');
+  assert.equal(inventoryCardMeasureUnit(null, 'LITER'), 'L');
+  assert.equal(inventoryCardMeasureUnit(null, 'UNIT'), 'each');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'LBS'), 'lb');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'KG'), 'kg');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'UNIT'), 'each');
+  assert.equal(inventoryCardSellableUnitLabel('', 'LBS'), 'lb');
+  assert.equal(inventoryCardPackCountLabel('2', 2, null, 'LBS'), '2 lb');
+  assert.equal(inventoryCardPackCountLabel('2', 2, null, 'KG'), '2 kg');
+  assert.equal(inventoryCardPackCountLabel('2', 2, null, 'UNIT'), '2 each');
+  assert.equal(inventoryCardSellableUnitLabel('lb', 'UNIT'), 'lb');
+});
+
 test('InventoryDataGrid uses pack and sellable unit labels on cards and table', () => {
   const grid = readFileSync('components/features/inventory/InventoryDataGrid.tsx', 'utf8');
   assert.match(grid, /inventoryCardPackCountLabel/);
@@ -121,6 +137,8 @@ test('InventoryDataGrid uses pack and sellable unit labels on cards and table', 
   assert.equal(grid.includes('stockUnitLabel'), false);
   assert.match(grid, /packMeasureUnit/);
   assert.match(grid, /yieldMeasureUnit/);
+  assert.match(grid, /inventoryCardSellableUnitLabel\(row\.yieldMeasureUnit, row\.unitType\)/);
+  assert.match(grid, /row\.packMeasureUnit,\s*row\.unitType/);
 });
 
 test('Overview save keys do not include Pricing unit fields', () => {
