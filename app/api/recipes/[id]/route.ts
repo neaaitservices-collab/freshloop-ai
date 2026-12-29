@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { requireRecipeEditor } from '@/lib/auth/guardRoute';
+import {
+  RecipeEditorCatalogError,
+  actorMayOverrideRecipePrice,
+  assertManufacturedOutputProductId,
+  assertRecipePriceOverrideAllowed,
+  restoreOutputCatalogForNonAdmin,
+  snapshotOutputCatalogForNonAdmin,
+} from '@/lib/domains/recipes/recipeEditorCatalogGuard';
 import { authErrorResponse } from '@/lib/auth/http';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -34,6 +42,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const { id: rawId } = await context.params;
     const id = recipeIdParamSchema.parse(rawId);
     const body = await parseJsonBody(req, recipeUpdateBodySchema);
+    assertRecipePriceOverrideAllowed(actor, body);
 
     const existing = await prisma.recipe.findUnique({
       where: { id },
@@ -42,6 +51,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (!existing) {
       return NextResponse.json({ success: false, error: 'Recipe not found.' }, { status: 404 });
     }
+    await assertManufacturedOutputProductId(actor, existing.outputProductId);
 
     const {
       name: trimmedName,
@@ -136,6 +146,11 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       };
     });
 
+    const catalogSnapshot = await snapshotOutputCatalogForNonAdmin(actor, {
+      outputProductId: existing.outputProductId,
+      name: trimmedName,
+    });
+
     const updated = await prisma.$transaction(async (tx) => {
       const outputProduct = await findOrLinkRecipeOutputProduct(tx, {
         outputProductId: existing.outputProductId,
@@ -149,6 +164,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         retailPrice: pricing.retailPrice,
         targetMargin: pricing.targetMargin,
       });
+      await restoreOutputCatalogForNonAdmin(tx, catalogSnapshot, outputProduct.id);
 
       const existingBom = await tx.recipeBOM.findMany({
         where: { recipeId: id },
@@ -175,7 +191,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
           category: category ? String(category).trim() : existing.category,
           yieldPortions: yieldQty,
           instructions: instructions != null ? String(instructions).trim() : existing.instructions,
-          targetRetailPrice: pricing.retailPrice,
+          targetRetailPrice: actorMayOverrideRecipePrice(actor)
+            ? pricing.retailPrice
+            : existing.targetRetailPrice,
           laborHours: laborHoursNum,
           laborRate: laborRateNum,
           packagingCostPerUnit: packagingNum,
@@ -221,6 +239,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
     if (error instanceof RecipeDepartmentError) {
+      return apiError(error.message, error.statusCode);
+    }
+    if (error instanceof RecipeEditorCatalogError) {
       return apiError(error.message, error.statusCode);
     }
     if (isUnknownIngredientForeignKey(error)) {

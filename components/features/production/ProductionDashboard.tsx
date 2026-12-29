@@ -444,10 +444,12 @@ function ProductionDashboardContent({
         onRecipeCreated={() => {
           setBatchToast('Recipe created with Bill of Materials.');
           void fetchRecipes();
+          void refreshManufacturingCatalog();
         }}
         onRecipeUpdated={() => {
           setBatchToast('Recipe updated.');
           void fetchRecipes();
+          void refreshManufacturingCatalog();
         }}
       />
 

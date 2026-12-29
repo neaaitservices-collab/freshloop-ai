@@ -24,7 +24,7 @@ test('shared catalog and BOM edits', () => {
   assert.equal(canEditSharedCatalog('ADMIN'), true);
   assert.equal(canEditSharedCatalog('INVENTORY_MANAGER'), true);
   assert.equal(canEditSharedCatalog('STORE_MANAGER'), false);
-  assert.equal(canEditProductionBom('STORE_MANAGER'), false);
+  assert.equal(canEditProductionBom('STORE_MANAGER'), true);
   assert.equal(canEditProductionBom('INVENTORY_MANAGER'), false);
 });
 

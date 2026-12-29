@@ -50,7 +50,7 @@ export function canEditProductionBom(
   subject?: RoleSubject | null
 ): boolean {
   const resolved = subjectFrom(role, subject);
-  return resolved != null && hasAnyRole(resolved, ['ADMIN']);
+  return resolved != null && hasAnyRole(resolved, ['ADMIN', 'STORE_MANAGER', 'DELI_CHEF']);
 }
 
 /**

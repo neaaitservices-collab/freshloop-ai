@@ -147,6 +147,7 @@ async function createStaffUser(input: {
   extraRoles?: RoleName[];
   credentialVersion?: number;
   deactivatedAt?: Date | null;
+  storeId?: string;
 }): Promise<string> {
   const id = randomUUID();
   await prisma.user.create({
@@ -160,7 +161,7 @@ async function createStaffUser(input: {
       extraRoles: input.extraRoles ?? [],
       credentialVersion: input.credentialVersion ?? 0,
       deactivatedAt: input.deactivatedAt ?? null,
-      storeId,
+      storeId: input.storeId ?? storeId,
     },
   });
   staffIdsToDelete.add(id);
@@ -708,6 +709,122 @@ test('PRODUCTION_STAFF cannot post, cancel or void production batches', async (t
   assert.deepEqual(await fetchBatch(draftId), beforeDraft);
   assert.deepEqual(await fetchBatch(postedId), beforePosted);
   assert.deepEqual(await ledgerRowsForOperation(postedId), ledgerBefore);
+});
+
+test('PRODUCTION_STAFF can start a batch and it stays unposted', async (t) => {
+  if (skipWithoutDatabase(t)) return;
+  const staffId = await createStaffUser({ role: 'PRODUCTION_STAFF' });
+  const seeded = await seedFifoBatch(`ps-start-${Date.now()}`);
+  const startOpId = randomUUID();
+  t.after(() => teardownSeeded(seeded, [startOpId], []));
+
+  await reloadRouteHandlers();
+  signInStaff(staffId);
+
+  const executeRes = await postManufacturing(
+    jsonPost('http://localhost/api/manufacturing', {
+      operation_id: randomUUID(),
+      recipe_id: seeded.recipe.id,
+      batch_output: 2,
+    })
+  );
+  await assertStatus(executeRes, 403, 'production staff execute');
+
+  const startRes = await postBatch(
+    jsonPost('http://localhost/api/manufacturing/batch', {
+      action: 'start',
+      operation_id: startOpId,
+      recipe_id: seeded.recipe.id,
+    })
+  );
+  await assertSuccess(startRes, 'production staff start');
+  const started = await fetchBatch(startOpId);
+  assert.equal(started?.status, ManufacturingOperationStatusEnum.draft);
+  assert.equal((await ledgerRowsForOperation(startOpId)).length, 0);
+});
+
+test('PRODUCTION_STAFF start and confirm stays unposted until a same-store DELI_CHEF posts', async (t) => {
+  if (skipWithoutDatabase(t)) return;
+  const staffId = await createStaffUser({ role: 'PRODUCTION_STAFF' });
+  const chefId = await createStaffUser({ role: 'DELI_CHEF' });
+  const otherStore =
+    (await prisma.store.findFirst({
+      where: { id: { not: storeId } },
+      select: { id: true },
+    })) ??
+    (await prisma.store.create({
+      data: {
+        name: `Mfg HTTP Other ${Date.now()}`,
+        slug: `mfg-http-other-${Date.now()}`,
+        timezone: 'America/Toronto',
+      },
+      select: { id: true },
+    }));
+  const otherChefId = await createStaffUser({ role: 'DELI_CHEF', storeId: otherStore.id });
+  const seeded = await seedFifoBatch(`ps-handoff-${Date.now()}`);
+  const opId = randomUUID();
+  t.after(async () => {
+    await teardownSeeded(seeded, [opId], [manufacturingBatchReferenceId(opId)]);
+  });
+
+  await reloadRouteHandlers();
+  signInStaff(staffId);
+
+  const startRes = await postBatch(
+    jsonPost('http://localhost/api/manufacturing/batch', {
+      action: 'start',
+      operation_id: opId,
+      recipe_id: seeded.recipe.id,
+    })
+  );
+  await assertSuccess(startRes, 'production staff start');
+
+  const confirmRes = await postBatch(
+    jsonPost('http://localhost/api/manufacturing/batch', {
+      action: 'confirm',
+      operation_id: opId,
+      recipe_id: seeded.recipe.id,
+      batch_output: 2,
+      notes: 'handoff confirm',
+    })
+  );
+  await assertSuccess(confirmRes, 'production staff confirm');
+  assert.equal((await fetchBatch(opId))?.status, ManufacturingOperationStatusEnum.confirmed);
+  assert.equal((await ledgerRowsForOperation(opId)).length, 0);
+
+  const staffPost = await postBatch(
+    jsonPost('http://localhost/api/manufacturing/batch', {
+      action: 'post',
+      operation_id: opId,
+    })
+  );
+  await assertStatus(staffPost, 403, 'production staff cannot post handoff');
+  assert.equal((await fetchBatch(opId))?.status, ManufacturingOperationStatusEnum.confirmed);
+  assert.equal((await ledgerRowsForOperation(opId)).length, 0);
+
+  signInStaff(otherChefId);
+  const otherStorePost = await postBatch(
+    jsonPost('http://localhost/api/manufacturing/batch', {
+      action: 'post',
+      operation_id: opId,
+    })
+  );
+  await assertStatus(otherStorePost, 404, 'other-store chef post');
+  assert.equal((await fetchBatch(opId))?.status, ManufacturingOperationStatusEnum.confirmed);
+  assert.equal((await ledgerRowsForOperation(opId)).length, 0);
+
+  signInStaff(chefId);
+  const chefPost = await postBatch(
+    jsonPost('http://localhost/api/manufacturing/batch', {
+      action: 'post',
+      operation_id: opId,
+    })
+  );
+  await assertSuccess(chefPost, 'same-store chef post');
+  assert.equal((await fetchBatch(opId))?.status, ManufacturingOperationStatusEnum.posted);
+  const ledger = await ledgerRowsForOperation(opId);
+  assert.equal(ledger.filter((row) => row.transactionType === TX_CONSUME).length, 1);
+  assert.equal(ledger.filter((row) => row.transactionType === TX_OUTPUT).length, 1);
 });
 
 test('DELI_CHEF may post and cancel unposted batches but cannot void posted batches', async (t) => {

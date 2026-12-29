@@ -5,7 +5,9 @@ import { ChefHat, Plus, Trash2, X, AlertCircle, CheckCircle2, Loader2, Scale } f
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
+import { useOptionalRole } from '@/components/auth/RoleProvider';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
+import { isAdmin } from '@/lib/utils/roles';
 import { isBuiltInDepartmentCode } from '@/lib/domains/catalog/departmentDeleteRules';
 import { computeRecipeBatchCost } from '@/lib/domains/manufacturing/batchCost';
 import {
@@ -122,6 +124,8 @@ export function ManualRecipeCreatorModal({
   onRecipeUpdated,
 }: ManualRecipeCreatorModalProps) {
   const departmentOptions = useDepartmentOptions().filter((row) => isBuiltInDepartmentCode(row.code));
+  const activeUser = useOptionalRole()?.activeUser ?? null;
+  const canOverrideRecipePrice = Boolean(activeUser && isAdmin(activeUser.role));
   const [recipeName, setRecipeName] = useState('');
   const [category, setCategory] = useState('Salad / Panzanella');
   const [department, setDepartment] = useState('DELI_KITCHEN');
@@ -433,7 +437,9 @@ export function ManualRecipeCreatorModal({
         ...(splitFactorValue !== undefined && splitFactorValue > 0
           ? { splitFactor: splitFactorValue }
           : {}),
-        ...(retailPriceValue !== undefined ? { targetRetailPrice: retailPriceValue } : {}),
+        ...(canOverrideRecipePrice && retailPriceValue !== undefined
+          ? { targetRetailPrice: retailPriceValue }
+          : {}),
         ...(laborHoursValue !== undefined ? { laborHours: laborHoursValue } : {}),
         ...(laborRateValue !== undefined ? { laborRate: laborRateValue } : {}),
         ...(packagingValue !== undefined ? { packagingCostPerUnit: packagingValue } : {}),

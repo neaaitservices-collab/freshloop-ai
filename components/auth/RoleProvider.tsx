@@ -261,3 +261,8 @@ export function useRole(): RoleContextValue {
   }
   return value;
 }
+
+/** Same as useRole, but returns null outside RoleProvider (unit tests). */
+export function useOptionalRole(): RoleContextValue | null {
+  return useContext(RoleContext);
+}

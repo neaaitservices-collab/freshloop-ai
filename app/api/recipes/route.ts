@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { getRecipeListBundle } from '@/lib/domains/manufacturing/recipeListRead';
 import { requireRecipeEditor, requireRecipeReader } from '@/lib/auth/guardRoute';
+import {
+  RecipeEditorCatalogError,
+  assertManufacturedOutputProductId,
+  assertRecipePriceOverrideAllowed,
+  restoreOutputCatalogForNonAdmin,
+  snapshotOutputCatalogForNonAdmin,
+} from '@/lib/domains/recipes/recipeEditorCatalogGuard';
 import { authErrorResponse } from '@/lib/auth/http';
 import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
@@ -51,6 +58,8 @@ export async function POST(req: NextRequest) {
     if (limited) return limited;
 
     const body = await parseJsonBody(req, recipeCreateBodySchema);
+    assertRecipePriceOverrideAllowed(actor, body);
+    await assertManufacturedOutputProductId(actor, body.outputProductId);
     const {
       name: trimmedName,
       department: rawDepartment,
@@ -126,6 +135,11 @@ export async function POST(req: NextRequest) {
       fallbackRetailPrice: 6.99,
     });
 
+    const catalogSnapshot = await snapshotOutputCatalogForNonAdmin(actor, {
+      outputProductId,
+      name: trimmedName,
+    });
+
     const createdRecipe = await prisma.$transaction(async (tx) => {
       const outputProduct = await findOrLinkRecipeOutputProduct(tx, {
         outputProductId,
@@ -139,6 +153,7 @@ export async function POST(req: NextRequest) {
         retailPrice: pricing.retailPrice,
         targetMargin: pricing.targetMargin,
       });
+      await restoreOutputCatalogForNonAdmin(tx, catalogSnapshot, outputProduct.id);
 
       return tx.recipe.create({
         data: {
@@ -199,6 +214,9 @@ export async function POST(req: NextRequest) {
     const authRes = authErrorResponse(error);
     if (authRes) return authRes;
     if (error instanceof RecipeDepartmentError) {
+      return apiError(error.message, error.statusCode);
+    }
+    if (error instanceof RecipeEditorCatalogError) {
       return apiError(error.message, error.statusCode);
     }
     if (isUnknownIngredientForeignKey(error)) {
