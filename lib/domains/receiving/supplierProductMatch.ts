@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import { matchProductWithScore } from '@/lib/domains/inventory/productMatching';
 import type { OcrDraftLine } from '@/lib/domains/receiving/invoiceOcrCommit';
+import { shouldSkipWeighedSupplierCodeLearn } from '@/lib/domains/receiving/weighedInvoiceLine';
 import { matchSupplierByName } from '@/lib/domains/suppliers/supplierInvoiceMatch';
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 
@@ -253,6 +254,10 @@ export function planSupplierMatchWrites(
     create_new?: boolean;
     product_picked?: boolean;
     match_source?: InvoiceMatchSource | null;
+    unit?: string | null;
+    pack_measure_unit?: string | null;
+    receive_pack_size?: number | null;
+    unit_type?: string | null;
   }>,
   supplierId: string | null | undefined,
   options?: { autoLearn?: boolean }
@@ -274,7 +279,7 @@ export function planSupplierMatchWrites(
       if (!productId) continue;
       const code = codeIdentity(line);
       const name = nameIdentity(line);
-      if (code) writes.push({ action: 'upsert', ...code, productId });
+      if (code && !skipWeighedCodeLearn(line)) writes.push({ action: 'upsert', ...code, productId });
       if (name) writes.push({ action: 'upsert', ...name, productId });
       continue;
     }
@@ -284,6 +289,7 @@ export function planSupplierMatchWrites(
       if (!createdId) continue;
       const createdIdentity = codeIdentity(line) ?? nameIdentity(line);
       if (!createdIdentity) continue;
+      if (createdIdentity.matchType === 'code' && skipWeighedCodeLearn(line)) continue;
       writes.push({ action: 'upsert', ...createdIdentity, productId: createdId });
       continue;
     }
@@ -292,9 +298,32 @@ export function planSupplierMatchWrites(
     if (!productId) continue;
     const identity = codeIdentity(line) ?? nameIdentity(line);
     if (!identity) continue;
+    if (identity.matchType === 'code' && skipWeighedCodeLearn(line)) continue;
     writes.push({ action: 'upsert', ...identity, productId });
   }
   return dedupeMatchWrites(writes);
+}
+
+function skipWeighedCodeLearn(line: {
+  unit?: string | null;
+  pack_measure_unit?: string | null;
+  receive_pack_size?: number | null;
+  unit_type?: string | null;
+}): boolean {
+  const packKnown =
+    line.pack_measure_unit != null || line.receive_pack_size != null || line.unit_type != null;
+  if (!packKnown) {
+    return shouldSkipWeighedSupplierCodeLearn(line.unit, {
+      packMeasureUnit: null,
+      receivePackSize: null,
+      unitType: null,
+    });
+  }
+  return shouldSkipWeighedSupplierCodeLearn(line.unit, {
+    packMeasureUnit: line.pack_measure_unit,
+    receivePackSize: line.receive_pack_size,
+    unitType: line.unit_type,
+  });
 }
 
 function errorText(value: unknown): string {
