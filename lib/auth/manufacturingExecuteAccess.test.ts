@@ -49,6 +49,9 @@ test('production modal starts a batch for staff who cannot post', () => {
   assert.match(modal, /canPostProductionBatch/);
   assert.match(modal, /\/api\/manufacturing\/batch/);
   assert.match(modal, /action: 'start'/);
+  assert.match(modal, /action: 'confirm'/);
+  assert.match(modal, /batch_output: batchOutputQty/);
+  assert.match(modal, /ingredient_overrides: ingredientOverrides/);
   assert.match(modal, /Start batch/);
   assert.match(modal, /Execute batch/);
 });

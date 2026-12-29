@@ -721,7 +721,14 @@ export async function executeManufacturingBatch(
           throw new ManufacturingOperationConflictError();
         }
         if (lockedOp.staff_id && lockedOp.staff_id !== staffId.trim()) {
-          throw new ManufacturingOperationConflictError();
+          const sameStoreHandoff =
+            lockedOp.status === ManufacturingOperationStatus.confirmed &&
+            (input.staffRole === 'ADMIN' ||
+              input.staffRole === 'STORE_MANAGER' ||
+              input.staffRole === 'DELI_CHEF');
+          if (!sameStoreHandoff) {
+            throw new ManufacturingOperationConflictError();
+          }
         }
         const pendingResponse = JSON.stringify({ pending: true });
         const claimed = await tx.$executeRaw`

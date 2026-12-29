@@ -400,7 +400,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
 
     try {
       if (startOnly) {
-        const res = await fetch('/api/manufacturing/batch', {
+        const startRes = await fetch('/api/manufacturing/batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -409,22 +409,56 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
             recipe_id: selectedRecipe.recipeId,
           }),
         });
-        const json = (await res.json().catch(() => null)) as {
+        const startJson = (await startRes.json().catch(() => null)) as {
           success?: boolean;
           error?: string;
           message?: string;
         } | null;
-        if (res.status === 403) {
+        if (startRes.status === 403) {
           const msg =
-            json?.error ||
-            json?.message ||
+            startJson?.error ||
+            startJson?.message ||
             'Access denied: your role cannot start a production batch.';
           setErrorMsg(msg);
           onBatchFailed?.(msg);
           return;
         }
-        if (!res.ok || json?.success === false) {
-          const msg = json?.error || json?.message || 'The batch could not be started.';
+        if (!startRes.ok || startJson?.success === false) {
+          const msg = startJson?.error || startJson?.message || 'The batch could not be started.';
+          setErrorMsg(msg);
+          onBatchFailed?.(msg);
+          return;
+        }
+
+        const confirmRes = await fetch('/api/manufacturing/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'confirm',
+            operation_id: operationId,
+            recipe_id: selectedRecipe.recipeId,
+            batch_output: batchOutputQty,
+            ingredient_overrides: ingredientOverrides,
+            ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+          }),
+        });
+        const confirmJson = (await confirmRes.json().catch(() => null)) as {
+          success?: boolean;
+          error?: string;
+          message?: string;
+        } | null;
+        if (confirmRes.status === 403) {
+          const msg =
+            confirmJson?.error ||
+            confirmJson?.message ||
+            'Access denied: your role cannot confirm a production batch.';
+          setErrorMsg(msg);
+          onBatchFailed?.(msg);
+          return;
+        }
+        if (!confirmRes.ok || confirmJson?.success === false) {
+          const msg =
+            confirmJson?.error || confirmJson?.message || 'The batch could not be confirmed.';
           setErrorMsg(msg);
           onBatchFailed?.(msg);
           return;
@@ -522,7 +556,7 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
               <p className="text-xs text-slate-400">
                 {activeUser?.name ?? 'Staff'} · {staffRole} —{' '}
                 {startOnly
-                  ? 'starts a batch and leaves it unposted for a chef, manager, or admin'
+                  ? 'starts and confirms a batch, then leaves it unposted for a chef, manager, or admin'
                   : (
                     <>
                       deducts <code className="text-amber-300">Production prep</code> and posts the
