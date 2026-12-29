@@ -34,10 +34,14 @@ import {
   formatUnits,
   marginTone,
   resolveTargetMargin,
-  stockUnitLabel,
   type MarginMode,
   type RetailUnit,
 } from '@/lib/domains/receiving/yieldPricing';
+import {
+  inventoryCardPackCountLabel,
+  inventoryCardSellableUnitLabel,
+  purchaseContainerNoun,
+} from '@/lib/domains/inventory/itemSettingsUnitLabels';
 
 function casesLabel(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -340,7 +344,9 @@ export function InventoryMasterDetail({
         const level = outcome.level!;
         onLevelsChange(levels.map((row) => (row.productId === selected.productId ? level : row)));
         setCasesOnHand(casesLabel(level.onHandCases));
-        onToast(`${formatUnits(level.onHand)} ${stockUnitLabel(level.unitType)} on hand.`);
+        onToast(
+          `${formatUnits(level.onHand)} ${inventoryCardSellableUnitLabel(level.yieldMeasureUnit, level.unitType)} on hand.`
+        );
         return;
       }
       const response = await fetch('/api/inventory/levels', {
@@ -358,7 +364,7 @@ export function InventoryMasterDetail({
       setCasesOnHand(casesLabel(level.onHandCases));
       dispatchInventoryUpdated();
       onToast(
-        `${formatUnits(level.onHand)} ${stockUnitLabel(level.unitType)} on hand.`
+        `${formatUnits(level.onHand)} ${inventoryCardSellableUnitLabel(level.yieldMeasureUnit, level.unitType)} on hand.`
       );
     } catch {
       onError('Stock could not be updated.');
@@ -420,7 +426,7 @@ export function InventoryMasterDetail({
         </CardHeader>
         <div className="sticky top-0 z-10 hidden border-b border-slate-800/80 bg-slate-900/80 px-4 py-2 backdrop-blur-md sm:grid sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_3.5rem_4.5rem_minmax(0,5.5rem)] sm:gap-2 sm:text-[10px] sm:font-bold sm:uppercase sm:tracking-wider sm:text-slate-500">
           <span>Item · supplier</span>
-          <span className="text-right">Units / cases</span>
+          <span className="text-right">On hand / packs</span>
           <span className="text-right">Margin</span>
           <span className="text-right">Value</span>
           <span className="text-right">Expiry</span>
@@ -472,11 +478,17 @@ export function InventoryMasterDetail({
                             </div>
                             <p className="min-w-0 font-mono text-[11px] leading-tight text-slate-300 sm:text-right">
                               {formatUnits(catalogStockTotals(row).total)}{' '}
-                              {stockUnitLabel(row.unitType)}
+                              {inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType)}
                               <span className="block truncate text-[10px] font-normal text-slate-500">
                                 {formatCatalogStockBreakdown(catalogStockTotals(row))}
                               </span>
-                              <span className="block text-slate-500">{casesLabel(row.onHandCases)} cs</span>
+                              <span className="block text-slate-500">
+                                {inventoryCardPackCountLabel(
+                                  casesLabel(row.onHandCases),
+                                  row.onHandCases,
+                                  row.packMeasureUnit
+                                )}
+                              </span>
                             </p>
                             <p
                               className={cn(
@@ -582,7 +594,7 @@ export function InventoryMasterDetail({
                 </CardHeader>
                 <CardBody className="space-y-3">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Cases on hand
+                    {purchaseContainerNoun(selected.packMeasureUnit).plural} on hand
                     <Input
                       type="number"
                       min={0}
