@@ -35,6 +35,10 @@ import {
 } from '@/lib/domains/manufacturing/resolveLaborRate';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
 import { manufacturingCatalogIsReadOnly } from '@/lib/domains/manufacturing/fallbackRecipes';
+import {
+  canExecuteProductionBatch,
+  canPostProductionBatch,
+} from '@/lib/auth/staffCapabilities';
 import { subscribeInventoryUpdated } from '@/lib/domains/inventory/inventoryEvents';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell, ScrollTable } from '@/components/ui/layout';
 import {
@@ -123,6 +127,16 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
 }) => {
   const { activeUser, loading: sessionLoading } = useRole();
   const staffRole = manufacturingRoleForApi(activeUser?.role);
+  const roleSubject = activeUser
+    ? { role: activeUser.role, extraRoles: activeUser.extraRoles ?? [] }
+    : null;
+  const canPostBatch = Boolean(
+    roleSubject && canPostProductionBatch(activeUser?.role, roleSubject)
+  );
+  const canStartBatch = Boolean(
+    roleSubject && canExecuteProductionBatch(activeUser?.role, roleSubject)
+  );
+  const startOnly = canStartBatch && !canPostBatch;
   const [catalog, setCatalog] = useState<KitchenRecipeDefinition[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogUnavailable, setCatalogUnavailable] = useState(false);
@@ -385,6 +399,41 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
     );
 
     try {
+      if (startOnly) {
+        const res = await fetch('/api/manufacturing/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'start',
+            operation_id: operationId,
+            recipe_id: selectedRecipe.recipeId,
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          error?: string;
+          message?: string;
+        } | null;
+        if (res.status === 403) {
+          const msg =
+            json?.error ||
+            json?.message ||
+            'Access denied: your role cannot start a production batch.';
+          setErrorMsg(msg);
+          onBatchFailed?.(msg);
+          return;
+        }
+        if (!res.ok || json?.success === false) {
+          const msg = json?.error || json?.message || 'The batch could not be started.';
+          setErrorMsg(msg);
+          onBatchFailed?.(msg);
+          return;
+        }
+        settleManufacturingOperationId(operationStore, storageKey);
+        onClose();
+        return;
+      }
+
       const res = await fetch('/api/manufacturing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -471,9 +520,15 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                {activeUser?.name ?? 'Staff'} · {staffRole} — deducts{' '}
-                <code className="text-amber-300">Production prep</code> and posts the
-                finished item to the ledger
+                {activeUser?.name ?? 'Staff'} · {staffRole} —{' '}
+                {startOnly
+                  ? 'starts a batch and leaves it unposted for a chef, manager, or admin'
+                  : (
+                    <>
+                      deducts <code className="text-amber-300">Production prep</code> and posts the
+                      finished item to the ledger
+                    </>
+                  )}
                 {catalogLoading ? ' · updating stock…' : ''}
               </p>
             </div>
@@ -889,19 +944,21 @@ export const RecipeProductionModal: React.FC<RecipeProductionModalProps> = ({
               type="button"
               onClick={handleExecuteProduction}
               disabled={submitting}
-              aria-label="Execute batch"
+              aria-label={startOnly ? 'Start batch' : 'Execute batch'}
               className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-400 px-6 py-3 text-sm font-black text-slate-950 shadow-lg shadow-amber-500/20 transition-all hover:bg-amber-300 active:scale-95 sm:w-auto"
             >
               {submitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Sending batch…</span>
+                  <span>{startOnly ? 'Starting batch…' : 'Sending batch…'}</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4 fill-slate-950" />
                   <span>
-                    Execute batch · {batchActionLabel(batchOutputQty, selectedRecipe.outputUnit)}
+                    {startOnly
+                      ? 'Start batch'
+                      : `Execute batch · ${batchActionLabel(batchOutputQty, selectedRecipe.outputUnit)}`}
                   </span>
                 </>
               )}

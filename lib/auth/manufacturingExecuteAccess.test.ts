@@ -15,10 +15,11 @@ import {
 
 const productionStaff = { role: 'PRODUCTION_STAFF' as const, extraRoles: [] as const };
 
-test('PRODUCTION_STAFF can start or execute a production batch', () => {
+test('PRODUCTION_STAFF can start a production batch and cannot post it', () => {
   assert.equal(canStartOrConfirmProductionBatch(productionStaff), true);
   assert.equal(canExecuteProductionBatch('PRODUCTION_STAFF', productionStaff), true);
   assert.equal(canExecuteProductionBatch('PRODUCTION_STAFF'), true);
+  assert.equal(canPostProductionBatch('PRODUCTION_STAFF', productionStaff), false);
 });
 
 test('PRODUCTION_STAFF cancel and void rules stay unchanged', () => {
@@ -29,15 +30,25 @@ test('PRODUCTION_STAFF cancel and void rules stay unchanged', () => {
   assert.equal(canPostProductionBatch('PRODUCTION_STAFF', productionStaff), false);
 });
 
-test('manufacturing execute POST uses the start/confirm check', () => {
+test('manufacturing execute POST stays on the ledger post check', () => {
   const route = readFileSync('app/api/manufacturing/route.ts', 'utf8');
   const postAt = route.indexOf('export async function POST');
   assert.ok(postAt !== -1);
   const postBlock = route.slice(postAt);
-  assert.match(postBlock, /canStartOrConfirmProductionBatch/);
-  assert.doesNotMatch(postBlock, /canPostProductionBatch/);
+  assert.match(postBlock, /canPostProductionBatch/);
+  assert.doesNotMatch(postBlock, /canStartOrConfirmProductionBatch/);
   const batchRoute = readFileSync('app/api/manufacturing/batch/route.ts', 'utf8');
   assert.match(batchRoute, /canPostProductionBatch/);
   assert.match(batchRoute, /canCancelUnpostedProductionBatch/);
   assert.match(batchRoute, /canVoidPostedProductionBatch/);
+  assert.match(batchRoute, /action === 'start'/);
+});
+
+test('production modal starts a batch for staff who cannot post', () => {
+  const modal = readFileSync('components/features/recipes/RecipeProductionModal.tsx', 'utf8');
+  assert.match(modal, /canPostProductionBatch/);
+  assert.match(modal, /\/api\/manufacturing\/batch/);
+  assert.match(modal, /action: 'start'/);
+  assert.match(modal, /Start batch/);
+  assert.match(modal, /Execute batch/);
 });

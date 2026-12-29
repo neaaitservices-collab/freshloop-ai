@@ -3,7 +3,7 @@ import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireRoles } from '@/lib/auth/session';
-import { canStartOrConfirmProductionBatch } from '@/lib/auth/productionBatchAccess';
+import { canPostProductionBatch } from '@/lib/auth/staffCapabilities';
 import { MANUFACTURING_ROLES } from '@/lib/auth/permissions';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
 import { manufacturingPostBodySchema } from '@/lib/security/schemas/manufacturing';
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     const actor = await requireRoles(MANUFACTURING_ROLES);
     const limited = assertMutationRateLimit(actor.id, 'manufacturing-batch', 15);
     if (limited) return limited;
-    if (!canStartOrConfirmProductionBatch({ role: actor.role, extraRoles: actor.extraRoles ?? [] })) {
+    if (!canPostProductionBatch(actor.role, { role: actor.role, extraRoles: actor.extraRoles ?? [] })) {
       return NextResponse.json(
         { success: false, error: 'Your role cannot post batches to the ledger.' },
         { status: 403 }
