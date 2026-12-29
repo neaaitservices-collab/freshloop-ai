@@ -267,6 +267,10 @@ export function InvoicePageScanSheet({
     >
   >({});
   const [unusualPriceCheckedKey, setUnusualPriceCheckedKey] = useState<Record<number, string>>({});
+  const [unusualPriceCheckStatus, setUnusualPriceCheckStatus] = useState<'idle' | 'pending' | 'ok' | 'error'>(
+    'idle'
+  );
+  const [unusualPriceRetryNonce, setUnusualPriceRetryNonce] = useState(0);
   const [aboveListAlerts, setAboveListAlerts] = useState<
     Array<{
       productId: string;
@@ -313,6 +317,9 @@ export function InvoicePageScanSheet({
     setDockCredit({});
     setLineFilter(null);
     setPriceJumpByReviewIndex({});
+    setUnusualPriceByReviewIndex({});
+    setUnusualPriceCheckedKey({});
+    setUnusualPriceCheckStatus('idle');
     setAboveListAlerts([]);
     setNewSupplier(false);
     setAddedSupplierName('');
@@ -1002,14 +1009,38 @@ export function InvoicePageScanSheet({
   };
 
   useEffect(() => {
+    setUnusualPriceCheckedKey({});
+  }, [view?.draftId, supplierId]);
+
+  useEffect(() => {
     if (!open || step !== 'review' || !supplierId || !view?.lines.length) {
       setAboveListAlerts([]);
       setPriceJumpByReviewIndex({});
       setUnusualPriceByReviewIndex({});
+      setUnusualPriceCheckStatus('idle');
       return;
     }
     let cancelled = false;
     const requestLines = view.lines.flatMap((line, reviewIndex) => {
+      const facts = factsForLine(line, lineEdits[reviewIndex]);
+      const productId = lineEdits[reviewIndex]?.productId ?? line.productId ?? undefined;
+      const unitCost =
+        typeof lineEdits[reviewIndex]?.unitCost === 'number'
+          ? lineEdits[reviewIndex].unitCost
+          : line.unitCost;
+      if (!productId || unitCost == null || unitCost <= 0) return [];
+      return [
+        {
+          reviewIndex,
+          productId: String(productId),
+          supplierCode: line.supplierCode ?? undefined,
+          lineName: line.name,
+          quantity: facts.quantity ?? line.quantity ?? 0,
+          invoiceUnitCost: unitCost,
+        },
+      ];
+    });
+    const unusualRequestLines = view.lines.flatMap((line, reviewIndex) => {
       const facts = factsForLine(line, lineEdits[reviewIndex]);
       const choice = lineEdits[reviewIndex];
       const productId = choice?.productId ?? line.productId ?? undefined;
@@ -1033,15 +1064,18 @@ export function InvoicePageScanSheet({
         },
       ];
     });
-    if (requestLines.length === 0) {
+    if (requestLines.length === 0 && unusualRequestLines.length === 0) {
       setAboveListAlerts([]);
       setPriceJumpByReviewIndex({});
       setUnusualPriceByReviewIndex({});
+      setUnusualPriceCheckStatus('idle');
       return;
     }
     const payload = {
       lines: requestLines.map(({ reviewIndex: _reviewIndex, ...row }) => row),
+      unusualLines: unusualRequestLines.map(({ reviewIndex: _reviewIndex, ...row }) => row),
     };
+    setUnusualPriceCheckStatus('pending');
     void fetch(`/api/admin/suppliers/${supplierId}/price-lists/check-invoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1060,6 +1094,7 @@ export function InvoicePageScanSheet({
             changePct: number;
           }>;
           priceJumpThresholdPct?: number;
+          unusualPriceCheck?: 'ok' | 'error';
           unusualPrices?: Array<{
             lineIndex: number;
             usual: number;
@@ -1074,6 +1109,7 @@ export function InvoicePageScanSheet({
           setAboveListAlerts([]);
           setPriceJumpByReviewIndex({});
           setUnusualPriceByReviewIndex({});
+          setUnusualPriceCheckStatus('error');
           return;
         }
         setAboveListAlerts(json.alerts ?? []);
@@ -1084,13 +1120,19 @@ export function InvoicePageScanSheet({
           byReview[mapped.reviewIndex] = { ...jump, lineIndex: mapped.reviewIndex };
         }
         setPriceJumpByReviewIndex(byReview);
-        const unusualByReview: typeof unusualPriceByReviewIndex = {};
-        for (const row of json.unusualPrices ?? []) {
-          const mapped = requestLines[row.lineIndex];
-          if (!mapped) continue;
-          unusualByReview[mapped.reviewIndex] = { ...row, lineIndex: mapped.reviewIndex };
+        if (json.unusualPriceCheck === 'error') {
+          setUnusualPriceByReviewIndex({});
+          setUnusualPriceCheckStatus('error');
+        } else {
+          const unusualByReview: typeof unusualPriceByReviewIndex = {};
+          for (const row of json.unusualPrices ?? []) {
+            const mapped = unusualRequestLines[row.lineIndex];
+            if (!mapped) continue;
+            unusualByReview[mapped.reviewIndex] = { ...row, lineIndex: mapped.reviewIndex };
+          }
+          setUnusualPriceByReviewIndex(unusualByReview);
+          setUnusualPriceCheckStatus('ok');
         }
-        setUnusualPriceByReviewIndex(unusualByReview);
         if (typeof json.priceJumpThresholdPct === 'number') {
           setPriceJumpThresholdPct(json.priceJumpThresholdPct);
         }
@@ -1100,12 +1142,13 @@ export function InvoicePageScanSheet({
           setAboveListAlerts([]);
           setPriceJumpByReviewIndex({});
           setUnusualPriceByReviewIndex({});
+          setUnusualPriceCheckStatus('error');
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [open, step, supplierId, view, lineEdits]);
+  }, [open, step, supplierId, view, lineEdits, unusualPriceRetryNonce]);
 
   if (!open) return null;
 
@@ -1269,6 +1312,8 @@ export function InvoicePageScanSheet({
       return unusualPriceCheckedKey[index] !== unusualPriceAckKey(index);
     }).length ?? 0;
   const unusualPriceBlocked = unusualPriceUnackedCount > 0;
+  const unusualPriceCheckBlocked =
+    unusualPriceCheckStatus === 'pending' || unusualPriceCheckStatus === 'error';
   const confirmBlocked =
     clerkBlocked ||
     (showOverride && signoff && !managerApproved) ||
@@ -1276,7 +1321,8 @@ export function InvoicePageScanSheet({
     unresolvedCatalog ||
     priceBlocked ||
     newItemBlocked ||
-    unusualPriceBlocked;
+    unusualPriceBlocked ||
+    unusualPriceCheckBlocked;
   const reviewWarnings = (view?.reviewFlags ?? []).filter(
     (flag) => flag.trim().length > 0 && !shownBlockers.includes(flag)
   );
@@ -2096,6 +2142,15 @@ export function InvoicePageScanSheet({
               <span className="mt-1 block font-normal text-amber-200/80">3-500 characters</span>
             </label>
           ) : null}
+          {step === 'review' && unusualPriceCheckStatus === 'error' ? (
+            <button
+              type="button"
+              className="mb-2 min-h-11 w-full rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs font-semibold text-amber-100"
+              onClick={() => setUnusualPriceRetryNonce((current) => current + 1)}
+            >
+              Price check unavailable — retry
+            </button>
+          ) : null}
           {step === 'review' ? (
             confirmBlocked || !supplierId ? (
               <button
@@ -2112,6 +2167,8 @@ export function InvoicePageScanSheet({
                     !supplierId ? 'Add or select a supplier to confirm' : '',
                     priceBlocked ? 'Enter a unit price on each Check line' : '',
                     unresolvedCatalog ? '1 Check line' : '',
+                    unusualPriceCheckStatus === 'pending' ? 'Checking unusual prices' : '',
+                    unusualPriceCheckStatus === 'error' ? 'Price check unavailable — retry' : '',
                     unusualPriceBlocked
                       ? `${unusualPriceUnackedCount} unusual price${unusualPriceUnackedCount === 1 ? '' : 's'} need Price checked`
                       : '',

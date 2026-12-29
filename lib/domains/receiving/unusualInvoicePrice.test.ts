@@ -125,8 +125,12 @@ test('store threshold is respected and 8% is the default', () => {
     invoiceUnit: 'CASE',
     product: { receiveCaseCost: 50, receivePackSize: 1, packMeasureUnit: 'each' },
   };
-  assert.equal(isUnusualInvoicePrice(line), null);
-  assert.equal(isUnusualInvoicePrice(line, 8), null);
+  const exactDefault = isUnusualInvoicePrice(line);
+  assert.ok(exactDefault);
+  assert.equal(exactDefault.pctChange, 8);
+  const exactEight = isUnusualInvoicePrice(line, 8);
+  assert.ok(exactEight);
+  assert.equal(exactEight.pctChange, 8);
   const overFive = isUnusualInvoicePrice(line, 5);
   assert.ok(overFive);
   assert.equal(overFive.pctChange, 8);
@@ -135,4 +139,43 @@ test('store threshold is respected and 8% is the default', () => {
   assert.equal(aboveDefault.pctChange, 10);
   const heldByStore = isUnusualInvoicePrice({ ...line, invoiceUnitCost: 55 }, 12);
   assert.equal(heldByStore, null);
+});
+
+test('exact 8% change is flagged', () => {
+  const flagged = isUnusualInvoicePrice({
+    invoiceUnitCost: 54,
+    invoiceUnit: 'CASE',
+    product: { receiveCaseCost: 50, receivePackSize: 1, packMeasureUnit: 'each' },
+  });
+  assert.ok(flagged);
+  assert.equal(flagged.pctChange, 8);
+  assert.equal(flagged.usual, 50);
+  assert.equal(flagged.invoice, 54);
+});
+
+test('each/unit invoice cost is compared to case cost divided by pack size', () => {
+  const pick = usualCost({
+    invoiceUnitCost: 1.4,
+    invoiceUnit: 'units',
+    product: { receiveCaseCost: 14, receivePackSize: 10, packMeasureUnit: 'each' },
+  });
+  assert.ok(pick);
+  assert.equal(pick.usual, 1.4);
+  assert.equal(pick.invoice, 1.4);
+  assert.equal(
+    isUnusualInvoicePrice({
+      invoiceUnitCost: 1.4,
+      invoiceUnit: 'each',
+      product: { receiveCaseCost: 14, receivePackSize: 10, packMeasureUnit: 'each' },
+    }),
+    null
+  );
+  assert.equal(
+    usualCost({
+      invoiceUnitCost: 1.4,
+      invoiceUnit: 'units',
+      product: { receiveCaseCost: 14, receivePackSize: null, packMeasureUnit: 'each' },
+    }),
+    null
+  );
 });

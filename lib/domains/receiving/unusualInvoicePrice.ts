@@ -1,8 +1,9 @@
 import { prisma } from '@/lib/db/prisma';
 import { signedReceiveCaseCostChangePct } from '@/lib/domains/receiving/receivePriceJumpAlert';
-import { unitCostExceedsPriceChangeThreshold } from '@/lib/domains/receiving/receiveUnitMath';
+import { unitCostVariancePct } from '@/lib/domains/receiving/receiveUnitMath';
 import { normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { DEFAULT_PRICE_CHANGE_THRESHOLD_PCT } from '@/lib/domains/suppliers/priceChangeThreshold';
+import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 
 /** kg → lb factor used when a weighed pack or line is quoted in kilograms. */
 export const KG_TO_LB = 2.20462;
@@ -62,6 +63,43 @@ export type UnusualPriceListLine = {
 };
 
 type WeighedKind = 'lb' | 'kg';
+type InvoiceUnitKind = 'weighed' | 'each' | 'case';
+
+const EACH_UNITS = new Set([
+  'ea',
+  'each',
+  'unit',
+  'units',
+  'pc',
+  'pcs',
+  'piece',
+  'pieces',
+  'ct',
+  'count',
+]);
+
+const CASE_UNITS = new Set([
+  'case',
+  'cases',
+  'cs',
+  'bag',
+  'bags',
+  'bg',
+  'box',
+  'boxes',
+  'bx',
+  'carton',
+  'cartons',
+  'ctn',
+]);
+
+let unusualPriceTestFailure = false;
+
+/** Test-only: force the unusual-price computation to fail. Production routes never call this. */
+export function setUnusualInvoicePriceTestFailure(fail: boolean) {
+  if (process.env.NODE_ENV === 'production') return;
+  unusualPriceTestFailure = fail;
+}
 
 function canonicalWeighedUnit(unit: string | null | undefined): WeighedKind | null {
   const raw = unit?.trim().toLowerCase() ?? '';
@@ -73,6 +111,14 @@ function canonicalWeighedUnit(unit: string | null | undefined): WeighedKind | nu
 /** True for invoice units LB, LBS, or KG, ignoring case. */
 export function isWeighedUnit(unit: string | null | undefined): boolean {
   return canonicalWeighedUnit(unit) !== null;
+}
+
+function invoiceUnitKind(unit: string | null | undefined): InvoiceUnitKind {
+  if (isWeighedUnit(unit)) return 'weighed';
+  const raw = unit?.trim().toLowerCase() ?? '';
+  if (EACH_UNITS.has(raw)) return 'each';
+  if (!raw || CASE_UNITS.has(raw)) return 'case';
+  return 'case';
 }
 
 function roundCost(value: number): number {
@@ -94,6 +140,11 @@ function packWeightLb(packSize: number | null | undefined, packMeasureUnit: stri
   return null;
 }
 
+function packCount(packSize: number | null | undefined): number | null {
+  if (typeof packSize !== 'number' || !Number.isFinite(packSize) || !(packSize > 0)) return null;
+  return packSize;
+}
+
 function invoiceComparableCost(line: UnusualPriceLineInput): { invoice: number; basis: UnusualPriceBasis } | null {
   if (!Number.isFinite(line.invoiceUnitCost) || line.invoiceUnitCost < 0) return null;
   if (isWeighedUnit(line.invoiceUnit)) {
@@ -106,43 +157,54 @@ function invoiceComparableCost(line: UnusualPriceLineInput): { invoice: number; 
 
 function quotedComparableCost(
   quoted: UnusualPriceQuotedCost | null | undefined,
-  weighed: boolean
+  kind: InvoiceUnitKind
 ): number | null {
   if (!quoted || !Number.isFinite(quoted.unitCost) || !(quoted.unitCost > 0)) return null;
-  if (weighed) {
+  const quotedKind = invoiceUnitKind(quoted.unit);
+  if (kind === 'weighed') {
     const perLb = costPerLb(quoted.unitCost, quoted.unit);
     return perLb == null ? null : roundCost(perLb);
   }
-  if (isWeighedUnit(quoted.unit)) return null;
+  if (quotedKind === 'weighed') return null;
+  if (kind === 'each' && quotedKind === 'case') return null;
+  if (kind === 'case' && quotedKind === 'each') return null;
   return quoted.unitCost;
 }
 
 function productUsualCost(
   line: UnusualPriceLineInput,
-  weighed: boolean
+  kind: InvoiceUnitKind
 ): { usual: number; basis: UnusualPriceBasis } | null {
   if (line.createNew === true) return null;
   const product = line.product;
   if (!product) return null;
   const caseCost = product.receiveCaseCost;
   if (typeof caseCost !== 'number' || !Number.isFinite(caseCost) || !(caseCost > 0)) return null;
-  if (!weighed) return { usual: caseCost, basis: 'case' };
-  const pounds = packWeightLb(product.receivePackSize, product.packMeasureUnit);
-  if (pounds == null) return null;
-  return { usual: roundCost(caseCost / pounds), basis: 'per lb' };
+  if (kind === 'weighed') {
+    const pounds = packWeightLb(product.receivePackSize, product.packMeasureUnit);
+    if (pounds == null) return null;
+    return { usual: roundCost(caseCost / pounds), basis: 'per lb' };
+  }
+  if (kind === 'each') {
+    const count = packCount(product.receivePackSize);
+    if (count == null) return null;
+    return { usual: roundCost(caseCost / count), basis: 'case' };
+  }
+  return { usual: caseCost, basis: 'case' };
 }
 
 /**
  * First matching usual cost for a review line: catalog receive cost, then the
- * supplier price-list row for the same code, then the last posted invoice line.
+ * supplier price-list row for the same code, then the last posted delivery.
  * Standard cost is never used. Weighed lines compare on a per-lb basis.
+ * Each/unit lines compare against case cost ÷ pack size.
  */
 export function usualCost(line: UnusualPriceLineInput): UsualCostPick | null {
   const comparable = invoiceComparableCost(line);
   if (!comparable) return null;
-  const weighed = comparable.basis === 'per lb';
+  const kind = invoiceUnitKind(line.invoiceUnit);
 
-  const fromProduct = productUsualCost(line, weighed);
+  const fromProduct = productUsualCost(line, kind);
   if (fromProduct) {
     return {
       usual: fromProduct.usual,
@@ -152,7 +214,7 @@ export function usualCost(line: UnusualPriceLineInput): UsualCostPick | null {
     };
   }
 
-  const fromList = quotedComparableCost(line.priceListLine, weighed);
+  const fromList = quotedComparableCost(line.priceListLine, kind);
   if (fromList != null) {
     return {
       usual: fromList,
@@ -162,7 +224,7 @@ export function usualCost(line: UnusualPriceLineInput): UsualCostPick | null {
     };
   }
 
-  const fromInvoice = quotedComparableCost(line.lastInvoiceLine, weighed);
+  const fromInvoice = quotedComparableCost(line.lastInvoiceLine, kind);
   if (fromInvoice != null) {
     return {
       usual: fromInvoice,
@@ -175,7 +237,13 @@ export function usualCost(line: UnusualPriceLineInput): UsualCostPick | null {
   return null;
 }
 
-/** Flag a line when its comparable invoice cost moves past the store threshold. */
+function unusualPriceMeetsThreshold(invoice: number, usual: number, thresholdPct: number): boolean {
+  const variance = unitCostVariancePct(invoice, usual);
+  if (variance === null) return false;
+  return variance >= thresholdPct;
+}
+
+/** Flag a line when its comparable invoice cost meets or exceeds the store threshold. */
 export function isUnusualInvoicePrice(
   line: UnusualPriceLineInput,
   thresholdPct: number = DEFAULT_PRICE_CHANGE_THRESHOLD_PCT
@@ -186,15 +254,7 @@ export function isUnusualInvoicePrice(
     typeof thresholdPct === 'number' && Number.isFinite(thresholdPct)
       ? thresholdPct
       : DEFAULT_PRICE_CHANGE_THRESHOLD_PCT;
-  if (
-    !unitCostExceedsPriceChangeThreshold({
-      newUnitCost: pick.invoice,
-      benchmarkUnitCost: pick.usual,
-      thresholdPct: threshold,
-    })
-  ) {
-    return null;
-  }
+  if (!unusualPriceMeetsThreshold(pick.invoice, pick.usual, threshold)) return null;
   const pctChange = signedReceiveCaseCostChangePct(pick.invoice, pick.usual);
   if (pctChange === null) return null;
   return { ...pick, pctChange };
@@ -249,48 +309,83 @@ async function loadCodeProductIds(supplierId: string): Promise<Map<string, strin
   return byCode;
 }
 
-type LastInvoiceCost = UnusualPriceQuotedCost & { productId: string | null; name: string };
+type LastDeliveryCost = {
+  productId: string;
+  caseCost: number;
+  packSize: number;
+  packUnitAbbrev: string | null;
+};
 
-async function loadLastInvoiceLines(supplierId: string): Promise<LastInvoiceCost[]> {
-  const invoices = await prisma.vendorInvoice.findMany({
-    where: { supplierId },
+async function loadLastDeliveries(productIds: string[]): Promise<LastDeliveryCost[]> {
+  if (productIds.length === 0) return [];
+  const scope = await getOperationalStoreForRequest();
+  const rows = await prisma.receivingDelivery.findMany({
+    where: {
+      catalogProductId: { in: productIds },
+      ...(scope.storeId ? { OR: [{ storeId: scope.storeId }, { storeId: null }] } : {}),
+    },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: 40,
+    take: 200,
     select: {
-      invoiceLineItems: {
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: {
-          name: true,
-          unit: true,
-          unitCost: true,
-          inventoryItem: { select: { productId: true } },
-        },
-      },
+      catalogProductId: true,
+      productId: true,
+      caseCost: true,
+      packSize: true,
+      packUnitAbbrev: true,
+      storeId: true,
     },
   });
-  const out: LastInvoiceCost[] = [];
-  for (const invoice of invoices) {
-    for (const line of invoice.invoiceLineItems) {
-      out.push({
-        unitCost: line.unitCost,
-        unit: line.unit,
-        productId: line.inventoryItem?.productId ?? null,
-        name: line.name,
-      });
-    }
+  const out: LastDeliveryCost[] = [];
+  for (const row of rows) {
+    if (scope.storeId && row.storeId && row.storeId !== scope.storeId) continue;
+    const productId = row.catalogProductId?.trim() || row.productId?.trim() || '';
+    if (!productId) continue;
+    out.push({
+      productId,
+      caseCost: row.caseCost,
+      packSize: row.packSize,
+      packUnitAbbrev: row.packUnitAbbrev,
+    });
   }
   return out;
 }
 
-function lastInvoiceLineFor(
-  history: readonly LastInvoiceCost[],
-  input: { productId: string | null; weighed: boolean }
+function quotedFromDelivery(
+  delivery: LastDeliveryCost,
+  invoiceUnit: string | null | undefined,
+  product: UnusualPriceProduct | null
+): UnusualPriceQuotedCost | null {
+  if (!Number.isFinite(delivery.caseCost) || !(delivery.caseCost > 0)) return null;
+  const kind = invoiceUnitKind(invoiceUnit);
+  if (kind === 'weighed') {
+    const pounds =
+      packWeightLb(delivery.packSize, delivery.packUnitAbbrev) ??
+      packWeightLb(product?.receivePackSize, product?.packMeasureUnit);
+    if (pounds == null) return null;
+    return { unitCost: roundCost(delivery.caseCost / pounds), unit: 'lb' };
+  }
+  if (kind === 'each') {
+    const count = packCount(delivery.packSize) ?? packCount(product?.receivePackSize);
+    if (count == null) return null;
+    return { unitCost: roundCost(delivery.caseCost / count), unit: invoiceUnit?.trim() || 'units' };
+  }
+  return { unitCost: delivery.caseCost, unit: 'case' };
+}
+
+function lastDeliveryLineFor(
+  history: readonly LastDeliveryCost[],
+  input: {
+    productId: string | null;
+    invoiceUnit: string | null | undefined;
+    product: UnusualPriceProduct | null;
+  }
 ): UnusualPriceQuotedCost | null {
   if (!input.productId) return null;
   for (const row of history) {
     if (row.productId !== input.productId) continue;
-    if (quotedComparableCost(row, input.weighed) == null) continue;
-    return { unitCost: row.unitCost, unit: row.unit };
+    const quoted = quotedFromDelivery(row, input.invoiceUnit, input.product);
+    if (!quoted) continue;
+    return quoted;
   }
   return null;
 }
@@ -305,13 +400,22 @@ export async function computeInvoiceUnusualPrices(input: {
   listLines: readonly UnusualPriceListLine[];
   thresholdPct: number;
 }): Promise<InvoiceUnusualPriceRow[]> {
+  if (unusualPriceTestFailure) {
+    throw new Error('Unusual price check failed.');
+  }
   const productIds = [
     ...new Set(input.lines.map((line) => line.productId?.trim()).filter((id): id is string => Boolean(id))),
   ];
-  const [products, codeProducts, lastInvoiceLines] = await Promise.all([
+  const codeProducts = await loadCodeProductIds(input.supplierId);
+  for (const line of input.lines) {
+    const codeKey =
+      normalizeSupplierCode(line.supplierCode) ?? line.supplierCode?.trim().toUpperCase() ?? '';
+    const matched = codeKey ? codeProducts.get(codeKey) : undefined;
+    if (matched && !productIds.includes(matched)) productIds.push(matched);
+  }
+  const [products, lastDeliveries] = await Promise.all([
     loadProductsById(productIds),
-    loadCodeProductIds(input.supplierId),
-    loadLastInvoiceLines(input.supplierId),
+    loadLastDeliveries(productIds),
   ]);
 
   const unusualPrices: InvoiceUnusualPriceRow[] = [];
@@ -320,7 +424,7 @@ export async function computeInvoiceUnusualPrices(input: {
     const codeKey =
       normalizeSupplierCode(line.supplierCode) ?? line.supplierCode?.trim().toUpperCase() ?? '';
     const matchedProductId = productId || (codeKey ? (codeProducts.get(codeKey) ?? '') : '');
-    const weighed = isWeighedUnit(line.invoiceUnit);
+    const product = matchedProductId ? (products.get(matchedProductId) ?? null) : null;
     const flagged = isUnusualInvoicePrice(
       {
         invoiceUnitCost: line.invoiceUnitCost,
@@ -328,11 +432,12 @@ export async function computeInvoiceUnusualPrices(input: {
         productId: productId || null,
         supplierCode: line.supplierCode,
         createNew: line.createNew,
-        product: productId ? (products.get(productId) ?? null) : null,
+        product: productId ? product : null,
         priceListLine: priceListLineForCode(input.listLines, line.supplierCode),
-        lastInvoiceLine: lastInvoiceLineFor(lastInvoiceLines, {
+        lastInvoiceLine: lastDeliveryLineFor(lastDeliveries, {
           productId: matchedProductId || null,
-          weighed,
+          invoiceUnit: line.invoiceUnit,
+          product,
         }),
       },
       input.thresholdPct

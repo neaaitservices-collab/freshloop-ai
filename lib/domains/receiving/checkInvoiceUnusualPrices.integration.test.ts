@@ -6,6 +6,7 @@ import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
 import { prisma } from '@/lib/db/prisma';
 import { getDefaultStoreId } from '@/lib/domains/stores/activeStore';
 import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
+import { setUnusualInvoicePriceTestFailure } from '@/lib/domains/receiving/unusualInvoicePrice';
 import { POST as checkInvoice } from '@/app/api/admin/suppliers/[id]/price-lists/check-invoice/route';
 
 const hasDb = canRunDbIntegrationTests();
@@ -144,5 +145,270 @@ test(
     assert.equal(created.pctChange, 50);
     assert.equal(created.basis, 'case');
     assert.equal(created.source, 'price_list');
+  }
+);
+
+test(
+  'ReceivingDelivery fallback flags a matched line with no catalog or list cost',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+      await prisma.receivingDelivery.count();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const clerkId = `clerk-delivery-${stamp}`;
+    const storeId = (await getDefaultStoreId(prisma)) ?? (
+      await prisma.store.create({
+        data: { slug: `delivery-store-${stamp}`, name: `Delivery store ${stamp}` },
+      })
+    ).id;
+    const supplier = await prisma.supplier.create({ data: { name: `Delivery supplier ${stamp}` } });
+    const product = await prisma.product.create({
+      data: {
+        name: `Delivery product ${stamp}`,
+        department: 'PRODUCE',
+        unitType: 'UNIT',
+        standardCost: 1,
+        receiveCaseCost: null,
+        receivePackSize: 1,
+        retailPrice: 8,
+        catalogActive: true,
+      },
+    });
+    const deliveryId = `del-unusual-${stamp}`;
+    await prisma.receivingDelivery.create({
+      data: {
+        id: deliveryId,
+        payloadHash: `hash-${stamp}`,
+        itemName: product.name,
+        productId: product.id,
+        catalogProductId: product.id,
+        casesReceived: 1,
+        caseCost: 4,
+        packSize: 1,
+        splitFactor: 1,
+        packUnitAbbrev: 'case',
+        unitsAdded: 1,
+        productName: product.name,
+        storeId,
+      },
+    });
+
+    t.after(async () => {
+      setReceivingStaffTestAuth(null);
+      await prisma.receivingDelivery.deleteMany({ where: { id: deliveryId } }).catch(() => undefined);
+      await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+      await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    });
+
+    setReceivingStaffTestAuth(async () => user('RECEIVING_CLERK', clerkId));
+    const response = await checkInvoice(
+      new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists/check-invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lines: [{ productId: product.id, quantity: 1, invoiceUnitCost: 10 }],
+          unusualLines: [
+            {
+              productId: product.id,
+              quantity: 1,
+              invoiceUnitCost: 10,
+              invoiceUnit: 'CASE',
+            },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ id: supplier.id }) }
+    );
+    const json = (await response.json()) as {
+      success?: boolean;
+      unusualPriceCheck?: string;
+      unusualPrices?: Array<{ source: string; usual: number; invoice: number }>;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(json.success, true);
+    assert.equal(json.unusualPriceCheck, 'ok');
+    assert.equal(json.unusualPrices?.[0]?.source, 'last_invoice');
+    assert.equal(json.unusualPrices?.[0]?.usual, 4);
+    assert.equal(json.unusualPrices?.[0]?.invoice, 10);
+  }
+);
+
+test(
+  'last delivery usual cost stays inside the operational store',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+      await prisma.receivingDelivery.count();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const clerkId = `clerk-scope-${stamp}`;
+    const defaultStoreId = await getDefaultStoreId(prisma);
+    assert.ok(defaultStoreId);
+    const otherStore = await prisma.store.create({
+      data: { slug: `other-unusual-${stamp}`, name: `Other unusual store ${stamp}` },
+    });
+    const supplier = await prisma.supplier.create({ data: { name: `Scope supplier ${stamp}` } });
+    const product = await prisma.product.create({
+      data: {
+        name: `Scope product ${stamp}`,
+        department: 'PRODUCE',
+        unitType: 'UNIT',
+        receiveCaseCost: null,
+        receivePackSize: 1,
+        retailPrice: 8,
+        catalogActive: true,
+      },
+    });
+    const inScopeId = `del-in-${stamp}`;
+    const outScopeId = `del-out-${stamp}`;
+    await prisma.receivingDelivery.create({
+      data: {
+        id: inScopeId,
+        payloadHash: `in-${stamp}`,
+        itemName: product.name,
+        productId: product.id,
+        catalogProductId: product.id,
+        casesReceived: 1,
+        caseCost: 10,
+        packSize: 1,
+        splitFactor: 1,
+        packUnitAbbrev: 'case',
+        unitsAdded: 1,
+        productName: product.name,
+        storeId: defaultStoreId,
+      },
+    });
+    await prisma.receivingDelivery.create({
+      data: {
+        id: outScopeId,
+        payloadHash: `out-${stamp}`,
+        itemName: product.name,
+        productId: product.id,
+        catalogProductId: product.id,
+        casesReceived: 1,
+        caseCost: 20,
+        packSize: 1,
+        splitFactor: 1,
+        packUnitAbbrev: 'case',
+        unitsAdded: 1,
+        productName: product.name,
+        storeId: otherStore.id,
+      },
+    });
+
+    t.after(async () => {
+      setReceivingStaffTestAuth(null);
+      await prisma.receivingDelivery.deleteMany({ where: { id: { in: [inScopeId, outScopeId] } } }).catch(() => undefined);
+      await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+      await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+      await prisma.store.delete({ where: { id: otherStore.id } }).catch(() => undefined);
+    });
+
+    setReceivingStaffTestAuth(async () => user('RECEIVING_CLERK', clerkId));
+    const response = await checkInvoice(
+      new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists/check-invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lines: [{ productId: product.id, quantity: 1, invoiceUnitCost: 10.2 }],
+          unusualLines: [
+            {
+              productId: product.id,
+              quantity: 1,
+              invoiceUnitCost: 10.2,
+              invoiceUnit: 'CASE',
+            },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ id: supplier.id }) }
+    );
+    const json = (await response.json()) as {
+      success?: boolean;
+      unusualPriceCheck?: string;
+      unusualPrices?: Array<{ usual: number }>;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(json.unusualPriceCheck, 'ok');
+    assert.equal(json.unusualPrices?.length ?? 0, 0);
+  }
+);
+
+test(
+  'unusual-price failure keeps priceJumps and returns an error status',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const clerkId = `clerk-fail-${stamp}`;
+    const supplier = await prisma.supplier.create({ data: { name: `Fail supplier ${stamp}` } });
+    const product = await prisma.product.create({
+      data: {
+        name: `Fail product ${stamp}`,
+        department: 'PRODUCE',
+        unitType: 'UNIT',
+        receiveCaseCost: 5,
+        retailPrice: 8,
+        catalogActive: true,
+      },
+    });
+
+    t.after(async () => {
+      setUnusualInvoicePriceTestFailure(false);
+      setReceivingStaffTestAuth(null);
+      await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+      await prisma.supplier.delete({ where: { id: supplier.id } }).catch(() => undefined);
+    });
+
+    setReceivingStaffTestAuth(async () => user('RECEIVING_CLERK', clerkId));
+    setUnusualInvoicePriceTestFailure(true);
+    const response = await checkInvoice(
+      new NextRequest(`http://localhost/api/admin/suppliers/${supplier.id}/price-lists/check-invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lines: [{ productId: product.id, quantity: 1, invoiceUnitCost: 10 }],
+          unusualLines: [
+            {
+              productId: product.id,
+              quantity: 1,
+              invoiceUnitCost: 10,
+              invoiceUnit: 'CASE',
+            },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ id: supplier.id }) }
+    );
+    const json = (await response.json()) as {
+      success?: boolean;
+      priceJumps?: Array<{ productId: string; invoiceCost: number }>;
+      unusualPriceCheck?: string;
+      unusualPrices?: unknown;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(json.success, true);
+    assert.equal(json.priceJumps?.length, 1);
+    assert.equal(json.priceJumps?.[0]?.productId, product.id);
+    assert.equal(json.priceJumps?.[0]?.invoiceCost, 10);
+    assert.equal(json.unusualPriceCheck, 'error');
+    assert.equal(json.unusualPrices, undefined);
   }
 );
