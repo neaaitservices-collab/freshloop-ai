@@ -215,7 +215,6 @@ function normalizeUnitWord(value: string): string | null {
   if (singular === 'clamshells') return 'clamshell';
   if (singular === 'pints') return 'pint';
   if (singular === 'ea') return 'each';
-  if (singular === 'units' || singular === 'unit') return 'case';
   return singular;
 }
 

@@ -121,6 +121,51 @@ SKU-9,Local apples,12ct,18.50,units`;
   assert.equal(rows[0]?.needsReview, false);
 });
 
+test('parsePriceListFromExtractedText keeps a printed units value', () => {
+  const rows = parsePriceListFromExtractedText('Local apples  18.50  units');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.rawName, 'Local apples');
+  assert.equal(rows[0]?.unitCost, 18.5);
+  assert.equal(rows[0]?.unit, 'units');
+});
+
+test('parsePriceListFromExtractedText falls back to case only when no unit is printed', () => {
+  const rows = parsePriceListFromExtractedText('Local apples  18.50');
+  assert.equal(rows[0]?.unit, 'case');
+});
+
+test('parsePriceListFromExtractedText keeps unknown trailing units dozen and pint', () => {
+  const dozen = parsePriceListFromExtractedText('Sweet corn  12.00  dozen');
+  const pint = parsePriceListFromExtractedText('Cherry tomatoes  4.50  pint');
+  assert.equal(dozen[0]?.unit, 'dozen');
+  assert.equal(pint[0]?.unit, 'pint');
+  assert.notEqual(dozen[0]?.unit, 'case');
+  assert.notEqual(pint[0]?.unit, 'case');
+});
+
+test('parsePriceListFromExtractedText keeps the unit price when an extended price follows', () => {
+  const rows = parsePriceListFromExtractedText('Roma tomatoes  4.50  54.00');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.rawName, 'Roma tomatoes');
+  assert.equal(rows[0]?.unitCost, 4.5);
+  assert.equal(rows[0]?.packDescription, '54.00');
+});
+
+test('parsePriceListFromExtractedText prefers a later decimal only after a size token', () => {
+  const rows = parsePriceListFromExtractedText('Honeycrisp apples  140  34.00  68.00');
+  assert.match(rows[0]?.rawName ?? '', /Honeycrisp apples/);
+  assert.equal(rows[0]?.unitCost, 34);
+  assert.equal(rows[0]?.packDescription, '68.00');
+});
+
+test('parsePriceListFromExtractedText locates duplicate price values by position', () => {
+  const rows = parsePriceListFromExtractedText('Gala apples  2.50  2.50  case');
+  assert.equal(rows[0]?.rawName, 'Gala apples');
+  assert.equal(rows[0]?.unitCost, 2.5);
+  assert.equal(rows[0]?.packDescription, '2.50');
+  assert.equal(rows[0]?.unit, 'case');
+});
+
 test('priceListPdfLooksScanned treats sparse text as scanned', () => {
   assert.equal(priceListPdfLooksScanned('   \n  ', 2), true);
   assert.equal(

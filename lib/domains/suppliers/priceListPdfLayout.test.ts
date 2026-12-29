@@ -225,6 +225,22 @@ test('neighbouring column words never become the unit', () => {
   assert.equal(pineapples?.packDescription, '7');
 });
 
+test('layout parser keeps a printed units value', () => {
+  const rows = parsePriceListPdfLayout([
+    page([
+      item('Apples', 10, 700, 40),
+      item('units', 55, 700, 28),
+      item('2.50', 90, 700, 24),
+      item('Bananas', 320, 700, 48),
+      item('units', 380, 700, 28),
+      item('1.80', 500, 700, 24),
+    ]),
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]?.unit, 'units');
+  assert.equal(rows[1]?.unit, 'units');
+});
+
 test('clean parsed names match catalog products the same way invoices do', () => {
   const rows = parsePriceListPdfLayout([page(FRUIT_SHEET_ITEMS)]);
   const blueberries = findRow(rows, (row) => row.rawName === 'Blueberries');

@@ -254,6 +254,49 @@ function finalizePdfRow(row: PdfParsedPriceListRow, lineNumber: number): PdfPars
   };
 }
 
+const PRICE_LIST_DECIMAL_COST = /^\$?\d+[.,]\d{1,2}$/;
+const PRICE_LIST_NUMERIC_CELL = /^\$?\d+([.,]\d{1,2})?$/;
+
+function isPriceListSizeOrPackCell(cell: string): boolean {
+  if (PRICE_LIST_DECIMAL_COST.test(cell)) return false;
+  if (/^\d+$/.test(cell)) return true;
+  if (/^\d+x\d+/i.test(cell)) return true;
+  if (/^\d+(\.\d+)?\s*(lb|lbs|kg|oz|g|ml|l|lt)$/i.test(cell)) return true;
+  if (/^\d+\/\d+$/.test(cell)) return true;
+  return false;
+}
+
+/** Pick the unit-price cell by position. A later decimal wins only after a size/pack token. */
+export function findPriceListExtractedCostIndex(cells: string[]): number {
+  const numericIndexes: number[] = [];
+  for (let index = 0; index < cells.length; index += 1) {
+    if (PRICE_LIST_NUMERIC_CELL.test(cells[index] ?? '')) numericIndexes.push(index);
+  }
+  if (numericIndexes.length === 0) return -1;
+  const firstIndex = numericIndexes[0]!;
+  const firstCell = cells[firstIndex] ?? '';
+  if (PRICE_LIST_DECIMAL_COST.test(firstCell) && !isPriceListSizeOrPackCell(firstCell)) {
+    return firstIndex;
+  }
+  for (const index of numericIndexes) {
+    if (index === firstIndex) continue;
+    if (PRICE_LIST_DECIMAL_COST.test(cells[index] ?? '')) return index;
+  }
+  return firstIndex;
+}
+
+function resolveExtractedPriceListUnit(after: string[]): { unit: string; packDescription: string | null } {
+  const trailing = after[after.length - 1] ?? '';
+  if (/^[A-Za-z]{2,24}$/.test(trailing)) {
+    const unit = after.pop()!;
+    return { unit, packDescription: after.length > 0 ? after.join(' ') : null };
+  }
+  return {
+    unit: PRICE_LIST_LAYOUT_DEFAULT_UNIT,
+    packDescription: after.length > 0 ? after.join(' ') : null,
+  };
+}
+
 /** Parse supplier price list tables from text extracted from a digital PDF. */
 export function parsePriceListFromExtractedText(text: string): PdfParsedPriceListRow[] {
   const normalized = text.replace(/\r/g, '');
@@ -280,22 +323,14 @@ export function parsePriceListFromExtractedText(text: string): PdfParsedPriceLis
     if (!/[\d]/.test(rawLine) || !/[A-Za-z]/.test(rawLine)) continue;
     const cells = rawLine.split(/\s{2,}|\t+/).map((cell) => cell.trim()).filter(Boolean);
     if (cells.length < 2) continue;
-    const decimalCost = [...cells].reverse().find((cell) => /^\$?\d+[.,]\d{1,2}$/.test(cell));
-    const costCell = decimalCost ?? cells.find((cell) => /^\$?\d+([.,]\d{1,2})?$/.test(cell));
-    if (!costCell) continue;
+    const costIndex = findPriceListExtractedCostIndex(cells);
+    if (costIndex < 0) continue;
+    const costCell = cells[costIndex]!;
     const unitCost = Number(costCell.replace(/[^0-9.-]/g, '').replace(',', '.'));
-    const costIndex = cells.lastIndexOf(costCell);
     const nameCells = cells.slice(0, costIndex).filter((cell) => !/^sku$/i.test(cell));
     const rawName = nameCells.join(' ').trim();
     const after = cells.slice(costIndex + 1);
-    const trailing = after[after.length - 1] ?? '';
-    const knownUnit = /^(case|cases|cs|flat|flats|bag|bags|crate|crates|each|ea|lb|lbs|kg|oz|bunch|bunches|bin|bins|box|boxes|pack|packs|unit|units)$/i.test(
-      trailing
-    )
-      ? after.pop()!
-      : PRICE_LIST_LAYOUT_DEFAULT_UNIT;
-    const unit = knownUnit.toLowerCase() === 'units' || knownUnit.toLowerCase() === 'unit' ? 'case' : knownUnit;
-    const packDescription = after.length > 0 ? after.join(' ') : null;
+    const { unit, packDescription } = resolveExtractedPriceListUnit(after);
     const supplierSku =
       nameCells.length > 1 && /^[A-Z0-9-]{2,32}$/i.test(nameCells[0] ?? '') ? nameCells[0]! : null;
     lineNumber += 1;
