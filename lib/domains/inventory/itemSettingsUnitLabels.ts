@@ -1,4 +1,5 @@
-import { formatFractionalCases } from '@/lib/domains/receiving/yieldPricing';
+import { formatFractionalCases, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
+import { catalogUnitFromLegacy } from '@/lib/domains/receiving/units';
 
 export type PurchaseContainerNoun = {
   singular: string;
@@ -108,10 +109,50 @@ export function formatFractionalPurchaseContainers(
   };
 }
 
-/** "flats" vs "each counts" so invariant units still read cleanly. */
+/**
+ * Phrase for "on-hand ___ fall" / "Partial ___ show".
+ * Count nouns that do not pluralize (`each`) use "each counts".
+ * Weight and volume units stay as the unit (`lb`, `kg`), never "lb counts".
+ */
 export function purchaseContainerCountPhrase(packUnit: string | null | undefined): string {
   const noun = purchaseContainerNoun(packUnit);
-  return noun.singular === noun.plural ? `${noun.singular} counts` : noun.plural;
+  if (noun.singular !== noun.plural) return noun.plural;
+  if (noun.singular.toLowerCase() === 'each') return 'each counts';
+  return noun.singular;
+}
+
+/**
+ * Same stored-or-legacy measure Item Settings hydrates:
+ * `row.packMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType)`.
+ * Legacy `units` matches the Pricing catalog alias and reads as `each`.
+ */
+export function inventoryCardMeasureUnit(
+  stored: string | null | undefined,
+  unitType: string | null | undefined
+): string {
+  const raw = trimmedUnit(stored) || (trimmedUnit(unitType) ? catalogUnitFromLegacy(unitType ?? '') : '');
+  if (!raw) return '';
+  return raw.toLowerCase() === 'units' ? 'each' : raw;
+}
+
+/** Catalog card pack count. Missing pack unit falls back to case / cases. */
+export function inventoryCardPackCountLabel(
+  countLabel: string,
+  count: number,
+  packMeasureUnit: string | null | undefined
+): string {
+  return purchaseContainerCountLabel(countLabel, count, packMeasureUnit);
+}
+
+/** Catalog card sellable unit. Missing yield falls back through legacy unitType. */
+export function inventoryCardSellableUnitLabel(
+  yieldMeasureUnit: string | null | undefined,
+  unitType?: string | null
+): string {
+  if (!trimmedUnit(yieldMeasureUnit) && (unitType === 'LOAF' || unitType === 'TUB')) {
+    return stockUnitLabel(unitType);
+  }
+  return sellableUnitLabel(inventoryCardMeasureUnit(yieldMeasureUnit, unitType) || null, null);
 }
 
 export function purchaseDecimalCaption(

@@ -8,8 +8,11 @@ import {
   catalogDisplayCaseCost,
   formatCurrency,
   formatUnits,
-  stockUnitLabel,
 } from '@/lib/domains/receiving/yieldPricing';
+import {
+  inventoryCardPackCountLabel,
+  inventoryCardSellableUnitLabel,
+} from '@/lib/domains/inventory/itemSettingsUnitLabels';
 import { ScrollTable } from '@/components/ui/layout';
 import { OfflineSyncBadge } from '@/components/ui/OfflineSyncBadge';
 import { cn } from '@/lib/utils/cn';
@@ -63,23 +66,24 @@ function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
   };
 }
 
-function formatInventoryCardBreakdown(totals: CatalogStockTotals): string {
+function formatInventoryCardBreakdown(totals: CatalogStockTotals, sellableUnit: string): string {
   const parts = [
-    `Floor ${formatUnits(totals.floor)}`,
-    `Prep ${formatUnits(totals.rescue)}`,
-    `Finished ${formatUnits(totals.production)}`,
+    `Floor ${formatUnits(totals.floor)} ${sellableUnit}`,
+    `Prep ${formatUnits(totals.rescue)} ${sellableUnit}`,
+    `Finished ${formatUnits(totals.production)} ${sellableUnit}`,
   ];
   if (totals.storage > 0) {
-    parts.push(`Storage ${formatUnits(totals.storage)}`);
+    parts.push(`Storage ${formatUnits(totals.storage)} ${sellableUnit}`);
   }
   return parts.join(' · ');
 }
 
 function CatalogOnHandBreakdown({ row }: { row: StockLevel }) {
   const totals = catalogStockTotals(row);
+  const sellableUnit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
   return (
     <span className="block truncate text-[10px] font-normal text-slate-500">
-      {formatInventoryCardBreakdown(totals)}
+      {formatInventoryCardBreakdown(totals, sellableUnit)}
     </span>
   );
 }
@@ -103,7 +107,7 @@ function OnHandBadges({ row, hideLow = false }: { row: StockLevel; hideLow?: boo
 }
 
 function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => void }) {
-  const unit = stockUnitLabel(row.unitType);
+  const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
   const shelf = shelfTone(row);
 
   return (
@@ -138,9 +142,15 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
           </dd>
         </div>
         <div>
-          <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">On cases</dt>
+          <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">On packs</dt>
           <dd className="font-mono tabular-nums text-slate-300">
-            {row.onHandCases > 0 ? `${formatUnits(row.onHandCases)} cases` : '—'}
+            {row.onHandCases > 0
+              ? inventoryCardPackCountLabel(
+                  formatUnits(row.onHandCases),
+                  row.onHandCases,
+                  row.packMeasureUnit
+                )
+              : '—'}
           </dd>
         </div>
         <div className="min-w-0 sm:col-span-2">
@@ -248,7 +258,7 @@ export function InventoryDataGrid({
                 Origin
               </th>
               <th scope="col" className={cn(TH, 'text-right')}>
-                On cases
+                On packs
               </th>
               <th scope="col" className={cn(TH, 'text-right')}>
                 On hand
@@ -377,7 +387,7 @@ function GroupTableBlock({
       {open
         ? group.rows.map((row, index) => {
             const shelf = shelfTone(row);
-            const unit = stockUnitLabel(row.unitType);
+            const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
 
             return (
               <tr
@@ -409,7 +419,13 @@ function GroupTableBlock({
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-300">
-                  {row.onHandCases > 0 ? `${formatUnits(row.onHandCases)} cases` : '—'}
+                  {row.onHandCases > 0
+                    ? inventoryCardPackCountLabel(
+                        formatUnits(row.onHandCases),
+                        row.onHandCases,
+                        row.packMeasureUnit
+                      )
+                    : '—'}
                 </td>
                 <td className="max-w-[9rem] px-4 py-2.5 text-right font-mono text-xs tabular-nums text-slate-200">
                   <div className="min-w-0">

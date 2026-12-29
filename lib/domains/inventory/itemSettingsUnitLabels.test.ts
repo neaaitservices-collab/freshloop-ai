@@ -4,6 +4,9 @@ import test from 'node:test';
 import { formatFractionalCases } from '@/lib/domains/receiving/yieldPricing';
 import {
   formatFractionalPurchaseContainers,
+  inventoryCardMeasureUnit,
+  inventoryCardPackCountLabel,
+  inventoryCardSellableUnitLabel,
   overviewSaveTouchesPricingUnit,
   overviewTypeLabelFromPricingUnit,
   purchaseContainerCountLabel,
@@ -84,7 +87,65 @@ test('fractional purchase labels keep case math and swap only the noun', () => {
   assert.equal(formatFractionalPurchaseContainers(24, 12, null).detail, '24 units');
   assert.equal(purchaseContainerCountPhrase('flat'), 'flats');
   assert.equal(purchaseContainerCountPhrase('each'), 'each counts');
+  assert.equal(purchaseContainerCountPhrase('lb'), 'lb');
+  assert.equal(purchaseContainerCountPhrase('kg'), 'kg');
   assert.equal(purchaseContainerCountPhrase(null), 'cases');
+});
+
+test('purchase container counts cover zero and decimal quantities', () => {
+  assert.equal(purchaseContainerCountLabel('0', 0, 'flat'), '0 flats');
+  assert.equal(purchaseContainerCountLabel('0', 0, 'bag'), '0 bags');
+  assert.equal(purchaseContainerCountLabel('0.5', 0.5, 'flat'), '0.5 flats');
+  assert.equal(purchaseContainerCountLabel('1.5', 1.5, 'bag'), '1.5 bags');
+  assert.equal(purchaseContainerCountLabel('3.96', 3.96, 'case'), '3.96 cases');
+  assert.equal(purchaseContainerCountLabel('0', 0, null), '0 cases');
+  assert.equal(purchaseContainerCountLabel('2.25', 2.25, 'each'), '2.25 each');
+});
+
+test('inventory card labels use pack and yield units with case/units fallback', () => {
+  assert.equal(inventoryCardPackCountLabel('2', 2, 'flat'), '2 flats');
+  assert.equal(inventoryCardPackCountLabel('1', 1, 'bag'), '1 bag');
+  assert.equal(inventoryCardPackCountLabel('3', 3, 'bushel'), '3 bushels');
+  assert.equal(inventoryCardPackCountLabel('2', 2, null), '2 cases');
+  assert.equal(inventoryCardSellableUnitLabel('each'), 'each');
+  assert.equal(inventoryCardSellableUnitLabel('lb'), 'lb');
+  assert.equal(inventoryCardSellableUnitLabel(null), 'units');
+  assert.equal(inventoryCardSellableUnitLabel(''), 'units');
+});
+
+test('null measure units fall back to legacy unitType like Item Settings', () => {
+  assert.equal(inventoryCardMeasureUnit(null, 'LBS'), 'lb');
+  assert.equal(inventoryCardMeasureUnit(null, 'KG'), 'kg');
+  assert.equal(inventoryCardMeasureUnit(null, 'LITER'), 'L');
+  assert.equal(inventoryCardMeasureUnit(null, 'UNIT'), 'each');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'LBS'), 'lb');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'KG'), 'kg');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'UNIT'), 'each');
+  assert.equal(inventoryCardSellableUnitLabel('', 'LBS'), 'lb');
+  assert.equal(inventoryCardPackCountLabel('2', 2, null), '2 cases');
+  assert.equal(inventoryCardSellableUnitLabel('lb', 'UNIT'), 'lb');
+});
+
+test('blank yield unit keeps LOAF and TUB stock labels', () => {
+  assert.equal(inventoryCardSellableUnitLabel(null, 'LOAF'), 'loaves');
+  assert.equal(inventoryCardSellableUnitLabel('', 'LOAF'), 'loaves');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'TUB'), 'tubs');
+  assert.equal(inventoryCardSellableUnitLabel('', 'TUB'), 'tubs');
+  assert.equal(inventoryCardSellableUnitLabel('each', 'LOAF'), 'each');
+});
+
+test('InventoryDataGrid uses pack and sellable unit labels on cards and table', () => {
+  const grid = readFileSync('components/features/inventory/InventoryDataGrid.tsx', 'utf8');
+  assert.match(grid, /inventoryCardPackCountLabel/);
+  assert.match(grid, /inventoryCardSellableUnitLabel/);
+  assert.match(grid, /On packs/);
+  assert.equal(grid.includes('On cases'), false);
+  assert.equal(grid.includes('stockUnitLabel'), false);
+  assert.match(grid, /packMeasureUnit/);
+  assert.match(grid, /yieldMeasureUnit/);
+  assert.match(grid, /inventoryCardSellableUnitLabel\(row\.yieldMeasureUnit, row\.unitType\)/);
+  assert.equal(grid.includes('row.packMeasureUnit,\n                  row.unitType'), false);
+  assert.equal(grid.includes('row.packMeasureUnit,\n                        row.unitType'), false);
 });
 
 test('Overview save keys do not include Pricing unit fields', () => {
