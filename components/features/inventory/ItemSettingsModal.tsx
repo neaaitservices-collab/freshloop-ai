@@ -19,15 +19,12 @@ import {
   catalogCaseFloorPrice,
   catalogDisplayCaseCost,
   calculateYieldQuote,
-  formatFractionalCases,
   formatUnits,
   inferMarginModeFromFloorPrice,
   normalizeStoredUnitFloorPrice,
   resolvePricingEconomics,
   resolveTargetMargin,
-  retailUnitForUnitType,
   sellableUnitsPerCase,
-  stockUnitLabel,
   type MarginMode,
   type YieldQuote,
 } from '@/lib/domains/receiving/yieldPricing';
@@ -44,6 +41,15 @@ import {
   YIELD_UNIT_GROUPS,
 } from '@/lib/domains/receiving/units';
 import { departmentLabel } from '@/lib/domains/inventory/inventoryCatalog';
+import {
+  formatFractionalPurchaseContainers,
+  overviewTypeLabelFromPricingUnit,
+  purchaseContainerCountLabel,
+  purchaseContainerCountPhrase,
+  purchaseContainerNoun,
+  purchaseDecimalCaption,
+  sellableUnitLabel,
+} from '@/lib/domains/inventory/itemSettingsUnitLabels';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { ParCasesToggle } from '@/components/ui/ParCasesToggle';
@@ -77,13 +83,15 @@ type TabId = 'overview' | 'pricing';
 function CaseCountCell({
   unitsOnHand,
   unitsPerCase,
+  packUnit,
   emphasis,
 }: {
   unitsOnHand: number;
   unitsPerCase: number;
+  packUnit: string;
   emphasis: 'ledger' | 'physical';
 }) {
-  const formatted = formatFractionalCases(unitsOnHand, unitsPerCase);
+  const formatted = formatFractionalPurchaseContainers(unitsOnHand, unitsPerCase, packUnit);
   return (
     <div className="text-right leading-tight">
       <p
@@ -94,7 +102,9 @@ function CaseCountCell({
       >
         {formatted.primary}
       </p>
-      <p className="mt-0.5 text-[10px] font-medium text-slate-500">{formatted.decimal} cs decimal</p>
+      <p className="mt-0.5 text-[10px] font-medium text-slate-500">
+        {purchaseDecimalCaption(formatted.decimal, packUnit)}
+      </p>
     </div>
   );
 }
@@ -655,7 +665,10 @@ export function ItemSettingsModal({
   if (!open || !row) return null;
 
   const ledgerUnitsPerCase = row.casePackSize > 0 ? row.casePackSize : 1;
-  const sellUnit = retailUnitForUnitType(row.unitType);
+  const purchaseNoun = purchaseContainerNoun(packUnit);
+  const purchaseCountPhrase = purchaseContainerCountPhrase(packUnit);
+  const sellUnit = sellableUnitLabel(yieldUnit, packUnit);
+  const overviewTypeLabel = overviewTypeLabelFromPricingUnit(packUnit, unitCatalog.options);
   const systemUnits = shopperShelfUnits(row);
   const systemCases = shopperShelfCases(row);
   const physicalParsed = physicalCasesInput.safeParse(physicalCases);
@@ -667,10 +680,18 @@ export function ItemSettingsModal({
   const overrideDiffersFromLedger =
     physicalCasesNum !== null && Math.abs(physicalCasesNum - systemCases) >= 0.01;
   const physicalCaseHint = physicalCountNegative
-    ? { primary: "Count can't be negative.", detail: 'Enter zero or a positive case count.' }
+    ? {
+        primary: "Count can't be negative.",
+        detail: `Enter zero or a positive ${purchaseNoun.singular} count.`,
+      }
     : physicalCasesNum === null
-      ? { primary: 'Enter the counted cases.', detail: 'Blank is not saved as zero.' }
-      : formatFractionalCases(physicalCasesNum * ledgerUnitsPerCase, ledgerUnitsPerCase);
+      ? { primary: `Enter the counted ${purchaseNoun.plural}.`, detail: 'Blank is not saved as zero.' }
+      : formatFractionalPurchaseContainers(
+          physicalCasesNum * ledgerUnitsPerCase,
+          ledgerUnitsPerCase,
+          packUnit,
+          yieldUnit
+        );
 
   return (
     <ModalShell open zIndexClass="z-[110]" width="lg" onClose={onClose}>
@@ -823,7 +844,12 @@ export function ItemSettingsModal({
                   </label>
                   <label className="block sm:col-span-1">
                     <span className={LABEL}>Type</span>
-                    <input readOnly value={row.productType} className={cn(INPUT, 'text-slate-500')} />
+                    <input
+                      readOnly
+                      value={overviewTypeLabel}
+                      className={cn(INPUT, 'text-slate-500')}
+                    />
+                    <span className="mt-1.5 block text-[11px] text-slate-600">Set in Pricing.</span>
                   </label>
                   <label className="block sm:col-span-1">
                     <span className={LABEL}>Origin</span>
@@ -1049,9 +1075,9 @@ export function ItemSettingsModal({
                   )}
                 </div>
                 <div className="mt-5 border-t border-slate-800/80 pt-5">
-                  <p className={LABEL}>Order minimum (cases)</p>
+                  <p className={LABEL}>Order minimum ({purchaseNoun.plural})</p>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    Orders and low-stock alerts when on-hand cases fall below this level. Use store
+                    Orders and low-stock alerts when on-hand {purchaseCountPhrase} fall below this level. Use store
                     default unless this SKU needs a different par.
                   </p>
                   <ParCasesToggle
@@ -1062,11 +1088,13 @@ export function ItemSettingsModal({
                     onFollowStoreDefaultChange={setFollowStorePar}
                     customCases={customParCases}
                     onCustomCasesChange={setCustomParCases}
+                    containerSingular={purchaseNoun.singular}
+                    containerPlural={purchaseNoun.plural}
                   />
                 </div>
                 {!canEditSharedCatalog ? (
                   <p className="mt-4 text-xs leading-relaxed text-slate-500">
-                    Catalog fields are read-only for your role. You can still correct cases on hand in
+                    Catalog fields are read-only for your role. You can still correct {purchaseNoun.plural} on hand in
                     Stock.
                   </p>
                 ) : null}
@@ -1162,14 +1190,16 @@ export function ItemSettingsModal({
                     <div>
                       <p className="text-sm font-black text-rose-100">Below par</p>
                       <p className="mt-0.5 text-xs text-rose-200/85">
-                        {formatUnits(systemCases)} cases on hand · par {formatUnits(effectiveParCases)} cases —
+                        {purchaseContainerCountLabel(formatUnits(systemCases), systemCases, packUnit)} on hand · par{' '}
+                        {purchaseContainerCountLabel(formatUnits(effectiveParCases), effectiveParCases, packUnit)} —
                         consider ordering
                       </p>
                     </div>
                   </div>
                 ) : (
                   <p className="mb-5 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3 text-xs text-slate-400">
-                    Stock is at or above par ({formatUnits(effectiveParCases)} cases).
+                    Stock is at or above par (
+                    {purchaseContainerCountLabel(formatUnits(effectiveParCases), effectiveParCases, packUnit)}).
                   </p>
                 )}
 
@@ -1177,13 +1207,14 @@ export function ItemSettingsModal({
                   <div className="border-b border-slate-800 bg-slate-900/60 px-4 py-3">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">On-hand snapshot</p>
                     <p className="mt-1 text-xs text-slate-500">
-                      1 case = {formatUnits(ledgerUnitsPerCase)} {sellUnit}. Partial cases show as fractions
-                      (e.g. 8 of 12 = 2/3 case).
+                      1 {purchaseNoun.singular} = {formatUnits(ledgerUnitsPerCase)} {sellUnit}. Partial{' '}
+                      {purchaseCountPhrase} show as fractions
+                      (e.g. 8 of 12 = 2/3 {purchaseNoun.singular}).
                     </p>
                   </div>
                   <div className="grid grid-cols-[minmax(0,1fr)_6.5rem_7rem] gap-x-3 px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-600 sm:grid-cols-[minmax(0,1fr)_8rem_7rem]">
                     <span />
-                    <span className="text-right">Cases</span>
+                    <span className="text-right">{purchaseNoun.plural}</span>
                     <span className="text-right">Sellable</span>
                   </div>
                   <div className="grid grid-cols-[minmax(0,1fr)_6.5rem_7rem] items-center gap-x-3 border-t border-slate-800/80 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_7rem]">
@@ -1191,10 +1222,11 @@ export function ItemSettingsModal({
                     <CaseCountCell
                       unitsOnHand={systemUnits}
                       unitsPerCase={ledgerUnitsPerCase}
+                      packUnit={packUnit}
                       emphasis="ledger"
                     />
                     <span className="font-mono text-right text-xs text-slate-400">
-                      {formatUnits(systemUnits)} {stockUnitLabel(row.unitType)}
+                      {formatUnits(systemUnits)} {sellUnit}
                     </span>
                   </div>
                   {overrideDiffersFromLedger ? (
@@ -1205,6 +1237,7 @@ export function ItemSettingsModal({
                       <CaseCountCell
                         unitsOnHand={physicalCasesNum === null ? 0 : physicalCasesNum * ledgerUnitsPerCase}
                         unitsPerCase={ledgerUnitsPerCase}
+                        packUnit={packUnit}
                         emphasis="physical"
                       />
                       <span className="font-mono text-right text-xs text-emerald-300/90">
@@ -1217,7 +1250,7 @@ export function ItemSettingsModal({
 
               <SubCard
                 title="Admin physical count override"
-                description="Set cases on hand after a floor count. Apply pushes the update to inventory."
+                description={`Set ${purchaseNoun.plural} on hand after a floor count. Apply pushes the update to inventory.`}
                 className="border-emerald-900/25 bg-gradient-to-b from-emerald-950/15 to-slate-950/40"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1230,7 +1263,7 @@ export function ItemSettingsModal({
 
                 <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-end">
                   <label className="min-w-0 flex-1">
-                    <span className={LABEL}>Cases on hand</span>
+                    <span className={LABEL}>{purchaseNoun.plural} on hand</span>
                     <div className="mt-2 flex overflow-hidden rounded-xl border border-slate-600 bg-slate-950 ring-1 ring-emerald-500/20 focus-within:border-emerald-500/40 focus-within:ring-emerald-400/30">
                       <input
                         type="number"
@@ -1242,7 +1275,7 @@ export function ItemSettingsModal({
                         className="min-w-0 flex-1 bg-transparent px-4 py-3 font-mono text-lg font-bold text-white outline-none disabled:opacity-45"
                       />
                       <span className="flex items-center border-l border-slate-700 bg-slate-900/90 px-4 text-xs font-bold uppercase tracking-wide text-slate-400">
-                        cases
+                        {purchaseNoun.plural}
                       </span>
                     </div>
                     <p className="mt-2 text-[11px] text-slate-500">
@@ -1265,7 +1298,7 @@ export function ItemSettingsModal({
                     }
                     onClick={() => {
                       if (physicalCasesNum === null) {
-                        setError('Enter the cases on hand. A blank field is not saved as zero.');
+                        setError(`Enter the ${purchaseNoun.plural} on hand. A blank field is not saved as zero.`);
                         return;
                       }
                       setBusy('stock');
