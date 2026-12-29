@@ -1,4 +1,4 @@
-import { formatFractionalCases } from '@/lib/domains/receiving/yieldPricing';
+import { formatFractionalCases, stockUnitLabel } from '@/lib/domains/receiving/yieldPricing';
 import { catalogUnitFromLegacy } from '@/lib/domains/receiving/units';
 
 export type PurchaseContainerNoun = {
@@ -135,25 +135,23 @@ export function inventoryCardMeasureUnit(
   return raw.toLowerCase() === 'units' ? 'each' : raw;
 }
 
-/** Catalog card pack count. Missing pack and unitType fall back to case / cases. */
+/** Catalog card pack count. Missing pack unit falls back to case / cases. */
 export function inventoryCardPackCountLabel(
   countLabel: string,
   count: number,
-  packMeasureUnit: string | null | undefined,
-  unitType?: string | null
+  packMeasureUnit: string | null | undefined
 ): string {
-  return purchaseContainerCountLabel(
-    countLabel,
-    count,
-    inventoryCardMeasureUnit(packMeasureUnit, unitType) || null
-  );
+  return purchaseContainerCountLabel(countLabel, count, packMeasureUnit);
 }
 
-/** Catalog card sellable unit. Missing yield and unitType fall back to units. */
+/** Catalog card sellable unit. Missing yield falls back through legacy unitType. */
 export function inventoryCardSellableUnitLabel(
   yieldMeasureUnit: string | null | undefined,
   unitType?: string | null
 ): string {
+  if (!trimmedUnit(yieldMeasureUnit) && (unitType === 'LOAF' || unitType === 'TUB')) {
+    return stockUnitLabel(unitType);
+  }
   return sellableUnitLabel(inventoryCardMeasureUnit(yieldMeasureUnit, unitType) || null, null);
 }
 

@@ -148,8 +148,7 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
               ? inventoryCardPackCountLabel(
                   formatUnits(row.onHandCases),
                   row.onHandCases,
-                  row.packMeasureUnit,
-                  row.unitType
+                  row.packMeasureUnit
                 )
               : '—'}
           </dd>
@@ -424,8 +423,7 @@ function GroupTableBlock({
                     ? inventoryCardPackCountLabel(
                         formatUnits(row.onHandCases),
                         row.onHandCases,
-                        row.packMeasureUnit,
-                        row.unitType
+                        row.packMeasureUnit
                       )
                     : '—'}
                 </td>

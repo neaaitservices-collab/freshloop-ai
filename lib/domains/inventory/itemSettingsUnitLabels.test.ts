@@ -122,10 +122,16 @@ test('null measure units fall back to legacy unitType like Item Settings', () =>
   assert.equal(inventoryCardSellableUnitLabel(null, 'KG'), 'kg');
   assert.equal(inventoryCardSellableUnitLabel(null, 'UNIT'), 'each');
   assert.equal(inventoryCardSellableUnitLabel('', 'LBS'), 'lb');
-  assert.equal(inventoryCardPackCountLabel('2', 2, null, 'LBS'), '2 lb');
-  assert.equal(inventoryCardPackCountLabel('2', 2, null, 'KG'), '2 kg');
-  assert.equal(inventoryCardPackCountLabel('2', 2, null, 'UNIT'), '2 each');
+  assert.equal(inventoryCardPackCountLabel('2', 2, null), '2 cases');
   assert.equal(inventoryCardSellableUnitLabel('lb', 'UNIT'), 'lb');
+});
+
+test('blank yield unit keeps LOAF and TUB stock labels', () => {
+  assert.equal(inventoryCardSellableUnitLabel(null, 'LOAF'), 'loaves');
+  assert.equal(inventoryCardSellableUnitLabel('', 'LOAF'), 'loaves');
+  assert.equal(inventoryCardSellableUnitLabel(null, 'TUB'), 'tubs');
+  assert.equal(inventoryCardSellableUnitLabel('', 'TUB'), 'tubs');
+  assert.equal(inventoryCardSellableUnitLabel('each', 'LOAF'), 'each');
 });
 
 test('InventoryDataGrid uses pack and sellable unit labels on cards and table', () => {
@@ -138,7 +144,8 @@ test('InventoryDataGrid uses pack and sellable unit labels on cards and table', 
   assert.match(grid, /packMeasureUnit/);
   assert.match(grid, /yieldMeasureUnit/);
   assert.match(grid, /inventoryCardSellableUnitLabel\(row\.yieldMeasureUnit, row\.unitType\)/);
-  assert.match(grid, /row\.packMeasureUnit,\s*row\.unitType/);
+  assert.equal(grid.includes('row.packMeasureUnit,\n                  row.unitType'), false);
+  assert.equal(grid.includes('row.packMeasureUnit,\n                        row.unitType'), false);
 });
 
 test('Overview save keys do not include Pricing unit fields', () => {
