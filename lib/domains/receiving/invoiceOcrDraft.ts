@@ -249,6 +249,7 @@ export function buildAuthoritativeOcrDraft(input: {
       ),
       unit_cost: line.unit_cost,
       line_name: line.item_name,
+      ...(line.unit.trim() ? { unit: line.unit.trim() } : {}),
       ...(printedName && normalizeLineNameKey(printedName) ? { printed_name: printedName } : {}),
       ...(supplierCode && normalizeSupplierCode(supplierCode) ? { supplier_code: supplierCode } : {}),
       ...(line.match_source ? { match_source: line.match_source } : {}),

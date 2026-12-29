@@ -67,6 +67,10 @@ import {
   guardLotUnitCost,
   resolveSafeReceivingUnitCost,
 } from '@/lib/domains/receiving/unitCostGuard';
+import {
+  shouldPreserveCasePackOnWeighedReceipt,
+  weighedLineUnitFromPost,
+} from '@/lib/domains/receiving/weighedInvoiceLine';
 import { torontoYmd } from '@/lib/domains/stats/storeTime';
 import {
   SUB_INVENTORY_STOCK_EPS,
@@ -2423,6 +2427,8 @@ export async function postReceipt(input: {
   retailPrice: number;
   caseRetailPrice?: number | null;
   retailUnit?: string;
+  /** Printed invoice unit (LB, LBS, KG). A weighed receipt does not rewrite a bag/case pack. */
+  invoiceUnit?: string;
   staffId?: string;
   targetMargin?: number;
   supplier?: string | null;
@@ -2534,6 +2540,8 @@ export async function postReceipt(input: {
         splitFactor: true,
         standardCost: true,
         receiveCaseCost: true,
+        packMeasureUnit: true,
+        unitType: true,
       },
     });
     let packForSave = packFieldsPreservingMultiplier({
@@ -2541,6 +2549,18 @@ export async function postReceipt(input: {
       splitFactor: input.splitFactor,
       storedMultiplier: storedPack?.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
     });
+    const preserveCasePack = shouldPreserveCasePackOnWeighedReceipt(
+      weighedLineUnitFromPost({
+        invoiceUnit: input.invoiceUnit,
+        retailUnit: input.retailUnit,
+      }),
+      {
+        packMeasureUnit: storedPack?.packMeasureUnit,
+        unitType: storedPack?.unitType,
+        receivePackSize: storedPack?.receivePackSize,
+        receiveCaseCost: storedPack?.receiveCaseCost,
+      }
+    );
     const guarded = resolveSafeReceivingUnitCost({
       caseCost: input.caseCost,
       packSize: input.packSize,
@@ -2549,7 +2569,7 @@ export async function postReceipt(input: {
       existingStandardCost: storedPack?.standardCost,
       existingReceiveCaseCost: storedPack?.receiveCaseCost,
     });
-    if (guarded.normalizedFromCaseCost && storedPack) {
+    if (!preserveCasePack && guarded.normalizedFromCaseCost && storedPack) {
       const packSizeForSave =
         storedPack.receivePackSize != null && storedPack.receivePackSize > 1
           ? storedPack.receivePackSize
@@ -2562,7 +2582,7 @@ export async function postReceipt(input: {
       });
     }
     const lineUnits = Number((input.casesReceived * packForSave.casePackSize).toFixed(4));
-    const lineUnitCost = guarded.normalizedFromCaseCost
+    const lineUnitCost = !preserveCasePack && guarded.normalizedFromCaseCost
       ? guarded.unitCost
       : packForSave.casePackSize > 0
         ? input.caseCost / packForSave.casePackSize
@@ -2571,10 +2591,14 @@ export async function postReceipt(input: {
     const product = await tx.product.update({
       where: { id: productId },
       data: {
-        ...packForSave,
-        unitType: unitTypeFor(input.retailUnit ?? 'units'),
-        standardCost: Number(lineUnitCost.toFixed(4)),
-        receiveCaseCost: Number(input.caseCost.toFixed(4)),
+        ...(preserveCasePack ? {} : packForSave),
+        ...(preserveCasePack ? {} : { unitType: unitTypeFor(input.retailUnit ?? 'units') }),
+        ...(preserveCasePack
+          ? {}
+          : {
+              standardCost: Number(lineUnitCost.toFixed(4)),
+              receiveCaseCost: Number(input.caseCost.toFixed(4)),
+            }),
         supplier: supplierLabel,
         ...(input.retailPrice > 0 ? { retailPrice: input.retailPrice } : {}),
         ...(input.caseRetailPrice !== undefined &&
