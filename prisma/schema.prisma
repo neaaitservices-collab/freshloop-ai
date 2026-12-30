@@ -202,6 +202,8 @@ model Product {
   packMeasureUnit    String?                @map("pack_measure_unit") @db.VarChar(16)
   /// Split-into unit. Null keeps the legacy unitType mapping.
   yieldMeasureUnit   String?                @map("yield_measure_unit") @db.VarChar(16)
+  /// Split-into units per one pack unit when pack and split are count/weight cross-type. Null keeps today's same-type behaviour.
+  countWeightFactor  Decimal?               @map("count_weight_factor") @db.Decimal(14, 6)
   /// Optional catalog unit for receive pack (abbreviation resolved at read).
   packUnitId         String?                @map("pack_unit_id")
   packUnit           CatalogUnit?           @relation("ProductPackUnit", fields: [packUnitId], references: [id], onDelete: Restrict)

@@ -56,6 +56,11 @@ import { markdownRevenueImpact } from '@/lib/utils/money';
 import { listCatalogUnits } from '@/lib/domains/catalog/unitCatalog';
 import { pricingUnitsIssue, resolveStoredCatalogUnit } from '@/lib/domains/receiving/pricingUnits';
 import {
+  countWeightPairAllowed,
+  crossTypeSellableMultiplier,
+  isCountWeightPair,
+} from '@/lib/domains/inventory/countWeightConversion';
+import {
   YieldPricingError,
   roundYieldMultiplier,
   unitCostChangeWarning,
@@ -233,6 +238,8 @@ export interface StockLevel {
   yieldMultiplier?: number;
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
+  /** Split-into units per pack unit for a count/weight pair. Null when unused. */
+  countWeightFactor?: number | null;
   /** Catalog prep/trim yield for recipes. Floor counts stay AP. */
   yieldPct?: number;
   unitCost: number;
@@ -587,6 +594,7 @@ export function buildStockLevel(input: {
   yieldMultiplier?: number | null;
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
+  countWeightFactor?: number | null;
   yieldPct?: number | null;
   unitCost: number | null;
   onHand: number;
@@ -689,6 +697,12 @@ export function buildStockLevel(input: {
         : 1,
     packMeasureUnit: input.packMeasureUnit ?? null,
     yieldMeasureUnit: input.yieldMeasureUnit ?? null,
+    countWeightFactor:
+      input.countWeightFactor != null &&
+      Number.isFinite(Number(input.countWeightFactor)) &&
+      Number(input.countWeightFactor) > 0
+        ? Number(input.countWeightFactor)
+        : null,
     yieldPct:
       input.yieldPct != null && Number.isFinite(input.yieldPct) && input.yieldPct > 0
         ? input.yieldPct
@@ -981,6 +995,7 @@ interface StockLevelRow {
   yieldMultiplier: number | null;
   packMeasureUnit: string | null;
   yieldMeasureUnit: string | null;
+  countWeightFactor: number | null;
   yieldPct: number | null;
   standardCost: number | null;
   receiveCaseCost: number | null;
@@ -1064,6 +1079,7 @@ function stockLevelFromRow(
       yieldMultiplier: row.yieldMultiplier,
       packMeasureUnit: row.packMeasureUnit,
       yieldMeasureUnit: row.yieldMeasureUnit,
+      countWeightFactor: row.countWeightFactor,
       yieldPct: row.yieldPct ?? 100,
       unitCost: row.standardCost,
       onHand,
@@ -1294,6 +1310,7 @@ async function queryStockLevelRows(
         p."yield_multiplier"::float8 AS "yieldMultiplier",
         p."pack_measure_unit" AS "packMeasureUnit",
         p."yield_measure_unit" AS "yieldMeasureUnit",
+        p."count_weight_factor"::float8 AS "countWeightFactor",
         p."yieldPct",
         p."standardCost",
         p."receive_case_cost" AS "receiveCaseCost",
@@ -1383,6 +1400,7 @@ async function queryStockLevelRows(
       p."yield_multiplier"::float8 AS "yieldMultiplier",
       p."pack_measure_unit" AS "packMeasureUnit",
       p."yield_measure_unit" AS "yieldMeasureUnit",
+      p."count_weight_factor"::float8 AS "countWeightFactor",
       p."yieldPct",
       p."standardCost",
       p."receive_case_cost" AS "receiveCaseCost",
@@ -1489,6 +1507,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."yield_multiplier"::float8 AS "yieldMultiplier",
           p."pack_measure_unit" AS "packMeasureUnit",
           p."yield_measure_unit" AS "yieldMeasureUnit",
+          p."count_weight_factor"::float8 AS "countWeightFactor",
           p."yieldPct",
           p."standardCost",
           p."receive_case_cost" AS "receiveCaseCost",
@@ -2226,6 +2245,7 @@ export async function updateCase(input: {
   yieldMultiplier?: number;
   packMeasureUnit?: string | null;
   yieldMeasureUnit?: string | null;
+  countWeightFactor?: number | null;
   confirmUnitCostChange?: boolean;
   yieldPct?: number;
 }): Promise<StockLevel> {
@@ -2237,13 +2257,16 @@ export async function updateCase(input: {
       casePackSize: true,
       receivePackSize: true,
       splitFactor: true,
+      countWeightFactor: true,
+      packMeasureUnit: true,
+      yieldMeasureUnit: true,
     },
   });
   if (!existing) {
     throw new Error('Product not found.');
   }
   const storedMultiplier = Number(existing.yieldMultiplier);
-  const multiplier = roundYieldMultiplier(
+  let multiplier = roundYieldMultiplier(
     input.yieldMultiplier !== undefined
       ? input.yieldMultiplier
       : Number.isFinite(storedMultiplier) && storedMultiplier > 0
@@ -2254,7 +2277,44 @@ export async function updateCase(input: {
   const yieldUnit = input.yieldMeasureUnit ?? input.retailUnit;
   const writingMeasureUnits =
     input.packMeasureUnit !== undefined || input.yieldMeasureUnit !== undefined;
-  const catalog = writingMeasureUnits ? await listCatalogUnits(false) : [];
+  const effectivePackUnit =
+    input.packMeasureUnit !== undefined ? input.packMeasureUnit : existing.packMeasureUnit;
+  const effectiveYieldUnit =
+    input.yieldMeasureUnit !== undefined ? input.yieldMeasureUnit : existing.yieldMeasureUnit;
+  const storedCountWeightFactor =
+    existing.countWeightFactor == null ? null : Number(existing.countWeightFactor);
+  const effectiveCountWeightFactor =
+    input.countWeightFactor !== undefined ? input.countWeightFactor : storedCountWeightFactor;
+  let catalog = writingMeasureUnits ? await listCatalogUnits(false) : [];
+  if (
+    catalog.length === 0 &&
+    effectivePackUnit &&
+    effectiveYieldUnit &&
+    (writingMeasureUnits || input.countWeightFactor !== undefined || storedCountWeightFactor != null)
+  ) {
+    catalog = await listCatalogUnits(false);
+  }
+  const pairCatalog = catalog.length > 0 ? catalog : undefined;
+  const crossTypePair = isCountWeightPair(effectivePackUnit, effectiveYieldUnit, pairCatalog);
+  const storedCrossTypePair = isCountWeightPair(
+    existing.packMeasureUnit,
+    existing.yieldMeasureUnit,
+    pairCatalog
+  );
+  const validCountWeightFactor = crossTypeSellableMultiplier(effectiveCountWeightFactor);
+  const countWeightAllowed = countWeightPairAllowed(
+    effectivePackUnit,
+    effectiveYieldUnit,
+    validCountWeightFactor,
+    pairCatalog
+  );
+  if (crossTypePair && countWeightAllowed && validCountWeightFactor != null) {
+    multiplier = roundYieldMultiplier(validCountWeightFactor);
+  }
+  const issueFactor =
+    crossTypePair && countWeightAllowed && validCountWeightFactor != null
+      ? validCountWeightFactor
+      : input.countWeightFactor;
   const invalid =
     writingMeasureUnits && catalog.length > 0
       ? pricingUnitsIssue({
@@ -2264,6 +2324,7 @@ export async function updateCase(input: {
           packUnit,
           yieldUnit,
           catalog,
+          countWeightFactor: issueFactor,
         })
       : validateYieldInputs({
           packSize: input.packSize,
@@ -2272,14 +2333,64 @@ export async function updateCase(input: {
           packUnit,
           yieldUnit,
         });
-  if (invalid) {
+  if (crossTypePair && !countWeightAllowed) {
+    if (invalid) {
+      throw new YieldPricingError(invalid);
+    }
+    const fallback =
+      catalog.length > 0
+        ? pricingUnitsIssue({
+            packSize: input.packSize,
+            multiplier,
+            splitFactor: input.splitFactor,
+            packUnit: effectivePackUnit,
+            yieldUnit: effectiveYieldUnit,
+            catalog,
+          })
+        : validateYieldInputs({
+            packSize: input.packSize,
+            multiplier,
+            splitFactor: input.splitFactor,
+            packUnit: effectivePackUnit ?? undefined,
+            yieldUnit: effectiveYieldUnit ?? undefined,
+          });
+    if (fallback) {
+      throw new YieldPricingError(fallback);
+    }
+  } else if (invalid && !(crossTypePair && countWeightAllowed)) {
     throw new YieldPricingError(invalid);
+  } else if (crossTypePair && countWeightAllowed) {
+    const factorIssue =
+      writingMeasureUnits && catalog.length > 0
+        ? pricingUnitsIssue({
+            packSize: input.packSize,
+            multiplier,
+            splitFactor: input.splitFactor,
+            packUnit,
+            yieldUnit,
+            catalog,
+            countWeightFactor: validCountWeightFactor,
+          })
+        : validateYieldInputs({
+            packSize: input.packSize,
+            multiplier,
+            splitFactor: input.splitFactor,
+          });
+    if (factorIssue) {
+      throw new YieldPricingError(factorIssue);
+    }
   }
   const resolvedPack =
     catalog.length > 0 && packUnit ? resolveStoredCatalogUnit(packUnit, catalog) : null;
   const resolvedYield =
     catalog.length > 0 && yieldUnit ? resolveStoredCatalogUnit(yieldUnit, catalog) : null;
   const packData = productPackWriteData(input.packSize, input.splitFactor, multiplier);
+  const persistCountWeightFactor =
+    crossTypePair && countWeightAllowed && validCountWeightFactor != null
+      ? validCountWeightFactor
+      : input.countWeightFactor === null || (storedCrossTypePair && !crossTypePair)
+        ? null
+        : undefined;
   const caseRetail =
     input.caseRetailPrice !== undefined && input.caseRetailPrice !== null && input.caseRetailPrice > 0
       ? input.caseRetailPrice
@@ -2323,7 +2434,14 @@ export async function updateCase(input: {
       data: {
         ...packData,
         unitType: unitTypeFor(resolvedYield?.abbreviation ?? yieldUnit),
-        ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
+        ...(crossTypePair && countWeightAllowed && validCountWeightFactor != null
+          ? { yieldMultiplier: multiplier, countWeightFactor: validCountWeightFactor }
+          : {
+              ...(input.yieldMultiplier !== undefined ? { yieldMultiplier: multiplier } : {}),
+              ...(persistCountWeightFactor !== undefined
+                ? { countWeightFactor: persistCountWeightFactor }
+                : {}),
+            }),
         ...(input.packMeasureUnit !== undefined
           ? {
               packMeasureUnit: resolvedPack?.abbreviation ?? input.packMeasureUnit,

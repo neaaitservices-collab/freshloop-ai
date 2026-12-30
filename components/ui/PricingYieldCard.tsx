@@ -12,6 +12,11 @@ import {
   pricingUnitsIssue,
 } from '@/lib/domains/receiving/pricingUnits';
 import { pricePerMeasure, sellableMeasureLabel } from '@/lib/domains/receiving/units';
+import {
+  countWeightPairAllowed,
+  countWeightPriceStats,
+  isCountWeightPair,
+} from '@/lib/domains/inventory/countWeightConversion';
 import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { PrepTrimYieldPanel } from '@/components/ui/PrepTrimYieldPanel';
@@ -73,6 +78,9 @@ export type PricingYieldCardProps<U extends string = string> = {
   showPrepTrimYield?: boolean;
   yieldPct?: number;
   onYieldPctChange?: (value: number) => void;
+  /** Item Settings only. Undefined keeps receive screens on today's path. */
+  countWeightFactor?: number | null;
+  afterYieldPack?: React.ReactNode;
 };
 
 /** Shared yield, unit cost, case shelf, and margin controls (receive + catalog). */
@@ -142,20 +150,35 @@ export function PricingYieldCard<U extends string>({
   showPrepTrimYield = false,
   yieldPct = 100,
   onYieldPctChange,
+  countWeightFactor,
+  afterYieldPack,
 }: PricingYieldCardProps<U>) {
   const pack = toPositiveNumber(packSize);
   const split = toPositiveNumber(splitFactor);
   const multiplierValue = multiplier == null ? 1 : toPositiveNumber(multiplier);
-  const sellable = useMemo(
-    () => sellableUnitsPerCase(pack, split, multiplier == null ? 1 : multiplierValue),
-    [pack, split, multiplier, multiplierValue]
-  );
-  const sellLabel = sellableMeasureLabel(yieldUnit);
   const unitCatalog = useReceivingUnitCatalog();
   const catalogRecords = useMemo(
     () => catalogRecordsFromPickerOptions(unitCatalog.options),
     [unitCatalog.options]
   );
+  const countWeightActive =
+    countWeightFactor !== undefined &&
+    isCountWeightPair(packUnit, yieldUnit, catalogRecords) &&
+    countWeightPairAllowed(packUnit, yieldUnit, countWeightFactor, catalogRecords);
+  const countWeightStats =
+    countWeightActive && countWeightFactor != null
+      ? countWeightPriceStats({
+          caseCost,
+          packSize: pack,
+          splitFactor: split,
+          factor: countWeightFactor,
+        })
+      : null;
+  const sellable = useMemo(() => {
+    if (countWeightStats) return countWeightStats.sellableUnits;
+    return sellableUnitsPerCase(pack, split, multiplier == null ? 1 : multiplierValue);
+  }, [countWeightStats, pack, split, multiplier, multiplierValue]);
+  const sellLabel = sellableMeasureLabel(yieldUnit);
   const yieldIssue =
     multiplier == null || !unitCatalog.ready
       ? null
@@ -166,17 +189,25 @@ export function PricingYieldCard<U extends string>({
           packUnit,
           yieldUnit,
           catalog: catalogRecords,
+          ...(countWeightFactor !== undefined ? { countWeightFactor } : {}),
         });
   const measures =
     unitGroups && !yieldIssue
-      ? pricePerMeasure({
-          caseCost,
-          packSize: pack,
-          multiplier: multiplierValue,
-          splitFactor: split,
-          packUnit,
-          yieldUnit,
-        })
+      ? countWeightStats
+        ? {
+            sellableUnits: countWeightStats.sellableUnits,
+            perSellable: countWeightStats.perSellable,
+            perKg: null,
+            perLb: null,
+          }
+        : pricePerMeasure({
+            caseCost,
+            packSize: pack,
+            multiplier: multiplierValue,
+            splitFactor: split,
+            packUnit,
+            yieldUnit,
+          })
       : null;
   const unitOptions = unitCatalog.options;
   const unitCost = quote.unitCost;
@@ -315,6 +346,7 @@ export function PricingYieldCard<U extends string>({
             showCaseFloor={false}
             unitOptions={unitOptions}
           />
+          {afterYieldPack}
         </div>
 
         {showPrepTrimYield ? (
