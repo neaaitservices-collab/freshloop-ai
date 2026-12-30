@@ -534,6 +534,9 @@ export function AdminInventoryWorkspace({
                 ? { caseRetailPrice: payload.caseRetailPrice }
                 : {}),
               caseCost: payload.caseCost,
+              ...(payload.countWeightFactor !== undefined
+                ? { countWeightFactor: payload.countWeightFactor }
+                : {}),
             }),
           });
           let json: {

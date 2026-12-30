@@ -349,6 +349,7 @@ export async function PATCH(req: NextRequest) {
         ...(body.yieldMultiplier !== undefined ? { yieldMultiplier: body.yieldMultiplier } : {}),
         ...(body.packMeasureUnit !== undefined ? { packMeasureUnit: body.packMeasureUnit } : {}),
         ...(body.yieldMeasureUnit !== undefined ? { yieldMeasureUnit: body.yieldMeasureUnit } : {}),
+        ...(body.countWeightFactor !== undefined ? { countWeightFactor: body.countWeightFactor } : {}),
         ...(body.confirmUnitCostChange ? { confirmUnitCostChange: true } : {}),
         ...(retailPrice !== undefined ? { retailPrice } : {}),
         ...(caseRetailPrice !== undefined ? { caseRetailPrice } : {}),

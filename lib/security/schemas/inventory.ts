@@ -12,6 +12,7 @@ const itemNamePatchSchema = z
   .refine((value) => value.length > 0, { message: 'Item name is required.' })
   .refine((value) => value.length <= 160, { message: 'Item name is too long.' })
   .transform((value) => sanitizePlainText(value, 160));
+import { isCountWeightPair } from '@/lib/domains/inventory/countWeightConversion';
 import {
   crossTypeConversionMessage,
   isYieldMeasureUnit,
@@ -110,6 +111,7 @@ export const inventoryLevelsPatchSchema = z
     yieldMultiplier: yieldFactorSchema('Multiplier').optional(),
     packMeasureUnit: pricingUnitSchema.optional(),
     yieldMeasureUnit: pricingUnitSchema.optional(),
+    countWeightFactor: z.number().finite().positive().max(1_000_000).nullable().optional(),
     confirmUnitCostChange: z.boolean().optional(),
     retailUnit: optionalSafeText(32),
     retailPrice: z.number().finite().min(0).max(1_000_000).optional(),
@@ -139,6 +141,13 @@ export const inventoryLevelsPatchSchema = z
     if (!isYieldMeasureUnit(body.packMeasureUnit) || !isYieldMeasureUnit(body.yieldMeasureUnit)) return;
     const message = crossTypeConversionMessage(body.packMeasureUnit, body.yieldMeasureUnit);
     if (!message) return;
+    if (
+      isCountWeightPair(body.packMeasureUnit, body.yieldMeasureUnit) &&
+      typeof body.countWeightFactor === 'number' &&
+      body.countWeightFactor > 0
+    ) {
+      return;
+    }
     ctx.addIssue({ code: 'custom', message, path: ['yieldMeasureUnit'] });
   });
 

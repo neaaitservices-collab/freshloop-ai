@@ -4,6 +4,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, X } from 'lucide-react';
 import { ExpirationDateField } from '@/components/features/inventory/ExpirationDateField';
 import { PricingYieldCard } from '@/components/ui/PricingYieldCard';
+import { CountWeightConversionField } from '@/components/features/inventory/CountWeightConversionField';
+import {
+  countWeightPairAllowed,
+  crossTypeSellableMultiplier,
+  isCountWeightPair,
+  suggestedFactorFromName,
+} from '@/lib/domains/inventory/countWeightConversion';
 import type { StockLevel, StockOverrideAudit } from '@/lib/domains/inventory/stock';
 import { shopperShelfCases, shopperShelfUnits } from '@/lib/domains/inventory/shelfStockMath';
 import {
@@ -183,6 +190,7 @@ export function ItemSettingsModal({
     caseCost: number;
     confirmUnitCostChange?: boolean;
     yieldPct?: number;
+    countWeightFactor?: number | null;
   }) => Promise<StockLevel | void>;
   onUpdatePhysicalCount: (cases: number) => Promise<StockOverrideAudit | null>;
 }) {
@@ -229,6 +237,7 @@ export function ItemSettingsModal({
   const [multiplier, setMultiplier] = useState('1');
   const [packUnit, setPackUnit] = useState('');
   const [yieldUnit, setYieldUnit] = useState('');
+  const [countWeightFactor, setCountWeightFactor] = useState('');
   const unitCatalog = useReceivingUnitCatalog();
   const customFloorEditedRef = useRef(false);
   const [marginMode, setMarginMode] = useState<MarginMode>('40');
@@ -358,8 +367,23 @@ export function ItemSettingsModal({
     const storedMultiplier =
       row.yieldMultiplier != null && row.yieldMultiplier > 0 ? row.yieldMultiplier : 1;
     setMultiplier(String(storedMultiplier));
-    setPackUnit(row.packMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType));
-    setYieldUnit(row.yieldMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType));
+    const hydratedPackUnit = row.packMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType);
+    const hydratedYieldUnit = row.yieldMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType);
+    setPackUnit(hydratedPackUnit);
+    setYieldUnit(hydratedYieldUnit);
+    const storedCountWeightFactor =
+      row.countWeightFactor != null && row.countWeightFactor > 0 ? row.countWeightFactor : null;
+    if (storedCountWeightFactor != null) {
+      setCountWeightFactor(formatConversionFactor(storedCountWeightFactor));
+    } else {
+      const suggested = suggestedFactorFromName(
+        row.name,
+        packVal,
+        hydratedPackUnit,
+        hydratedYieldUnit
+      );
+      setCountWeightFactor(suggested != null ? formatConversionFactor(suggested) : '');
+    }
     setYieldPct(row.yieldPct ?? 100);
     const econ = resolvePricingEconomics({
       standardCost: row.unitCost,
@@ -472,8 +496,20 @@ export function ItemSettingsModal({
     const catalog = catalogRecordsFromPickerOptions(unitCatalog.options);
     const packSource = row.packMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType);
     const yieldSource = row.yieldMeasureUnit?.trim() || catalogUnitFromLegacy(row.unitType);
-    setPackUnit(resolveStoredCatalogUnit(packSource, catalog)?.abbreviation ?? '');
-    setYieldUnit(resolveStoredCatalogUnit(yieldSource, catalog)?.abbreviation ?? '');
+    const resolvedPack = resolveStoredCatalogUnit(packSource, catalog)?.abbreviation ?? '';
+    const resolvedYield = resolveStoredCatalogUnit(yieldSource, catalog)?.abbreviation ?? '';
+    setPackUnit(resolvedPack);
+    setYieldUnit(resolvedYield);
+    setCountWeightFactor((current) => {
+      if (current.trim()) return current;
+      const stored =
+        row.countWeightFactor != null && row.countWeightFactor > 0 ? row.countWeightFactor : null;
+      if (stored != null) return formatConversionFactor(stored);
+      const packVal =
+        row.receivePackSize > 0 ? row.receivePackSize : row.casePackSize > 0 ? row.casePackSize : 1;
+      const suggested = suggestedFactorFromName(row.name, packVal, resolvedPack, resolvedYield, catalog);
+      return suggested != null ? formatConversionFactor(suggested) : current;
+    });
   }, [open, row, unitCatalog.ready, unitCatalog.error, unitCatalog.options]);
 
   const ledgerShelfCases =
@@ -524,20 +560,29 @@ export function ItemSettingsModal({
     () => catalogRecordsFromPickerOptions(unitCatalog.options),
     [unitCatalog.options]
   );
+  const parsedCountWeightFactor = crossTypeSellableMultiplier(toNumber(countWeightFactor));
+  const countWeightActive = countWeightPairAllowed(
+    packUnit,
+    yieldUnit,
+    parsedCountWeightFactor,
+    pricingCatalog
+  );
+  const pricingMultiplier = countWeightActive && parsedCountWeightFactor != null ? parsedCountWeightFactor : mult;
   const saveBlock = pricingSaveBlockReason({
     catalogReady: unitCatalog.ready,
     loadError: unitCatalog.error,
     packSize: pack,
-    multiplier: mult,
+    multiplier: pricingMultiplier,
     splitFactor: divisor,
     packUnit,
     yieldUnit,
     catalog: pricingCatalog,
+    countWeightFactor: parsedCountWeightFactor,
   });
   const priceNumber = toNumber(currentRetailPrice);
   const pricingEconomics = useMemo(() => {
     if (!row) return { caseCost: 0, unitCostPerSellable: 0 };
-    const sellable = sellableUnitsPerCase(pack, divisor, mult);
+    const sellable = sellableUnitsPerCase(pack, divisor, pricingMultiplier);
     if (anchoredCaseCost > 0 && sellable > 0) {
       return {
         caseCost: anchoredCaseCost,
@@ -549,7 +594,7 @@ export function ItemSettingsModal({
       packSize: pack,
       splitFactor: divisor,
     });
-  }, [row, pack, divisor, mult, anchoredCaseCost]);
+  }, [row, pack, divisor, pricingMultiplier, anchoredCaseCost]);
   const { caseCost, unitCostPerSellable } = pricingEconomics;
   const caseCostOverridden = Math.abs(caseCost - catalogCaseCostBaseline) >= 0.005;
 
@@ -561,7 +606,7 @@ export function ItemSettingsModal({
   useEffect(() => {
     if (!open || !row || skipFloorRecalc.current) return;
     if (marginMode === 'custom' || !floorFromMargin.current) return;
-    if (sellableCountForPack(pack, divisor, mult) === null) return;
+    if (sellableCountForPack(pack, divisor, pricingMultiplier) === null) return;
     applyPresetUnitPrice(marginMode, unitCostPerSellable);
   }, [
     open,
@@ -571,7 +616,7 @@ export function ItemSettingsModal({
     multiplier,
     pack,
     divisor,
-    mult,
+    pricingMultiplier,
     marginMode,
     unitCostPerSellable,
     applyPresetUnitPrice,
@@ -581,8 +626,8 @@ export function ItemSettingsModal({
     if (!open || skipFloorRecalc.current || marginMode !== 'custom') return;
     const caseVal = parseCatalogPriceInput(currentCaseFloor);
     if (caseVal === null || !(caseVal > 0)) return;
-    if (sellableCountForPack(pack, divisor, mult) === null) return;
-    const derived = formatUnitPriceFromCase(caseVal, pack, divisor, mult);
+    if (sellableCountForPack(pack, divisor, pricingMultiplier) === null) return;
+    const derived = formatUnitPriceFromCase(caseVal, pack, divisor, pricingMultiplier);
     setCurrentRetailPrice((typed) =>
       displayedCustomFloorAfterRefresh({
         userEditedCustom: customFloorEditedRef.current,
@@ -598,7 +643,7 @@ export function ItemSettingsModal({
     marginMode,
     pack,
     divisor,
-    mult,
+    pricingMultiplier,
     currentCaseFloor,
   ]);
 
@@ -608,11 +653,11 @@ export function ItemSettingsModal({
         caseCost,
         packSize: pack,
         splitFactor: divisor,
-        multiplier: mult,
+        multiplier: pricingMultiplier,
         targetMargin,
         currentRetailPrice: priceNumber,
       }),
-    [caseCost, pack, divisor, mult, targetMargin, priceNumber]
+    [caseCost, pack, divisor, pricingMultiplier, targetMargin, priceNumber]
   );
   const applyMarginMode = (mode: MarginMode) => {
     floorFromMargin.current = mode !== 'custom';
@@ -625,6 +670,20 @@ export function ItemSettingsModal({
   const applyConvertedMultiplier = (nextPack: string, nextYield: string) => {
     const factor = conversionFactor(nextPack, nextYield);
     if (factor != null) setMultiplier(formatConversionFactor(factor));
+  };
+  const prefillCountWeightFactor = (nextPack: string, nextYield: string) => {
+    if (!isCountWeightPair(nextPack, nextYield, pricingCatalog)) return;
+    setCountWeightFactor((current) => {
+      if (current.trim()) return current;
+      const suggested = suggestedFactorFromName(
+        row?.name,
+        pack,
+        nextPack,
+        nextYield,
+        pricingCatalog
+      );
+      return suggested != null ? formatConversionFactor(suggested) : current;
+    });
   };
 
   const syncCaseToUnit = (caseRaw: string, caseDisplay: string) => {
@@ -1469,6 +1528,18 @@ export function ItemSettingsModal({
               multiplier={multiplier}
               packUnit={packUnit}
               yieldUnit={yieldUnit}
+              countWeightFactor={parsedCountWeightFactor}
+              afterYieldPack={
+                isCountWeightPair(packUnit, yieldUnit, pricingCatalog) ? (
+                  <CountWeightConversionField
+                    id="catalog-count-weight-factor"
+                    packUnit={packUnit}
+                    splitUnit={yieldUnit}
+                    value={countWeightFactor}
+                    onChange={setCountWeightFactor}
+                  />
+                ) : null
+              }
               unitGroups={YIELD_UNIT_GROUPS}
               caseShelfPrice={currentCaseFloor}
               currentRetailPrice={currentRetailPrice}
@@ -1481,10 +1552,12 @@ export function ItemSettingsModal({
               onPackUnit={(unit) => {
                 setPackUnit(unit);
                 applyConvertedMultiplier(unit, yieldUnit);
+                prefillCountWeightFactor(unit, yieldUnit);
               }}
               onYieldUnit={(unit) => {
                 setYieldUnit(unit);
                 applyConvertedMultiplier(packUnit, unit);
+                prefillCountWeightFactor(packUnit, unit);
               }}
               onCaseShelfPrice={onCaseShelfPriceChange}
               onMarginMode={applyMarginMode}
@@ -1515,13 +1588,16 @@ export function ItemSettingsModal({
                   const payload = {
                     packSize: pack,
                     splitFactor: divisor,
-                    multiplier: mult,
+                    multiplier: pricingMultiplier,
                     packMeasureUnit: packUnit,
                     yieldMeasureUnit: yieldUnit,
                     retailUnit: yieldUnit,
                     retailPrice: priceNumber,
                     caseCost: caseCostToSave,
                     yieldPct,
+                    countWeightFactor: isCountWeightPair(packUnit, yieldUnit, pricingCatalog)
+                      ? parsedCountWeightFactor
+                      : null,
                   };
                   setBusy('case');
                   setError(null);

@@ -1,5 +1,6 @@
 import type { UnitDimension } from '@prisma/client';
 import type { CatalogUnitRecord } from '@/lib/domains/catalog/unitCatalog';
+import { countWeightPairAllowed } from '@/lib/domains/inventory/countWeightConversion';
 import type { UnitPickerOption } from '@/lib/domains/receiving/unitPickers';
 import { validateYieldInputs } from '@/lib/domains/receiving/units';
 
@@ -130,6 +131,7 @@ export function pricingUnitsIssue(input: {
   packUnit?: string | null;
   yieldUnit?: string | null;
   catalog: readonly CatalogUnitRecord[];
+  countWeightFactor?: number | null;
 }): string | null {
   const factors = validateYieldInputs({
     packSize: input.packSize,
@@ -138,15 +140,29 @@ export function pricingUnitsIssue(input: {
   });
   if (factors) return factors;
   if (input.catalog.length === 0) {
-    return validateYieldInputs({
+    const legacyIssue = validateYieldInputs({
       packSize: input.packSize,
       multiplier: input.multiplier,
       splitFactor: input.splitFactor,
       packUnit: input.packUnit,
       yieldUnit: input.yieldUnit,
     });
+    if (
+      legacyIssue &&
+      countWeightPairAllowed(input.packUnit, input.yieldUnit, input.countWeightFactor, input.catalog)
+    ) {
+      return null;
+    }
+    return legacyIssue;
   }
-  return pricingUnitPairMessage(input.packUnit, input.yieldUnit, input.catalog);
+  const pairMessage = pricingUnitPairMessage(input.packUnit, input.yieldUnit, input.catalog);
+  if (
+    pairMessage &&
+    countWeightPairAllowed(input.packUnit, input.yieldUnit, input.countWeightFactor, input.catalog)
+  ) {
+    return null;
+  }
+  return pairMessage;
 }
 
 /** Why Save pricing stays disabled. Null means the click can persist. */
@@ -159,6 +175,7 @@ export function pricingSaveBlockReason(input: {
   packUnit: string;
   yieldUnit: string;
   catalog: readonly CatalogUnitRecord[];
+  countWeightFactor?: number | null;
 }): string | null {
   if (!input.catalogReady) return 'Loading the unit catalog…';
   if (input.loadError) return input.loadError;
