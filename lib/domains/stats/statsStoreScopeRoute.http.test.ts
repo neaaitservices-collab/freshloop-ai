@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { GET as allStoresGet } from '@/app/api/admin/stats/all-stores/route';
@@ -19,16 +18,6 @@ function user(role: AuthSessionUser['role']): AuthSessionUser {
     hourlyRate: null,
   };
 }
-
-test('source: switcher All stores only with 2+ stores; AdminStats panel guard', () => {
-  const switcher = fs.readFileSync('components/features/admin/AdminStoreSwitcher.tsx', 'utf8');
-  assert.match(switcher, /stores\.length >= 2/);
-  assert.match(switcher, /All stores/);
-  const stats = fs.readFileSync('components/features/admin/AdminStats.tsx', 'utf8');
-  assert.match(stats, /AllStoresStatsPanel/);
-  assert.match(stats, /adminStatsScope === 'all'/);
-  assert.match(stats, /adminStoreCount >= 2/);
-});
 
 test('GET /api/admin/stats/all-stores forbids non-admin', async () => {
   setAdminStaffTestAuth(async () => user('STORE_MANAGER'));

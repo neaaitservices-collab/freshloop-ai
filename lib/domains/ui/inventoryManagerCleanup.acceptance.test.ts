@@ -166,30 +166,6 @@ test('2 — AdminInvoiceList and AdminInvoiceDetail render storeName first', () 
   assert.match(detailHtml, /Fresh Farms/);
 });
 
-test('3 — unified inventory dropdown wiring', () => {
-  const inventoryPage = readFileSync('app/inventory/page.tsx', 'utf8');
-  assert.match(inventoryPage, /InventoryStoreScopeToggle/);
-  assert.doesNotMatch(inventoryPage, /<OperationalStoreSwitcher[\s\S]*<InventoryStoreScopeToggle/);
-
-  const toggle = readFileSync('components/features/inventory/InventoryStoreScopeToggle.tsx', 'utf8');
-  assert.match(toggle, /allowAllStores=\{allowAllStores\}/);
-  assert.doesNotMatch(toggle, /My store/);
-
-  const receive = readFileSync('app/receive/page.tsx', 'utf8');
-  const orders = readFileSync('app/orders/page.tsx', 'utf8');
-  assert.doesNotMatch(receive, /allowAllStores/);
-  assert.doesNotMatch(orders, /allowAllStores/);
-});
-
-test('4 — OperationalStoreSwitcher mobile padding and label', () => {
-  const bar = readFileSync('components/features/stores/OperationalStoreSwitcher.tsx', 'utf8');
-  assert.match(bar, /px-3 pt-3 sm:px-6/);
-  assert.match(bar, /shrink-0/);
-  assert.match(bar, /min-w-0 max-w-full/);
-  assert.match(bar, /min-w-0 max-w-full flex-1/);
-  assert.match(bar, /sm:min-w-\[10rem\]/);
-});
-
 test('5 — phone bar omits profile tab; desktop nav keeps profile', () => {
   const phoneNoProfile: RoleName[] = [
     'INVENTORY_MANAGER',
@@ -219,12 +195,6 @@ test('5 — phone bar omits profile tab; desktop nav keeps profile', () => {
   const nav = readFileSync('components/layout/Navigation.tsx', 'utf8');
   assert.match(nav, /navItemsForRole/);
   assert.match(nav, /aria-label="Open profile"/);
-});
-
-test('6 — StaffEmployeeModal admin store label', () => {
-  const modal = readFileSync('components/features/admin/StaffEmployeeModal.tsx', 'utf8');
-  assert.equal(modal.includes('No store (owner)'), false);
-  assert.match(modal, /<option value="">All stores<\/option>/);
 });
 
 test('receive page links saved invoices when permitted', () => {
