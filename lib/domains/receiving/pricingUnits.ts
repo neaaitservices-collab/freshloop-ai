@@ -1,6 +1,10 @@
 import type { UnitDimension } from '@prisma/client';
 import type { CatalogUnitRecord } from '@/lib/domains/catalog/unitCatalog';
-import { countWeightPairAllowed } from '@/lib/domains/inventory/countWeightConversion';
+import {
+  countWeightPairAllowed,
+  crossTypeSellableMultiplier,
+  isCountWeightPair,
+} from '@/lib/domains/inventory/countWeightConversion';
 import type { UnitPickerOption } from '@/lib/domains/receiving/unitPickers';
 import { validateYieldInputs } from '@/lib/domains/receiving/units';
 
@@ -124,6 +128,25 @@ export function pricingUnitPairMessage(
   return null;
 }
 
+function countWeightPromptMessage(input: {
+  packUnit?: string | null;
+  yieldUnit?: string | null;
+  catalog: readonly CatalogUnitRecord[];
+  countWeightFactor?: number | null;
+  countWeightPrompt?: boolean;
+}): string | null {
+  if (!input.countWeightPrompt) return null;
+  if (!isCountWeightPair(input.packUnit, input.yieldUnit, input.catalog)) return null;
+  if (crossTypeSellableMultiplier(input.countWeightFactor) != null) return null;
+  const pack =
+    resolveStoredCatalogUnit(input.packUnit, input.catalog)?.abbreviation ??
+    (input.packUnit ?? '').trim();
+  const split =
+    resolveStoredCatalogUnit(input.yieldUnit, input.catalog)?.abbreviation ??
+    (input.yieldUnit ?? '').trim();
+  return `Enter how many ${split} are in 1 ${pack}.`;
+}
+
 export function pricingUnitsIssue(input: {
   packSize: number;
   multiplier: number;
@@ -132,6 +155,7 @@ export function pricingUnitsIssue(input: {
   yieldUnit?: string | null;
   catalog: readonly CatalogUnitRecord[];
   countWeightFactor?: number | null;
+  countWeightPrompt?: boolean;
 }): string | null {
   const factors = validateYieldInputs({
     packSize: input.packSize,
@@ -139,6 +163,8 @@ export function pricingUnitsIssue(input: {
     splitFactor: input.splitFactor,
   });
   if (factors) return factors;
+  const prompt = countWeightPromptMessage(input);
+  if (prompt) return prompt;
   if (input.catalog.length === 0) {
     const legacyIssue = validateYieldInputs({
       packSize: input.packSize,
@@ -176,6 +202,7 @@ export function pricingSaveBlockReason(input: {
   yieldUnit: string;
   catalog: readonly CatalogUnitRecord[];
   countWeightFactor?: number | null;
+  countWeightPrompt?: boolean;
 }): string | null {
   if (!input.catalogReady) return 'Loading the unit catalog…';
   if (input.loadError) return input.loadError;

@@ -4,9 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, X } from 'lucide-react';
 import { ExpirationDateField } from '@/components/features/inventory/ExpirationDateField';
 import { PricingYieldCard } from '@/components/ui/PricingYieldCard';
-import { CountWeightConversionField } from '@/components/features/inventory/CountWeightConversionField';
 import {
-  countWeightPairAllowed,
   crossTypeSellableMultiplier,
   isCountWeightPair,
   suggestedFactorFromName,
@@ -375,7 +373,7 @@ export function ItemSettingsModal({
       row.countWeightFactor != null && row.countWeightFactor > 0 ? row.countWeightFactor : null;
     if (storedCountWeightFactor != null) {
       setCountWeightFactor(formatConversionFactor(storedCountWeightFactor));
-    } else {
+    } else if (isCountWeightPair(hydratedPackUnit, hydratedYieldUnit)) {
       const suggested = suggestedFactorFromName(
         row.name,
         packVal,
@@ -383,6 +381,8 @@ export function ItemSettingsModal({
         hydratedYieldUnit
       );
       setCountWeightFactor(suggested != null ? formatConversionFactor(suggested) : '');
+    } else {
+      setCountWeightFactor('');
     }
     setYieldPct(row.yieldPct ?? 100);
     const econ = resolvePricingEconomics({
@@ -505,10 +505,11 @@ export function ItemSettingsModal({
       const stored =
         row.countWeightFactor != null && row.countWeightFactor > 0 ? row.countWeightFactor : null;
       if (stored != null) return formatConversionFactor(stored);
+      if (!isCountWeightPair(resolvedPack, resolvedYield, catalog)) return '';
       const packVal =
         row.receivePackSize > 0 ? row.receivePackSize : row.casePackSize > 0 ? row.casePackSize : 1;
       const suggested = suggestedFactorFromName(row.name, packVal, resolvedPack, resolvedYield, catalog);
-      return suggested != null ? formatConversionFactor(suggested) : current;
+      return suggested != null ? formatConversionFactor(suggested) : '';
     });
   }, [open, row, unitCatalog.ready, unitCatalog.error, unitCatalog.options]);
 
@@ -561,13 +562,9 @@ export function ItemSettingsModal({
     [unitCatalog.options]
   );
   const parsedCountWeightFactor = crossTypeSellableMultiplier(toNumber(countWeightFactor));
-  const countWeightActive = countWeightPairAllowed(
-    packUnit,
-    yieldUnit,
-    parsedCountWeightFactor,
-    pricingCatalog
-  );
-  const pricingMultiplier = countWeightActive && parsedCountWeightFactor != null ? parsedCountWeightFactor : mult;
+  const countWeightPair = isCountWeightPair(packUnit, yieldUnit, pricingCatalog);
+  const pricingMultiplier =
+    countWeightPair && parsedCountWeightFactor != null ? parsedCountWeightFactor : mult;
   const saveBlock = pricingSaveBlockReason({
     catalogReady: unitCatalog.ready,
     loadError: unitCatalog.error,
@@ -578,6 +575,7 @@ export function ItemSettingsModal({
     yieldUnit,
     catalog: pricingCatalog,
     countWeightFactor: parsedCountWeightFactor,
+    countWeightPrompt: true,
   });
   const priceNumber = toNumber(currentRetailPrice);
   const pricingEconomics = useMemo(() => {
@@ -671,19 +669,19 @@ export function ItemSettingsModal({
     const factor = conversionFactor(nextPack, nextYield);
     if (factor != null) setMultiplier(formatConversionFactor(factor));
   };
-  const prefillCountWeightFactor = (nextPack: string, nextYield: string) => {
-    if (!isCountWeightPair(nextPack, nextYield, pricingCatalog)) return;
-    setCountWeightFactor((current) => {
-      if (current.trim()) return current;
-      const suggested = suggestedFactorFromName(
-        row?.name,
-        pack,
-        nextPack,
-        nextYield,
-        pricingCatalog
-      );
-      return suggested != null ? formatConversionFactor(suggested) : current;
-    });
+  const applyCountWeightFactorForPair = (nextPack: string, nextYield: string) => {
+    if (!isCountWeightPair(nextPack, nextYield, pricingCatalog)) {
+      setCountWeightFactor('');
+      return;
+    }
+    const suggested = suggestedFactorFromName(
+      row?.name,
+      pack,
+      nextPack,
+      nextYield,
+      pricingCatalog
+    );
+    setCountWeightFactor(suggested != null ? formatConversionFactor(suggested) : '');
   };
 
   const syncCaseToUnit = (caseRaw: string, caseDisplay: string) => {
@@ -1525,20 +1523,25 @@ export function ItemSettingsModal({
               caseCost={caseCost}
               packSize={packSize}
               splitFactor={splitFactor}
-              multiplier={multiplier}
+              multiplier={
+                countWeightPair
+                  ? parsedCountWeightFactor != null
+                    ? countWeightFactor
+                    : '1'
+                  : multiplier
+              }
               packUnit={packUnit}
               yieldUnit={yieldUnit}
-              countWeightFactor={parsedCountWeightFactor}
-              afterYieldPack={
-                isCountWeightPair(packUnit, yieldUnit, pricingCatalog) ? (
-                  <CountWeightConversionField
-                    id="catalog-count-weight-factor"
-                    packUnit={packUnit}
-                    splitUnit={yieldUnit}
-                    value={countWeightFactor}
-                    onChange={setCountWeightFactor}
-                  />
-                ) : null
+              countWeightFactor={countWeightPair ? parsedCountWeightFactor : undefined}
+              conversionField={
+                countWeightPair
+                  ? {
+                      label: `1 ${packUnit} =`,
+                      suffix: yieldUnit,
+                      value: countWeightFactor,
+                      onChange: setCountWeightFactor,
+                    }
+                  : undefined
               }
               unitGroups={YIELD_UNIT_GROUPS}
               caseShelfPrice={currentCaseFloor}
@@ -1552,12 +1555,12 @@ export function ItemSettingsModal({
               onPackUnit={(unit) => {
                 setPackUnit(unit);
                 applyConvertedMultiplier(unit, yieldUnit);
-                prefillCountWeightFactor(unit, yieldUnit);
+                applyCountWeightFactorForPair(unit, yieldUnit);
               }}
               onYieldUnit={(unit) => {
                 setYieldUnit(unit);
                 applyConvertedMultiplier(packUnit, unit);
-                prefillCountWeightFactor(packUnit, unit);
+                applyCountWeightFactorForPair(packUnit, unit);
               }}
               onCaseShelfPrice={onCaseShelfPriceChange}
               onMarginMode={applyMarginMode}

@@ -135,12 +135,33 @@ export function inventoryCardMeasureUnit(
   return raw.toLowerCase() === 'units' ? 'each' : raw;
 }
 
+/** Weight, volume, and count pack units are sold from a case, not as the pack noun. */
+const INVENTORY_CARD_MEASURE_PACK_UNITS = new Set([
+  'lb',
+  'lbs',
+  'kg',
+  'g',
+  'oz',
+  'ml',
+  'l',
+  'quart',
+  'pint',
+  'each',
+  'units',
+  'pc',
+  'dozen',
+]);
+
 /** Catalog card pack count. Missing pack unit falls back to case / cases. */
 export function inventoryCardPackCountLabel(
   countLabel: string,
   count: number,
   packMeasureUnit: string | null | undefined
 ): string {
+  const raw = trimmedUnit(packMeasureUnit);
+  if (!raw || INVENTORY_CARD_MEASURE_PACK_UNITS.has(raw.toLowerCase())) {
+    return purchaseContainerCountLabel(countLabel, count, null);
+  }
   return purchaseContainerCountLabel(countLabel, count, packMeasureUnit);
 }
 
