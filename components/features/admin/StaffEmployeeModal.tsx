@@ -16,7 +16,6 @@ export type StaffEmployeeFormValues = {
   /** Dollar amount per hour as typed in the modal (parsed on save). */
   hourlyRate: string;
   currentPassword: string;
-  storeId?: string;
   extraRoles?: RoleName[];
 };
 
@@ -44,9 +43,6 @@ type StaffEmployeeModalProps = {
   setupEmailSent?: boolean | null;
   onGenerateSetupLink?: () => void;
   generatingSetupLink?: boolean;
-  stores?: { id: string; name: string }[];
-  multiStore?: boolean;
-  storeSelectAdmin?: boolean;
   extraRolesEditable?: boolean;
 };
 
@@ -74,14 +70,9 @@ export function StaffEmployeeModal({
   setupEmailSent = null,
   onGenerateSetupLink,
   generatingSetupLink = false,
-  stores = [],
-  multiStore = false,
-  storeSelectAdmin = false,
   extraRolesEditable = false,
 }: StaffEmployeeModalProps) {
   const extraRoles = values.extraRoles ?? [];
-  const holdsInventoryManager =
-    values.role === 'INVENTORY_MANAGER' || extraRoles.includes('INVENTORY_MANAGER');
   const titleId = useId();
   const [copied, setCopied] = useState(false);
   const createdWithLink = mode === 'add' && Boolean(setupUrl);
@@ -169,32 +160,6 @@ export function StaffEmployeeModal({
               <p className="mt-1.5 break-words text-sm font-semibold text-white">{department}</p>
             </div>
           </div>
-          {multiStore && storeSelectAdmin && stores.length > 0 ? (
-            <label className="block text-xs font-bold text-slate-400">
-              Store
-              <Select
-                required={values.role !== 'ADMIN' && !holdsInventoryManager}
-                disabled={fieldsReadOnly}
-                aria-label="Store"
-                value={values.storeId ?? ''}
-                onChange={(e) =>
-                  onChange({ storeId: e.target.value || undefined })
-                }
-                className="mt-1.5"
-              >
-                {values.role === 'ADMIN' ? (
-                  <option value="">All stores</option>
-                ) : holdsInventoryManager ? (
-                  <option value="">All stores</option>
-                ) : null}
-                {stores.map((store) => (
-                  <option key={store.id} value={store.id}>
-                    {store.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          ) : null}
           <div>
             <p className="text-xs font-bold text-slate-400">Role</p>
             {roleEditable ? (

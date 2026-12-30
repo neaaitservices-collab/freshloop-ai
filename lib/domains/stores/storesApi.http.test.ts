@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { GET as listStoresGet, POST as createStorePost } from '@/app/api/admin/stores/route';
@@ -22,15 +21,6 @@ function user(role: RoleName): AuthSessionUser {
     hourlyRate: null,
   };
 }
-
-test('source: AdminStoreSwitcher is admin-only; settings includes Stores section', () => {
-  const switcher = fs.readFileSync('components/features/admin/AdminStoreSwitcher.tsx', 'utf8');
-  assert.match(switcher, /activeUser\?\.role === 'ADMIN'/);
-  const settings = fs.readFileSync('app/admin/settings/page.tsx', 'utf8');
-  assert.match(settings, /sectionId="stores"/);
-  assert.match(settings, /AdminStoresPanel/);
-  assert.match(settings, /isAdmin\(user\.role\)/);
-});
 
 test('stores API: non-admin forbidden on list, create, patch, and active', async () => {
   for (const role of ROLES) {

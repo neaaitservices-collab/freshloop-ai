@@ -8,12 +8,6 @@ import { foldWasteSplitByDepartment } from '@/lib/domains/stats/adminWasteByDepa
 const read = (path: string) => readFileSync(path, 'utf8');
 
 test('source guards: admin stats minimalist sprint', () => {
-  const switcher = read('components/features/admin/AdminStoreSwitcher.tsx');
-  assert.match(switcher, /left-0/);
-  assert.match(switcher, /sm:right-0/);
-  assert.match(switcher, /min-h-11/);
-  assert.equal(/\babsolute right-0\b/.test(switcher), false);
-
   const dateFilter = read('components/features/admin/StatsDateFilter.tsx');
   assert.match(dateFilter, /'7d'/);
   assert.match(dateFilter, /'30d'/);
@@ -23,14 +17,6 @@ test('source guards: admin stats minimalist sprint', () => {
 
   const waste = read('components/features/admin/WasteSemaphoreCard.tsx');
   assert.equal(waste.includes('Lamp'), false);
-
-  const storesPanel = read('components/features/admin/AllStoresStatsPanel.tsx');
-  assert.equal(storesPanel.includes('<table'), false);
-  assert.equal(storesPanel.includes('overflow-x-auto'), false);
-  assert.equal(storesPanel.includes('min-w-[36rem]'), false);
-  assert.match(storesPanel, /\/api\/admin\/stores\/active/);
-  assert.match(storesPanel, /No activity/);
-  assert.match(storesPanel, /storesCountLabel/);
 
   const actions = read('components/features/admin/AdminStatsReportActions.tsx');
   assert.match(actions, /grid-cols-3/);

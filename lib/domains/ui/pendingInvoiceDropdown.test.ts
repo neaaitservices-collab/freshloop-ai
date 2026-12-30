@@ -54,11 +54,3 @@ test('PendingInvoiceQueue dropdown source', () => {
   assert.match(src, /Keep/);
   assert.match(src, /useState\(false\)/);
 });
-
-test('AdminStoresPanel hides transfer-out UI but keeps API field', () => {
-  const src = readFileSync('components/features/admin/AdminStoresPanel.tsx', 'utf8');
-  assert.doesNotMatch(src, /Can transfer out/);
-  const hasRetailMatches = src.match(/Has retail floor/g);
-  assert.equal(hasRetailMatches?.length, 2);
-  assert.match(src, /canTransferOut: draft\.canTransferOut/);
-});

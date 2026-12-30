@@ -1,4 +1,4 @@
-import { cache, Fragment, Suspense } from 'react';
+import { cache, Suspense } from 'react';
 import { BuyList } from '@/components/features/orders/BuyList';
 import { PurchaseOrderErrorBoundary } from '@/components/features/orders/PurchaseOrderErrorBoundary';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -6,9 +6,7 @@ import { parseOrderAlertSearch } from '@/lib/domains/orders/orderAlertLink';
 import { getBuyListLevelsRsc } from '@/lib/domains/serverDataCache';
 import { listSuppliers } from '@/lib/domains/suppliers/suppliers';
 import type { SupplierDirectoryEntry } from '@/components/features/orders/supplierMail';
-import { loadOperationalStoreSwitcherForUser } from '@/lib/domains/stores/operationalStoreSwitch';
 import { getOperationalOrderingSettings } from '@/lib/domains/orders/orderingSettings';
-import { OperationalStoreSwitcher } from '@/components/features/stores/OperationalStoreSwitcher';
 import { InternalProductionSection } from '@/components/features/orders/InternalProductionSection';
 import { getStockLevelsWithPosSales } from '@/lib/domains/inventory/stock';
 import { getOperationalStockLevelsWithPosSales } from '@/lib/domains/stores/operationalStockLevels';
@@ -82,8 +80,7 @@ export default async function OrdersPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const user = await guardFreshPage('/orders');
-  const storeSwitcher = await loadOperationalStoreSwitcherForUser(user);
+  await guardFreshPage('/orders');
   const raw = await searchParams;
   const alertFocus = parseOrderAlertSearch({
     department: oneParam(raw.department),
@@ -92,17 +89,9 @@ export default async function OrdersPage({
   });
   return (
     <PurchaseOrderErrorBoundary>
-      <Fragment key={storeSwitcher?.activeStoreId ?? 'single'}>
-        {storeSwitcher.show ? (
-          <OperationalStoreSwitcher
-            stores={storeSwitcher.stores}
-            activeStoreId={storeSwitcher.activeStoreId}
-          />
-        ) : null}
-        <Suspense fallback={<BuyList levels={null} alertFocus={alertFocus} />}>
-          <LiveOrders alertFocus={alertFocus} />
-        </Suspense>
-      </Fragment>
+      <Suspense fallback={<BuyList levels={null} alertFocus={alertFocus} />}>
+        <LiveOrders alertFocus={alertFocus} />
+      </Suspense>
     </PurchaseOrderErrorBoundary>
   );
 }

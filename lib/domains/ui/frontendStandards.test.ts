@@ -74,15 +74,6 @@ test('AdminStats KPI values use tabular-nums', () => {
   assert.match(src, /shrink-0 text-right text-xl font-black tabular-nums text-emerald-200/);
 });
 
-test('Admin store switcher gutter and touch target', () => {
-  const switcher = readFileSync('components/features/admin/AdminStoreSwitcher.tsx', 'utf8');
-  assert.match(switcher, /mr-3/);
-  assert.match(switcher, /sm:mr-6/);
-  assert.doesNotMatch(switcher, /min-h-9/);
-  const layout = readFileSync('app/admin/layout.tsx', 'utf8');
-  assert.match(layout, /flex flex-wrap items-start justify-between gap-3/);
-});
-
 test('44px touch targets in date fields and admin actions', () => {
   const invoice = readFileSync('components/features/receive/InvoiceDateField.tsx', 'utf8');
   assert.match(invoice, /h-11 w-11/);
@@ -92,8 +83,6 @@ test('44px touch targets in date fields and admin actions', () => {
   assert.doesNotMatch(expiry, /h-8 w-8/);
   const count = readFileSync('components/features/inventory/CountSessionWorkspace.tsx', 'utf8');
   assert.match(count, /min-h-11/);
-  const stores = readFileSync('components/features/admin/AdminStoresPanel.tsx', 'utf8');
-  assert.doesNotMatch(stores, /min-h-9/);
   const units = readFileSync('components/features/admin/UnitsCatalogPanel.tsx', 'utf8');
   assert.doesNotMatch(units, /min-h-9/);
   const pos = readFileSync('components/features/admin/PosConnectionModal.tsx', 'utf8');
@@ -101,10 +90,6 @@ test('44px touch targets in date fields and admin actions', () => {
 });
 
 test('accessible names on admin and production forms', () => {
-  const stores = readFileSync('components/features/admin/AdminStoresPanel.tsx', 'utf8');
-  assert.match(stores, /aria-label="Store name"/);
-  assert.match(stores, /aria-label="Slug \(optional\)"/);
-  assert.match(stores, /aria-label="Timezone"/);
   const units = readFileSync('components/features/admin/UnitsCatalogPanel.tsx', 'utf8');
   assert.match(units, /aria-label="Name"/);
   assert.match(units, /aria-label="Abbrev"/);
@@ -137,13 +122,6 @@ test('PendingInvoiceQueue PR301 accessibility cleanup', () => {
   assert.match(src, /ChevronRight/);
   assert.match(src, /ChevronDown/);
   assert.match(src, /useState\(false\)/);
-});
-
-test('AdminStoresPanel transfer-out UI unchanged', () => {
-  const src = readFileSync('components/features/admin/AdminStoresPanel.tsx', 'utf8');
-  assert.doesNotMatch(src, /Can transfer out/);
-  const hasRetailMatches = src.match(/Has retail floor/g);
-  assert.equal(hasRetailMatches?.length, 2);
 });
 
 test('frontend standards doc exists', () => {

@@ -6,7 +6,6 @@ import { UserManagementTable } from '@/components/features/admin/UserManagementT
 import { LabelSettingsEntryCard } from '@/components/features/admin/LabelSettingsEntryCard';
 import { PosConnectionEntryCard } from '@/components/features/admin/PosConnectionEntryCard';
 import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
-import { AdminStoresPanel } from '@/components/features/admin/AdminStoresPanel';
 import { OrderingSettingsPanel } from '@/components/features/admin/OrderingSettingsPanel';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
@@ -15,7 +14,7 @@ import { getPlatformSettings } from '@/lib/domains/stats/platformSettings';
 import { PageIntro } from '@/components/layout/PageIntro';
 import { PageMain } from '@/components/ui/layout';
 import { CollapsibleSection } from '@/components/ui/CollapsibleSection';
-import { isLabelPrintingEnabled, isMultiStoreFeatureEnabled } from '@/lib/config/featureFlags';
+import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
 import { isSquarePosConnected } from '@/lib/domains/pos/posEntryCardStatus';
 import { isAdmin } from '@/lib/utils/roles';
@@ -119,18 +118,6 @@ export default async function AdminStoreSettingsPage() {
       >
         <UnitsCatalogPanel />
       </CollapsibleSection>
-
-      {isAdmin(user.role) && isMultiStoreFeatureEnabled() ? (
-        <CollapsibleSection
-          title="Stores"
-          description="Pilot locations, retail floor, and transfer capability."
-          keepMounted
-          sectionId="stores"
-          className="mt-4 [&_[aria-label='Stores']]:border-0 [&_[aria-label='Stores']]:bg-transparent [&_[aria-label='Stores']]:p-0 [&_[aria-label='Stores']]:shadow-none"
-        >
-          <AdminStoresPanel />
-        </CollapsibleSection>
-      ) : null}
 
       <div id="staff" className="mt-4 scroll-mt-24">
         <CollapsibleSection
