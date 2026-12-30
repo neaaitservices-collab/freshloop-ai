@@ -12,6 +12,8 @@ test('weighed detection accepts LB, LBS, and KG in any case', () => {
   assert.equal(isWeighedUnit('lbs'), true);
   assert.equal(isWeighedUnit('Kg'), true);
   assert.equal(isWeighedUnit(' kg '), true);
+  assert.equal(isWeighedUnit('lb.'), true);
+  assert.equal(isWeighedUnit('LBS.'), true);
   assert.equal(isWeighedUnit('CASE'), false);
   assert.equal(isWeighedUnit('units'), false);
   assert.equal(isWeighedUnit(''), false);
@@ -151,6 +153,29 @@ test('exact 8% change is flagged', () => {
   assert.equal(flagged.pctChange, 8);
   assert.equal(flagged.usual, 50);
   assert.equal(flagged.invoice, 54);
+});
+
+test('exact -8% change is flagged', () => {
+  const flagged = isUnusualInvoicePrice({
+    invoiceUnitCost: 46,
+    invoiceUnit: 'CASE',
+    product: { receiveCaseCost: 50, receivePackSize: 1, packMeasureUnit: 'each' },
+  });
+  assert.ok(flagged);
+  assert.equal(flagged.pctChange, -8);
+  assert.equal(flagged.usual, 50);
+  assert.equal(flagged.invoice, 46);
+});
+
+test('legacy unitType LBS converts a weighed pack when packMeasureUnit is null', () => {
+  const pick = usualCost({
+    invoiceUnitCost: 1.4,
+    invoiceUnit: 'lb.',
+    product: { receiveCaseCost: 14, receivePackSize: 10, packMeasureUnit: null, unitType: 'LBS' },
+  });
+  assert.ok(pick);
+  assert.equal(pick.usual, 1.4);
+  assert.equal(pick.basis, 'per lb');
 });
 
 test('each/unit invoice cost is compared to case cost divided by pack size', () => {
