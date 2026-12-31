@@ -43,6 +43,7 @@ export function YieldPackInputs<U extends string>({
   showCaseFloor = true,
   unitOptions,
   ids = DEFAULT_IDS,
+  conversionField,
 }: {
   unitOptions?: UnitPickerOption[];
   packSize: string;
@@ -64,6 +65,12 @@ export function YieldPackInputs<U extends string>({
   unitFloorReadOnly?: boolean;
   showCaseFloor?: boolean;
   ids?: Partial<Record<keyof typeof DEFAULT_IDS, string>>;
+  conversionField?: {
+    label: string;
+    suffix: string;
+    value: string;
+    onChange: (value: string) => void;
+  };
 }) {
   const fieldIds = { ...DEFAULT_IDS, ...ids };
   const caseValue = caseFloorPrice ?? '';
@@ -74,7 +81,26 @@ export function YieldPackInputs<U extends string>({
   const fieldShell = 'block min-w-0 space-y-1.5';
   const intoLabel = unitGroups ? 'Split INTO' : 'Into';
   const multiplierField =
-    onMultiplier != null ? (
+    conversionField != null ? (
+      <label htmlFor={fieldIds.multiplier} className={fieldShell}>
+        <span className="block min-h-[15px] text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          {conversionField.label}
+        </span>
+        <span className="flex min-w-0 items-center gap-2">
+          <input
+            id={fieldIds.multiplier}
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="any"
+            value={conversionField.value}
+            onChange={(event) => conversionField.onChange(event.target.value)}
+            className="min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm font-bold tabular-nums text-slate-200 outline-none transition focus:border-slate-500 focus:ring-1 focus:ring-slate-600"
+          />
+          <span className="shrink-0 text-sm font-bold text-slate-200">{conversionField.suffix}</span>
+        </span>
+      </label>
+    ) : onMultiplier != null ? (
       <NumberField
         id={fieldIds.multiplier}
         label="Multiply by"
@@ -89,7 +115,7 @@ export function YieldPackInputs<U extends string>({
     return (
       <div
         className={
-          onMultiplier
+          onMultiplier || conversionField
             ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:items-end'
             : YIELD_PACK_FOUR_FIELD_GRID_CLASS
         }

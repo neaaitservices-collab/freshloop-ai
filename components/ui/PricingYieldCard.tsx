@@ -81,6 +81,13 @@ export type PricingYieldCardProps<U extends string = string> = {
   /** Item Settings only. Undefined keeps receive screens on today's path. */
   countWeightFactor?: number | null;
   afterYieldPack?: React.ReactNode;
+  /** Item Settings count/weight pair. Replaces Multiply by. Receive leaves this undefined. */
+  conversionField?: {
+    label: string;
+    suffix: string;
+    value: string;
+    onChange: (value: string) => void;
+  };
 };
 
 /** Shared yield, unit cost, case shelf, and margin controls (receive + catalog). */
@@ -152,6 +159,7 @@ export function PricingYieldCard<U extends string>({
   onYieldPctChange,
   countWeightFactor,
   afterYieldPack,
+  conversionField,
 }: PricingYieldCardProps<U>) {
   const pack = toPositiveNumber(packSize);
   const split = toPositiveNumber(splitFactor);
@@ -190,6 +198,7 @@ export function PricingYieldCard<U extends string>({
           yieldUnit,
           catalog: catalogRecords,
           ...(countWeightFactor !== undefined ? { countWeightFactor } : {}),
+          ...(conversionField ? { countWeightPrompt: true } : {}),
         });
   const measures =
     unitGroups && !yieldIssue
@@ -345,6 +354,7 @@ export function PricingYieldCard<U extends string>({
             onYieldUnit={onYieldUnit}
             showCaseFloor={false}
             unitOptions={unitOptions}
+            conversionField={conversionField}
           />
           {afterYieldPack}
         </div>
