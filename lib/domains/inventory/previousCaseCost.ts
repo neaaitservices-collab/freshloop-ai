@@ -1,8 +1,8 @@
 /**
  * FreshLoop previous case cost from vendor receipt history.
- * One batched ledger read for every product on the page.
+ * One SQL read returns the newest qualifying receipts for every product on the page.
  */
-import { InventoryLocation, Prisma, TransactionType } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/domains/inventory/ledger';
 import {
   pickPreviousCaseCost,
@@ -11,7 +11,7 @@ import {
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { catalogDisplayCaseCost } from '@/lib/domains/receiving/yieldPricing';
 import type { OperationalStoreScope } from '@/lib/domains/stores/operationalStoreScope';
-import { operationalStoreWhere } from '@/lib/domains/stores/operationalStorePredicate';
+import { operationalStoreSql } from '@/lib/domains/stores/operationalStorePredicate';
 
 const RECEIPTS_PER_PRODUCT = 10;
 
@@ -22,6 +22,11 @@ export type PreviousCaseCostReceiptRow = {
   unitCostAtTime: number | null;
   qtyChange: number | null;
   qtyCases: number | string | { toString(): string } | null;
+  snapshotPackUnit?: string | null;
+  originalUnitAbbrev?: string | null;
+  packMeasureUnit?: string | null;
+  unitType?: string | null;
+  receivePackSize?: number | null;
 };
 
 function packForPricing(row: StockLevel): number {
@@ -82,6 +87,11 @@ export function previousCaseCostsFromReceiptRows(
           unitCostAtTime: row.unitCostAtTime,
           qtyChange: row.qtyChange,
           qtyCases: qtyCasesNumber(row.qtyCases),
+          snapshotPackUnit: row.snapshotPackUnit,
+          originalUnitAbbrev: row.originalUnitAbbrev,
+          packMeasureUnit: row.packMeasureUnit,
+          unitType: row.unitType,
+          receivePackSize: row.receivePackSize,
         })
       );
     result.set(
@@ -100,32 +110,51 @@ export async function loadPreviousCaseCosts(
   if (productIds.length === 0) {
     return new Map();
   }
-  const storeFilter = operationalStoreWhere(scope?.multiStore ? scope : undefined);
-  const rows = await prisma.inventoryTransaction.findMany({
-    where: {
-      AND: [
-        {
-          productId: { in: productIds },
-          transactionType: TransactionType.Receive,
-          fromLocation: InventoryLocation.External_Vendor,
-          qtyChange: { gt: 0 },
-          unitCostAtTime: { gt: 0 },
-          qtyCases: { gt: new Prisma.Decimal(0) },
-          OR: [{ notes: null }, { NOT: { notes: { contains: 'Admin stock override' } } }],
-        },
-        ...(storeFilter ? [storeFilter] : []),
-      ],
-    },
-    orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
-    select: {
-      id: true,
-      productId: true,
-      timestamp: true,
-      unitCostAtTime: true,
-      qtyChange: true,
-      qtyCases: true,
-    },
-  });
+  const storeSql = operationalStoreSql(scope?.multiStore ? scope : undefined, 't');
+  const rows = await prisma.$queryRaw<PreviousCaseCostReceiptRow[]>`
+    SELECT
+      ranked.id,
+      ranked."productId",
+      ranked.timestamp,
+      ranked."unitCostAtTime",
+      ranked."qtyChange",
+      ranked."qtyCases",
+      ranked."snapshotPackUnit",
+      ranked."originalUnitAbbrev",
+      ranked."packMeasureUnit",
+      ranked."unitType",
+      ranked."receivePackSize"
+    FROM (
+      SELECT
+        t.id,
+        t."Product_ID" AS "productId",
+        t.timestamp,
+        t."Unit_Cost_At_Time"::float8 AS "unitCostAtTime",
+        t."Qty_Change"::float8 AS "qtyChange",
+        t.qty_cases::float8 AS "qtyCases",
+        t.snapshot_pack_unit AS "snapshotPackUnit",
+        d.original_unit_abbrev AS "originalUnitAbbrev",
+        p.pack_measure_unit AS "packMeasureUnit",
+        p."unitType"::text AS "unitType",
+        p."receivePackSize"::float8 AS "receivePackSize",
+        ROW_NUMBER() OVER (
+          PARTITION BY t."Product_ID"
+          ORDER BY t.timestamp DESC, t.id DESC
+        ) AS rn
+      FROM "Inventory_Transactions" t
+      INNER JOIN products p ON p.id = t."Product_ID"
+      LEFT JOIN receiving_deliveries d ON d.transaction_id = t.id
+      WHERE t."Product_ID" IN (${Prisma.join(productIds)})
+        AND t."Transaction_Type" = 'Receive'::"TransactionType"
+        AND t."From_Location" = 'External_Vendor'::"InventoryLocation"
+        AND t.qty_cases > 0
+        AND t."Qty_Change" > 0
+        AND t."Unit_Cost_At_Time" > 0
+        AND (t.notes IS NULL OR t.notes NOT LIKE '%Admin stock override%')
+        ${storeSql}
+    ) ranked
+    WHERE ranked.rn <= ${RECEIPTS_PER_PRODUCT}
+  `;
   return previousCaseCostsFromReceiptRows(productIds, rows, currentCaseCostById);
 }
 
