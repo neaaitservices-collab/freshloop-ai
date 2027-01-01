@@ -1,3 +1,5 @@
+import { computeMinOnHandOrder } from '@/lib/domains/orders/minOnHand';
+
 export const DEFAULT_PAR_CASES = 2;
 
 export function normalizeParCases(value: number): number {
@@ -21,6 +23,7 @@ export function stockFromPar(input: {
   casePackSize: number;
   unitCost: number;
   parCases: number;
+  minOnHandUnits?: number | null;
 }): {
   parCases: number;
   parUnits: number;
@@ -29,6 +32,20 @@ export function stockFromPar(input: {
   orderCases: number;
   orderCost: number;
 } {
+  if (
+    input.minOnHandUnits != null &&
+    Number.isFinite(input.minOnHandUnits) &&
+    input.minOnHandUnits >= 0 &&
+    input.casePackSize > 0
+  ) {
+    return computeMinOnHandOrder({
+      onHand: input.onHand,
+      minOnHandUnits: input.minOnHandUnits,
+      casePackSize: input.casePackSize,
+      unitCost: input.unitCost,
+      parCases: input.parCases,
+    });
+  }
   const casePackSize = input.casePackSize > 0 ? input.casePackSize : 1;
   const parCases = normalizeParCases(input.parCases);
   const onHand = Number(input.onHand.toFixed(2));

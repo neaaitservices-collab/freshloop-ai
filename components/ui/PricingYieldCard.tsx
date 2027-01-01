@@ -21,6 +21,7 @@ import { PricingStrategy } from '@/components/features/receive/PricingStrategy';
 import { YieldPackInputs } from '@/components/ui/YieldPackInputs';
 import { PrepTrimYieldPanel } from '@/components/ui/PrepTrimYieldPanel';
 import { CurrencyField, ReadOnlyStat } from '@/components/ui/YieldFields';
+import { PreviousCaseCost } from '@/components/features/inventory/PreviousCaseCost';
 import { cn } from '@/lib/utils/cn';
 import { formatCad } from '@/lib/utils/money';
 import { useReceivingUnitCatalog } from '@/components/hooks/useReceivingUnitPickerOptions';
@@ -37,6 +38,8 @@ export type PricingYieldCardProps<U extends string = string> = {
   itemSubtitle?: string | null;
   compactHeader?: boolean;
   caseCost: number | null;
+  /** Item Settings only. Undefined keeps receive screens on today's path. */
+  previousCaseCost?: number | null;
   /** Shown between case cost and sellable count (e.g. cases received on receive). */
   middleStats?: Array<{ label: string; value: string }>;
   packSize: string;
@@ -121,6 +124,7 @@ export function PricingYieldCard<U extends string>({
   itemSubtitle,
   compactHeader = false,
   caseCost,
+  previousCaseCost,
   middleStats = [],
   packSize,
   splitFactor,
@@ -297,7 +301,23 @@ export function PricingYieldCard<U extends string>({
               ) : (
                 <div className="space-y-1">
                   <div className="flex min-w-0 items-end justify-between gap-2">
-                    <ReadOnlyStat label="Case cost" value={formatCurrency(caseCost)} />
+                    {previousCaseCost !== undefined ? (
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Case cost
+                        </p>
+                        <div className="mt-0.5 flex min-w-0 flex-nowrap items-baseline gap-x-1">
+                          <p className="shrink-0 text-sm font-black text-slate-100">
+                            {formatCurrency(caseCost)}
+                          </p>
+                          {!caseCostEditing ? (
+                            <PreviousCaseCost current={caseCost} previous={previousCaseCost} />
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : (
+                      <ReadOnlyStat label="Case cost" value={formatCurrency(caseCost)} />
+                    )}
                     <button
                       type="button"
                       onClick={() => onCaseCostEditingChange?.(true)}

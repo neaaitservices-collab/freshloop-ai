@@ -105,6 +105,7 @@ export const inventoryLevelsPatchSchema = z
       ])
       .optional(),
     parCases: numericInput(z.number().finite().min(0).max(100_000)).optional(),
+    minOnHandUnits: z.union([z.null(), numericInput(z.number().finite().min(0).max(100_000))]).optional(),
     supplier: optionalSafeText(200),
     packSize: yieldFactorSchema('Pack size').optional(),
     splitFactor: yieldFactorSchema('Split factor').optional(),

@@ -1,5 +1,6 @@
 import type { StockLevel } from '@/lib/domains/inventory/stock';
 import { stockFromPar } from '@/lib/domains/inventory/parLevel';
+import { effectiveMinUnits } from '@/lib/domains/orders/minOnHand';
 
 export type OrderSuggestionBasis = 'par_no_history' | 'forecast';
 
@@ -126,7 +127,11 @@ export function computeOrderSuggestion(
   const hasUnparsedOpenPo = inputs.hasUnparsedOpenPo;
   const seasonal = settings.seasonalFactor && settings.seasonalFactor > 0 ? settings.seasonalFactor : 1;
 
-  const parUnits = row.parCases * casePackSize;
+  const parUnits = effectiveMinUnits({
+    minOnHandUnits: row.minOnHandUnits,
+    parCases: row.parCases,
+    casePackSize: row.casePackSize,
+  });
 
   const noHistory =
     inputs.primaryWindowUnits <= 0 && inputs.slowWindowUnits <= 0;
@@ -140,6 +145,7 @@ export function computeOrderSuggestion(
       casePackSize,
       unitCost,
       parCases: row.parCases,
+      minOnHandUnits: row.minOnHandUnits,
     });
     const parNeededUnits = Math.max(parLine.parUnits, addOnUnitsNoHistory);
     const parOrderCases =
@@ -206,7 +212,12 @@ export function computeOrderSuggestion(
   const addOnUnits = inputs.usesProductionConsume
     ? 0
     : Math.max(0, inputs.extraProductionDemandUnits ?? 0);
-  const neededUnits = demandPerDay * coverageDays + addOnUnits;
+  let neededUnits = demandPerDay * coverageDays + addOnUnits;
+  const minOnHandActive =
+    row.minOnHandUnits != null && row.minOnHandUnits > 0 && row.casePackSize > 0;
+  if (minOnHandActive && row.minOnHandUnits != null) {
+    neededUnits = Math.max(neededUnits, row.minOnHandUnits);
+  }
   let rawCases = Math.max(
     0,
     Math.ceil((neededUnits - usableTotalStock - incomingUnits) / casePackSize)
@@ -228,6 +239,17 @@ export function computeOrderSuggestion(
       rawCases = capCases;
       perishableCapped = true;
     }
+  }
+
+  if (minOnHandActive && row.minOnHandUnits != null) {
+    const minCases =
+      usableTotalStock + incomingUnits >= row.minOnHandUnits
+        ? 0
+        : Math.max(
+            1,
+            Math.ceil((row.minOnHandUnits - usableTotalStock - incomingUnits) / casePackSize)
+          );
+    if (rawCases < minCases) rawCases = minCases;
   }
 
   const suggestedCases = rawCases;

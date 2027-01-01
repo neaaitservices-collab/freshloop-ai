@@ -266,6 +266,10 @@ export interface StockLevel {
   orderCost: number;
   low: boolean;
   receiveCaseCost: number | null;
+  /** Previous vendor receipt case cost when it differs from the current CASE COST. */
+  previousCaseCost?: number | null;
+  /** Optional per-SKU minimum on hand in sellable units. Null falls back to parCases. */
+  minOnHandUnits?: number | null;
   /** Per-SKU override (2–4). Null = store default. */
   pullSensitivityDays: number | null;
   /** Lot consumption order and pull-day basis for this SKU. */
@@ -616,6 +620,7 @@ export function buildStockLevel(input: {
   storageQty?: number;
   isManufactured?: boolean;
   parCases?: number | null;
+  minOnHandUnits?: number | null;
   receiveCaseCost?: number | null;
   caseRetailPrice?: number | null;
   retailPrice?: number | null;
@@ -658,6 +663,7 @@ export function buildStockLevel(input: {
     casePackSize,
     unitCost,
     parCases: input.parCases ?? DEFAULT_PAR_CASES,
+    minOnHandUnits: input.minOnHandUnits,
   });
   const rated = isManufactured
     ? {
@@ -746,6 +752,10 @@ export function buildStockLevel(input: {
     pullSensitivityDays: parseProductPullOverride(input.pullSensitivityDays),
     rotationMode: normalizeRotationMode(input.rotationMode),
     pullDays: normalizePullSensitivityDays(input.pullDays ?? 3),
+    minOnHandUnits:
+      input.minOnHandUnits != null && Number.isFinite(input.minOnHandUnits)
+        ? input.minOnHandUnits
+        : null,
   };
   return {
     ...base,
@@ -1009,6 +1019,7 @@ interface StockLevelRow {
   standardCost: number | null;
   receiveCaseCost: number | null;
   parCases: number | null;
+  minOnHandUnits?: number | null;
   caseRetailPrice: number | null;
   retailPrice: number | null;
   regularRetailPrice: number | null;
@@ -1101,6 +1112,7 @@ function stockLevelFromRow(
       storageQty: Number(row.storageQty) || 0,
       isManufactured: row.isManufactured === true,
       parCases: resolveParCases(row.parCases, storeDefaultParCases),
+      minOnHandUnits: row.minOnHandUnits ?? null,
       receiveCaseCost: row.receiveCaseCost,
       caseRetailPrice: row.caseRetailPrice,
       retailPrice: row.retailPrice,
@@ -1160,6 +1172,49 @@ function departmentSelectSql(tableReady: boolean): Prisma.Sql {
     return Prisma.sql`p.department::text AS department, p.department_id AS "departmentId"`;
   }
   return Prisma.sql`p.department::text AS department, NULL::text AS "departmentId"`;
+}
+
+const MIN_ON_HAND_MISS_TTL_MS = 5_000;
+let minOnHandColumnCache: { at: number; ready: boolean } | null = null;
+
+function asSqlBool(value: unknown): boolean {
+  return value === true || value === 't' || value === 'true';
+}
+
+/** True once `products.min_on_hand_units` exists. Rechecks after a miss so a later migration is picked up. */
+async function minOnHandColumnReady(): Promise<boolean> {
+  const now = Date.now();
+  if (minOnHandColumnCache?.ready) return true;
+  if (
+    minOnHandColumnCache &&
+    !minOnHandColumnCache.ready &&
+    now - minOnHandColumnCache.at < MIN_ON_HAND_MISS_TTL_MS
+  ) {
+    return false;
+  }
+  try {
+    const rows = await prisma.$queryRaw<Array<{ ready: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'products'
+          AND column_name = 'min_on_hand_units'
+      ) AS ready
+    `;
+    const ready = asSqlBool(rows[0]?.ready);
+    minOnHandColumnCache = { at: now, ready };
+    return ready;
+  } catch {
+    minOnHandColumnCache = { at: now, ready: false };
+    return false;
+  }
+}
+
+function minOnHandSelectSql(columnReady: boolean): Prisma.Sql {
+  if (columnReady) {
+    return Prisma.sql`p."min_on_hand_units"::float8 AS "minOnHandUnits"`;
+  }
+  return Prisma.sql`NULL::float8 AS "minOnHandUnits"`;
 }
 
 function oldestOpenLotReceivedAtSubselect(): Prisma.Sql {
@@ -1304,6 +1359,7 @@ async function queryStockLevelRows(
 ): Promise<StockLevelRow[]> {
   const departmentState = await loadDepartmentRefState();
   const departmentColumns = departmentSelectSql(departmentState.ready);
+  const minOnHandColumn = minOnHandSelectSql(await minOnHandColumnReady());
   let rows: StockLevelRow[];
   if (productId) {
     rows = await prisma.$queryRaw<StockLevelRow[]>`
@@ -1326,6 +1382,7 @@ async function queryStockLevelRows(
         p."standardCost",
         p."receive_case_cost" AS "receiveCaseCost",
         p."parCases",
+        ${minOnHandColumn},
         p."case_retail_price" AS "caseRetailPrice",
         p."retailPrice",
         p."regularRetailPrice",
@@ -1417,6 +1474,7 @@ async function queryStockLevelRows(
       p."standardCost",
       p."receive_case_cost" AS "receiveCaseCost",
       p."parCases",
+      ${minOnHandColumn},
       p."case_retail_price" AS "caseRetailPrice",
       p."retailPrice",
       p."regularRetailPrice",
@@ -1501,6 +1559,7 @@ async function queryStockLevelRows(
 export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
   const departmentState = await loadDepartmentRefState();
   const departmentColumns = departmentSelectSql(departmentState.ready);
+  const minOnHandColumn = minOnHandSelectSql(await minOnHandColumnReady());
   const eps = SUB_INVENTORY_STOCK_EPS;
   const [rows, storeDefaults] = await Promise.all([
     prisma.$queryRaw<StockLevelRow[]>`
@@ -1525,6 +1584,7 @@ export async function loadProductionInStockLevels(): Promise<StockLevel[]> {
           p."standardCost",
           p."receive_case_cost" AS "receiveCaseCost",
           p."parCases",
+          ${minOnHandColumn},
           p."case_retail_price" AS "caseRetailPrice",
           p."retailPrice",
           p."regularRetailPrice",
@@ -2491,6 +2551,45 @@ export async function setParCases(productId: string, parCases: number): Promise<
     where: { id: productId },
     data: { parCases: nextPar },
   });
+  invalidateInventoryCaches();
+  return readStockLevel(productId);
+}
+
+export class MinOnHandMigrationRequiredError extends Error {
+  readonly statusCode = 503;
+
+  constructor() {
+    super('Minimum on hand requires the latest database migration.');
+    this.name = 'MinOnHandMigrationRequiredError';
+  }
+}
+
+function isMissingMinOnHandColumn(error: unknown): boolean {
+  if (prismaErrorCode(error) === 'P2022') return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('42703') || message.includes('min_on_hand_units');
+}
+
+export async function setMinOnHandUnits(
+  productId: string,
+  minOnHandUnits: number | null
+): Promise<StockLevel> {
+  if (minOnHandUnits !== null && (!Number.isFinite(minOnHandUnits) || minOnHandUnits < 0)) {
+    throw new Error('minOnHandUnits must be a finite number greater than or equal to 0.');
+  }
+  const next = minOnHandUnits === null ? null : Number(minOnHandUnits.toFixed(2));
+  try {
+    await prisma.product.update({
+      where: { id: productId },
+      data: { minOnHandUnits: next },
+    });
+  } catch (error) {
+    if (isMissingMinOnHandColumn(error)) {
+      throw new MinOnHandMigrationRequiredError();
+    }
+    throw error;
+  }
+  minOnHandColumnCache = { at: Date.now(), ready: true };
   invalidateInventoryCaches();
   return readStockLevel(productId);
 }

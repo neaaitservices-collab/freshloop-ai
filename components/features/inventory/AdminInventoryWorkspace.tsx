@@ -491,6 +491,7 @@ export function AdminInventoryWorkspace({
               ...(payload.clearRotationOverride ? { clearRotationOverride: true } : {}),
               ...(payload.clearShelfLifeOverride ? { clearShelfLifeOverride: true } : {}),
               parCases: payload.parCases,
+              ...(payload.minOnHandUnits !== undefined ? { minOnHandUnits: payload.minOnHandUnits } : {}),
             }),
           });
           let json: { success?: boolean; error?: string; level?: StockLevel } = {};
