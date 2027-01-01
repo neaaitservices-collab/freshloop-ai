@@ -109,10 +109,10 @@ export function ReceiveAgainstOrder({
   const [ignoreInvoiceLink, setIgnoreInvoiceLink] = useState(false);
   const [postedOrderId, setPostedOrderId] = useState<string | null>(null);
 
-  const activeInvoice = useMemo(
-    () => linked ?? invoiceFromLogs(scannedLogs, openDraftId),
-    [linked, scannedLogs, openDraftId]
-  );
+  const activeInvoice = useMemo(() => {
+    if (ignoreInvoiceLink) return linked;
+    return linked ?? invoiceFromLogs(scannedLogs, openDraftId);
+  }, [ignoreInvoiceLink, linked, scannedLogs, openDraftId]);
 
   const matchingPending = pending.filter(
     (item) => item.vendorName.trim().toLowerCase() === supplierName.trim().toLowerCase()
@@ -284,7 +284,14 @@ export function ReceiveAgainstOrder({
                   >
                     Link to order
                   </Button>
-                  <Button variant="ghost" className="py-2 text-xs" onClick={() => setIgnoreInvoiceLink(true)}>
+                  <Button
+                    variant="ghost"
+                    className="py-2 text-xs"
+                    onClick={() => {
+                      setIgnoreInvoiceLink(true);
+                      setLinked(null);
+                    }}
+                  >
                     Ignore
                   </Button>
                 </div>

@@ -2644,6 +2644,8 @@ export async function lookupOnHand(itemName: string): Promise<OnHandLookup> {
 function unitTypeFor(retailUnit: string): UnitType {
   if (retailUnit === 'lbs') return UnitType.LBS;
   if (retailUnit === 'units' || retailUnit === 'quarts') return UnitType.UNIT;
+  if (retailUnit === 'loaf') return UnitType.LOAF;
+  if (retailUnit === 'tub') return UnitType.TUB;
   return unitTypeForMeasure(retailUnit) as UnitType;
 }
 

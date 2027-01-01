@@ -411,6 +411,7 @@ export async function executeCatalogProductPairMerge(
     await tx.purchaseOrderEmail.update({
       where: { id: row.id },
       data: { productIds: deduped },
+      select: { id: true },
     });
     poUpdated += 1;
   }

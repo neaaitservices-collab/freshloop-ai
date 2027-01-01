@@ -71,6 +71,7 @@ export type ConfirmOrderDeliveryInput = {
   linkedInvoice?: LinkedInvoiceInput;
   actorId: string;
   actorIsManager?: boolean;
+  manualReviewOverride?: boolean;
   closeWithoutInvoice?: boolean;
 };
 
@@ -186,6 +187,10 @@ function retailUnitForProduct(unitType: UnitType): string {
   if (unitType === 'KG') return 'kg';
   if (unitType === 'LITER') return 'L';
   if (unitType === 'ML') return 'ml';
+  if (unitType === 'BUNCH') return 'bunch';
+  if (unitType === 'CASE') return 'case';
+  if (unitType === 'LOAF') return 'loaf';
+  if (unitType === 'TUB') return 'tub';
   return 'units';
 }
 
@@ -283,6 +288,12 @@ function asDraftPayload(value: unknown): OcrDraftPayload | null {
     lines: record.lines as OcrDraftPayload['lines'],
     scanStatus,
     scanAudited: record.scanAudited === true,
+    pageScanBlockers: Array.isArray(record.pageScanBlockers)
+      ? record.pageScanBlockers.filter((row): row is string => typeof row === 'string')
+      : undefined,
+    pageScanReviewFlags: Array.isArray(record.pageScanReviewFlags)
+      ? record.pageScanReviewFlags.filter((row): row is string => typeof row === 'string')
+      : undefined,
   };
 }
 
@@ -305,7 +316,11 @@ function linesFromDraftPayload(payload: OcrDraftPayload): InvoiceMatchLineInput[
   return lines;
 }
 
-function assertDraftGates(payload: OcrDraftPayload, actorIsManager: boolean) {
+function assertDraftGates(
+  payload: OcrDraftPayload,
+  actorIsManager: boolean,
+  manualReviewOverride: boolean
+) {
   const gate = gateStoredOcrDraft({
     expiresAt: new Date(Date.now() + 60_000),
     payload: { invoiceNumber: payload.invoiceNumber },
@@ -315,7 +330,7 @@ function assertDraftGates(payload: OcrDraftPayload, actorIsManager: boolean) {
   }
   const blockers = draftPostingBlockers(payload, {
     actorIsManager,
-    manualReviewOverride: actorIsManager,
+    manualReviewOverride: manualReviewOverride && actorIsManager,
   });
   if (blockers.length > 0) {
     throw new InventoryLedgerError(blockers[0] ?? 'This invoice cannot be posted.', 'DRAFT_BLOCKED', 409);
@@ -325,7 +340,9 @@ function assertDraftGates(payload: OcrDraftPayload, actorIsManager: boolean) {
 async function findPostedVendorInvoice(
   db: LotTx,
   supplierId: string | null,
-  invoiceNumber: string | null
+  invoiceNumber: string | null,
+  order: OrderRow,
+  scope?: OperationalStoreScope
 ): Promise<{ id: string; storeId: string | null; supplierId: string | null } | null> {
   if (!supplierId || !invoiceNumber) return null;
   const duplicate = vendorInvoiceDuplicateKey({
@@ -334,24 +351,102 @@ async function findPostedVendorInvoice(
     invoiceDate: new Date(),
   });
   if (duplicate.invoiceNumbers.length === 0) return null;
-  return db.vendorInvoice.findFirst({
+  const storeFilter = operationalStoreWhere(scope);
+  const invoice = await db.vendorInvoice.findFirst({
     where: {
       supplierId,
       invoiceNumber: { in: duplicate.invoiceNumbers },
+      ...(storeFilter ?? {}),
     },
     select: { id: true, storeId: true, supplierId: true },
   });
+  if (!invoice) return null;
+  if (!storeOwnsOrder(invoice.storeId, scope) || !sameStore(order.storeId, invoice.storeId)) {
+    throw new InventoryLedgerError('That invoice was not found.', 'INVOICE_NOT_FOUND', 404);
+  }
+  if (invoice.supplierId && order.supplierId && invoice.supplierId !== order.supplierId) {
+    throw new InventoryLedgerError(
+      'That invoice belongs to a different supplier.',
+      'SUPPLIER_MISMATCH',
+      409
+    );
+  }
+  return invoice;
+}
+
+async function assertInvoiceNotOnAnotherReceivedOrder(
+  db: LotTx,
+  order: OrderRow,
+  invoiceNumber: string | null
+) {
+  if (!order.supplierId || !invoiceNumber) return;
+  const duplicate = vendorInvoiceDuplicateKey({
+    supplierId: order.supplierId,
+    invoiceNumber,
+    invoiceDate: new Date(),
+  });
+  const numbers = duplicate.invoiceNumbers.length ? duplicate.invoiceNumbers : [invoiceNumber];
+  const other = await db.purchaseOrderEmail.findFirst({
+    where: {
+      id: { not: order.id },
+      supplierId: order.supplierId,
+      receivedAt: { not: null },
+      linkedInvoiceNumber: { in: numbers },
+    },
+    select: { id: true },
+  });
+  if (other) {
+    throw new InventoryLedgerError(
+      'That invoice is already linked to another received order.',
+      'INVOICE_LINK_CONFLICT',
+      409
+    );
+  }
+}
+
+async function resolveDraftSupplierId(db: LotTx, vendorName: string): Promise<string | null> {
+  const { matchSupplierByName } = await import('@/lib/domains/suppliers/supplierInvoiceMatch');
+  const suppliers = await db.supplier.findMany({ select: { id: true, name: true } });
+  const match = matchSupplierByName(vendorName, suppliers);
+  return match.status === 'matched' ? match.supplier.id : null;
+}
+
+async function peekStoredInvoiceNumber(
+  db: LotTx,
+  linked: LinkedInvoiceInput | undefined
+): Promise<string | null> {
+  const draftId = linked?.ocrDraftId?.trim() ?? '';
+  if (draftId) {
+    const draft = await db.invoiceOcrDraft.findUnique({
+      where: { id: draftId },
+      select: { payload: true },
+    });
+    const payload = asDraftPayload(draft?.payload);
+    return payload?.invoiceNumber.trim() || null;
+  }
+  const vendorInvoiceId = linked?.vendorInvoiceId?.trim() ?? '';
+  if (!vendorInvoiceId) return null;
+  const invoice = await db.vendorInvoice.findUnique({
+    where: { id: vendorInvoiceId },
+    select: { invoiceNumber: true },
+  });
+  return invoice?.invoiceNumber?.trim() || null;
 }
 
 async function readInvoiceLines(
   db: LotTx,
   linked: LinkedInvoiceInput | undefined,
   order: OrderRow,
-  options: { forPosting: boolean; actorIsManager: boolean; scope?: OperationalStoreScope }
+  options: {
+    forPosting: boolean;
+    actorIsManager: boolean;
+    manualReviewOverride: boolean;
+    scope?: OperationalStoreScope;
+  }
 ): Promise<ResolvedInvoice> {
   const empty: ResolvedInvoice = {
-    invoiceNumber: linked?.invoiceNumber?.trim() || null,
-    invoiceDate: linked?.invoiceDate?.trim() || null,
+    invoiceNumber: null,
+    invoiceDate: null,
     vendorInvoiceId: linked?.vendorInvoiceId?.trim() || null,
     ocrDraftId: linked?.ocrDraftId?.trim() || null,
     supplierId: order.supplierId,
@@ -376,24 +471,26 @@ async function readInvoiceLines(
     if (!payload) {
       throw new InventoryLedgerError('That invoice scan could not be read.', 'DRAFT_BLOCKED', 409);
     }
-    const payloadSupplier =
-      asRecord(draft.payload) && typeof asRecord(draft.payload)?.supplierId === 'string'
-        ? String(asRecord(draft.payload)?.supplierId).trim()
-        : '';
-    if (payloadSupplier && order.supplierId && payloadSupplier !== order.supplierId) {
+    const resolvedSupplierId = await resolveDraftSupplierId(db, payload.vendorName);
+    if (order.supplierId && resolvedSupplierId && resolvedSupplierId !== order.supplierId) {
       throw new InventoryLedgerError(
         'That invoice belongs to a different supplier.',
         'SUPPLIER_MISMATCH',
         409
       );
     }
-    assertDraftGates(payload, options.actorIsManager);
-    if (options.forPosting && draft.consumedAt) {
-      const posted = await findPostedVendorInvoice(
-        db,
-        order.supplierId,
-        payload.invoiceNumber || empty.invoiceNumber
+    if (order.supplierId && payload.vendorName.trim() && !resolvedSupplierId) {
+      throw new InventoryLedgerError(
+        'That invoice belongs to a different supplier.',
+        'SUPPLIER_MISMATCH',
+        409
       );
+    }
+    assertDraftGates(payload, options.actorIsManager, options.manualReviewOverride);
+    const storedNumber = payload.invoiceNumber.trim() || null;
+    await assertInvoiceNotOnAnotherReceivedOrder(db, order, storedNumber);
+    if (options.forPosting && draft.consumedAt) {
+      const posted = await findPostedVendorInvoice(db, order.supplierId, storedNumber, order, options.scope);
       if (!posted) {
         throw new InventoryLedgerError(
           'This invoice was already received. Stock was not posted again.',
@@ -402,17 +499,13 @@ async function readInvoiceLines(
         );
       }
     }
-    const posted = await findPostedVendorInvoice(
-      db,
-      order.supplierId,
-      payload.invoiceNumber || empty.invoiceNumber
-    );
+    const posted = await findPostedVendorInvoice(db, order.supplierId, storedNumber, order, options.scope);
     return {
-      invoiceNumber: empty.invoiceNumber || payload.invoiceNumber || null,
-      invoiceDate: empty.invoiceDate || payload.invoiceDate || null,
-      vendorInvoiceId: empty.vendorInvoiceId || posted?.id || null,
+      invoiceNumber: storedNumber,
+      invoiceDate: payload.invoiceDate.trim() || null,
+      vendorInvoiceId: posted?.id || null,
       ocrDraftId: empty.ocrDraftId,
-      supplierId: order.supplierId,
+      supplierId: resolvedSupplierId ?? order.supplierId,
       storeId: draft.storeId,
       consumedAt: draft.consumedAt,
       alreadyPosted: Boolean(draft.consumedAt || posted),
@@ -462,9 +555,10 @@ async function readInvoiceLines(
           })
         : [];
     const productIdByName = new Map(products.map((row) => [row.name.trim().toLowerCase(), row.id]));
+    await assertInvoiceNotOnAnotherReceivedOrder(db, order, invoice.invoiceNumber);
     return {
-      invoiceNumber: empty.invoiceNumber || invoice.invoiceNumber,
-      invoiceDate: empty.invoiceDate || invoice.invoiceDate.toISOString().slice(0, 10),
+      invoiceNumber: invoice.invoiceNumber,
+      invoiceDate: invoice.invoiceDate.toISOString().slice(0, 10),
       vendorInvoiceId: invoice.id,
       ocrDraftId: empty.ocrDraftId,
       supplierId: invoice.supplierId,
@@ -485,8 +579,7 @@ async function readInvoiceLines(
     };
   }
 
-  const posted = await findPostedVendorInvoice(db, order.supplierId, empty.invoiceNumber);
-  return { ...empty, vendorInvoiceId: posted?.id ?? null, alreadyPosted: Boolean(posted) };
+  return empty;
 }
 
 async function buildMatchForOrder(
@@ -769,17 +862,12 @@ export async function confirmOrderDelivery(
   try {
     const { storeScope } = await resolveOperationalWriteStoreContext();
     const scope = storeScope?.multiStore ? storeScope : undefined;
-    const actorIsManager = input.actorIsManager !== false;
+    const actorIsManager = input.actorIsManager === true;
+    const manualReviewOverride = input.manualReviewOverride === true;
     return await prisma.$transaction(async (tx) => {
-      const preview = await tx.purchaseOrderEmail.findUnique({
-        where: { id: input.purchaseOrderId },
-        select: { supplierId: true },
-      });
       await lockReceiveAgainstOrderTx(tx, {
         purchaseOrderId: input.purchaseOrderId,
         draftId: input.linkedInvoice?.ocrDraftId,
-        supplierId: preview?.supplierId,
-        invoiceNumber: input.linkedInvoice?.invoiceNumber,
       });
       const order = await tx.purchaseOrderEmail.findUnique({
         where: { id: input.purchaseOrderId },
@@ -792,16 +880,19 @@ export async function confirmOrderDelivery(
         throw new InventoryLedgerError('That purchase order was not found.', 'ORDER_NOT_FOUND', 404);
       }
 
+      const storedInvoiceNumber = await peekStoredInvoiceNumber(tx, input.linkedInvoice);
+      await lockReceiveAgainstOrderTx(tx, {
+        purchaseOrderId: order.id,
+        draftId: input.linkedInvoice?.ocrDraftId,
+        supplierId: order.supplierId,
+        invoiceNumber: storedInvoiceNumber,
+      });
+
       const invoice = await readInvoiceLines(tx, input.linkedInvoice, order, {
         forPosting: !order.receivedAt,
         actorIsManager,
+        manualReviewOverride,
         scope,
-      });
-      await lockReceiveAgainstOrderTx(tx, {
-        purchaseOrderId: order.id,
-        draftId: invoice.ocrDraftId,
-        supplierId: order.supplierId,
-        invoiceNumber: invoice.invoiceNumber,
       });
 
       const existingReceived = readQuantityMap(order.receivedQuantities);
@@ -880,16 +971,17 @@ export async function linkInvoiceToOrder(input: {
   linkedInvoice: LinkedInvoiceInput;
   actorId: string;
   actorIsManager?: boolean;
+  manualReviewOverride?: boolean;
 }): Promise<ConfirmOrderDeliveryResult> {
   try {
     const { storeScope } = await resolveOperationalWriteStoreContext();
     const scope = storeScope?.multiStore ? storeScope : undefined;
-    const actorIsManager = input.actorIsManager !== false;
+    const actorIsManager = input.actorIsManager === true;
+    const manualReviewOverride = input.manualReviewOverride === true;
     return await prisma.$transaction(async (tx) => {
       await lockReceiveAgainstOrderTx(tx, {
         purchaseOrderId: input.purchaseOrderId,
         draftId: input.linkedInvoice.ocrDraftId,
-        invoiceNumber: input.linkedInvoice.invoiceNumber,
       });
       const order = await tx.purchaseOrderEmail.findUnique({
         where: { id: input.purchaseOrderId },
@@ -901,9 +993,17 @@ export async function linkInvoiceToOrder(input: {
       if (!storeOwnsOrder(order.storeId, scope)) {
         throw new InventoryLedgerError('That purchase order was not found.', 'ORDER_NOT_FOUND', 404);
       }
+      const storedInvoiceNumber = await peekStoredInvoiceNumber(tx, input.linkedInvoice);
+      await lockReceiveAgainstOrderTx(tx, {
+        purchaseOrderId: order.id,
+        draftId: input.linkedInvoice.ocrDraftId,
+        supplierId: order.supplierId,
+        invoiceNumber: storedInvoiceNumber,
+      });
       const invoice = await readInvoiceLines(tx, input.linkedInvoice, order, {
         forPosting: false,
         actorIsManager,
+        manualReviewOverride,
         scope,
       });
       if (
@@ -958,6 +1058,7 @@ export async function requestOrderCredits(input: {
   purchaseOrderId: string;
   actorId: string;
   actorIsManager?: boolean;
+  manualReviewOverride?: boolean;
 }): Promise<{ created: number; billedNotReceived: OrderInvoiceMatch['billedNotReceived'] }> {
   try {
     const { storeId, storeScope } = await resolveOperationalWriteStoreContext();
@@ -985,7 +1086,12 @@ export async function requestOrderCredits(input: {
           invoiceDate: order.linkedInvoiceDate ?? undefined,
         },
         order,
-        { forPosting: false, actorIsManager: input.actorIsManager !== false, scope }
+        {
+          forPosting: false,
+          actorIsManager: input.actorIsManager === true,
+          manualReviewOverride: input.manualReviewOverride === true,
+          scope,
+        }
       );
       const receivedMap = readQuantityMap(order.receivedQuantities);
       const match = await buildMatchForOrder(tx, order, receivedMap, invoice.lines);

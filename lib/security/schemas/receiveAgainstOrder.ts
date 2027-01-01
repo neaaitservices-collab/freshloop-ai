@@ -39,6 +39,7 @@ export const receiveAgainstOrderConfirmSchema = z
       .max(200),
     linkedInvoice: linkedInvoiceSchema.optional(),
     closeWithoutInvoice: z.boolean().optional(),
+    manualReviewOverride: z.boolean().optional(),
   })
   .strict();
 
@@ -47,6 +48,7 @@ export const receiveAgainstOrderLinkSchema = z
     action: z.literal('link_invoice'),
     purchaseOrderId: z.string().trim().min(1).max(128),
     linkedInvoice: linkedInvoiceSchema,
+    manualReviewOverride: z.boolean().optional(),
   })
   .strict();
 
@@ -54,6 +56,7 @@ export const receiveAgainstOrderCreditSchema = z
   .object({
     action: z.literal('request_credit'),
     purchaseOrderId: z.string().trim().min(1).max(128),
+    manualReviewOverride: z.boolean().optional(),
   })
   .strict();
 
