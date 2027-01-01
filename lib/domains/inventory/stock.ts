@@ -275,6 +275,8 @@ export interface StockLevel {
   caseRetailPrice: number | null;
   retailPrice: number | null;
   regularRetailPrice: number | null;
+  /** Catalog target gross margin (0–1). Optional when a loader omits it. */
+  targetMargin?: number | null;
   isMarkdown: boolean;
   markdownPct?: number | null;
   daysRemaining: number;
@@ -1010,6 +1012,7 @@ interface StockLevelRow {
   caseRetailPrice: number | null;
   retailPrice: number | null;
   regularRetailPrice: number | null;
+  targetMargin?: number | null;
   shelfLifeDays: number | null;
   pullSensitivityDays: number | null;
   rotationMode: string | null;
@@ -1127,6 +1130,7 @@ function stockLevelFromRow(
     pullDays,
     hasStockHistory: row.hasStockHistory === true,
     lastReceiptAt: row.lastReceiptAt ? new Date(row.lastReceiptAt).toISOString() : null,
+    targetMargin: row.targetMargin ?? null,
   };
 }
 
@@ -1325,6 +1329,7 @@ async function queryStockLevelRows(
         p."case_retail_price" AS "caseRetailPrice",
         p."retailPrice",
         p."regularRetailPrice",
+        p."targetMargin"::float8 AS "targetMargin",
         p."shelfLifeDays",
         p.shelf_life_set_at AS "shelfLifeSetAt",
         p.rotation_mode_set_at AS "rotationModeSetAt",
@@ -1415,6 +1420,7 @@ async function queryStockLevelRows(
       p."case_retail_price" AS "caseRetailPrice",
       p."retailPrice",
       p."regularRetailPrice",
+      p."targetMargin"::float8 AS "targetMargin",
       p."shelfLifeDays",
       p.shelf_life_set_at AS "shelfLifeSetAt",
       p.rotation_mode_set_at AS "rotationModeSetAt",

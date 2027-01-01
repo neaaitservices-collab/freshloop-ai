@@ -21,6 +21,12 @@ import {
   catalogStockTotals,
   type CatalogStockTotals,
 } from '@/lib/domains/inventory/catalogStockTotals';
+import {
+  computeItemMargin,
+  formatMarginPct,
+  formatProfitPerUnit,
+  itemMarginAccessibleLabel,
+} from '@/lib/domains/inventory/itemMargin';
 
 const CATALOG_COLUMN_COUNT = 8;
 
@@ -109,6 +115,8 @@ function OnHandBadges({ row, hideLow = false }: { row: StockLevel; hideLow?: boo
 function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => void }) {
   const unit = inventoryCardSellableUnitLabel(row.yieldMeasureUnit, row.unitType);
   const shelf = shelfTone(row);
+  const margin = computeItemMargin(row);
+  const marginLabel = itemMarginAccessibleLabel(margin, row.targetMargin);
 
   return (
     <button
@@ -181,6 +189,23 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
             {row.shelfLifeLabel}
             {shelf.sub}
           </dd>
+        </div>
+        <div>
+          <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Margin</dt>
+          {margin.kind === 'value' ? (
+            <dd className="font-mono tabular-nums" title={marginLabel} aria-label={marginLabel}>
+              <span className={margin.belowTarget ? 'text-rose-300' : 'text-emerald-400'}>
+                {formatMarginPct(margin.marginPct)}
+              </span>
+              <span className="ml-1 text-[10px] text-slate-500">
+                {formatProfitPerUnit(margin.profitPerUnit, unit)}
+              </span>
+            </dd>
+          ) : (
+            <dd className="text-slate-500" title={marginLabel} aria-label={marginLabel}>
+              —
+            </dd>
+          )}
         </div>
       </dl>
     </button>
