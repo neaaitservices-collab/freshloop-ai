@@ -765,6 +765,8 @@ model PosConnection {
   tokenExpiresAt        DateTime?           @map("token_expires_at") @db.Timestamptz(3)
   merchantId            String?             @map("merchant_id")
   lastSyncedAt          DateTime?           @map("last_synced_at") @db.Timestamptz(3)
+  lastSyncError         String?             @map("last_sync_error")
+  lastSyncErrorAt       DateTime?           @map("last_sync_error_at") @db.Timestamptz(3)
   /// Orders closed before this instant are skipped during sales sync.
   salesSyncFrom         DateTime?           @map("sales_sync_from") @db.Timestamptz(3)
   createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)

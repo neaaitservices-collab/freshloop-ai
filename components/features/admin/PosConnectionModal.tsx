@@ -35,6 +35,13 @@ type PosStatus = {
     merchantId: string | null;
     salesSyncFrom: string | null;
     salesSyncFromLabel: string | null;
+    tokenExpiresAt?: string | null;
+    tokenExpiresLabel?: string | null;
+    tokenExpiringSoon?: boolean;
+    tokenExpired?: boolean;
+    lastSyncError?: string | null;
+    lastSyncErrorAt?: string | null;
+    lastSyncErrorLabel?: string | null;
   };
   comingSoon: readonly string[];
   unmatched: UnmatchedRow[];
@@ -314,6 +321,46 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                   <p className="mt-1 font-mono text-xs text-slate-500">
                     Last sync (Toronto): {square.lastSyncedLabel}
                   </p>
+                ) : null}
+                {square?.connected &&
+                (square.lastSyncError || square.tokenExpiringSoon || square.tokenExpired) ? (
+                  <div
+                    role="alert"
+                    className={`mt-3 rounded-xl border px-3 py-2 text-sm ${
+                      square.lastSyncError || square.tokenExpired
+                        ? 'border-rose-500/40 bg-rose-950/40 text-rose-200'
+                        : 'border-amber-500/40 bg-amber-950/40 text-amber-100'
+                    }`}
+                  >
+                    {square.lastSyncError ? (
+                      <p>
+                        Last Square sync failed: {square.lastSyncError}
+                        {square.lastSyncErrorLabel ? ` ${square.lastSyncErrorLabel} (Toronto)` : ''}
+                      </p>
+                    ) : null}
+                    {square.tokenExpired ? (
+                      <p className={square.lastSyncError ? 'mt-1' : undefined}>
+                        Square token expired on {square.tokenExpiresLabel} (Toronto). Reconnect to
+                        resume syncing.
+                      </p>
+                    ) : square.tokenExpiringSoon ? (
+                      <p className={square.lastSyncError ? 'mt-1' : undefined}>
+                        Square token expires on {square.tokenExpiresLabel} (Toronto). Reconnect
+                        before expiry to avoid sync interruption.
+                      </p>
+                    ) : null}
+                    <div className="mt-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          router.push('/api/admin/pos/square/connect');
+                        }}
+                      >
+                        Reconnect Square
+                      </Button>
+                    </div>
+                  </div>
                 ) : null}
                 {square?.connected ? (
                   <div className="mt-3 space-y-2">

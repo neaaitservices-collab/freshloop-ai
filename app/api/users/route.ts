@@ -263,7 +263,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       user: staffUser,
-      ...(setupUrl ? { setupUrl, setupEmailSent } : {}),
+      ...(setupUrl
+        ? actor.role === 'ADMIN'
+          ? { setupUrl, setupEmailSent }
+          : { setupEmailSent }
+        : {}),
     });
   } catch (error) {
     const authRes = authErrorResponse(error);

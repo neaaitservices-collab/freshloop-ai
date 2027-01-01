@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { PosConnectionStatus, PosProvider } from '@prisma/client';
 import { cronAuthorized } from '@/lib/domains/pos/cronAuth';
+import { getStoreSquareConnection } from '@/lib/domains/pos/connections';
 import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
 import { callerStoreId } from '@/lib/domains/inventory/saleStoreScope';
 
@@ -18,9 +19,7 @@ export async function GET(req: NextRequest) {
   const storeCount = await prisma.store.count();
   if (storeCount < 2) {
     const storeId = await callerStoreId(prisma);
-    const connection = await prisma.posConnection.findUnique({
-      where: { storeId_provider: { storeId, provider: PosProvider.SQUARE } },
-    });
+    const connection = await getStoreSquareConnection(storeId);
     if (
       !connection ||
       connection.status !== PosConnectionStatus.CONNECTED ||

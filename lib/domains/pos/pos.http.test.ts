@@ -7,7 +7,11 @@ import { GET as statusGet } from '@/app/api/admin/pos/status/route';
 import { PATCH as patchMatch } from '@/app/api/admin/pos/matches/route';
 import { setAdminStaffTestAuth } from '@/lib/auth/adminStaffTestAuth';
 import type { AuthSessionUser } from '@/lib/auth/staffSnapshot';
+import { prisma } from '@/lib/db/prisma';
+import { canRunDbIntegrationTests } from '@/lib/testing/databaseTestGuard';
 import { ROLES } from '@/lib/utils/roles';
+
+const hasDb = canRunDbIntegrationTests();
 
 function staff(role: AuthSessionUser['role']): AuthSessionUser {
   return {
@@ -70,5 +74,42 @@ test('POS cron rejects a missing secret', async () => {
   } finally {
     if (prev === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = prev;
+  }
+});
+
+test('POS cron single-store path uses the P2022-safe Square connection reader', () => {
+  const cronSource = readFileSync('app/api/cron/pos-sync/route.ts', 'utf8');
+  assert.match(cronSource, /getStoreSquareConnection\(storeId\)/);
+  assert.doesNotMatch(cronSource, /prisma\.posConnection\.findUnique/);
+});
+
+test('POS cron single-store path stays up when last_sync_error columns are absent', { skip: !hasDb }, async (t) => {
+  const prev = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = 'cron-test-secret';
+  t.after(async () => {
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "pos_connections" ADD COLUMN IF NOT EXISTS "last_sync_error" TEXT, ADD COLUMN IF NOT EXISTS "last_sync_error_at" TIMESTAMPTZ(3)'
+    );
+    if (prev === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prev;
+  });
+
+  await prisma.$executeRawUnsafe('ALTER TABLE "pos_connections" DROP COLUMN IF EXISTS "last_sync_error"');
+  await prisma.$executeRawUnsafe('ALTER TABLE "pos_connections" DROP COLUMN IF EXISTS "last_sync_error_at"');
+
+  try {
+    const res = await cronGet(
+      new NextRequest('http://localhost/api/cron/pos-sync', {
+        headers: { authorization: 'Bearer cron-test-secret' },
+      })
+    );
+    const body = await res.text();
+    assert.equal(body.includes('last_sync_error'), false);
+    assert.notEqual(res.status, 500);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    assert.equal(message.includes('last_sync_error'), false);
+    assert.equal(message.includes('P2022'), false);
+    throw error;
   }
 });
