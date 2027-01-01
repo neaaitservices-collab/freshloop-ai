@@ -59,6 +59,6 @@ test('catalog grid case cost multiplies pack size by the yield multiplier', () =
     packSize: pack,
     splitFactor: split,
   });
-  assert.ok(Math.abs(withMultiplier - 58.25) < 0.02);
-  assert.ok(withoutMultiplier < 1);
+  assert.ok(withMultiplier != null && Math.abs(withMultiplier - 58.25) < 0.02);
+  assert.ok(withoutMultiplier != null && withoutMultiplier < 1);
 });

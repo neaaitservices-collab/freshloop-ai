@@ -177,7 +177,8 @@ async function postLogToInventory(
   pricing: LogPricing,
   supplierId?: string,
   screenDepartment?: string,
-  resolutions?: { lines: InvoiceMatchResolutionLine[] }
+  resolutions?: { lines: InvoiceMatchResolutionLine[] },
+  packChangeChoice?: 'keep_saved' | 'update_pack'
 ) {
   const response = await fetch('/api/receiving-logs', {
     method: 'POST',
@@ -202,11 +203,15 @@ async function postLogToInventory(
       ...(screenDepartment ? { screenDepartment } : {}),
       ...invoiceScanPostFields(log),
       ...(resolutions ? { resolutions } : {}),
+      ...(packChangeChoice ? { packChangeChoice } : {}),
     }),
   });
   let json: {
     success?: boolean;
     error?: string;
+    code?: string;
+    savedPackSize?: number;
+    incomingPackSize?: number;
     stock?: {
       posted?: boolean;
       reason?: string;
@@ -229,6 +234,13 @@ async function postLogToInventory(
     reason,
     onHand: Number(stock?.onHand),
     productId: typeof stock?.productId === 'string' ? stock.productId : undefined,
+    packChangeRequired:
+      response.status === 409 && json.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED'
+        ? {
+            savedPackSize: Number(json.savedPackSize),
+            incomingPackSize: Number(json.incomingPackSize),
+          }
+        : null,
   };
 }
 
@@ -531,6 +543,10 @@ export function YieldPricingDashboard({
   const [savedPrefsHint, setSavedPrefsHint] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [packChangePrompt, setPackChangePrompt] = useState<{
+    savedPackSize: number;
+    incomingPackSize: number;
+  } | null>(null);
   const [stockOnHand, setStockOnHand] = useState<number | null>(null);
   const [stockMatched, setStockMatched] = useState(false);
   const [postedIds, setPostedIds] = useState<Set<string>>(() => new Set());
@@ -1015,7 +1031,7 @@ export function YieldPricingDashboard({
     });
   };
 
-  const handleSave = async () => {
+  const handleSave = async (packChangeChoice?: 'keep_saved' | 'update_pack') => {
     if (!selected || animatingOutIds.has(selected.id) || savingAll) return;
     if (
       invoiceLogIds.size === 0 ||
@@ -1061,14 +1077,21 @@ export function YieldPricingDashboard({
         pricing,
         supplierId,
         screenDepartment,
-        resolutions
+        resolutions,
+        packChangeChoice
       );
+      if (result.packChangeRequired) {
+        setPackChangePrompt(result.packChangeRequired);
+        setErrorMessage(null);
+        return;
+      }
       if (!result.ok) {
         setErrorMessage(
           result.reason || 'Stock was not updated, so this case stays on the receiving list.'
         );
         return;
       }
+      setPackChangePrompt(null);
 
       rememberPricing(savedName, pricing);
       if (!result.added) {
@@ -1350,6 +1373,7 @@ export function YieldPricingDashboard({
             onSelect={(id) => {
               const opened = openReceivingLine(id, listLogs, invoiceLogIds, activeSupplier);
               if (!opened || opened.id !== id) return;
+              setPackChangePrompt(null);
               setSelectedId(opened.id);
             }}
             departmentPrompt={(log) =>
@@ -1370,6 +1394,7 @@ export function YieldPricingDashboard({
                     activeSupplier
                   );
                   if (!opened || opened.id !== event.target.value) return;
+                  setPackChangePrompt(null);
                   setSelectedId(opened.id);
                 }}
               >
@@ -1398,6 +1423,7 @@ export function YieldPricingDashboard({
             savedPrefsHint={savedPrefsHint}
             onPackSize={(value) => {
               setPackSize(value);
+              setPackChangePrompt(null);
               setSavedMessage(null);
             }}
             onSplitFactor={(value) => {
@@ -1434,6 +1460,32 @@ export function YieldPricingDashboard({
               setSavedMessage(null);
             }}
           />
+
+          {packChangePrompt ? (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4" role="alert">
+              <p className="text-sm font-semibold leading-snug text-amber-50">
+                {`Invoice pack (${packChangePrompt.incomingPackSize}) differs from saved pack (${packChangePrompt.savedPackSize}). Choose how to receive:`}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  className="min-h-11"
+                  disabled={saving}
+                  onClick={() => void handleSave('keep_saved')}
+                >
+                  Keep saved pack
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="min-h-11"
+                  disabled={saving}
+                  onClick={() => void handleSave('update_pack')}
+                >
+                  Update pack
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           {lineNeedsPick(selected) ? (
             <div className="rounded-2xl border border-amber-500/40 bg-amber-950/40 p-4">

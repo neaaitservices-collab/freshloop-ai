@@ -36,7 +36,7 @@ export type PricingYieldCardProps<U extends string = string> = {
   itemName?: string;
   itemSubtitle?: string | null;
   compactHeader?: boolean;
-  caseCost: number;
+  caseCost: number | null;
   /** Shown between case cost and sellable count (e.g. cases received on receive). */
   middleStats?: Array<{ label: string; value: string }>;
   packSize: string;
@@ -176,7 +176,7 @@ export function PricingYieldCard<U extends string>({
   const countWeightStats =
     countWeightActive && countWeightFactor != null
       ? countWeightPriceStats({
-          caseCost,
+          caseCost: caseCost ?? 0,
           packSize: pack,
           splitFactor: split,
           factor: countWeightFactor,
@@ -210,7 +210,7 @@ export function PricingYieldCard<U extends string>({
             perLb: null,
           }
         : pricePerMeasure({
-            caseCost,
+            caseCost: caseCost ?? 0,
             packSize: pack,
             multiplier: multiplierValue,
             splitFactor: split,

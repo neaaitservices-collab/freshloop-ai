@@ -66,7 +66,11 @@ test('Critical #1: invoice receipt normalizes case cost to unit cost on multi-pa
   const posted = await prisma.$transaction((tx) =>
     postInvoiceReceiptBatch(
       tx,
-      [receivingLine({ itemName: `BLACK KALE ${stamp}`, supplierCode: `K${stamp.slice(-4)}` })],
+      [receivingLine({
+        itemName: `BLACK KALE ${stamp}`,
+        supplierCode: `K${stamp.slice(-4)}`,
+        packChangeChoice: 'keep_saved',
+      })],
       { staffId: 'audit-c1', supplierName: 'Produce Co', supplierId: null }
     )
   );
@@ -140,6 +144,7 @@ test('receipt and invoice batch preserve yieldMultiplier on pack updates', { ski
     caseCost: 67.5,
     packSize: 1,
     splitFactor: 1,
+    packChangeChoice: 'keep_saved',
     retailPrice: 0,
     staffId: 'audit-yield-receipt',
     department: 'PRODUCE',
@@ -159,6 +164,7 @@ test('receipt and invoice batch preserve yieldMultiplier on pack updates', { ski
           itemName: batchProduct.name,
           supplierCode: `Y${stamp.slice(-4)}`,
           productId: batchProduct.id,
+          packChangeChoice: 'keep_saved',
         }),
       ],
       { staffId: 'audit-yield-batch', supplierName: 'Produce Co', supplierId: null }

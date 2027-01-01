@@ -119,9 +119,9 @@ export function unitCostFromCaseCost(
   caseCost: number,
   packSize: number,
   splitFactor: number
-): number {
+): number | null {
   const sellable = sellableUnitsPerCase(packSize, splitFactor);
-  if (!(caseCost >= 0) || !(sellable > 0)) return 0;
+  if (!Number.isFinite(caseCost) || caseCost < 0 || !(sellable > 0)) return null;
   return Number((caseCost / sellable).toFixed(4));
 }
 
@@ -135,11 +135,11 @@ export function resolvePricingEconomics(input: {
   standardCost: number;
   packSize: number;
   splitFactor: number;
-}): { caseCost: number; unitCostPerSellable: number } {
+}): { caseCost: number; unitCostPerSellable: number } | null {
   const sellable = sellableUnitsPerCase(input.packSize, input.splitFactor);
   const sc = input.standardCost;
-  if (!(sc > 0) || !(sellable > 0)) {
-    return { caseCost: 0, unitCostPerSellable: 0 };
+  if (!Number.isFinite(sc) || !(sc > 0) || !(sellable > 0)) {
+    return null;
   }
 
   const unitIfStoredIsCaseCost = sc / sellable;
@@ -167,9 +167,16 @@ export function totalCaseCostFromYield(input: {
   unitCostPerSellable: number;
   packSize: number;
   splitFactor: number;
-}): number {
-  if (!(input.unitCostPerSellable > 0) || !(input.packSize > 0) || !(input.splitFactor > 0)) {
-    return 0;
+}): number | null {
+  if (
+    !Number.isFinite(input.unitCostPerSellable) ||
+    !Number.isFinite(input.packSize) ||
+    !Number.isFinite(input.splitFactor) ||
+    !(input.unitCostPerSellable > 0) ||
+    !(input.packSize > 0) ||
+    !(input.splitFactor > 0)
+  ) {
+    return null;
   }
   return input.unitCostPerSellable * sellableUnitsPerCase(input.packSize, input.splitFactor);
 }
@@ -179,8 +186,8 @@ export function caseCostForPricing(input: {
   standardCost: number;
   packSize: number;
   splitFactor: number;
-}): number {
-  return resolvePricingEconomics(input).caseCost;
+}): number | null {
+  return resolvePricingEconomics(input)?.caseCost ?? null;
 }
 
 /** Catalog grid / settings: stored receive case cost, else derived from unit cost + pack. */
@@ -189,7 +196,7 @@ export function catalogDisplayCaseCost(input: {
   standardCost: number;
   packSize: number;
   splitFactor: number;
-}): number {
+}): number | null {
   if (input.receiveCaseCost != null && input.receiveCaseCost > 0) {
     return Number(input.receiveCaseCost.toFixed(4));
   }
@@ -233,7 +240,8 @@ export function normalizeStoredUnitFloorPrice(input: {
     packSize: input.packSize,
     splitFactor: input.splitFactor,
   });
-  const caseAt40 = caseCost > 0 ? caseFloorForTargetMargin({ caseCost, marginMode: '40' }) : null;
+  const caseAt40 =
+    caseCost != null && caseCost > 0 ? caseFloorForTargetMargin({ caseCost, marginMode: '40' }) : null;
   if (caseAt40 !== null && Math.abs(raw - caseAt40) < 0.05) {
     return sellable > 0 ? Number((raw / sellable).toFixed(4)) : raw;
   }
@@ -284,6 +292,7 @@ export function catalogCaseFloorPrice(input: {
     packSize: pack,
     splitFactor: split,
   });
+  if (econ === null) return null;
   const unit = normalizeStoredUnitFloorPrice({
     retailPrice: input.retailPrice,
     unitCostPerSellable: econ.unitCostPerSellable,
@@ -311,6 +320,7 @@ export function inferMarginModeFromFloorPrice(input: {
     packSize: input.packSize,
     splitFactor: input.splitFactor,
   });
+  if (econ === null) return '40';
   const unitPrice =
     normalizeStoredUnitFloorPrice({
       ...input,

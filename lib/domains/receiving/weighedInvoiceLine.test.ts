@@ -75,6 +75,16 @@ test('a weighed receipt preserves an existing bag case cost and pack', () => {
   assert.equal(shouldPreserveCasePackOnWeighedReceipt('BAG', bag), false);
 });
 
+test('a weighed receipt preserves a bag pack when case cost is missing or zero', () => {
+  const bag = {
+    packMeasureUnit: 'each',
+    unitType: 'UNIT',
+    receivePackSize: 10,
+  };
+  assert.equal(shouldPreserveCasePackOnWeighedReceipt('LBS', { ...bag, receiveCaseCost: null }), true);
+  assert.equal(shouldPreserveCasePackOnWeighedReceipt('LBS', { ...bag, receiveCaseCost: 0 }), true);
+});
+
 test('legacy unitType KG is a weight pack', () => {
   assert.equal(
     productHasNonWeightPack({

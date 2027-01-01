@@ -76,6 +76,13 @@ import {
   shouldPreserveCasePackOnWeighedReceipt,
   weighedLineUnitFromPost,
 } from '@/lib/domains/receiving/weighedInvoiceLine';
+import {
+  detectPackSizeMismatch,
+  PACK_CHANGE_CONFIRMATION_REQUIRED_CODE,
+  parsePackChangeChoice,
+  unitCostRoundsToZero,
+  type PackChangeChoice,
+} from '@/lib/domains/receiving/packChangeGuard';
 import { torontoYmd } from '@/lib/domains/stats/storeTime';
 import {
   SUB_INVENTORY_STOCK_EPS,
@@ -2547,6 +2554,8 @@ export async function postReceipt(input: {
   retailUnit?: string;
   /** Printed invoice unit (LB, LBS, KG). A weighed receipt does not rewrite a bag/case pack. */
   invoiceUnit?: string;
+  /** Required when the invoice pack differs from the saved catalog pack. */
+  packChangeChoice?: PackChangeChoice;
   staffId?: string;
   targetMargin?: number;
   supplier?: string | null;
@@ -2679,15 +2688,55 @@ export async function postReceipt(input: {
         receiveCaseCost: storedPack?.receiveCaseCost,
       }
     );
+    const packMismatch = detectPackSizeMismatch({
+      productId,
+      productName: ensured.name,
+      savedReceivePackSize: storedPack?.receivePackSize,
+      savedCasePackSize: storedPack?.casePackSize,
+      savedSplitFactor: storedPack?.splitFactor,
+      savedYieldMultiplier:
+        storedPack?.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
+      incomingPackSize: input.packSize,
+      incomingSplitFactor: input.splitFactor,
+      preserveCasePack,
+      createdInThisReceipt: ensured.created,
+    });
+    const packChangeChoice = parsePackChangeChoice(input.packChangeChoice);
+    if (packMismatch && !packChangeChoice) {
+      throw new InventoryLedgerError(
+        `Invoice pack (${packMismatch.incomingPackSize}) differs from saved pack (${packMismatch.savedPackSize}). Choose Keep saved pack or Update pack.`,
+        PACK_CHANGE_CONFIRMATION_REQUIRED_CODE,
+        409,
+        packMismatch
+      );
+    }
+    const keepSavedPack = packMismatch != null && packChangeChoice === 'keep_saved';
+    if (keepSavedPack && storedPack && packMismatch) {
+      const savedSplit =
+        storedPack.splitFactor && storedPack.splitFactor > 0 ? storedPack.splitFactor : 1;
+      const savedReceive =
+        storedPack.receivePackSize != null && storedPack.receivePackSize > 0
+          ? storedPack.receivePackSize
+          : packMismatch.savedPackSize;
+      packForSave = packFieldsPreservingMultiplier({
+        packSize: savedReceive,
+        splitFactor: savedSplit,
+        storedMultiplier: storedPack.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
+      });
+      if (storedPack.casePackSize != null && storedPack.casePackSize > 0) {
+        packForSave = { ...packForSave, casePackSize: storedPack.casePackSize };
+      }
+    }
+    const skipPackWrite = preserveCasePack || keepSavedPack;
     const guarded = resolveSafeReceivingUnitCost({
       caseCost: input.caseCost,
-      packSize: input.packSize,
+      packSize: keepSavedPack && packMismatch ? packMismatch.savedPackSize : input.packSize,
       casePackSize: packForSave.casePackSize,
       existingCasePackSize: storedPack?.casePackSize,
       existingStandardCost: storedPack?.standardCost,
       existingReceiveCaseCost: storedPack?.receiveCaseCost,
     });
-    if (!preserveCasePack && guarded.normalizedFromCaseCost && storedPack) {
+    if (!preserveCasePack && !keepSavedPack && guarded.normalizedFromCaseCost && storedPack) {
       const packSizeForSave =
         storedPack.receivePackSize != null && storedPack.receivePackSize > 1
           ? storedPack.receivePackSize
@@ -2700,17 +2749,24 @@ export async function postReceipt(input: {
       });
     }
     const lineUnits = Number((input.casesReceived * packForSave.casePackSize).toFixed(4));
-    const lineUnitCost = !preserveCasePack && guarded.normalizedFromCaseCost
+    const lineUnitCost = !preserveCasePack && !keepSavedPack && guarded.normalizedFromCaseCost
       ? guarded.unitCost
       : packForSave.casePackSize > 0
         ? input.caseCost / packForSave.casePackSize
         : input.caseCost;
+    if (!preserveCasePack && unitCostRoundsToZero(input.caseCost, lineUnitCost)) {
+      throw new InventoryLedgerError(
+        'Unit cost rounds to $0.0000 — check pack size and case cost.',
+        'UNIT_COST_ROUNDS_TO_ZERO',
+        409
+      );
+    }
     committedUnits = lineUnits;
     const product = await tx.product.update({
       where: { id: productId },
       data: {
-        ...(preserveCasePack ? {} : packForSave),
-        ...(preserveCasePack ? {} : { unitType: unitTypeFor(input.retailUnit ?? 'units') }),
+        ...(skipPackWrite ? {} : packForSave),
+        ...(skipPackWrite ? {} : { unitType: unitTypeFor(input.retailUnit ?? 'units') }),
         ...(preserveCasePack
           ? {}
           : {

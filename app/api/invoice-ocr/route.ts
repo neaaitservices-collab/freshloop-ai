@@ -52,6 +52,7 @@ import {
 import { recordOcrScanAnalytics } from '@/lib/domains/suppliers/analyticsPersistence';
 import { getOperationalStoreForRequest } from '@/lib/domains/stores/operationalStoreScope';
 import { VENDOR_PRICE_ALERT_DEFAULT_PCT } from '@/lib/domains/suppliers/vendorAnalyticsTypes';
+import { parsePackChangeChoice } from '@/lib/domains/receiving/packChangeGuard';
 import { assertHotPathRateLimit } from '@/lib/security/rateLimit';
 import {
   consumeInvoiceOcrPages,
@@ -119,6 +120,32 @@ function logInvoiceOcrMs(stage: 'prep' | 'model' | 'parse' | 'save', startedAt: 
   console.info(`[invoice-ocr] ${stage} %d`, Date.now() - startedAt);
 }
 
+function packChangeChoicesFromBody(
+  rawBody: unknown
+): Map<number, 'keep_saved' | 'update_pack'> {
+  const choices = new Map<number, 'keep_saved' | 'update_pack'>();
+  if (!rawBody || typeof rawBody !== 'object') return choices;
+  const record = rawBody as Record<string, unknown>;
+  const rows = record.pack_change_choices ?? record.packChangeChoices;
+  if (!Array.isArray(rows)) return choices;
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const entry = row as { index?: unknown; pack_change_choice?: unknown; packChangeChoice?: unknown };
+    if (typeof entry.index !== 'number' || !Number.isInteger(entry.index) || entry.index < 0) continue;
+    const choice = parsePackChangeChoice(entry.pack_change_choice ?? entry.packChangeChoice);
+    if (choice) choices.set(entry.index, choice);
+  }
+  return choices;
+}
+
+function commitBodyForSchema(rawBody: unknown): unknown {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return rawBody;
+  const rest = { ...(rawBody as Record<string, unknown>) };
+  delete rest.pack_change_choices;
+  delete rest.packChangeChoices;
+  return rest;
+}
+
 function invoiceUploadPages(raw: {
   imageBase64?: unknown;
   mimeType?: unknown;
@@ -158,6 +185,7 @@ export interface InvoiceOcrLineItemWithGuardrail {
   item_name: string;
   product_id: string | null;
   matched_product_name: string | null;
+  saved_pack_size?: number | null;
   department: Department;
   quantity: number;
   unit: string;
@@ -233,6 +261,7 @@ export interface InvoiceOcrApiResponse {
       caseRetailPrice?: number | null;
       productId?: string | null;
       matchedProductName?: string | null;
+      savedPackSize?: number | null;
       supplierCode?: string | null;
       printedName?: string | null;
       matchSource?: 'code' | 'learned_name' | 'name' | null;
@@ -267,6 +296,7 @@ interface CatalogLookupEntry {
   name: string;
   department: Department;
   casePackSize: number;
+  receivePackSize: number;
   standardCostPerUnit: number;
   standardCostPerCase: number;
 }
@@ -278,6 +308,7 @@ async function loadCatalogForCostComparison(): Promise<CatalogLookupEntry[]> {
     name: p.name,
     department: p.department,
     casePackSize: p.casePackSize,
+    receivePackSize: p.receivePackSize,
     standardCostPerUnit: p.standardCostPerUnit,
     standardCostPerCase: p.standardCostPerCase,
   }));
@@ -412,6 +443,7 @@ function evaluateCostGuardrailSync(
     item_name: rawItem.name,
     product_id: matchedProduct?.id ?? null,
     matched_product_name: matchedProduct?.name ?? null,
+    saved_pack_size: matchedProduct?.receivePackSize ?? matchedProduct?.casePackSize ?? null,
     department: rawItem.department,
     quantity: rawItem.quantity,
     unit: rawItem.unit,
@@ -1017,7 +1049,8 @@ export async function POST(req: NextRequest) {
       (rawBody as { confirmCommit?: boolean }).confirmCommit === true
     ) {
       operation = 'commit';
-      const commitBody = invoiceOcrCommitBodySchema.parse(rawBody);
+      const packChangeChoices = packChangeChoicesFromBody(rawBody);
+      const commitBody = invoiceOcrCommitBodySchema.parse(commitBodyForSchema(rawBody));
       actorId = actor.id;
       if (!(canPostReceiving(actor.role) || hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']))) {
         return NextResponse.json(
@@ -1087,7 +1120,7 @@ export async function POST(req: NextRequest) {
         committed = await commitInvoiceOcrReceipts({
           staffId: actor.id,
           referenceId,
-          confirmedItems: payload.lines.map((line) => ({
+          confirmedItems: payload.lines.map((line, index) => ({
             product_id: line.product_id,
             quantity: line.quantity,
             quantity_kind: line.quantity_kind,
@@ -1108,6 +1141,9 @@ export async function POST(req: NextRequest) {
             retail_price: line.retail_price,
             pack_unit: line.pack_unit,
             shelf_life_days: line.shelf_life_days,
+            ...(packChangeChoices.get(index)
+              ? { pack_change_choice: packChangeChoices.get(index) }
+              : {}),
           })),
           invoiceMeta: {
             vendorName: payload.vendorName,
@@ -1391,6 +1427,7 @@ export async function POST(req: NextRequest) {
           totalCost: item.total_cost,
           caseRetailPrice: item.case_retail_price,
           productId: item.product_id,
+          savedPackSize: item.saved_pack_size ?? null,
           supplierCode: item.supplier_code,
           printedName: item.printed_name,
           matchSource: item.match_source,

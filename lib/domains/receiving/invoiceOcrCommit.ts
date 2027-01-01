@@ -66,6 +66,7 @@ import {
 } from '@/lib/domains/receiving/invoiceLineReview';
 import { formatCad, roundCad } from '@/lib/utils/money';
 import { enforcePriceGuardForCommitLine } from '@/lib/domains/receiving/catalogItemPricing';
+import { parsePackChangeChoice } from '@/lib/domains/receiving/packChangeGuard';
 import { createDockCreditDisposition } from '@/lib/domains/receiving/dockCreditDisposition';
 import {
   invoiceLinePostInput,
@@ -172,6 +173,8 @@ export interface OcrCommitLine {
   unlink_match?: boolean;
   /** Post a new catalog product. A remembered alias is saved after the SKU exists. */
   create_new?: boolean;
+  /** Required when the invoice pack differs from the saved catalog pack. */
+  pack_change_choice?: 'keep_saved' | 'update_pack';
 }
 
 /**
@@ -1172,6 +1175,11 @@ export async function commitInvoiceOcrReceipts(input: {
       supplierId
     );
     if (creating) post.packSize = newCatalogPack(item);
+    else if (typeof item.case_pack_size === 'number' && item.case_pack_size > 0) {
+      post.packSize = item.case_pack_size;
+    }
+    const packChangeChoice = parsePackChangeChoice(item.pack_change_choice);
+    if (packChangeChoice) post.packChangeChoice = packChangeChoice;
     const invoiceUnit = item.unit?.trim() || commitStoredLines[index]?.unit?.trim();
     if (invoiceUnit) post.originalUnitAbbrev = invoiceUnit;
     const priorCost = creating
@@ -1372,7 +1380,7 @@ export async function commitInvoiceOcrReceipts(input: {
           for (const [index, item] of confirmedItems.entries()) {
             const draftLine = storedLines[index];
             const lineFacts = draftLine?.unit_cost != null ? draftLine : item;
-            if (isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })) continue;
+            if (isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name, unit: item.unit })) continue;
             if (
               lineSkipsStockPost(lineFacts) ||
               isMarkedNotStocked(lineFacts) ||
@@ -1455,7 +1463,11 @@ export async function commitInvoiceOcrReceipts(input: {
             if (isDockCreditLine(storedLines[index])) return null;
             if (
               lineSkipsStockPost(item) ||
-              isNonStockInvoiceLine({ supplierCode: item.supplier_code, itemName: item.line_name })
+              isNonStockInvoiceLine({
+                supplierCode: item.supplier_code,
+                itemName: item.line_name,
+                unit: item.unit ?? storedLines[index]?.unit,
+              })
             ) {
               return null;
             }

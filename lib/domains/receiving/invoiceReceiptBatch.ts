@@ -55,6 +55,13 @@ import {
   shouldSkipWeighedSupplierCodeLearn,
   weighedLineUnitFromPost,
 } from '@/lib/domains/receiving/weighedInvoiceLine';
+import {
+  detectPackSizeMismatch,
+  PACK_CHANGE_CONFIRMATION_REQUIRED_CODE,
+  parsePackChangeChoice,
+  unitCostRoundsToZero,
+  type PackChangeMismatch,
+} from '@/lib/domains/receiving/packChangeGuard';
 
 export interface InvoiceReceiptSlot {
   posted: boolean;
@@ -476,6 +483,7 @@ export async function postInvoiceReceiptBatch(
     return created;
   };
 
+  const packMismatches: PackChangeMismatch[] = [];
   for (const line of work) {
     const assigned = assignment.get(line.index);
     if (!assigned?.existingId) continue;
@@ -512,7 +520,33 @@ export async function postInvoiceReceiptBatch(
         receiveCaseCost: existing.receiveCaseCost,
       }
     );
-    if (!preserveCasePack && guarded.normalizedFromCaseCost) {
+    const packMismatch = detectPackSizeMismatch({
+      productId: existing.id,
+      productName: existing.name,
+      savedReceivePackSize: existing.receivePackSize,
+      savedCasePackSize: existing.casePackSize,
+      savedSplitFactor: existing.splitFactor,
+      savedYieldMultiplier: existing.yieldMultiplier,
+      incomingPackSize: line.post.packSize,
+      incomingSplitFactor: line.post.splitFactor,
+      preserveCasePack,
+      createdInThisReceipt: false,
+    });
+    const packChangeChoice = parsePackChangeChoice(line.post.packChangeChoice);
+    if (packMismatch && !packChangeChoice) {
+      packMismatches.push(packMismatch);
+      continue;
+    }
+    if (packMismatch && packChangeChoice === 'keep_saved') {
+      line.pack = {
+        receivePackSize: existing.receivePackSize,
+        splitFactor: existing.splitFactor,
+        casePackSize: existing.casePackSize,
+      };
+      line.unitsAdded = Number((line.post.casesReceived * line.pack.casePackSize).toFixed(4));
+      line.unitCost =
+        line.pack.casePackSize > 0 ? line.post.caseCost / line.pack.casePackSize : line.post.caseCost;
+    } else if (!preserveCasePack && guarded.normalizedFromCaseCost) {
       const packSizeForSave =
         existing.receivePackSize > 1 ? existing.receivePackSize : existing.casePackSize;
       line.pack = packFieldsPreservingMultiplier({
@@ -530,6 +564,32 @@ export async function postInvoiceReceiptBatch(
           unitCost: guarded.unitCost,
           existingStandardCost: existing.standardCost,
         })
+      );
+    }
+    if (!preserveCasePack && unitCostRoundsToZero(line.post.caseCost, line.unitCost)) {
+      throw new InventoryLedgerError(
+        'Unit cost rounds to $0.0000 — check pack size and case cost.',
+        'DELIVERY_CONFLICT',
+        409,
+        { committed: false }
+      );
+    }
+  }
+  if (packMismatches.length > 0) {
+    throw new InventoryLedgerError(
+      'Invoice pack differs from the saved pack. Choose Keep saved pack or Update pack.',
+      PACK_CHANGE_CONFIRMATION_REQUIRED_CODE,
+      409,
+      { committed: false, mismatches: packMismatches, ...packMismatches[0] }
+    );
+  }
+  for (const line of work) {
+    if (unitCostRoundsToZero(line.post.caseCost, line.unitCost)) {
+      throw new InventoryLedgerError(
+        'Unit cost rounds to $0.0000 — check pack size and case cost.',
+        'DELIVERY_CONFLICT',
+        409,
+        { committed: false }
       );
     }
   }
@@ -868,18 +928,20 @@ function catalogRowsFor(
       }
     );
     if (preserveCasePack && byId.has(product.id)) continue;
+    const keepSavedPack = parsePackChangeChoice(line.post.packChangeChoice) === 'keep_saved';
+    const keepPack = preserveCasePack || keepSavedPack;
     byId.set(product.id, {
       id: product.id,
       standardCost: preserveCasePack
-        ? Number((product.standardCost ?? line.unitCost).toFixed(4))
+        ? product.standardCost
         : Number(line.unitCost.toFixed(4)),
       receiveCaseCost: preserveCasePack
-        ? Number((product.receiveCaseCost ?? line.post.caseCost).toFixed(4))
+        ? product.receiveCaseCost
         : Number(line.post.caseCost.toFixed(4)),
-      casePackSize: preserveCasePack ? product.casePackSize : line.pack.casePackSize,
-      receivePackSize: preserveCasePack ? product.receivePackSize : line.pack.receivePackSize,
-      splitFactor: preserveCasePack ? product.splitFactor : line.pack.splitFactor,
-      unitType: preserveCasePack ? product.unitType : unitTypeFor(line.post.retailUnit),
+      casePackSize: keepPack ? product.casePackSize : line.pack.casePackSize,
+      receivePackSize: keepPack ? product.receivePackSize : line.pack.receivePackSize,
+      splitFactor: keepPack ? product.splitFactor : line.pack.splitFactor,
+      unitType: keepPack ? product.unitType : unitTypeFor(line.post.retailUnit),
       supplier: label,
       targetMargin: resolveTargetMargin(line.post.marginMode, line.post.customMarginPercent ?? 0),
       retailPrice: line.post.currentRetailPrice > 0 ? line.post.currentRetailPrice : null,
@@ -892,8 +954,8 @@ function catalogRowsFor(
 
 interface ExistingCatalogUpdate {
   id: string;
-  standardCost: number;
-  receiveCaseCost: number;
+  standardCost: number | null;
+  receiveCaseCost: number | null;
   casePackSize: number;
   receivePackSize: number;
   splitFactor: number;

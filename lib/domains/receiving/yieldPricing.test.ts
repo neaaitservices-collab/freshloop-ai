@@ -4,6 +4,9 @@ import {
   caseFloorForTargetMargin,
   floorPriceForTargetMargin,
   resolvePricingEconomics,
+  caseCostForPricing,
+  totalCaseCostFromYield,
+  unitCostFromCaseCost,
   unitFloorPriceForMarginPreset,
 } from '@/lib/domains/receiving/yieldPricing';
 
@@ -13,6 +16,7 @@ test('resolvePricingEconomics: per-unit standardCost (receive path)', () => {
     packSize: 40,
     splitFactor: 1,
   });
+  assert.ok(econ !== null);
   assert.equal(econ.caseCost, 87);
   assert.ok(Math.abs(econ.unitCostPerSellable - 2.175) < 0.001);
 });
@@ -23,6 +27,7 @@ test('resolvePricingEconomics: legacy case cost stored in standardCost', () => {
     packSize: 40,
     splitFactor: 1,
   });
+  assert.ok(econ !== null);
   assert.equal(econ.caseCost, 87);
   assert.ok(Math.abs(econ.unitCostPerSellable - 2.175) < 0.001);
 });
@@ -38,6 +43,7 @@ test('floor price: case cost ÷ pack, then 40% margin (green beans)', () => {
     packSize: 40,
     splitFactor: 1,
   });
+  assert.ok(econ !== null);
   const perLb = floorPriceForTargetMargin({
     caseCost: econ.caseCost,
     packSize: 40,
@@ -50,4 +56,16 @@ test('floor price: case cost ÷ pack, then 40% margin (green beans)', () => {
   const caseFloor = caseFloorForTargetMargin({ caseCost: econ.caseCost, marginMode: '40' });
   assert.ok(caseFloor !== null);
   assert.ok(Math.abs(caseFloor - 145) < 0.5);
+});
+
+test('cost helpers return null for zero or missing factors', () => {
+  assert.equal(unitCostFromCaseCost(10, 0, 1), null);
+  assert.equal(unitCostFromCaseCost(10, 12, 0), null);
+  assert.equal(unitCostFromCaseCost(-1, 12, 1), null);
+  assert.equal(resolvePricingEconomics({ standardCost: 0, packSize: 40, splitFactor: 1 }), null);
+  assert.equal(resolvePricingEconomics({ standardCost: 2, packSize: 0, splitFactor: 1 }), null);
+  assert.equal(totalCaseCostFromYield({ unitCostPerSellable: 0, packSize: 12, splitFactor: 1 }), null);
+  assert.equal(totalCaseCostFromYield({ unitCostPerSellable: 2, packSize: 0, splitFactor: 1 }), null);
+  assert.equal(totalCaseCostFromYield({ unitCostPerSellable: 2, packSize: 12, splitFactor: 0 }), null);
+  assert.equal(caseCostForPricing({ standardCost: 0, packSize: 40, splitFactor: 1 }), null);
 });

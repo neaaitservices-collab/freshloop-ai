@@ -100,6 +100,7 @@ export interface InvoiceOcrReceiveFailure {
   status: 400 | 404 | 409;
   error: string;
   code: string;
+  details?: unknown;
 }
 
 export interface InvoiceOcrReceiveSuccess {
@@ -139,9 +140,10 @@ export function isInvoiceOcrReceiveRequest(body: unknown): boolean {
 function failure(
   status: InvoiceOcrReceiveFailure['status'],
   error: string,
-  code: string
+  code: string,
+  details?: unknown
 ): InvoiceOcrReceiveFailure {
-  return { ok: false, status, error, code };
+  return details === undefined ? { ok: false, status, error, code } : { ok: false, status, error, code, details };
 }
 
 /** Every stored line index is in postedLineIndexes. */
@@ -743,6 +745,8 @@ export async function receiveAcceptedInvoiceOcr(input: {
       ...(client.screenDepartment ? { screenDepartment: client.screenDepartment } : {}),
       externalLogId: client.externalLogId,
       ...(line.unit?.trim() ? { originalUnitAbbrev: line.unit.trim() } : {}),
+      ...(typeof body.packChangeChoice === 'string' ? { packChangeChoice: body.packChangeChoice } : {}),
+      ...(typeof body.pack_change_choice === 'string' ? { pack_change_choice: body.pack_change_choice } : {}),
     }, knownDepartmentCodes);
     if (!validated.ok) return failure(400, validated.error, 'OCR_LINE_INVALID');
     entries.push({ line: validated.input, draftLineIndex: client.index });
@@ -765,7 +769,7 @@ export async function receiveAcceptedInvoiceOcr(input: {
     if (error instanceof InventoryLedgerError && error.code === 'DEPARTMENT_REQUIRED') throw error;
     if (error instanceof InventoryLedgerError) {
       const status = error.statusCode === 404 ? 404 : error.statusCode === 409 ? 409 : 400;
-      return failure(status, error.message, error.code);
+      return failure(status, error.message, error.code, error.details);
     }
     throw error;
   }
