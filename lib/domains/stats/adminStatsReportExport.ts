@@ -99,6 +99,16 @@ function numCell(n: number | null): string | number {
   return n;
 }
 
+function csvPctCell(pct: number | null): string | number {
+  return pct != null ? numCell(Number(pct.toFixed(1))) : '';
+}
+
+const CSV_PNL_SKIP_LABELS = new Set([
+  'Gross count loss',
+  'Gross count gain',
+  'Net count loss (used in shrink)',
+]);
+
 function findStoreRow(model: StatsReportModel, label: string): StatsReportStoreRow | undefined {
   return model.storeRows.find((r) => r.label === label);
 }
@@ -440,9 +450,18 @@ export function buildStatsReportCsv(model: StatsReportModel): string {
   lines.push(crlf(['Metric', 'Amount (CAD)', '% of sales', 'Basis / note']));
   lines.push('');
   for (const row of statsReportRowsBySection(model, 'pnl')) {
-    const note = [row.basisNote, row.pilot ? 'PILOT' : null, row.memo ? 'MEMO' : null]
-      .filter(Boolean)
-      .join(' · ');
+    if (CSV_PNL_SKIP_LABELS.has(row.label)) continue;
+    const noteParts = [row.basisNote, row.pilot ? 'PILOT' : null, row.memo ? 'MEMO' : null];
+    if (row.label === 'Count variance (net)') {
+      const loss = findStoreRow(model, 'Gross count loss');
+      const gain = findStoreRow(model, 'Gross count gain');
+      if (loss?.usd != null && gain?.usd != null) {
+        noteParts.push(
+          `Count loss ${formatStatsMoney(loss.usd)} · Count gain ${formatStatsMoney(gain.usd)}`
+        );
+      }
+    }
+    const note = noteParts.filter(Boolean).join(' · ');
     lines.push(
       crlf([row.label, numCell(row.usd), row.pct != null ? numCell(Number(row.pct.toFixed(1))) : '', note])
     );
@@ -510,15 +529,15 @@ export function buildStatsReportCsv(model: StatsReportModel): string {
       crlf([
         d.label,
         numCell(d.sales.usd),
-        numCell(d.salesShare.pct),
+        csvPctCell(d.salesShare.pct),
         numCell(d.grossProfit.usd),
-        numCell(d.margin.pct),
+        csvPctCell(d.margin.pct),
         numCell(d.discard.usd),
         numCell(d.scrap.usd),
         numCell(d.knownWaste.usd),
-        numCell(d.wastePct.pct),
+        csvPctCell(d.wastePct.pct),
         numCell(d.afterWasteProfit.usd),
-        numCell(d.afterWasteMargin.pct),
+        csvPctCell(d.afterWasteMargin.pct),
       ])
     );
   }
@@ -527,15 +546,15 @@ export function buildStatsReportCsv(model: StatsReportModel): string {
     crlf([
       storeTotal.label,
       numCell(storeTotal.sales.usd),
-      numCell(storeTotal.salesShare.pct),
+      csvPctCell(storeTotal.salesShare.pct),
       numCell(storeTotal.grossProfit.usd),
-      numCell(storeTotal.margin.pct),
+      csvPctCell(storeTotal.margin.pct),
       numCell(storeTotal.discard.usd),
       numCell(storeTotal.scrap.usd),
       numCell(storeTotal.knownWaste.usd),
-      numCell(storeTotal.wastePct.pct),
+      csvPctCell(storeTotal.wastePct.pct),
       numCell(storeTotal.afterWasteProfit.usd),
-      numCell(storeTotal.afterWasteMargin.pct),
+      csvPctCell(storeTotal.afterWasteMargin.pct),
     ])
   );
   lines.push(crlf(['Note', STATS_REPORT_DEPARTMENT_NOTE]));
@@ -558,6 +577,7 @@ export function buildStatsReportMail(model: StatsReportModel): {
   const agp = model.storeRows.find((r) => r.label === 'Gross profit after shrink');
   const rescued = model.storeRows.find((r) => r.label === 'Rescued');
   const recovery = model.storeRows.find((r) => r.label === 'Recovery rate');
+  const countNet = model.storeRows.find((r) => r.label === 'Count variance (net)');
   const headerLines = [
     store,
     model.periodLabel,
@@ -565,6 +585,7 @@ export function buildStatsReportMail(model: StatsReportModel): {
     `Sales ${formatStatsMoney(netSales?.usd ?? null)}`,
     `Gross profit ${formatStatsMoney(gp?.usd ?? null)}`,
     `Product discard ${formatStatsMoney(discard?.usd ?? null)} · Scrap ${formatStatsMoney(scrap?.usd ?? null)} · Known waste ${formatStatsMoney(known?.usd ?? null)}`,
+    `Net count variance ${formatStatsMoney(countNet?.usd ?? null)}`,
     `Total shrink ${formatStatsMoney(shrink?.usd ?? null)}${shrink?.pilot ? ' (PILOT)' : ''} · ${shrink?.basisNote ?? ''}`,
     `Gross profit after shrink ${formatStatsMoney(agp?.usd ?? null)}`,
     `Rescued ${formatStatsMoney(rescued?.usd ?? null)} (memo) · Recovery ${formatStatsPct(recovery?.pct ?? null)}`,
