@@ -13,6 +13,7 @@ import {
   qtyPriceSwapGap,
 } from '@/lib/domains/receiving/invoiceOcrReadChecks';
 import { INVOICE_OCR_BOUNDS } from '@/lib/domains/receiving/invoiceOcrSafety';
+import { isNonStockChargeLine } from '@/lib/domains/receiving/nonStockChargeLine';
 
 export const INVOICE_OCR_JSON_ERROR =
   'The invoice text could not be parsed as structured JSON. Try a clearer photo of the line-item table.';
@@ -363,9 +364,18 @@ function isStruckLine(record: Record<string, unknown>): boolean {
   return flag === true || flag === 'true';
 }
 
-function isChargeLine(record: Record<string, unknown>, unit: string): boolean {
+function isChargeLine(
+  record: Record<string, unknown>,
+  unit: string,
+  line: Pick<InterpretedInvoiceLine, 'name' | 'code'>
+): boolean {
   if (record.charge === true || record.lineKind === 'charge') return true;
-  return CHARGE_UNITS.has(unit.trim().toLowerCase());
+  if (CHARGE_UNITS.has(unit.trim().toLowerCase())) return true;
+  return isNonStockChargeLine({
+    supplierCode: line.code,
+    itemName: line.name,
+    unit,
+  });
 }
 
 function classifyInvoiceLine(line: InterpretedInvoiceLine, raw: unknown): InterpretedInvoiceLine {
@@ -373,7 +383,7 @@ function classifyInvoiceLine(line: InterpretedInvoiceLine, raw: unknown): Interp
   const printedTotal = pick(record, 'totalCost', 'total_cost');
   const shippedRaw = pick(record, 'shipped', 'shippedQty', 'shipped_qty');
   const printedQty = shippedRaw !== undefined ? shippedRaw : pick(record, 'quantity');
-  if (isChargeLine(record, line.unit)) {
+  if (isChargeLine(record, line.unit, line)) {
     return {
       ...line,
       postsStock: false,

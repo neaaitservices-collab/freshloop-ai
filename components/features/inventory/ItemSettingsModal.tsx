@@ -389,7 +389,7 @@ export function ItemSettingsModal({
       standardCost: row.unitCost,
       packSize: packVal,
       splitFactor: divVal,
-    });
+    }) ?? { caseCost: 0, unitCostPerSellable: 0 };
     const caseCostBaseline = catalogDisplayCaseCost({
       receiveCaseCost: row.receiveCaseCost,
       standardCost: row.unitCost,
@@ -591,7 +591,7 @@ export function ItemSettingsModal({
       standardCost: row.unitCost,
       packSize: pack,
       splitFactor: divisor,
-    });
+    }) ?? { caseCost: 0, unitCostPerSellable: 0 };
   }, [row, pack, divisor, pricingMultiplier, anchoredCaseCost]);
   const { caseCost, unitCostPerSellable } = pricingEconomics;
   const caseCostOverridden = Math.abs(caseCost - catalogCaseCostBaseline) >= 0.005;

@@ -140,6 +140,7 @@ test('receipt and invoice batch preserve yieldMultiplier on pack updates', { ski
     caseCost: 67.5,
     packSize: 1,
     splitFactor: 1,
+    packChangeChoice: 'keep_saved',
     retailPrice: 0,
     staffId: 'audit-yield-receipt',
     department: 'PRODUCE',
@@ -159,6 +160,7 @@ test('receipt and invoice batch preserve yieldMultiplier on pack updates', { ski
           itemName: batchProduct.name,
           supplierCode: `Y${stamp.slice(-4)}`,
           productId: batchProduct.id,
+          packChangeChoice: 'keep_saved',
         }),
       ],
       { staffId: 'audit-yield-batch', supplierName: 'Produce Co', supplierId: null }

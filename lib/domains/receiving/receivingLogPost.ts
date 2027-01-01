@@ -17,7 +17,6 @@ import {
 } from '@/lib/domains/receiving/deliveryIdentity';
 import { receivingDeliveryPayloadHash } from '@/lib/domains/receiving/deliveryIdentityHash';
 import { sampleReceivingRejection } from '@/lib/domains/receiving/sampleReceivingGuard';
-import { normalizeSupplierCode } from '@/lib/domains/receiving/supplierProductMatch';
 import { getSupplierNameById } from '@/lib/domains/suppliers/suppliers';
 import { Prisma, Role } from '@prisma/client';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
@@ -43,6 +42,11 @@ import {
   type ReceivingDepartmentFieldError,
 } from '@/lib/domains/inventory/receivingDepartment';
 import { loadDepartmentWriteRefs } from '@/lib/domains/inventory/departmentWrite';
+import { isNonStockChargeLine } from '@/lib/domains/receiving/nonStockChargeLine';
+import {
+  parsePackChangeChoice,
+  type PackChangeChoice,
+} from '@/lib/domains/receiving/packChangeGuard';
 
 export const MAX_RECEIVING_BATCH_SIZE = 80;
 
@@ -77,17 +81,18 @@ export function isNonPostingReceivingLine(line: {
   return isZeroDollarReceivingLine(line);
 }
 
-const NON_STOCK_SUPPLIER_CODES = new Set(['FUEL', 'XCALL']);
-
-/** Fuel surcharges and comment rows are not stock, even when a price is printed. */
+/** Fuel surcharges, fees, and comment rows are not stock, even when a price is printed. */
 export function isNonStockInvoiceLine(line: {
   supplierCode?: string | null;
   itemName?: string | null;
+  unit?: string | null;
+  originalUnitAbbrev?: string | null;
 }): boolean {
-  const code = normalizeSupplierCode(line.supplierCode);
-  if (code && NON_STOCK_SUPPLIER_CODES.has(code)) return true;
-  const name = (line.itemName ?? '').trim().toLowerCase();
-  return name === 'fuel surcharge' || name === 'see comment line';
+  return isNonStockChargeLine({
+    supplierCode: line.supplierCode,
+    itemName: line.itemName,
+    unit: line.unit ?? line.originalUnitAbbrev,
+  });
 }
 
 /** Credits, $0 rows, negative quantities, and non-stock charges stay off the ledger. */
@@ -96,8 +101,18 @@ export function isSkippedInvoiceReceipt(line: {
   casesReceived?: unknown;
   supplierCode?: string | null;
   itemName?: string | null;
+  unit?: string | null;
+  originalUnitAbbrev?: string | null;
 }): boolean {
-  return isNonPostingReceivingLine(line) || isNonStockInvoiceLine(line);
+  return (
+    isNonPostingReceivingLine(line) ||
+    isNonStockInvoiceLine({
+      supplierCode: line.supplierCode,
+      itemName: line.itemName,
+      unit: line.unit ?? line.originalUnitAbbrev,
+      originalUnitAbbrev: line.originalUnitAbbrev,
+    })
+  );
 }
 
 function looksLikeInternalDetail(message: string): boolean {
@@ -222,6 +237,8 @@ export interface ReceivingLogPostInput {
   managerPriceOverride?: boolean;
   /** Required when managerPriceOverride is true (stored on the receipt audit trail). */
   priceOverrideAuditNote?: string;
+  /** Required when the invoice pack differs from the saved catalog pack. */
+  packChangeChoice?: PackChangeChoice;
 }
 
 export interface ReceivingLogPostResult {
@@ -419,9 +436,11 @@ export function receivingCaseCostAndRetailError(body: {
 }
 
 export function validateReceivingLogPostInput(
-  body: Omit<Partial<ReceivingLogPostInput>, 'caseCost' | 'currentRetailPrice'> & {
+  body: Omit<Partial<ReceivingLogPostInput>, 'caseCost' | 'currentRetailPrice' | 'packChangeChoice'> & {
     caseCost?: unknown;
     currentRetailPrice?: unknown;
+    packChangeChoice?: unknown;
+    pack_change_choice?: unknown;
   },
   knownDepartmentCodes?: ReadonlySet<string>
 ): {
@@ -449,6 +468,7 @@ export function validateReceivingLogPostInput(
     typeof body.originalUnitAbbrev === 'string'
       ? body.originalUnitAbbrev.trim().toLowerCase()
       : undefined;
+  const packChangeChoice = parsePackChangeChoice(body.packChangeChoice ?? body.pack_change_choice);
   const marginMode: MarginMode =
     body.marginMode === '35' || body.marginMode === '40' || body.marginMode === 'custom'
       ? body.marginMode
@@ -496,6 +516,7 @@ export function validateReceivingLogPostInput(
           ? { originalQuantity }
           : {}),
         ...(originalUnitAbbrev ? { originalUnitAbbrev } : {}),
+        ...(packChangeChoice ? { packChangeChoice } : {}),
         marginMode,
         customMarginPercent: Number(body.customMarginPercent) || 0,
         currentRetailPrice,
@@ -540,6 +561,7 @@ export function validateReceivingLogPostInput(
         ? { originalQuantity }
         : {}),
       ...(originalUnitAbbrev ? { originalUnitAbbrev } : {}),
+      ...(packChangeChoice ? { packChangeChoice } : {}),
       marginMode,
       customMarginPercent: Number(body.customMarginPercent) || 0,
       currentRetailPrice,
@@ -650,6 +672,8 @@ export async function postReceivingLogToInventory(
         retailPrice: input.currentRetailPrice,
         ...(caseRetailPrice !== undefined ? { caseRetailPrice } : {}),
         retailUnit: input.retailUnit,
+        ...(input.originalUnitAbbrev ? { invoiceUnit: input.originalUnitAbbrev } : {}),
+        ...(input.packChangeChoice ? { packChangeChoice: input.packChangeChoice } : {}),
         staffId: actorId,
         targetMargin,
         supplier: supplierName,
@@ -687,6 +711,9 @@ export async function postReceivingLogToInventory(
     };
   } catch (error) {
     if (error instanceof InventoryLedgerError && error.code === 'DEPARTMENT_REQUIRED') throw error;
+    if (error instanceof InventoryLedgerError && error.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED') {
+      throw error;
+    }
     if (error instanceof ReceivingDeliveryConflict) {
       return {
         externalLogId: input.externalLogId,

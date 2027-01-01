@@ -82,9 +82,7 @@ export function shouldPreserveCasePackOnWeighedReceipt(
   lineUnit: string | null | undefined,
   product: ProductPackFacts
 ): boolean {
-  if (!isWeighedInvoiceLine(lineUnit)) return false;
-  if (!productHasNonWeightPack(product)) return false;
-  return (product.receiveCaseCost ?? 0) > 0;
+  return isWeighedInvoiceLine(lineUnit) && productHasNonWeightPack(product);
 }
 
 /** Do not learn a weighed supplier code onto a bag/case item. */

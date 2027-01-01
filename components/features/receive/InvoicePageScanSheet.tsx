@@ -138,6 +138,7 @@ interface ReviewLine {
   departmentAssumed?: boolean;
   department?: string;
   casePackSize?: number;
+  savedPackSize?: number | null;
   requiresApproval?: boolean;
   fuzzyAmbiguous?: boolean;
   createNew?: boolean;
@@ -238,6 +239,12 @@ export function InvoicePageScanSheet({
   const [working, setWorking] = useState(false);
   const [lineEdits, setLineEdits] = useState<Record<number, InvoiceMatchChoice>>({});
   const [dockCredit, setDockCredit] = useState<Record<number, boolean>>({});
+  const [packChangeChoices, setPackChangeChoices] = useState<
+    Record<number, 'keep_saved' | 'update_pack'>
+  >({});
+  const [packChangeFlags, setPackChangeFlags] = useState<
+    Record<number, { savedPackSize: number; incomingPackSize: number }>
+  >({});
   const [lineFilter, setLineFilter] = useState<ReceiveLineFilter | null>(null);
   const [priceJumpByReviewIndex, setPriceJumpByReviewIndex] = useState<
     Record<
@@ -315,6 +322,8 @@ export function InvoicePageScanSheet({
     setCreatingSupplier(false);
     setLineEdits({});
     setDockCredit({});
+    setPackChangeChoices({});
+    setPackChangeFlags({});
     setLineFilter(null);
     setPriceJumpByReviewIndex({});
     setUnusualPriceByReviewIndex({});
@@ -859,6 +868,16 @@ export function InvoicePageScanSheet({
       );
       return;
     }
+    if (
+      view.lines.some((line, index) => {
+        if (effectiveDockCredit(line, dockCredit, index)) return false;
+        const mismatch = linePackSizeMismatch(line, lineEdits[index], packChangeFlags[index]);
+        return mismatch != null && packChangeChoices[index] == null;
+      })
+    ) {
+      setError('Choose Keep saved pack or Update pack on every line whose pack size changed.');
+      return;
+    }
     setWorking(true);
     setError(null);
     try {
@@ -903,6 +922,10 @@ export function InvoicePageScanSheet({
         confirmCommit: true,
         draftId: view.draftId,
         supplierId,
+        pack_change_choices: Object.entries(packChangeChoices).map(([index, choice]) => ({
+          index: Number(index),
+          pack_change_choice: choice,
+        })),
         ...(priceOverride
           ? { manualReviewOverride: true, priceOverrideAuditNote: priceOverride.priceOverrideAuditNote }
           : {}),
@@ -910,6 +933,15 @@ export function InvoicePageScanSheet({
       if (isDiscardedDraftResult(json.result)) {
         throw new Error(
           'This invoice was discarded from the queue. Scan it again if it still needs to be received.'
+        );
+      }
+      if (json.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED') {
+        const flags = packChangeFlagsFromResponse(json, view.lines);
+        setPackChangeFlags((current) => ({ ...current, ...flags }));
+        throw new Error(
+          typeof json.error === 'string'
+            ? json.error
+            : 'Invoice pack differs from the saved pack. Choose Keep saved pack or Update pack.'
         );
       }
       if (json.committed !== true && json.success !== true) {
@@ -1310,6 +1342,12 @@ export function InvoicePageScanSheet({
   const unusualPriceBlocked = unusualPriceUnackedCount > 0;
   const unusualPriceCheckBlocked =
     unusualPriceCheckStatus === 'pending' || unusualPriceCheckStatus === 'error';
+  const packChangeBlocked =
+    view?.lines.some((line, index) => {
+      if (effectiveDockCredit(line, dockCredit, index)) return false;
+      const mismatch = linePackSizeMismatch(line, lineEdits[index], packChangeFlags[index]);
+      return mismatch != null && packChangeChoices[index] == null;
+    }) ?? false;
   const confirmBlocked =
     clerkBlocked ||
     (showOverride && signoff && !managerApproved) ||
@@ -1318,7 +1356,8 @@ export function InvoicePageScanSheet({
     priceBlocked ||
     newItemBlocked ||
     unusualPriceBlocked ||
-    unusualPriceCheckBlocked;
+    unusualPriceCheckBlocked ||
+    packChangeBlocked;
   const reviewWarnings = (view?.reviewFlags ?? []).filter(
     (flag) => flag.trim().length > 0 && !shownBlockers.includes(flag)
   );
@@ -1896,6 +1935,44 @@ export function InvoicePageScanSheet({
                             </span>
                           ) : null}
                         </div>
+                        {(() => {
+                          const mismatch = linePackSizeMismatch(line, choice, packChangeFlags[index]);
+                          if (!mismatch) return null;
+                          return (
+                            <div className="mt-2 space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+                              <p className="text-xs text-amber-50">
+                                {`Invoice pack (${mismatch.incomingPackSize}) differs from saved pack (${mismatch.savedPackSize}). Choose how to receive:`}
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  className="min-h-11 rounded-xl border border-slate-600 bg-slate-950 px-3 text-xs font-semibold text-slate-100"
+                                  onClick={() =>
+                                    setPackChangeChoices((current) => ({ ...current, [index]: 'keep_saved' }))
+                                  }
+                                >
+                                  Keep saved pack
+                                </button>
+                                <button
+                                  type="button"
+                                  className="min-h-11 rounded-xl border border-slate-600 bg-slate-950 px-3 text-xs font-semibold text-slate-100"
+                                  onClick={() =>
+                                    setPackChangeChoices((current) => ({ ...current, [index]: 'update_pack' }))
+                                  }
+                                >
+                                  Update pack
+                                </button>
+                              </div>
+                              {packChangeChoices[index] ? (
+                                <p className="text-xs text-emerald-200">
+                                  {packChangeChoices[index] === 'keep_saved'
+                                    ? 'Keeping the saved pack.'
+                                    : 'Updating the catalog pack.'}
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })()}
                         {lineUnusual ? (
                           <div className="mt-2 space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
                             <p className="text-xs text-amber-50">
@@ -2725,11 +2802,56 @@ function invoiceTotal(view: ScanView): number | undefined {
   });
 }
 
+function linePackSizeMismatch(
+  line: ReviewLine,
+  choice: InvoiceMatchChoice | undefined,
+  flagged?: { savedPackSize: number; incomingPackSize: number }
+): { savedPackSize: number; incomingPackSize: number } | null {
+  if (choice?.createNew === true || line.createNew === true) return null;
+  const productId = choice?.productPicked ? choice.productId : line.productId;
+  if (!productId) return flagged ?? null;
+  const unit = (choice?.lineQuantityUnit ?? line.unit).trim().toLowerCase();
+  if (unit === 'lb' || unit === 'lbs' || unit === 'kg') return null;
+  if (flagged) return flagged;
+  const incoming = line.casePackSize;
+  const saved = line.savedPackSize;
+  if (typeof incoming !== 'number' || !(incoming > 0)) return null;
+  if (typeof saved !== 'number' || !(saved > 0)) return null;
+  if (Math.abs(incoming - saved) <= 0.0001) return null;
+  return { savedPackSize: saved, incomingPackSize: incoming };
+}
+
+function packChangeFlagsFromResponse(
+  json: Record<string, unknown>,
+  lines: ReviewLine[]
+): Record<number, { savedPackSize: number; incomingPackSize: number }> {
+  const flags: Record<number, { savedPackSize: number; incomingPackSize: number }> = {};
+  const mismatches = Array.isArray(json.mismatches) ? json.mismatches : [json];
+  for (const row of mismatches) {
+    if (!row || typeof row !== 'object') continue;
+    const entry = row as {
+      productId?: unknown;
+      savedPackSize?: unknown;
+      incomingPackSize?: unknown;
+    };
+    const savedPackSize = Number(entry.savedPackSize);
+    const incomingPackSize = Number(entry.incomingPackSize);
+    if (!(savedPackSize > 0) || !(incomingPackSize > 0)) continue;
+    const productId = typeof entry.productId === 'string' ? entry.productId : '';
+    lines.forEach((line, index) => {
+      if (productId && line.productId !== productId) return;
+      if (!productId && flags[index]) return;
+      flags[index] = { savedPackSize, incomingPackSize };
+    });
+  }
+  return flags;
+}
+
 function asLines(value: unknown): ReviewLine[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     if (!item || typeof item !== 'object') return [];
-    const line = item as InvoiceLineItemExtract & { printedTotal?: unknown };
+    const line = item as InvoiceLineItemExtract & { printedTotal?: unknown; savedPackSize?: unknown };
     const name = typeof line.name === 'string' ? line.name : '';
     if (!name) return [];
     return [
@@ -2756,6 +2878,9 @@ function asLines(value: unknown): ReviewLine[] {
         departmentAssumed: flag(line.departmentAssumed),
         department: typeof line.department === 'string' ? line.department : undefined,
         casePackSize: typeof line.casePackSize === 'number' ? line.casePackSize : undefined,
+        savedPackSize: typeof (line as { savedPackSize?: unknown }).savedPackSize === 'number'
+          ? ((line as { savedPackSize?: number }).savedPackSize ?? null)
+          : null,
         requiresApproval: flag(line.requires_approval),
         fuzzyAmbiguous: flag(line.fuzzyAmbiguous),
         createNew: flag(line.createNew),
