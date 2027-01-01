@@ -1287,7 +1287,9 @@ export function ItemSettingsModal({
                         clearShelfLifeOverride:
                           shelfFollowsDepartment && rotationMode === 'FRESHNESS_WINDOW',
                         parCases,
-                        minOnHandUnits: parsedMinOnHand.value,
+                        ...((parsedMinOnHand.value ?? null) !== (row.minOnHandUnits ?? null)
+                          ? { minOnHandUnits: parsedMinOnHand.value }
+                          : {}),
                       }),
                       fetch('/api/inventory/levels', {
                         method: 'PATCH',
