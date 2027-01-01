@@ -4,6 +4,7 @@ import {
   caseFloorForTargetMargin,
   floorPriceForTargetMargin,
   resolvePricingEconomics,
+  caseCostForPricing,
   totalCaseCostFromYield,
   unitCostFromCaseCost,
   unitFloorPriceForMarginPreset,
@@ -66,4 +67,5 @@ test('cost helpers return null for zero or missing factors', () => {
   assert.equal(totalCaseCostFromYield({ unitCostPerSellable: 0, packSize: 12, splitFactor: 1 }), null);
   assert.equal(totalCaseCostFromYield({ unitCostPerSellable: 2, packSize: 0, splitFactor: 1 }), null);
   assert.equal(totalCaseCostFromYield({ unitCostPerSellable: 2, packSize: 12, splitFactor: 0 }), null);
+  assert.equal(caseCostForPricing({ standardCost: 0, packSize: 40, splitFactor: 1 }), null);
 });

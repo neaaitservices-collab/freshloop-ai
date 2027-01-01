@@ -7,6 +7,7 @@ export interface CatalogProductRow {
   barcode: string | null;
   department: Department;
   casePackSize: number;
+  receivePackSize: number;
   standardCostPerUnit: number;
   standardCostPerCase: number;
 }
@@ -39,6 +40,7 @@ export async function loadProductCatalog(): Promise<CatalogProductRow[]> {
   });
   return dbProducts.map((p) => {
     const pack = p.casePackSize && p.casePackSize > 0 ? p.casePackSize : 1;
+    const receivePack = p.receivePackSize && p.receivePackSize > 0 ? p.receivePackSize : pack;
     const unitStd = p.standardCost ?? 0;
     return {
       id: p.id,
@@ -46,6 +48,7 @@ export async function loadProductCatalog(): Promise<CatalogProductRow[]> {
       barcode: p.barcode,
       department: p.department,
       casePackSize: pack,
+      receivePackSize: receivePack,
       standardCostPerUnit: unitStd,
       standardCostPerCase: Number((unitStd * pack).toFixed(2)),
     };

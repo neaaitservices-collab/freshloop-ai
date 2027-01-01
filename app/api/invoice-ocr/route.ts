@@ -296,6 +296,7 @@ interface CatalogLookupEntry {
   name: string;
   department: Department;
   casePackSize: number;
+  receivePackSize: number;
   standardCostPerUnit: number;
   standardCostPerCase: number;
 }
@@ -307,6 +308,7 @@ async function loadCatalogForCostComparison(): Promise<CatalogLookupEntry[]> {
     name: p.name,
     department: p.department,
     casePackSize: p.casePackSize,
+    receivePackSize: p.receivePackSize,
     standardCostPerUnit: p.standardCostPerUnit,
     standardCostPerCase: p.standardCostPerCase,
   }));
@@ -441,7 +443,7 @@ function evaluateCostGuardrailSync(
     item_name: rawItem.name,
     product_id: matchedProduct?.id ?? null,
     matched_product_name: matchedProduct?.name ?? null,
-    saved_pack_size: matchedProduct?.casePackSize ?? null,
+    saved_pack_size: matchedProduct?.receivePackSize ?? matchedProduct?.casePackSize ?? null,
     department: rawItem.department,
     quantity: rawItem.quantity,
     unit: rawItem.unit,

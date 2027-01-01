@@ -2693,9 +2693,13 @@ export async function postReceipt(input: {
       productName: ensured.name,
       savedReceivePackSize: storedPack?.receivePackSize,
       savedCasePackSize: storedPack?.casePackSize,
+      savedSplitFactor: storedPack?.splitFactor,
+      savedYieldMultiplier:
+        storedPack?.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
       incomingPackSize: input.packSize,
+      incomingSplitFactor: input.splitFactor,
       preserveCasePack,
-      catalogCreateNew: input.catalogCreateNew === true || ensured.created,
+      createdInThisReceipt: ensured.created,
     });
     const packChangeChoice = parsePackChangeChoice(input.packChangeChoice);
     if (packMismatch && !packChangeChoice) {
@@ -2710,11 +2714,18 @@ export async function postReceipt(input: {
     if (keepSavedPack && storedPack && packMismatch) {
       const savedSplit =
         storedPack.splitFactor && storedPack.splitFactor > 0 ? storedPack.splitFactor : 1;
+      const savedReceive =
+        storedPack.receivePackSize != null && storedPack.receivePackSize > 0
+          ? storedPack.receivePackSize
+          : packMismatch.savedPackSize;
       packForSave = packFieldsPreservingMultiplier({
-        packSize: packMismatch.savedPackSize,
+        packSize: savedReceive,
         splitFactor: savedSplit,
         storedMultiplier: storedPack.yieldMultiplier == null ? null : Number(storedPack.yieldMultiplier),
       });
+      if (storedPack.casePackSize != null && storedPack.casePackSize > 0) {
+        packForSave = { ...packForSave, casePackSize: storedPack.casePackSize };
+      }
     }
     const skipPackWrite = preserveCasePack || keepSavedPack;
     const guarded = resolveSafeReceivingUnitCost({
@@ -2882,9 +2893,6 @@ export async function postReceipt(input: {
         onHand: productId ? await retailShelfSellableOnHand(productId) : 0,
         transactionId: existing.transactionId ?? '',
       };
-    }
-    if (error instanceof InventoryLedgerError && error.code === 'UNIT_COST_ROUNDS_TO_ZERO') {
-      return { posted: false, reason: error.message };
     }
     throw error;
   }

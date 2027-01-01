@@ -61,6 +61,10 @@ export const RECEIVING_VALIDATION_REASON = 'A receiving field failed validation.
 /** A read $0 line stays on the invoice for review and never becomes a stock receipt. */
 export const ZERO_DOLLAR_REVIEW_REASON =
   'This $0 line is for review only and was not posted to stock.';
+export const NON_STOCK_CHARGE_REASON =
+  'This fee or charge line is not stock and was not posted.';
+export const UNIT_COST_ROUNDS_TO_ZERO_REASON =
+  'Unit cost rounds to $0.0000 — check pack size and case cost.';
 
 /**
  * A read cost of $0 or a credit (cost below zero). A blank cost stays a validation error.
@@ -619,6 +623,13 @@ export async function postReceivingLogToInventory(
       stock: { posted: false, reason: ZERO_DOLLAR_REVIEW_REASON },
     };
   }
+  if (isNonStockInvoiceLine(input)) {
+    return {
+      externalLogId: input.externalLogId,
+      itemName: input.itemName,
+      stock: { posted: false, reason: NON_STOCK_CHARGE_REASON },
+    };
+  }
   if (!departmentChecked) {
     await assertReceivingDepartmentsChosen([input], supplierName);
   }
@@ -712,6 +723,9 @@ export async function postReceivingLogToInventory(
   } catch (error) {
     if (error instanceof InventoryLedgerError && error.code === 'DEPARTMENT_REQUIRED') throw error;
     if (error instanceof InventoryLedgerError && error.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED') {
+      throw error;
+    }
+    if (error instanceof InventoryLedgerError && error.code === 'UNIT_COST_ROUNDS_TO_ZERO') {
       throw error;
     }
     if (error instanceof ReceivingDeliveryConflict) {

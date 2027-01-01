@@ -131,7 +131,10 @@ export async function POST(req: NextRequest) {
       { status }
     );
   } catch (error) {
-    if (error instanceof InventoryLedgerError && error.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED') {
+    if (
+      error instanceof InventoryLedgerError &&
+      (error.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED' || error.code === 'UNIT_COST_ROUNDS_TO_ZERO')
+    ) {
       const details =
         error.details && typeof error.details === 'object'
           ? (error.details as Record<string, unknown>)

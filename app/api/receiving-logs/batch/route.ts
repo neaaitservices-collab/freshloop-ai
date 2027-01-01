@@ -51,8 +51,12 @@ export async function POST(req: NextRequest) {
         body: body as Record<string, unknown>,
       });
       if (!outcome.ok) {
+        const details =
+          outcome.details && typeof outcome.details === 'object'
+            ? (outcome.details as Record<string, unknown>)
+            : {};
         return NextResponse.json(
-          { success: false, error: outcome.error, code: outcome.code },
+          { success: false, error: outcome.error, code: outcome.code, ...details },
           { status: outcome.status }
         );
       }
@@ -134,6 +138,19 @@ export async function POST(req: NextRequest) {
       { status: conflict ? 409 : 200 }
     );
   } catch (error) {
+    if (
+      error instanceof InventoryLedgerError &&
+      (error.code === 'PACK_CHANGE_CONFIRMATION_REQUIRED' || error.code === 'UNIT_COST_ROUNDS_TO_ZERO')
+    ) {
+      const details =
+        error.details && typeof error.details === 'object'
+          ? (error.details as Record<string, unknown>)
+          : {};
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code, ...details },
+        { status: 409 }
+      );
+    }
     if (error instanceof InventoryLedgerError && error.code === 'DEPARTMENT_REQUIRED') {
       const body =
         error.details && typeof error.details === 'object'

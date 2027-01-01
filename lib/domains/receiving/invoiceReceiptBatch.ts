@@ -525,9 +525,12 @@ export async function postInvoiceReceiptBatch(
       productName: existing.name,
       savedReceivePackSize: existing.receivePackSize,
       savedCasePackSize: existing.casePackSize,
+      savedSplitFactor: existing.splitFactor,
+      savedYieldMultiplier: existing.yieldMultiplier,
       incomingPackSize: line.post.packSize,
+      incomingSplitFactor: line.post.splitFactor,
       preserveCasePack,
-      catalogCreateNew: line.post.catalogCreateNew === true,
+      createdInThisReceipt: false,
     });
     const packChangeChoice = parsePackChangeChoice(line.post.packChangeChoice);
     if (packMismatch && !packChangeChoice) {
@@ -535,11 +538,11 @@ export async function postInvoiceReceiptBatch(
       continue;
     }
     if (packMismatch && packChangeChoice === 'keep_saved') {
-      line.pack = packFieldsPreservingMultiplier({
-        packSize: packMismatch.savedPackSize,
+      line.pack = {
+        receivePackSize: existing.receivePackSize,
         splitFactor: existing.splitFactor,
-        storedMultiplier: existing.yieldMultiplier,
-      });
+        casePackSize: existing.casePackSize,
+      };
       line.unitsAdded = Number((line.post.casesReceived * line.pack.casePackSize).toFixed(4));
       line.unitCost =
         line.pack.casePackSize > 0 ? line.post.caseCost / line.pack.casePackSize : line.post.caseCost;

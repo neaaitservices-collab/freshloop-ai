@@ -42,7 +42,7 @@ function displayCaseCost(row: StockLevel): string {
     packSize: packForPricing(row) * (row.yieldMultiplier ?? 1),
     splitFactor: splitForPricing(row),
   });
-  return cost > 0 ? formatCurrency(cost) : '—';
+  return cost != null && cost > 0 ? formatCurrency(cost) : '—';
 }
 
 function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {

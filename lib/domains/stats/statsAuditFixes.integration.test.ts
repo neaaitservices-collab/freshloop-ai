@@ -66,7 +66,11 @@ test('Critical #1: invoice receipt normalizes case cost to unit cost on multi-pa
   const posted = await prisma.$transaction((tx) =>
     postInvoiceReceiptBatch(
       tx,
-      [receivingLine({ itemName: `BLACK KALE ${stamp}`, supplierCode: `K${stamp.slice(-4)}` })],
+      [receivingLine({
+        itemName: `BLACK KALE ${stamp}`,
+        supplierCode: `K${stamp.slice(-4)}`,
+        packChangeChoice: 'keep_saved',
+      })],
       { staffId: 'audit-c1', supplierName: 'Produce Co', supplierId: null }
     )
   );

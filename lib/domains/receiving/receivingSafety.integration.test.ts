@@ -237,17 +237,26 @@ test(
       await cleanupProduct(product.id);
     });
 
-    const posted = await postReceivingLogToInventory(
-      receiveInput(product, {
-        packSize: 300000,
-        splitFactor: 1,
-        caseCost: 10,
-        packChangeChoice: 'update_pack',
-      }),
-      'test-staff',
-      null
+    await assert.rejects(
+      () =>
+        postReceivingLogToInventory(
+          receiveInput(product, {
+            packSize: 300000,
+            splitFactor: 1,
+            caseCost: 10,
+            packChangeChoice: 'update_pack',
+          }),
+          'test-staff',
+          null
+        ),
+      (error: unknown) => {
+        assert.ok(error instanceof InventoryLedgerError);
+        assert.equal(error.code, 'UNIT_COST_ROUNDS_TO_ZERO');
+        assert.equal(error.statusCode, 409);
+        assert.match(error.message, /rounds to \$0\.0000/);
+        return true;
+      }
     );
-    assert.equal(posted.stock.posted, false);
     const stored = await prisma.product.findUnique({
       where: { id: product.id },
       select: { standardCost: true },
@@ -312,5 +321,141 @@ test(
     const charge = await prisma.product.findFirst({ where: { name: `Delivery charge ${stamp}` } });
     assert.equal(charge, null);
     assert.equal(await getCurrentStock(product.id), 1);
+  }
+);
+
+test(
+  'single-line receive does not post a delivery charge',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `single-charge-${Date.now()}`;
+    const itemName = `Delivery charge ${stamp}`;
+    const posted = await postReceivingLogToInventory(
+      {
+        itemName,
+        casesReceived: 1,
+        caseCost: 15,
+        packSize: 1,
+        splitFactor: 1,
+        retailUnit: 'units',
+        marginMode: '40',
+        currentRetailPrice: 0,
+        department: 'PRODUCE',
+        originalUnitAbbrev: 'cases',
+        externalLogId: deliveryId(),
+      },
+      'test-staff',
+      null
+    );
+    assert.equal(posted.stock.posted, false);
+    if (!posted.stock.posted) {
+      assert.match(posted.stock.reason ?? '', /not stock/);
+    }
+    const created = await prisma.product.findFirst({ where: { name: itemName } });
+    t.after(async () => {
+      if (created) await cleanupProduct(created.id);
+    });
+    assert.equal(created, null);
+  }
+);
+
+test(
+  'catalogCreateNew on an existing product still requires a pack-change choice',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `create-flag-${Date.now()}`;
+    const product = await prisma.product.create({
+      data: {
+        name: `Existing pack ${stamp}`,
+        department: 'PRODUCE',
+        casePackSize: 25,
+        receivePackSize: 25,
+        splitFactor: 1,
+        standardCost: 1,
+        retailPrice: 2,
+        shelfLifeDays: 7,
+      },
+    });
+    t.after(async () => {
+      await cleanupProduct(product.id);
+    });
+
+    await assert.rejects(
+      () =>
+        postReceivingLogToInventory(
+          receiveInput(product, {
+            packSize: 20,
+            catalogCreateNew: true,
+          }),
+          'test-staff',
+          null
+        ),
+      (error: unknown) => {
+        assert.ok(error instanceof InventoryLedgerError);
+        assert.equal(error.code, PACK_CHANGE_CONFIRMATION_REQUIRED_CODE);
+        return true;
+      }
+    );
+  }
+);
+
+test(
+  'a split-factor-only change requires a pack-change choice',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+
+    const stamp = `split-${Date.now()}`;
+    const product = await prisma.product.create({
+      data: {
+        name: `Split pack ${stamp}`,
+        department: 'PRODUCE',
+        casePackSize: 12,
+        receivePackSize: 12,
+        splitFactor: 1,
+        standardCost: 1,
+        retailPrice: 2,
+        shelfLifeDays: 7,
+      },
+    });
+    t.after(async () => {
+      await cleanupProduct(product.id);
+    });
+
+    await assert.rejects(
+      () =>
+        postReceivingLogToInventory(
+          receiveInput(product, {
+            packSize: 12,
+            splitFactor: 2,
+          }),
+          'test-staff',
+          null
+        ),
+      (error: unknown) => {
+        assert.ok(error instanceof InventoryLedgerError);
+        assert.equal(error.code, PACK_CHANGE_CONFIRMATION_REQUIRED_CODE);
+        return true;
+      }
+    );
   }
 );

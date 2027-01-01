@@ -13,11 +13,15 @@ test('fee, charge, fuel, delivery, and deposit names are non-stock', () => {
     'Pallet deposit',
     'Environmental fee',
     'See comment line',
+    'Fees',
+    'Bottle deposits',
   ]) {
     assert.equal(isNonStockChargeLine({ itemName }), true, itemName);
   }
   assert.equal(isNonStockChargeLine({ unit: 'CHRG' }), true);
   assert.equal(isNonStockChargeLine({ unit: 'charge' }), true);
+  assert.equal(isNonStockChargeLine({ unit: 'FEE' }), true);
+  assert.equal(isNonStockChargeLine({ unit: 'fees' }), true);
   assert.equal(isNonStockChargeLine({ supplierCode: 'FUEL' }), true);
   assert.equal(isNonStockChargeLine({ supplierCode: 'XCALL' }), true);
 });

@@ -1031,10 +1031,6 @@ export function YieldPricingDashboard({
     });
   };
 
-  useEffect(() => {
-    setPackChangePrompt(null);
-  }, [packSize, selected?.id]);
-
   const handleSave = async (packChangeChoice?: 'keep_saved' | 'update_pack') => {
     if (!selected || animatingOutIds.has(selected.id) || savingAll) return;
     if (
@@ -1377,6 +1373,7 @@ export function YieldPricingDashboard({
             onSelect={(id) => {
               const opened = openReceivingLine(id, listLogs, invoiceLogIds, activeSupplier);
               if (!opened || opened.id !== id) return;
+              setPackChangePrompt(null);
               setSelectedId(opened.id);
             }}
             departmentPrompt={(log) =>
@@ -1397,6 +1394,7 @@ export function YieldPricingDashboard({
                     activeSupplier
                   );
                   if (!opened || opened.id !== event.target.value) return;
+                  setPackChangePrompt(null);
                   setSelectedId(opened.id);
                 }}
               >
@@ -1425,6 +1423,7 @@ export function YieldPricingDashboard({
             savedPrefsHint={savedPrefsHint}
             onPackSize={(value) => {
               setPackSize(value);
+              setPackChangePrompt(null);
               setSavedMessage(null);
             }}
             onSplitFactor={(value) => {

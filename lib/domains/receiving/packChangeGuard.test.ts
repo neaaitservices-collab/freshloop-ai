@@ -37,10 +37,36 @@ test('detectPackSizeMismatch returns null when packs match or the guard is skipp
       productName: 'Roma tomatoes',
       savedReceivePackSize: 25,
       incomingPackSize: 20,
-      catalogCreateNew: true,
+      createdInThisReceipt: true,
     }),
     null
   );
+});
+
+test('detectPackSizeMismatch still flags an existing product and a split-only change', () => {
+  const existing = detectPackSizeMismatch({
+    productId: 'prod-1',
+    productName: 'Roma tomatoes',
+    savedReceivePackSize: 25,
+    savedCasePackSize: 25,
+    incomingPackSize: 20,
+  });
+  assert.ok(existing);
+  const splitOnly = detectPackSizeMismatch({
+    productId: 'prod-1',
+    productName: 'Roma tomatoes',
+    savedReceivePackSize: 12,
+    savedCasePackSize: 12,
+    savedSplitFactor: 1,
+    incomingPackSize: 12,
+    incomingSplitFactor: 2,
+  });
+  assert.deepEqual(splitOnly, {
+    productId: 'prod-1',
+    productName: 'Roma tomatoes',
+    savedPackSize: 12,
+    incomingPackSize: 12,
+  });
   assert.equal(
     detectPackSizeMismatch({
       productId: 'prod-1',

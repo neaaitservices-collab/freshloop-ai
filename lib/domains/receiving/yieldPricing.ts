@@ -186,8 +186,8 @@ export function caseCostForPricing(input: {
   standardCost: number;
   packSize: number;
   splitFactor: number;
-}): number {
-  return resolvePricingEconomics(input)?.caseCost ?? 0;
+}): number | null {
+  return resolvePricingEconomics(input)?.caseCost ?? null;
 }
 
 /** Catalog grid / settings: stored receive case cost, else derived from unit cost + pack. */
@@ -196,7 +196,7 @@ export function catalogDisplayCaseCost(input: {
   standardCost: number;
   packSize: number;
   splitFactor: number;
-}): number {
+}): number | null {
   if (input.receiveCaseCost != null && input.receiveCaseCost > 0) {
     return Number(input.receiveCaseCost.toFixed(4));
   }
@@ -240,7 +240,8 @@ export function normalizeStoredUnitFloorPrice(input: {
     packSize: input.packSize,
     splitFactor: input.splitFactor,
   });
-  const caseAt40 = caseCost > 0 ? caseFloorForTargetMargin({ caseCost, marginMode: '40' }) : null;
+  const caseAt40 =
+    caseCost != null && caseCost > 0 ? caseFloorForTargetMargin({ caseCost, marginMode: '40' }) : null;
   if (caseAt40 !== null && Math.abs(raw - caseAt40) < 0.05) {
     return sellable > 0 ? Number((raw / sellable).toFixed(4)) : raw;
   }

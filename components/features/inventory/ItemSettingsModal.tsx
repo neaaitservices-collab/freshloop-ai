@@ -389,27 +389,29 @@ export function ItemSettingsModal({
       standardCost: row.unitCost,
       packSize: packVal,
       splitFactor: divVal,
-    }) ?? { caseCost: 0, unitCostPerSellable: 0 };
+    });
     const caseCostBaseline = catalogDisplayCaseCost({
       receiveCaseCost: row.receiveCaseCost,
       standardCost: row.unitCost,
       packSize: packVal,
       splitFactor: divVal,
     });
-    setAnchoredCaseCost(caseCostBaseline);
-    setCatalogCaseCostBaseline(caseCostBaseline);
-    setCaseCostInput(caseCostBaseline > 0 ? caseCostBaseline.toFixed(2) : '');
+    setAnchoredCaseCost(caseCostBaseline ?? 0);
+    setCatalogCaseCostBaseline(caseCostBaseline ?? 0);
+    setCaseCostInput(
+      caseCostBaseline != null && caseCostBaseline > 0 ? caseCostBaseline.toFixed(2) : '—'
+    );
     setCaseCostEditing(false);
     caseCostDirtyRef.current = false;
     const unitFloor =
       normalizeStoredUnitFloorPrice({
         retailPrice: row.retailPrice,
-        unitCostPerSellable: econ.unitCostPerSellable,
+        unitCostPerSellable: econ?.unitCostPerSellable ?? 0,
         packSize: packVal,
         splitFactor: divVal,
       }) ?? row.retailPrice;
     const inferred = inferMarginModeFromFloorPrice({
-      unitCostPerSellable: econ.unitCostPerSellable,
+      unitCostPerSellable: econ?.unitCostPerSellable ?? 0,
       retailPrice: unitFloor,
       packSize: packVal,
       splitFactor: divVal,
@@ -419,7 +421,7 @@ export function ItemSettingsModal({
       setCurrentCaseFloor(row.caseRetailPrice.toFixed(2));
     } else {
       const impliedCase = catalogCaseFloorPrice({
-        unitCostPerSellable: econ.unitCostPerSellable,
+        unitCostPerSellable: econ?.unitCostPerSellable ?? 0,
         casePackSize: row.casePackSize,
         receivePackSize: packVal,
         splitFactor: divVal,
@@ -435,7 +437,7 @@ export function ItemSettingsModal({
       floorFromMargin.current = false;
     } else {
       customFloorEditedRef.current = false;
-      applyPresetUnitPrice(inferred, econ.unitCostPerSellable);
+      applyPresetUnitPrice(inferred, econ?.unitCostPerSellable ?? 0);
     }
     setMessage(null);
     setError(null);
@@ -530,9 +532,11 @@ export function ItemSettingsModal({
       packSize: packVal,
       splitFactor: divVal,
     });
-    setAnchoredCaseCost(caseCostBaseline);
-    setCatalogCaseCostBaseline(caseCostBaseline);
-    setCaseCostInput(caseCostBaseline > 0 ? caseCostBaseline.toFixed(2) : '');
+    setAnchoredCaseCost(caseCostBaseline ?? 0);
+    setCatalogCaseCostBaseline(caseCostBaseline ?? 0);
+    setCaseCostInput(
+      caseCostBaseline != null && caseCostBaseline > 0 ? caseCostBaseline.toFixed(2) : '—'
+    );
   }, [
     open,
     row,
@@ -579,7 +583,7 @@ export function ItemSettingsModal({
   });
   const priceNumber = toNumber(currentRetailPrice);
   const pricingEconomics = useMemo(() => {
-    if (!row) return { caseCost: 0, unitCostPerSellable: 0 };
+    if (!row) return null;
     const sellable = sellableUnitsPerCase(pack, divisor, pricingMultiplier);
     if (anchoredCaseCost > 0 && sellable > 0) {
       return {
@@ -591,10 +595,12 @@ export function ItemSettingsModal({
       standardCost: row.unitCost,
       packSize: pack,
       splitFactor: divisor,
-    }) ?? { caseCost: 0, unitCostPerSellable: 0 };
+    });
   }, [row, pack, divisor, pricingMultiplier, anchoredCaseCost]);
-  const { caseCost, unitCostPerSellable } = pricingEconomics;
-  const caseCostOverridden = Math.abs(caseCost - catalogCaseCostBaseline) >= 0.005;
+  const caseCost = pricingEconomics?.caseCost ?? null;
+  const unitCostPerSellable = pricingEconomics?.unitCostPerSellable ?? 0;
+  const caseCostOverridden =
+    caseCost != null && Math.abs(caseCost - catalogCaseCostBaseline) >= 0.005;
 
   const targetMargin =
     marginMode === 'custom' && priceNumber > 0 && unitCostPerSellable > 0
@@ -648,7 +654,7 @@ export function ItemSettingsModal({
   const quote: YieldQuote = useMemo(
     () =>
       calculateYieldQuote({
-        caseCost,
+        caseCost: caseCost ?? 0,
         packSize: pack,
         splitFactor: divisor,
         multiplier: pricingMultiplier,
@@ -1503,7 +1509,7 @@ export function ItemSettingsModal({
               onCaseCostEditingChange={(editing) => {
                 setCaseCostEditing(editing);
                 if (editing) {
-                  setCaseCostInput(caseCost > 0 ? caseCost.toFixed(2) : caseCostInput);
+                  setCaseCostInput(caseCost != null && caseCost > 0 ? caseCost.toFixed(2) : caseCostInput);
                 }
               }}
               caseCostInput={caseCostInput}
@@ -1587,7 +1593,7 @@ export function ItemSettingsModal({
                   }
                   if (!row) return;
                   const caseCostToSave =
-                    caseCost > 0 ? caseCost : toNumber(caseCostInput);
+                    caseCost != null && caseCost > 0 ? caseCost : toNumber(caseCostInput);
                   const payload = {
                     packSize: pack,
                     splitFactor: divisor,

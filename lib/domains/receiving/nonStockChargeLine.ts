@@ -1,8 +1,9 @@
 /** Single source of truth for invoice fee and charge lines that must not post stock. */
 
 const NON_STOCK_SUPPLIER_CODES = new Set(['FUEL', 'XCALL']);
-const CHARGE_UNITS = new Set(['chrg', 'charge']);
-const CHARGE_NAME = /\b(?:fee|charge|surcharge|delivery|service\s+fee|deposit|fuel)\b/i;
+const CHARGE_UNITS = new Set(['chrg', 'charge', 'charges', 'fee', 'fees']);
+const CHARGE_NAME =
+  /\b(?:fees?|charges?|surcharges?|deliver(?:y|ies)|service\s+fees?|deposits?|fuel)\b/i;
 
 export function isNonStockChargeLine(line: {
   supplierCode?: string | null;
