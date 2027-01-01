@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import type { CountReportData } from '@/lib/domains/inventory/countSessions/countReportData';
 import { countReportDateTimeLabel } from '@/lib/domains/inventory/countSessions/countReportText';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
@@ -12,6 +13,9 @@ const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 const FOOTER_Y = 22;
 const LINE_HEIGHT = 12;
 const ROW_HEIGHT = 14;
+
+export const COUNT_REPORT_PDF_LINE_CAP = 500;
+export const COUNT_REPORT_PDF_MAX_BYTES = 3 * 1024 * 1024;
 
 type DrawCtx = {
   doc: PDFDocument;
@@ -237,18 +241,18 @@ function lineColumns(includeLocation: boolean): Column[] {
       { key: 'location', label: 'Location', width: 70 },
       { key: 'onHand', label: 'On hand', width: 70, align: 'right' },
       { key: 'counted', label: 'Counted', width: 55, align: 'right' },
-      { key: 'deltaUnits', label: 'd units', width: 50, align: 'right' },
-      { key: 'deltaDollars', label: 'd $', width: 60, align: 'right' },
-      { key: 'reason', label: 'Reason', width: 85 },
+      { key: 'deltaUnits', label: 'Var units', width: 58, align: 'right' },
+      { key: 'deltaDollars', label: 'Var $', width: 60, align: 'right' },
+      { key: 'reason', label: 'Reason', width: 77 },
     ];
   }
   return [
     { key: 'item', label: 'Item', width: 190 },
     { key: 'onHand', label: 'On hand', width: 80, align: 'right' },
     { key: 'counted', label: 'Counted', width: 60, align: 'right' },
-    { key: 'deltaUnits', label: 'd units', width: 55, align: 'right' },
-    { key: 'deltaDollars', label: 'd $', width: 65, align: 'right' },
-    { key: 'reason', label: 'Reason', width: 90 },
+    { key: 'deltaUnits', label: 'Var units', width: 62, align: 'right' },
+    { key: 'deltaDollars', label: 'Var $', width: 70, align: 'right' },
+    { key: 'reason', label: 'Reason', width: 78 },
   ];
 }
 
@@ -304,13 +308,36 @@ function drawDepartmentSummary(ctx: DrawCtx, data: CountReportData): void {
   ctx.y -= 10;
 }
 
+export function capCountReportPdfLines(lines: CountReviewLine[]): {
+  lines: CountReviewLine[];
+  omitted: number;
+} {
+  if (lines.length <= COUNT_REPORT_PDF_LINE_CAP) return { lines, omitted: 0 };
+  return {
+    lines: lines.slice(0, COUNT_REPORT_PDF_LINE_CAP),
+    omitted: lines.length - COUNT_REPORT_PDF_LINE_CAP,
+  };
+}
+
 function drawLines(ctx: DrawCtx, data: CountReportData): void {
   const includeLocation = data.session.scopeLocation != null;
   const columns = lineColumns(includeLocation);
   const grouped = data.departmentReport.groups.length >= 2;
+  const capped = capCountReportPdfLines(data.lines);
+  const includedIds = new Set(capped.lines.map((line) => line.id));
 
   drawText(ctx, 'Count lines', MARGIN, ctx.y, { bold: true, size: 10 });
   ctx.y -= 14;
+  if (capped.omitted > 0) {
+    drawText(
+      ctx,
+      `Showing first ${COUNT_REPORT_PDF_LINE_CAP} of ${data.lines.length} lines. Department totals still include every counted line.`,
+      MARGIN,
+      ctx.y,
+      { size: 8 }
+    );
+    ctx.y -= 12;
+  }
   drawTableHeader(ctx, columns);
 
   const drawLine = (line: CountReviewLine) => {
@@ -320,16 +347,18 @@ function drawLines(ctx: DrawCtx, data: CountReportData): void {
   };
 
   if (!grouped) {
-    for (const line of data.lines) drawLine(line);
+    for (const line of capped.lines) drawLine(line);
     return;
   }
 
   for (const group of data.departmentReport.groups) {
+    const visible = group.lines.filter((line) => includedIds.has(line.id));
+    if (visible.length === 0) continue;
     const broke = ensureSpace(ctx, ROW_HEIGHT * 2);
     if (broke) drawTableHeader(ctx, columns);
     drawText(ctx, group.departmentName, MARGIN, ctx.y, { bold: true, size: 9 });
     ctx.y -= LINE_HEIGHT;
-    for (const line of group.lines) drawLine(line);
+    for (const line of visible) drawLine(line);
     const subtotalBroke = ensureSpace(ctx, ROW_HEIGHT);
     if (subtotalBroke) drawTableHeader(ctx, columns);
     drawTableRow(
@@ -364,6 +393,16 @@ function stampFooters(doc: PDFDocument, font: PDFFont): void {
       color: rgb(0.2, 0.2, 0.2),
     });
   });
+}
+
+export function assertCountReportPdfSize(pdfBytes: Uint8Array): void {
+  if (pdfBytes.byteLength > COUNT_REPORT_PDF_MAX_BYTES) {
+    throw new InventoryLedgerError(
+      'Count report PDF is too large to download or email.',
+      'COUNT_REPORT_PDF_TOO_LARGE',
+      413
+    );
+  }
 }
 
 export async function buildCountReportPdf(data: CountReportData): Promise<Uint8Array> {

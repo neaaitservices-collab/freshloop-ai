@@ -1,6 +1,12 @@
 import { normalizeCountReportEmailInput } from '@/lib/domains/stats/countReportEmailInput';
+import {
+  COUNT_REPORT_PDF_MAX_BYTES,
+  assertCountReportPdfSize,
+} from '@/lib/domains/inventory/countSessions/countReportPdf';
 
 export type CountReportEmailFetch = typeof fetch;
+
+export const COUNT_REPORT_EMAIL_TIMEOUT_MS = 15_000;
 
 export type SendCountReportEmailInput = {
   to?: string;
@@ -16,7 +22,11 @@ export type SendCountReportEmailInput = {
 
 export type SendCountReportEmailResult =
   | { ok: true; recipients: string[] }
-  | { ok: false; code: 'EMAIL_NOT_CONFIGURED' | 'INVALID_RECIPIENTS' | 'EMAIL_SEND_FAILED'; error: string };
+  | {
+      ok: false;
+      code: 'EMAIL_NOT_CONFIGURED' | 'INVALID_RECIPIENTS' | 'EMAIL_SEND_FAILED' | 'PDF_TOO_LARGE';
+      error: string;
+    };
 
 function splitRecipientText(value: string): string[] {
   return value
@@ -76,6 +86,16 @@ export async function sendCountReportEmail(
     return { ok: false, code: 'INVALID_RECIPIENTS', error: resolved.error };
   }
 
+  try {
+    assertCountReportPdfSize(input.pdfBytes);
+  } catch {
+    return {
+      ok: false,
+      code: 'PDF_TOO_LARGE',
+      error: 'Count report PDF is too large to download or email.',
+    };
+  }
+
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
     return { ok: false, code: 'EMAIL_NOT_CONFIGURED', error: "Email isn't set up." };
@@ -83,36 +103,54 @@ export async function sendCountReportEmail(
 
   const fetchImpl = input.fetchImpl ?? fetch;
   const from = process.env.EMAIL_FROM ?? 'FreshLoop <onboarding@resend.dev>';
-  const response = await fetchImpl('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from,
-      to: resolved.recipients,
-      subject: input.subject,
-      text: input.text,
-      html: input.html,
-      attachments: [
-        {
-          filename: input.filename,
-          content: Buffer.from(input.pdfBytes).toString('base64'),
-          content_type: 'application/pdf',
-        },
-      ],
-    }),
-  });
+  try {
+    const response = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(COUNT_REPORT_EMAIL_TIMEOUT_MS),
+      body: JSON.stringify({
+        from,
+        to: resolved.recipients,
+        subject: input.subject,
+        text: input.text,
+        html: input.html,
+        attachments: [
+          {
+            filename: input.filename,
+            content: Buffer.from(input.pdfBytes).toString('base64'),
+            content_type: 'application/pdf',
+          },
+        ],
+      }),
+    });
 
-  if (!response.ok) {
-    const detail = await response.text();
+    if (!response.ok) {
+      const detail = await response.text();
+      console.error('[FreshLoop] Count report email provider error', {
+        status: response.status,
+        detail: detail.slice(0, 500),
+      });
+      return {
+        ok: false,
+        code: 'EMAIL_SEND_FAILED',
+        error: 'Could not send the count report.',
+      };
+    }
+  } catch (error) {
+    console.error('[FreshLoop] Count report email send failed', {
+      error: error instanceof Error ? error.message : 'unknown',
+    });
     return {
       ok: false,
       code: 'EMAIL_SEND_FAILED',
-      error: `Could not send the count report. ${detail.slice(0, 180)}`.trim(),
+      error: 'Could not send the count report.',
     };
   }
 
   return { ok: true, recipients: resolved.recipients };
 }
+
+export { COUNT_REPORT_PDF_MAX_BYTES };

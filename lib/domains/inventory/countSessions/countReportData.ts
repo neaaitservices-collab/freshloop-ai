@@ -16,11 +16,8 @@ import {
 } from '@/lib/domains/inventory/countSessions/countReportText';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
-import { getCountReportEmail } from '@/lib/domains/stats/countReportEmail';
-import {
-  findDefaultPinnedStoreSetting,
-  getOperationalStoreSettings,
-} from '@/lib/domains/stores/storeSettingsForStore';
+import { normalizeCountReportEmailInput } from '@/lib/domains/stats/countReportEmailInput';
+import { getStoreSettingsForStore } from '@/lib/domains/stores/storeSettingsForStore';
 
 export type CountReportData = {
   session: CountSessionSummary;
@@ -57,13 +54,10 @@ export async function loadCountReportData(sessionId: string): Promise<CountRepor
     );
   }
 
-  const [operationalSettings, pinnedSettings, countReportEmail] = await Promise.all([
-    getOperationalStoreSettings(),
-    findDefaultPinnedStoreSetting(),
-    getCountReportEmail(),
-  ]);
-  const storeName =
-    operationalSettings?.storeName?.trim() || pinnedSettings?.storeName?.trim() || null;
+  const storeSettings = await getStoreSettingsForStore(review.session.storeId);
+  const storeName = storeSettings?.storeName?.trim() || null;
+  const normalizedEmail = normalizeCountReportEmailInput(storeSettings?.countReportEmail ?? null);
+  const countReportEmail = normalizedEmail.ok ? normalizedEmail.value : null;
 
   const actorIds = [review.session.submittedBy, review.session.approvedBy].filter(
     (id): id is string => Boolean(id)

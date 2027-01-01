@@ -15,7 +15,10 @@ import {
   upsertCountLine,
 } from '@/lib/domains/inventory/countSessions/countSessions';
 import { approveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprove';
+import { loadCountReportData } from '@/lib/domains/inventory/countSessions/countReportData';
+import { COUNT_REPORT_PDF_MAX_BYTES } from '@/lib/domains/inventory/countSessions/countReportPdf';
 import {
+  COUNT_REPORT_EMAIL_TIMEOUT_MS,
   resolveCountReportRecipients,
   sendCountReportEmail,
 } from '@/lib/domains/inventory/countSessions/sendCountReportEmail';
@@ -110,6 +113,7 @@ test('sendCountReportEmail posts Resend payload with PDF attachment and subject'
       filename: 'physical-count-report-produce-2027-01-01.pdf',
       pdfBytes: new Uint8Array(Buffer.from('%PDF-1.4 test')),
       fetchImpl: async (url, init) => {
+        assert.ok(init?.signal);
         calls.push({
           url: String(url),
           body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
@@ -130,6 +134,43 @@ test('sendCountReportEmail posts Resend payload with PDF attachment and subject'
     assert.equal(attachments[0]?.filename, 'physical-count-report-produce-2027-01-01.pdf');
     assert.equal(attachments[0]?.content_type, 'application/pdf');
     assert.equal(Buffer.from(attachments[0]?.content ?? '', 'base64').subarray(0, 5).toString(), '%PDF-');
+  } finally {
+    if (previous === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = previous;
+  }
+});
+
+test('sendCountReportEmail hides raw Resend errors and times out', async () => {
+  const previous = process.env.RESEND_API_KEY;
+  process.env.RESEND_API_KEY = 're_test_key';
+  try {
+    const failed = await sendCountReportEmail({
+      defaultEmail: 'saved@store.test',
+      subject: 'Physical Count Report - Full store - 2027-01-01',
+      text: 'body',
+      html: '<p>body</p>',
+      filename: 'physical-count-report-full-store-2027-01-01.pdf',
+      pdfBytes: new Uint8Array(Buffer.from('%PDF-1.4')),
+      fetchImpl: async () => new Response('secret-resend-detail-xyz', { status: 500 }),
+    });
+    assert.equal(failed.ok, false);
+    if (!failed.ok) {
+      assert.equal(failed.code, 'EMAIL_SEND_FAILED');
+      assert.equal(failed.error, 'Could not send the count report.');
+      assert.doesNotMatch(failed.error, /secret-resend-detail-xyz/);
+    }
+
+    const oversized = await sendCountReportEmail({
+      defaultEmail: 'saved@store.test',
+      subject: 'Physical Count Report - Full store - 2027-01-01',
+      text: 'body',
+      html: '<p>body</p>',
+      filename: 'physical-count-report-full-store-2027-01-01.pdf',
+      pdfBytes: new Uint8Array(COUNT_REPORT_PDF_MAX_BYTES + 1),
+    });
+    assert.equal(oversized.ok, false);
+    if (!oversized.ok) assert.equal(oversized.code, 'PDF_TOO_LARGE');
+    assert.equal(COUNT_REPORT_EMAIL_TIMEOUT_MS, 15_000);
   } finally {
     if (previous === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = previous;
@@ -190,6 +231,10 @@ test('count report routes require inventory manager staff', () => {
   assert.match(pdf, /requireInventoryManagerStaff\(\)/);
   assert.match(email, /requireInventoryManagerStaff\(\)/);
   assert.match(email, /assertMutationRateLimit\(actor\.id, 'countReportEmail', 12\)/);
+  assert.match(pdf, /assertMutationRateLimit\(actor\.id, 'countReportPdf', 30\)/);
+  assert.match(pdf, /export const maxDuration = 60/);
+  assert.match(email, /export const maxDuration = 60/);
+  assert.ok(pdf.indexOf('requireInventoryManagerStaff') < pdf.indexOf('assertMutationRateLimit'));
 });
 
 test('count report routes enforce auth, draft status, and submitted/approved access', { skip: !hasCiDb }, async (t) => {
@@ -296,4 +341,61 @@ test('count report routes enforce auth, draft status, and submitted/approved acc
     draftParams
   );
   assert.equal(approvedPdf.status, 200);
+});
+
+test('loadCountReportData uses the session store email, not another store', { skip: !hasCiDb }, async (t) => {
+  try {
+    await prisma.$connect();
+  } catch {
+    t.skip('Database unreachable.');
+    return;
+  }
+
+  const fixture = await ensureCountSessionsFixtureStore();
+  const stamp = `${Date.now()}`;
+  const managerId = `report-store-${stamp}`;
+  setManagerStaffTestAuth(async () => user('STORE_MANAGER', managerId));
+
+  const otherStore = await prisma.store.create({
+    data: { slug: `report-other-${stamp}`, name: `Other store ${stamp}` },
+  });
+  const fixtureSetting = await prisma.storeSetting.create({
+    data: {
+      storeId: fixture.id,
+      storeName: `Fixture ${stamp}`,
+      countReportEmail: 'fixture-store@store.test',
+    },
+  });
+  const otherSetting = await prisma.storeSetting.create({
+    data: {
+      storeId: otherStore.id,
+      storeName: `Other ${stamp}`,
+      countReportEmail: 'other-store@store.test',
+    },
+  });
+
+  const { product, session } = await seedSubmittedSession(stamp, managerId);
+  await submitCountSession({ sessionId: session.id, actorId: managerId });
+
+  t.after(async () => {
+    setManagerStaffTestAuth(null);
+    await prisma.storeSetting.deleteMany({
+      where: { id: { in: [fixtureSetting.id, otherSetting.id] } },
+    }).catch(() => undefined);
+    await prisma.countLine.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
+    await prisma.countSession.deleteMany({ where: { startedBy: managerId } }).catch(() => undefined);
+    await prisma.inventoryLot.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } }).catch(() => undefined);
+    await prisma.product.delete({ where: { id: product.id } }).catch(() => undefined);
+    await prisma.store.delete({ where: { id: otherStore.id } }).catch(() => undefined);
+  });
+
+  const loaded = await prisma.countSession.findUnique({
+    where: { id: session.id },
+    select: { storeId: true },
+  });
+  assert.equal(loaded?.storeId, fixture.id);
+  const data = await loadCountReportData(session.id);
+  assert.equal(data.countReportEmail, 'fixture-store@store.test');
+  assert.notEqual(data.countReportEmail, 'other-store@store.test');
 });

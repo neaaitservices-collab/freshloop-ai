@@ -6,15 +6,20 @@ import { apiError, apiErrorFromUnknown } from '@/lib/domains/ai/apiError';
 import { formatDepartmentSummaryEmailBody } from '@/lib/domains/inventory/countSessions/countReportByDepartment';
 import { loadCountReportData } from '@/lib/domains/inventory/countSessions/countReportData';
 import {
+  assertCountReportPdfSize,
   buildCountReportPdf,
   countReportPdfFilename,
 } from '@/lib/domains/inventory/countSessions/countReportPdf';
-import { sendCountReportEmail } from '@/lib/domains/inventory/countSessions/sendCountReportEmail';
+import {
+  resolveCountReportRecipients,
+  sendCountReportEmail,
+} from '@/lib/domains/inventory/countSessions/sendCountReportEmail';
 import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { countSessionIdSchema } from '@/lib/security/schemas/countSessions';
 import { InvalidJsonBodyError } from '@/lib/security/parseJsonBody';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -48,8 +53,17 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     const sessionId = countSessionIdSchema.parse(id);
     const body = await parseOptionalEmailBody(req);
     const data = await loadCountReportData(sessionId);
+    const resolved = resolveCountReportRecipients({
+      to: body?.to,
+      recipients: body?.recipients,
+      defaultEmail: data.countReportEmail,
+    });
+    if (!resolved.ok) {
+      return apiError(resolved.error, 400);
+    }
 
     const pdfBytes = await buildCountReportPdf(data);
+    assertCountReportPdfSize(pdfBytes);
     const filename = countReportPdfFilename({
       scopeLabel: data.departmentLabel,
       isoDate: data.countDate,
@@ -69,8 +83,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     const subject = `Physical Count Report - ${data.departmentLabel} - ${data.countDate}`;
 
     const sent = await sendCountReportEmail({
-      to: body?.to,
-      recipients: body?.recipients,
+      recipients: resolved.recipients,
       defaultEmail: data.countReportEmail,
       subject,
       text: emailBody.text,
@@ -85,8 +98,11 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     if (!sent.ok && sent.code === 'INVALID_RECIPIENTS') {
       return apiError(sent.error, 400);
     }
+    if (!sent.ok && sent.code === 'PDF_TOO_LARGE') {
+      return apiError(sent.error, 413);
+    }
     if (!sent.ok) {
-      return apiError(sent.error, 502);
+      return apiError('Could not send the count report.', 502);
     }
 
     return NextResponse.json({

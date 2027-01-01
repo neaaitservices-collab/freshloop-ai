@@ -4,9 +4,15 @@ import { PDFDocument } from 'pdf-lib';
 import { groupCountReviewByDepartment } from '@/lib/domains/inventory/countSessions/countReportByDepartment';
 import type { CountReportData } from '@/lib/domains/inventory/countSessions/countReportData';
 import {
+  COUNT_REPORT_PDF_LINE_CAP,
+  COUNT_REPORT_PDF_MAX_BYTES,
+  assertCountReportPdfSize,
   buildCountReportPdf,
+  capCountReportPdfLines,
   countReportPdfFilename,
 } from '@/lib/domains/inventory/countSessions/countReportPdf';
+import { extractTextFromPriceListPdf } from '@/lib/domains/suppliers/priceListPdf';
+import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import { summarizeCountReview } from '@/lib/domains/inventory/countSessions/countReportSummary';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
 
@@ -103,6 +109,45 @@ test('builds a multi-department full-store PDF and paginates 60+ lines', async (
   assert.equal(doc.getPageCount() >= 2, true);
   assert.equal(doc.getPage(0).getWidth(), 612);
   assert.equal(doc.getPage(0).getHeight(), 792);
+});
+
+test('PDF line cap keeps 500 lines and reports omitted rows', () => {
+  const lines = Array.from({ length: COUNT_REPORT_PDF_LINE_CAP + 12 }, (_, index) =>
+    line({ id: `cap-${index}` })
+  );
+  const capped = capCountReportPdfLines(lines);
+  assert.equal(capped.lines.length, COUNT_REPORT_PDF_LINE_CAP);
+  assert.equal(capped.omitted, 12);
+});
+
+test('PDF states the line cap and uses Var units / Var $ labels', async () => {
+  const lines = Array.from({ length: COUNT_REPORT_PDF_LINE_CAP + 3 }, (_, index) =>
+    line({
+      id: `pdf-cap-${index}`,
+      productName: `Cap item ${index}`,
+    })
+  );
+  const bytes = await buildCountReportPdf(reportData(lines, 'Retail_Floor'));
+  const extracted = await extractTextFromPriceListPdf(Buffer.from(bytes));
+  assert.match(extracted.text, /Var units/);
+  assert.match(extracted.text, /Var \$/);
+  assert.match(
+    extracted.text,
+    new RegExp(`Showing first ${COUNT_REPORT_PDF_LINE_CAP} of ${lines.length} lines`)
+  );
+  assert.doesNotMatch(extracted.text, /\bd units\b/);
+});
+
+test('assertCountReportPdfSize rejects PDFs over 3 MB with 413', () => {
+  const oversized = new Uint8Array(COUNT_REPORT_PDF_MAX_BYTES + 1);
+  assert.throws(
+    () => assertCountReportPdfSize(oversized),
+    (error: unknown) =>
+      error instanceof InventoryLedgerError &&
+      error.statusCode === 413 &&
+      error.code === 'COUNT_REPORT_PDF_TOO_LARGE'
+  );
+  assert.doesNotThrow(() => assertCountReportPdfSize(new Uint8Array([0x25, 0x50, 0x44, 0x46])));
 });
 
 test('PDF generation survives Unicode item names', async () => {
