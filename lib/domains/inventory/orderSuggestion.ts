@@ -241,6 +241,7 @@ export function computeOrderSuggestion(
     }
   }
 
+  const casesBeforeMin = rawCases;
   if (minOnHandActive && row.minOnHandUnits != null) {
     const minCases =
       usableTotalStock + incomingUnits >= row.minOnHandUnits
@@ -255,9 +256,13 @@ export function computeOrderSuggestion(
   const suggestedCases = rawCases;
   const orderCost = round2(suggestedCases * casePackSize * unitCost);
   const low = suggestedCases > 0 || usableTotalStock < parUnits;
-  const shortReason = perishableCapped
-    ? 'Perishable cap'
-    : `${lookbackUsed}d ${demandSource === 'production_consume' ? 'prep use' : 'sales'}`;
+  const minRaisedOrder = suggestedCases > casesBeforeMin;
+  const shortReason =
+    perishableCapped && !minRaisedOrder
+      ? 'Perishable cap'
+      : minRaisedOrder
+        ? 'Minimum on hand'
+        : `${lookbackUsed}d ${demandSource === 'production_consume' ? 'prep use' : 'sales'}`;
 
   const breakdown: OrderBreakdown = {
     basis: 'forecast',

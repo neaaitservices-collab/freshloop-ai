@@ -177,6 +177,7 @@ function withPar(row: StockLevel, parCases: number, controls: ForecastControls):
         casePackSize: row.casePackSize,
         unitCost: row.unitCost,
         parCases,
+        minOnHandUnits: row.minOnHandUnits,
       }),
       posSoldInWindow: row.posSoldInWindow,
       posSalesDays: row.posSalesDays,
