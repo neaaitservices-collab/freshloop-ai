@@ -751,7 +751,10 @@ export async function bulkCreateConfirmedNewItems(
             committed: false,
           });
         }
-        const existing = await tx.receivingDelivery.findUnique({ where: { id: identity.deliveryId } });
+        const existing = await tx.receivingDelivery.findUnique({
+          where: { id: identity.deliveryId },
+          select: { catalogProductId: true },
+        });
         if (existing?.catalogProductId) {
           productIds.push(existing.catalogProductId);
           lineProductIds[index] = existing.catalogProductId;
@@ -1044,6 +1047,27 @@ export async function commitInvoiceOcrReceipts(input: {
   if (input.confirmedItems.length === 0) {
     throw new Error('No confirmed invoice lines to receive.');
   }
+  try {
+    const { findReceivedOrderForInvoiceCommit } = await import(
+      '@/lib/domains/orders/receiveAgainstOrder'
+    );
+    const linkedOrder = await findReceivedOrderForInvoiceCommit({
+      draftId: input.draftId,
+      supplierId: input.invoiceMeta?.supplierId ?? undefined,
+      invoiceNumber: input.invoiceMeta?.invoiceNumber ?? undefined,
+    });
+    if (linkedOrder) {
+      throw new InventoryLedgerError(
+        'This invoice is already linked to a received order. Stock was already posted.',
+        'ORDER_ALREADY_RECEIVED',
+        409,
+        { committed: false }
+      );
+    }
+  } catch (error) {
+    if (error instanceof InventoryLedgerError) throw error;
+    if (prismaErrorCode(error) !== 'P2022') throw error;
+  }
   const supplierIdEarly = input.invoiceMeta?.supplierId?.trim() ?? '';
   const relinked = supplierIdEarly
     ? await reapplyCommitLines(input.confirmedItems, supplierIdEarly)
@@ -1212,6 +1236,27 @@ export async function commitInvoiceOcrReceipts(input: {
   try {
     result = await prisma.$transaction(
       async (tx) => {
+        const { findReceivedOrderForInvoiceCommit, lockReceiveAgainstOrderTx } = await import(
+          '@/lib/domains/orders/receiveAgainstOrder'
+        );
+        await lockReceiveAgainstOrderTx(tx, {
+          draftId: input.draftId,
+          supplierId: input.invoiceMeta?.supplierId ?? undefined,
+          invoiceNumber: input.invoiceMeta?.invoiceNumber ?? undefined,
+        });
+        const linkedOrder = await findReceivedOrderForInvoiceCommit({
+          draftId: input.draftId,
+          supplierId: input.invoiceMeta?.supplierId ?? undefined,
+          invoiceNumber: input.invoiceMeta?.invoiceNumber ?? undefined,
+        });
+        if (linkedOrder) {
+          throw new InventoryLedgerError(
+            'This invoice is already linked to a received order. Stock was already posted.',
+            'ORDER_ALREADY_RECEIVED',
+            409,
+            { committed: false }
+          );
+        }
         let storedLines: StoredDraftLine[] = [];
         if (input.draftId) {
           const locked = await tx.$queryRaw<
@@ -1334,6 +1379,7 @@ export async function commitInvoiceOcrReceipts(input: {
                 rawOcrJson: rawOcrWithNotStocked(meta.rawOcrJson, notStockedLineRecords(storedLines)),
                 status: 'RECEIVED',
               },
+              select: { id: true, storeId: true },
             });
             invoiceId = invoice.id;
             invoiceStoreId = invoice.storeId;

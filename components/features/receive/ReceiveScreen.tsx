@@ -55,6 +55,10 @@ import {
 } from '@/lib/domains/inventory/receivingDepartment';
 import { useDepartmentOptions } from '@/hooks/use-department-options';
 import { PendingInvoiceQueue } from '@/components/features/receive/PendingInvoiceQueue';
+import {
+  ReceiveAgainstOrder,
+  type ReceiveAgainstOpenOrder,
+} from '@/components/features/receive/ReceiveAgainstOrder';
 import { CostShelfPriceChangesCard } from '@/components/features/receive/CostShelfPriceChangesCard';
 import { ShelfRetagTasksCard } from '@/components/features/receive/ShelfRetagTasksCard';
 import {
@@ -109,6 +113,9 @@ export function ReceiveScreen({
   const [discarding, setDiscarding] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>(() => initialSuppliers ?? []);
   const [selectedSupplierId, setSelectedSupplierId] = useState('');
+  const [openReceiveOrder, setOpenReceiveOrder] = useState<ReceiveAgainstOpenOrder | null>(null);
+  const [openOrderDismissed, setOpenOrderDismissed] = useState(false);
+  const openOrderFetchIdRef = useRef(0);
   const [screenDepartment, setScreenDepartment] = useState('');
   const departmentOptions = useDepartmentOptions();
   const knownDepartmentCodes = React.useMemo(
@@ -122,6 +129,35 @@ export function ReceiveScreen({
   const [scanVendorName, setScanVendorName] = useState(restoredLogs.length ? openScan?.vendorName?.trim() ?? '' : '');
   const [dateDraft, setDateDraft] = useState('');
   const pendingRefreshIdRef = useRef(0);
+
+  const fetchOpenOrders = useCallback((supplierId: string) => {
+    const requestId = openOrderFetchIdRef.current + 1;
+    openOrderFetchIdRef.current = requestId;
+    setOpenOrderDismissed(false);
+    if (!supplierId) {
+      setOpenReceiveOrder(null);
+      return;
+    }
+    void fetch(`/api/orders/receive-against-order?supplierId=${encodeURIComponent(supplierId)}`, {
+      cache: 'no-store',
+    })
+      .then(async (response) => {
+        if (openOrderFetchIdRef.current !== requestId) return;
+        const json = (await response.json()) as {
+          success?: boolean;
+          orders?: ReceiveAgainstOpenOrder[];
+        };
+        if (!response.ok || !json.success || !Array.isArray(json.orders)) {
+          setOpenReceiveOrder(null);
+          return;
+        }
+        setOpenReceiveOrder(json.orders[0] ?? null);
+      })
+      .catch(() => {
+        if (openOrderFetchIdRef.current !== requestId) return;
+        setOpenReceiveOrder(null);
+      });
+  }, []);
 
   const refreshPending = useCallback(() => {
     const requestId = nextPendingDraftRefreshId(pendingRefreshIdRef.current);
@@ -252,7 +288,10 @@ export function ReceiveScreen({
     if (!stashed?.logs.length) {
       const choice = readOpenScanChoice();
       if (choice && openScanDraftId && choice.draftId === openScanDraftId) {
-        if (choice.supplierId) setSelectedSupplierId(choice.supplierId);
+        if (choice.supplierId) {
+          setSelectedSupplierId(choice.supplierId);
+          fetchOpenOrders(choice.supplierId);
+        }
         if (choice.manualReviewOverride) {
           setScannedLogs((prev) => applyOpenScanChoice(prev, choice));
         }
@@ -266,7 +305,10 @@ export function ReceiveScreen({
     setIdentityHold(cleared.identityHold);
     setIdentityPhase(stashed.supplierId ? 'loading' : 'idle');
     setScanVendorName(stashed.vendorName);
-    if (stashed.supplierId) setSelectedSupplierId(stashed.supplierId);
+    if (stashed.supplierId) {
+      setSelectedSupplierId(stashed.supplierId);
+      fetchOpenOrders(stashed.supplierId);
+    }
     setScannedLogs(stashed.logs);
     setScanNote(stashed.note);
     const stashedDraftId = stashed.logs.find((log) => log.draftId)?.draftId;
@@ -277,7 +319,7 @@ export function ReceiveScreen({
         manualReviewOverride: stashed.logs.some((log) => log.manualReviewOverride),
       });
     }
-  }, [initialSuppliers, loadSuppliers, openScanDraftId]);
+  }, [initialSuppliers, loadSuppliers, openScanDraftId, fetchOpenOrders]);
 
   const invoiceIdentityKey = useMemo(
     () =>
@@ -360,6 +402,7 @@ export function ReceiveScreen({
 
   const changeSupplier = (supplierId: string) => {
     setSelectedSupplierId(supplierId);
+    fetchOpenOrders(supplierId);
     setIdentityHold(null);
     setScannedLogs((prev) => clearInvoiceDeliveryIds(prev));
     const draftId = scannedLogs.find((log) => log.draftId)?.draftId;
@@ -586,6 +629,27 @@ export function ReceiveScreen({
             </p>
           </CardBody>
         </Card>
+        {!openOrderDismissed && openReceiveOrder ? (
+          <ReceiveAgainstOrder
+            key={openReceiveOrder.id}
+            order={openReceiveOrder}
+            supplierName={suppliers.find((row) => row.id === selectedSupplierId)?.name ?? ''}
+            pending={pending}
+            scannedLogs={scannedLogs}
+            openDraftId={openDraftId}
+            canPost={canPost}
+            onDismiss={() => setOpenOrderDismissed(true)}
+            onOpenScanSheet={() => {
+              if (freshStartNeeded.current) {
+                freshStartNeeded.current = false;
+                setLiveScan(null);
+                setSheetKey((key) => key + 1);
+              }
+              setInvoiceOpen(true);
+            }}
+            onOpenPendingDraft={(item) => void openPending(item)}
+          />
+        ) : null}
         {scanNote || dateChosen ? (
           <Card className={`mt-3 ${scanCardTone}`}>
             <CardBody className="space-y-3 py-3 text-sm">

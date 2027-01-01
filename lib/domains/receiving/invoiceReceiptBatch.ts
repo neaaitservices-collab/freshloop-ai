@@ -244,7 +244,18 @@ export async function postInvoiceReceiptBatch(
     : [];
   const held = new Set(heldRows.map((row) => row.id));
   const existingRows = deliveryIds.length
-    ? await tx.receivingDelivery.findMany({ where: { id: { in: deliveryIds } } })
+    ? await tx.receivingDelivery.findMany({
+        where: { id: { in: deliveryIds } },
+        select: {
+          id: true,
+          storeId: true,
+          payloadHash: true,
+          catalogProductId: true,
+          productName: true,
+          unitsAdded: true,
+          transactionId: true,
+        },
+      })
     : [];
   const existing = new Map(existingRows.map((row) => [row.id, row]));
 

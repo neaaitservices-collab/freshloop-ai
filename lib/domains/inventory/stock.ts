@@ -2705,7 +2705,17 @@ export async function postReceipt(input: {
   const run = async (tx: LotTx) => {
     const writeCtx = await resolveOperationalWriteStoreContext();
     if (deliveryId && payloadHash) {
-      const existing = await tx.receivingDelivery.findUnique({ where: { id: deliveryId } });
+      const existing = await tx.receivingDelivery.findUnique({
+        where: { id: deliveryId },
+        select: {
+          storeId: true,
+          payloadHash: true,
+          catalogProductId: true,
+          productName: true,
+          unitsAdded: true,
+          transactionId: true,
+        },
+      });
       if (existing) {
         assertReceivingDeliveryOwnedByWriteStore(existing.storeId, writeCtx.storeScope);
         if (existing.payloadHash !== payloadHash) throw new ReceivingDeliveryConflict();
@@ -2958,6 +2968,7 @@ export async function postReceipt(input: {
           catalogProductId: product.id,
           productName: product.name,
         },
+        select: { id: true },
       });
     }
     if (idempotencyKey) {
@@ -2976,7 +2987,17 @@ export async function postReceipt(input: {
       (error as { code?: string }).code === 'P2002';
     if (idempotencyKey && uniqueViolation) {
       const existing = deliveryId
-        ? await prisma.receivingDelivery.findUnique({ where: { id: deliveryId } })
+        ? await prisma.receivingDelivery.findUnique({
+            where: { id: deliveryId },
+            select: {
+              storeId: true,
+              payloadHash: true,
+              catalogProductId: true,
+              productName: true,
+              unitsAdded: true,
+              transactionId: true,
+            },
+          })
         : null;
       if (!existing) {
         throw new ReceivingDeliveryConflict(

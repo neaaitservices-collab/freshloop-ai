@@ -1,7 +1,15 @@
 import { z } from 'zod';
 import { purchaseOrderLineKey, singleSupplierEmail } from '@/components/features/orders/supplierMail';
 
-export const purchaseOrderStatusSchema = z.enum(['PENDING', 'SENT', 'FAILED', 'OPENED', 'APPROVED']);
+export const purchaseOrderStatusSchema = z.enum([
+  'PENDING',
+  'SENT',
+  'FAILED',
+  'OPENED',
+  'APPROVED',
+  'RECEIVED',
+  'PARTIALLY_RECEIVED',
+]);
 
 export const purchaseOrderHistoryEntrySchema = z.object({
   id: z.string(),
@@ -107,7 +115,14 @@ export const PURCHASE_ORDER_RECIPIENT_REQUIRED = 'Enter one supplier email addre
 
 export type DurablePurchaseOrderStatus = 'APPROVED' | 'SENT';
 
-export type StoredPurchaseOrderStatus = 'PENDING' | 'SENT' | 'FAILED' | 'OPENED' | 'APPROVED';
+export type StoredPurchaseOrderStatus =
+  | 'PENDING'
+  | 'SENT'
+  | 'FAILED'
+  | 'OPENED'
+  | 'APPROVED'
+  | 'RECEIVED'
+  | 'PARTIALLY_RECEIVED';
 
 export interface PurchaseOrderHistoryEntry {
   id: string;

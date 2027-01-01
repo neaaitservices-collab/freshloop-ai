@@ -900,6 +900,8 @@ enum PurchaseOrderEmailStatus {
   FAILED
   OPENED
   APPROVED
+  RECEIVED
+  PARTIALLY_RECEIVED
 }
 
 /// Log of a supplier purchase order opened in an email compose window. The app does not deliver mail.
@@ -928,11 +930,22 @@ model PurchaseOrderEmail {
   updatedAt    DateTime                 @default(now()) @updatedAt @map("updated_at")
   storeId      String?                  @map("store_id")
   store        Store?                   @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  /// FreshLoop receive-against-order: confirmed case counts keyed by product id.
+  receivedQuantities    Json?          @map("received_quantities")
+  receivedAt            DateTime?      @map("received_at")
+  receivedBy            String?        @map("received_by")
+  linkedVendorInvoiceId String?        @unique @map("linked_vendor_invoice_id")
+  linkedVendorInvoice   VendorInvoice? @relation("PurchaseOrderVendorInvoice", fields: [linkedVendorInvoiceId], references: [id], onDelete: SetNull)
+  linkedInvoiceNumber   String?        @map("linked_invoice_number")
+  linkedInvoiceDate     String?        @map("linked_invoice_date")
+  linkedOcrDraftId      String?        @unique @map("linked_ocr_draft_id")
+  receivingDeliveries   ReceivingDelivery[]
 
   @@index([storeId])
   @@unique([supplierId, lineKey, cycleKey])
   @@index([supplierId, createdAt])
   @@index([supplierId, updatedAt])
+  @@index([supplierId, status, receivedAt])
   @@map("purchase_order_emails")
 }
 
@@ -955,6 +968,9 @@ model VendorInvoice {
   supplierActivities  SupplierActivity[]
   storeId             String?         @map("store_id")
   store               Store?          @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  /// Reverse lookup for the FreshLoop 1:1 order ↔ invoice link. The FK lives on PurchaseOrderEmail.
+  purchaseOrderId     String?         @unique @map("purchase_order_id")
+  linkedPurchaseOrder PurchaseOrderEmail? @relation("PurchaseOrderVendorInvoice")
 
   @@index([storeId])
   @@index([supplierId])
@@ -1390,9 +1406,12 @@ model ReceivingDelivery {
   createdAt        DateTime @default(now()) @map("created_at")
   storeId          String?  @map("store_id")
   store            Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  purchaseOrderId  String?  @map("purchase_order_id")
+  purchaseOrder    PurchaseOrderEmail? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
 
   @@index([storeId])
   @@index([createdAt(sort: Desc)], map: "receiving_deliveries_created_at_idx")
+  @@index([purchaseOrderId])
   @@map("receiving_deliveries")
 }
 
