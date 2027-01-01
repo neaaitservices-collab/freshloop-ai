@@ -41,6 +41,9 @@ export type CountLineView = {
   reasonNote: string | null;
   recountRequested: boolean;
   pendingVendorCredit: boolean;
+  departmentCode?: string;
+  departmentName?: string;
+  departmentSortOrder?: number;
 };
 
 export type CountLineStaffView = Omit<CountLineView, 'expectedQtyAtCount'>;

@@ -12,10 +12,12 @@ import {
   countReportHeaderLines,
   countReportLineEntry,
   countReportSubject,
+  countReportSummaryLine,
 } from '@/lib/domains/inventory/countSessions/countReportText';
 import type { CountSessionStatus } from '@prisma/client';
 
 const PRINT_STYLE = `@media print {
+  @page { size: letter; margin: 0.5in; }
   body * { visibility: hidden !important; }
   #count-report-print, #count-report-print * { visibility: visible !important; }
   #count-report-print {
@@ -26,9 +28,11 @@ const PRINT_STYLE = `@media print {
     background: #fff;
     color: #000;
   }
+  #count-report-print tr { break-inside: avoid; page-break-inside: avoid; }
 }`;
 
 export function CountReportActions({
+  sessionId,
   status,
   departmentLabel,
   scopeLabel,
@@ -47,6 +51,7 @@ export function CountReportActions({
   onReopen,
   children,
 }: {
+  sessionId: string;
   status: CountSessionStatus;
   departmentLabel: string | null;
   scopeLabel: string | null;
@@ -65,10 +70,11 @@ export function CountReportActions({
   onReopen?: () => void;
   children: React.ReactNode;
 }) {
-  void summary;
-
   const [emailOpen, setEmailOpen] = useState(false);
   const [emailTo, setEmailTo] = useState(defaultEmail ?? '');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sendSuccess, setSendSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     setEmailTo(defaultEmail ?? '');
@@ -76,25 +82,33 @@ export function CountReportActions({
 
   const isoDate = countReportDateLabel(submittedAt ?? approvedAt);
   const subject = countReportSubject({ departmentLabel, scopeLabel, isoDate });
-  const headerLines = countReportHeaderLines({
-    storeName,
-    departmentLabel,
-    scopeLabel,
-    status,
-    submittedAt,
-    approvedAt,
-  });
+  const headerLines = useMemo(
+    () => [
+      ...countReportHeaderLines({
+        storeName,
+        departmentLabel,
+        scopeLabel,
+        status,
+        submittedAt,
+        approvedAt,
+      }),
+      countReportSummaryLine(summary),
+      '',
+    ],
+    [storeName, departmentLabel, scopeLabel, status, submittedAt, approvedAt, summary]
+  );
   const lineEntries = useMemo(() => lines.map((line) => countReportLineEntry(line)), [lines]);
+  const mailtoTo = emailTo.split(/[,;]/)[0]?.trim() ?? '';
 
   const compose = useMemo(
     () =>
       buildCountReportCompose({
-        to: emailTo,
+        to: mailtoTo,
         subject,
         headerLines,
         lineEntries,
       }),
-    [emailTo, subject, headerLines, lineEntries]
+    [mailtoTo, subject, headerLines, lineEntries]
   );
 
   const bodyPreview = useMemo(() => {
@@ -108,6 +122,35 @@ export function CountReportActions({
   const submittedLabel = countReportDateLabel(submittedAt);
   const approvedLabel = countReportDateLabel(approvedAt);
   const printedAt = countReportDateTimeLabel(new Date().toISOString());
+  const canExport = status === 'SUBMITTED' || status === 'APPROVED';
+
+  const sendReport = async () => {
+    setSending(true);
+    setSendError(null);
+    setSendSuccess(null);
+    try {
+      const response = await fetch(`/api/count-sessions/${sessionId}/report/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: emailTo }),
+      });
+      const json = (await response.json()) as {
+        success?: boolean;
+        error?: string;
+        recipients?: string[];
+      };
+      if (!response.ok || json.success === false) {
+        setSendError(json.error || 'Could not send the count report.');
+        return;
+      }
+      const recipients = json.recipients?.join(', ') || emailTo;
+      setSendSuccess(`Sent PDF to ${recipients}`);
+    } catch {
+      setSendError('Could not send the count report.');
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
     <>
@@ -131,10 +174,6 @@ export function CountReportActions({
         <div className="no-print space-y-2">
           <h2 className="text-sm font-bold text-slate-200">Physical count report</h2>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="rounded-full border border-slate-700 px-2 py-0.5 font-bold uppercase text-slate-200">
-              {status}
-            </span>
-            {departmentLabel || scopeLabel ? <span>{departmentLabel ?? scopeLabel}</span> : null}
             {submittedLabel ? <span>Submitted {submittedLabel}</span> : null}
             {approvedLabel ? <span>Approved {approvedLabel}</span> : null}
           </div>
@@ -147,6 +186,14 @@ export function CountReportActions({
             >
               Print / Save PDF
             </Button>
+            {canExport ? (
+              <a
+                href={`/api/count-sessions/${sessionId}/report/pdf`}
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-slate-800 bg-slate-900/60 px-4 text-sm font-bold text-slate-300 hover:bg-slate-800/80 sm:w-auto"
+              >
+                Download PDF
+              </a>
+            ) : null}
             <Button
               type="button"
               variant="secondary"
@@ -189,12 +236,13 @@ export function CountReportActions({
             <label className="block text-xs font-bold text-slate-400">
               To
               <input
-                type="email"
+                type="text"
                 inputMode="email"
                 autoComplete="email"
-                maxLength={320}
+                maxLength={1000}
                 value={emailTo}
                 onChange={(event) => setEmailTo(event.target.value)}
+                placeholder="one to five emails, comma-separated"
                 className="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-white"
               />
             </label>
@@ -224,7 +272,19 @@ export function CountReportActions({
                 full list.
               </p>
             ) : null}
+            {sendError ? <p className="text-sm text-rose-200">{sendError}</p> : null}
+            {sendSuccess ? <p className="text-sm text-emerald-200">{sendSuccess}</p> : null}
             <div className="flex flex-wrap gap-2">
+              {canExport ? (
+                <Button
+                  type="button"
+                  className="min-h-11"
+                  disabled={sending}
+                  onClick={() => void sendReport()}
+                >
+                  {sending ? 'Sending…' : 'Send report (PDF)'}
+                </Button>
+              ) : null}
               <a
                 href={compose.ok ? compose.mailtoUrl : undefined}
                 className={`inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-bold ${
@@ -233,7 +293,7 @@ export function CountReportActions({
                     : 'pointer-events-none border-slate-700 text-slate-500'
                 }`}
               >
-                Open mail app
+                Fallback: Open mail app (text summary only, no PDF attachment)
               </a>
             </div>
           </div>

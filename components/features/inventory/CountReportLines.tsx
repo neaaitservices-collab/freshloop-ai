@@ -2,12 +2,12 @@
 
 import React, { useMemo, useState } from 'react';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
+import type { CountDepartmentReport } from '@/lib/domains/inventory/countSessions/countReportByDepartment';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
 import {
   countReportFilterCounts,
   filterCountReviewLines,
   type CountReportFilter,
-  type CountReportSummary,
 } from '@/lib/domains/inventory/countSessions/countReportSummary';
 import { formatCurrency, formatUnits } from '@/lib/domains/receiving/yieldPricing';
 
@@ -34,7 +34,21 @@ function lineLocationLabel(line: CountReviewLine, scopeLocation: string | null):
   return scopeLocation == null ? 'All locations' : locationLabel(line.location);
 }
 
-function LineCard({ line, scopeLocation }: { line: CountReviewLine; scopeLocation: string | null }) {
+function onHandLabel(line: CountReviewLine): string {
+  if (line.pendingVendorCredit) return 'pending credit';
+  if (line.expectedQtyAtCount == null) return 'no expected qty';
+  return formatUnits(line.expectedQtyAtCount);
+}
+
+function LineCard({
+  line,
+  scopeLocation,
+  hideLocation,
+}: {
+  line: CountReviewLine;
+  scopeLocation: string | null;
+  hideLocation: boolean;
+}) {
   const deltaClass =
     line.varianceDollars != null && line.varianceDollars > 0
       ? 'border-emerald-500/40 text-emerald-200'
@@ -46,14 +60,12 @@ function LineCard({ line, scopeLocation }: { line: CountReviewLine; scopeLocatio
     <article className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 print:border-slate-400 print:bg-white">
       <p className="break-words text-sm font-bold text-white print:text-black">{line.productName}</p>
       <p className="mt-0.5 text-xs text-slate-400 print:text-slate-700">
-        {lineLocationLabel(line, scopeLocation)} · {line.unit}
+        {hideLocation ? line.unit : `${lineLocationLabel(line, scopeLocation)} · ${line.unit}`}
       </p>
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
         <div>
           <p className="text-[10px] font-bold uppercase text-slate-500">On hand</p>
-          <p className="font-mono text-sm tabular-nums text-slate-200 print:text-black">
-            {line.expectedQtyAtCount == null ? '—' : formatUnits(line.expectedQtyAtCount)}
-          </p>
+          <p className="font-mono text-sm tabular-nums text-slate-200 print:text-black">{onHandLabel(line)}</p>
         </div>
         <div>
           <p className="text-[10px] font-bold uppercase text-slate-500">Counted</p>
@@ -89,92 +101,133 @@ function LineCard({ line, scopeLocation }: { line: CountReviewLine; scopeLocatio
 
 function LinesTable({
   lines,
-  summary,
   scopeLocation,
+  hideLocation,
+  departmentReport,
+  grouped,
+  filterActive,
 }: {
   lines: CountReviewLine[];
-  summary: CountReportSummary;
   scopeLocation: string | null;
+  hideLocation: boolean;
+  departmentReport: CountDepartmentReport;
+  grouped: boolean;
+  filterActive: boolean;
 }) {
+  const visibleIds = useMemo(() => new Set(lines.map((line) => line.id)), [lines]);
+  const colSpan = hideLocation ? 6 : 7;
+
+  const renderLine = (line: CountReviewLine) => (
+    <tr key={line.id} className="break-inside-avoid">
+      <td className="px-3 py-2 font-semibold text-white print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+        <span className="break-words">{line.productName}</span>
+        {line.needsRecount ? (
+          <span className="ml-2 rounded-full border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-200">
+            Needs recount
+          </span>
+        ) : null}
+      </td>
+      {hideLocation ? null : (
+        <td className="whitespace-nowrap px-3 py-2 text-slate-300 print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+          {lineLocationLabel(line, scopeLocation)}
+        </td>
+      )}
+      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-300 print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+        {onHandLabel(line)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-200 print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+        {formatUnits(line.countedQty)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-200 print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+        {formatSignedUnits(line.varianceUnits)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-200 print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+        {formatSignedCurrency(line.varianceDollars)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-400 print:hidden">
+        ${line.unitCostAtCount.toFixed(4)}
+      </td>
+      <td className="px-3 py-2 text-slate-400 print:px-1.5 print:py-1 print:text-[10px] print:text-black">
+        {[line.reasonCode, line.reasonNote].filter(Boolean).join(' — ') || '—'}
+      </td>
+    </tr>
+  );
+
   return (
-    <table className="w-full text-left text-xs print:text-black">
+    <table className="w-full text-left text-xs print:text-[10px] print:text-black">
       <thead className="sticky top-0 bg-slate-950 print:bg-white">
         <tr className="border-b border-slate-800 text-slate-500 print:border-slate-400">
-          <th className="px-3 py-2 font-bold uppercase tracking-wide">Item</th>
-          <th className="px-3 py-2 font-bold uppercase tracking-wide">Location</th>
-          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide">On hand</th>
-          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide">Counted</th>
-          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide">Δ units</th>
-          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide">Δ $</th>
-          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide">Unit cost</th>
-          <th className="px-3 py-2 font-bold uppercase tracking-wide">Reason</th>
+          <th className="px-3 py-2 font-bold uppercase tracking-wide print:px-1.5 print:py-1">Item</th>
+          {hideLocation ? null : (
+            <th className="px-3 py-2 font-bold uppercase tracking-wide print:px-1.5 print:py-1">Location</th>
+          )}
+          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide print:px-1.5 print:py-1">On hand</th>
+          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide print:px-1.5 print:py-1">Counted</th>
+          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide print:px-1.5 print:py-1">Δ units</th>
+          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide print:px-1.5 print:py-1">Δ $</th>
+          <th className="px-3 py-2 text-right font-bold uppercase tracking-wide print:hidden">Unit cost</th>
+          <th className="px-3 py-2 font-bold uppercase tracking-wide print:px-1.5 print:py-1">Reason</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-800 print:divide-slate-300">
-        {lines.map((line) => (
-          <tr key={line.id}>
-            <td className="px-3 py-2 font-semibold text-white print:text-black">
-              <span className="break-words">{line.productName}</span>
-              {line.needsRecount ? (
-                <span className="ml-2 rounded-full border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-200">
-                  Needs recount
-                </span>
-              ) : null}
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-slate-300 print:text-black">
-              {lineLocationLabel(line, scopeLocation)}
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-300 print:text-black">
-              {line.expectedQtyAtCount == null ? '—' : formatUnits(line.expectedQtyAtCount)}
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-200 print:text-black">
-              {formatUnits(line.countedQty)}
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-200 print:text-black">
-              {formatSignedUnits(line.varianceUnits)}
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-200 print:text-black">
-              {formatSignedCurrency(line.varianceDollars)}
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-slate-400 print:text-black">
-              {formatCurrency(line.unitCostAtCount)}
-            </td>
-            <td className="px-3 py-2 text-slate-400 print:text-black">
-              {[line.reasonCode, line.reasonNote].filter(Boolean).join(' — ') || '—'}
-            </td>
-          </tr>
-        ))}
+        {grouped
+          ? departmentReport.groups.flatMap((group) => {
+              const visible = group.lines.filter((line) => visibleIds.has(line.id));
+              if (visible.length === 0) return [];
+              return [
+                <tr key={`${group.departmentCode}-header`} className="break-after-avoid break-inside-avoid">
+                  <td
+                    colSpan={colSpan + 1}
+                    className="bg-slate-900/70 px-3 py-2 text-xs font-bold uppercase tracking-wide text-slate-200 print:bg-white print:px-1.5 print:py-1 print:text-[10px] print:text-black"
+                  >
+                    {group.departmentName}
+                  </td>
+                </tr>,
+                ...visible.map((line) => renderLine(line)),
+                <tr key={`${group.departmentCode}-subtotal`} className="break-inside-avoid font-semibold text-slate-200 print:text-black">
+                  <td
+                    colSpan={hideLocation ? 1 : 2}
+                    className="px-3 py-2 print:px-1.5 print:py-1 print:text-[10px]"
+                  >
+                    {group.departmentName} subtotal · {group.lineCount} items
+                    {filterActive ? ' · Subtotals cover all lines (unfiltered).' : ''}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono tabular-nums print:px-1.5 print:py-1 print:text-[10px]">
+                    {formatCurrency(group.onHandValue)}
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono tabular-nums print:px-1.5 print:py-1 print:text-[10px]">
+                    {formatCurrency(group.countedValue)}
+                  </td>
+                  <td className="px-3 py-2 print:px-1.5 print:py-1" />
+                  <td className="px-3 py-2 text-right font-mono tabular-nums print:px-1.5 print:py-1 print:text-[10px]">
+                    {group.netDollars > 0 ? `+${formatCurrency(group.netDollars)}` : formatCurrency(group.netDollars)}
+                  </td>
+                  <td className="px-3 py-2 print:hidden" />
+                  <td className="px-3 py-2 print:px-1.5 print:py-1" />
+                </tr>,
+              ];
+            })
+          : lines.map((line) => renderLine(line))}
       </tbody>
-      <tfoot>
-        <tr className="border-t border-slate-700 font-semibold text-slate-200 print:border-slate-400 print:text-black">
-          <td className="px-3 py-2" colSpan={2}>
-            Totals (comparable lines)
-          </td>
-          <td className="px-3 py-2 text-right font-mono tabular-nums">{formatCurrency(summary.onHandValue)}</td>
-          <td className="px-3 py-2 text-right font-mono tabular-nums">{formatCurrency(summary.countedValue)}</td>
-          <td className="px-3 py-2" />
-          <td className="px-3 py-2 text-right font-mono tabular-nums">
-            {summary.netDollars > 0 ? `+${formatCurrency(summary.netDollars)}` : formatCurrency(summary.netDollars)}
-          </td>
-          <td className="px-3 py-2" colSpan={2} />
-        </tr>
-      </tfoot>
     </table>
   );
 }
 
 export function CountReportLines({
   lines,
-  summary,
   scopeLocation,
+  departmentReport,
 }: {
   lines: CountReviewLine[];
-  summary: CountReportSummary;
   scopeLocation: string | null;
+  departmentReport: CountDepartmentReport;
 }) {
   const [filter, setFilter] = useState<CountReportFilter>('all');
   const counts = useMemo(() => countReportFilterCounts(lines), [lines]);
   const filtered = useMemo(() => filterCountReviewLines(lines, filter), [lines, filter]);
+  const hideLocation = scopeLocation == null;
+  const grouped = departmentReport.groups.length >= 2;
+  const filterActive = filter !== 'all';
 
   return (
     <div className="space-y-3">
@@ -195,8 +248,15 @@ export function CountReportLines({
         ))}
       </div>
 
-      <div className="hidden print:block">
-        <LinesTable lines={lines} summary={summary} scopeLocation={scopeLocation} />
+      <div className="hidden overflow-x-auto print:block print:overflow-visible">
+        <LinesTable
+          lines={lines}
+          scopeLocation={scopeLocation}
+          hideLocation={hideLocation}
+          departmentReport={departmentReport}
+          grouped={grouped}
+          filterActive={false}
+        />
       </div>
 
       <div className="print:hidden">
@@ -205,12 +265,54 @@ export function CountReportLines({
         ) : (
           <>
             <div className="space-y-3 md:hidden">
-              {filtered.map((line) => (
-                <LineCard key={line.id} line={line} scopeLocation={scopeLocation} />
-              ))}
+              {grouped
+                ? departmentReport.groups.map((group) => {
+                    const visible = group.lines.filter((line) =>
+                      filtered.some((row) => row.id === line.id)
+                    );
+                    if (visible.length === 0) return null;
+                    return (
+                      <div key={group.departmentCode} className="space-y-2">
+                        <p className="text-xs font-bold uppercase tracking-wide text-slate-300">
+                          {group.departmentName}
+                        </p>
+                        {visible.map((line) => (
+                          <LineCard
+                            key={line.id}
+                            line={line}
+                            scopeLocation={scopeLocation}
+                            hideLocation={hideLocation}
+                          />
+                        ))}
+                        <p className="text-[11px] text-slate-500">
+                          {group.departmentName} subtotal · {group.lineCount} items · On hand{' '}
+                          {formatCurrency(group.onHandValue)} · Counted {formatCurrency(group.countedValue)} · Net{' '}
+                          {group.netDollars > 0
+                            ? `+${formatCurrency(group.netDollars)}`
+                            : formatCurrency(group.netDollars)}
+                          {filterActive ? ' · Subtotals cover all lines (unfiltered).' : ''}
+                        </p>
+                      </div>
+                    );
+                  })
+                : filtered.map((line) => (
+                    <LineCard
+                      key={line.id}
+                      line={line}
+                      scopeLocation={scopeLocation}
+                      hideLocation={hideLocation}
+                    />
+                  ))}
             </div>
-            <div className="hidden md:block">
-              <LinesTable lines={filtered} summary={summary} scopeLocation={scopeLocation} />
+            <div className="hidden overflow-x-auto md:block">
+              <LinesTable
+                lines={filtered}
+                scopeLocation={scopeLocation}
+                hideLocation={hideLocation}
+                departmentReport={departmentReport}
+                grouped={grouped}
+                filterActive={filterActive}
+              />
             </div>
           </>
         )}
