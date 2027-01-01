@@ -1044,6 +1044,25 @@ export async function commitInvoiceOcrReceipts(input: {
   if (input.confirmedItems.length === 0) {
     throw new Error('No confirmed invoice lines to receive.');
   }
+  if (input.draftId) {
+    try {
+      const linkedOrder = await prisma.purchaseOrderEmail.findFirst({
+        where: { linkedOcrDraftId: input.draftId, receivedAt: { not: null } },
+        select: { id: true },
+      });
+      if (linkedOrder) {
+        throw new InventoryLedgerError(
+          'This invoice is already linked to a received order. Stock was already posted.',
+          'ORDER_ALREADY_RECEIVED',
+          409,
+          { committed: false }
+        );
+      }
+    } catch (error) {
+      if (error instanceof InventoryLedgerError) throw error;
+      if (prismaErrorCode(error) !== 'P2022') throw error;
+    }
+  }
   const supplierIdEarly = input.invoiceMeta?.supplierId?.trim() ?? '';
   const relinked = supplierIdEarly
     ? await reapplyCommitLines(input.confirmedItems, supplierIdEarly)

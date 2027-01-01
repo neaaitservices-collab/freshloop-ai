@@ -173,14 +173,16 @@ async function findOpenCycle(
     scope
   );
   return (
-    rows.find((row) =>
-      purchaseOrderCycleIsOpen({
+    rows.find((row) => {
+      // FreshLoop receive-against-order closes the cycle so a new order can start.
+      if (row.status === 'RECEIVED' || row.status === 'PARTIALLY_RECEIVED') return false;
+      return purchaseOrderCycleIsOpen({
         updatedAt: row.updatedAt,
         productIds: row.productIds.length > 0 ? row.productIds : productIds,
         now,
         lastReceiptAt: receipts,
-      })
-    ) ?? null
+      });
+    }) ?? null
   );
 }
 
@@ -577,11 +579,14 @@ export async function listPurchaseOrders(
     productIds: row.productIds,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    open: purchaseOrderCycleIsOpen({
-      updatedAt: row.updatedAt,
-      productIds: row.productIds,
-      now,
-      lastReceiptAt: receipts,
-    }),
+    open:
+      row.status !== 'RECEIVED' &&
+      row.status !== 'PARTIALLY_RECEIVED' &&
+      purchaseOrderCycleIsOpen({
+        updatedAt: row.updatedAt,
+        productIds: row.productIds,
+        now,
+        lastReceiptAt: receipts,
+      }),
   }));
 }
