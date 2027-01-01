@@ -49,6 +49,7 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
   const originalFindUnique = prisma.user.findUnique;
   const originalTokenDelete = prisma.verificationToken.deleteMany;
   const originalTokenCreate = prisma.verificationToken.create;
+  const tokenCreates = { count: 0 };
 
   prisma.user.create = (async (args: { data: CreatedStaff }) => {
     writes.count += 1;
@@ -77,6 +78,7 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
     data: { identifier: string; token: string; expires: Date };
   }) => {
     writes.count += 1;
+    tokenCreates.count += 1;
     return args.data;
   }) as unknown as typeof originalTokenCreate;
 
@@ -92,6 +94,7 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
   async function post(role: 'ADMIN' | 'STORE_MANAGER', position: string, email: string) {
     created.length = 0;
     writes.count = 0;
+    tokenCreates.count = 0;
     setManagerStaffTestAuth(async () => actor(role));
     const response = await POST(createRequest(position, email));
     const body = (await response.json()) as {
@@ -131,19 +134,19 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
     const previousKey = process.env.RESEND_API_KEY;
     delete process.env.RESEND_API_KEY;
     try {
-    const { response, body } = await post('STORE_MANAGER', 'Back door', 'new-clerk@freshloop.test');
-    assert.equal(response.status, 200, body.error);
-    assert.equal(body.success, true);
-    assert.equal(body.user?.role, 'RECEIVING_CLERK');
-    assert.equal(typeof body.setupUrl, 'string');
-    assert.match(body.setupUrl ?? '', /\/reset-password\?/);
-    assert.match(body.setupUrl ?? '', /email=/);
-    assert.match(body.setupUrl ?? '', /token=/);
-    assert.equal(body.setupEmailSent, false);
-    assert.equal(created.length, 1);
-    assert.equal(created[0]?.role, 'RECEIVING_CLERK');
-    assert.equal(created[0]?.email, 'new-clerk@freshloop.test');
-    assert.ok(writes.count > 0);
+      const { response, body } = await post('STORE_MANAGER', 'Back door', 'new-clerk@freshloop.test');
+      assert.equal(response.status, 200, body.error);
+      assert.equal(body.success, true);
+      assert.equal(body.user?.role, 'RECEIVING_CLERK');
+      assert.equal(body.setupUrl, undefined);
+      assert.equal('setupUrl' in body, false);
+      assert.equal(typeof body.setupEmailSent, 'boolean');
+      assert.equal(body.setupEmailSent, false);
+      assert.equal(created.length, 1);
+      assert.equal(created[0]?.role, 'RECEIVING_CLERK');
+      assert.equal(created[0]?.email, 'new-clerk@freshloop.test');
+      assert.ok(tokenCreates.count > 0);
+      assert.ok(writes.count > 0);
     } finally {
       if (previousKey === undefined) delete process.env.RESEND_API_KEY;
       else process.env.RESEND_API_KEY = previousKey;
@@ -156,9 +159,38 @@ test('POST /api/users refuses a non-owner creating a role at or above their own'
     assert.equal(body.success, true);
     assert.equal(body.user?.role, 'STORE_MANAGER');
     assert.equal(typeof body.setupUrl, 'string');
+    assert.match(body.setupUrl ?? '', /\/reset-password\?/);
+    assert.match(body.setupUrl ?? '', /email=/);
+    assert.match(body.setupUrl ?? '', /token=/);
+    assert.equal(typeof body.setupEmailSent, 'boolean');
     assert.equal(body.setupEmailSent, false);
     assert.equal(created.length, 1);
     assert.equal(created[0]?.role, 'STORE_MANAGER');
     assert.equal(created[0]?.position, 'Store manager');
   });
+
+  await t.test(
+    'a store manager create still omits setupUrl when the setup email is not sent',
+    async () => {
+      const previousKey = process.env.RESEND_API_KEY;
+      delete process.env.RESEND_API_KEY;
+      try {
+        const { response, body } = await post(
+          'STORE_MANAGER',
+          'Back door',
+          'new-clerk-unsent@freshloop.test'
+        );
+        assert.equal(response.status, 200, body.error);
+        assert.equal(body.success, true);
+        assert.equal(body.setupUrl, undefined);
+        assert.equal('setupUrl' in body, false);
+        assert.equal(body.setupEmailSent, false);
+        assert.ok(tokenCreates.count > 0);
+        assert.equal(created.length, 1);
+      } finally {
+        if (previousKey === undefined) delete process.env.RESEND_API_KEY;
+        else process.env.RESEND_API_KEY = previousKey;
+      }
+    }
+  );
 });
