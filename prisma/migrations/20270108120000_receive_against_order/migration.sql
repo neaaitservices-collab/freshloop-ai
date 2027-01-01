@@ -16,6 +16,8 @@ ALTER TABLE "purchase_order_emails"
 
 CREATE UNIQUE INDEX IF NOT EXISTS "purchase_order_emails_linked_vendor_invoice_id_key"
   ON "purchase_order_emails"("linked_vendor_invoice_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "purchase_order_emails_linked_ocr_draft_id_key"
+  ON "purchase_order_emails"("linked_ocr_draft_id");
 CREATE INDEX IF NOT EXISTS "purchase_order_emails_supplier_id_status_received_at_idx"
   ON "purchase_order_emails"("supplier_id", "status", "received_at");
 

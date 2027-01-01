@@ -631,6 +631,7 @@ export function ReceiveScreen({
         </Card>
         {!openOrderDismissed && openReceiveOrder ? (
           <ReceiveAgainstOrder
+            key={openReceiveOrder.id}
             order={openReceiveOrder}
             supplierName={suppliers.find((row) => row.id === selectedSupplierId)?.name ?? ''}
             pending={pending}

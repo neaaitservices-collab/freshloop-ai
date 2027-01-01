@@ -43,7 +43,11 @@ type Step = 'idle' | 'confirm' | 'attach' | 'match';
 function orderDayLabel(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'America/Toronto',
+  });
 }
 
 function chipClass(status: string): string {
@@ -116,14 +120,51 @@ export function ReceiveAgainstOrder({
 
   if (!order) return null;
 
-  const startReceive = () => {
+  const startReceive = (attachInvoice: boolean) => {
     const next: Record<string, number> = {};
     for (const line of order.lines) next[line.productId] = line.orderedCases;
     setReceived(next);
     setStep('confirm');
     setError(null);
+    if (!attachInvoice) {
+      setLinked(null);
+      return;
+    }
     const fromScan = invoiceFromLogs(scannedLogs, openDraftId);
     if (fromScan) setLinked(fromScan);
+  };
+
+  const linkInvoiceFirst = async () => {
+    if (!canPost) return;
+    const fromScan = invoiceFromLogs(scannedLogs, openDraftId);
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/orders/receive-against-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'link_invoice',
+          purchaseOrderId: order.id,
+          linkedInvoice: {
+            ocrDraftId: fromScan?.ocrDraftId || openDraftId || undefined,
+            invoiceNumber: fromScan?.invoiceNumber,
+            invoiceDate: fromScan?.invoiceDate,
+          },
+        }),
+      });
+      const json = (await response.json()) as { success?: boolean; error?: string };
+      if (!response.ok || !json.success) {
+        setError(json.error ?? 'The invoice could not be linked to this order.');
+        return;
+      }
+      if (fromScan) setLinked(fromScan);
+      startReceive(true);
+    } catch {
+      setError('The invoice could not be linked to this order.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const confirmAll = () => {
@@ -160,7 +201,6 @@ export function ReceiveAgainstOrder({
                 ocrDraftId: invoice.ocrDraftId,
                 invoiceNumber: invoice.invoiceNumber,
                 invoiceDate: invoice.invoiceDate,
-                invoiceLines: invoice.invoiceLines,
               }
             : undefined,
         }),
@@ -236,7 +276,12 @@ export function ReceiveAgainstOrder({
               <div className="rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-3">
                 <p className="text-sm text-slate-200">Link to order from {orderDayLabel(order.updatedAt)}?</p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button variant="success" className="py-2 text-xs" onClick={startReceive} disabled={!canPost}>
+                  <Button
+                    variant="success"
+                    className="py-2 text-xs"
+                    onClick={() => void linkInvoiceFirst()}
+                    disabled={!canPost || busy}
+                  >
                     Link to order
                   </Button>
                   <Button variant="ghost" className="py-2 text-xs" onClick={() => setIgnoreInvoiceLink(true)}>
@@ -246,7 +291,12 @@ export function ReceiveAgainstOrder({
               </div>
             ) : (
               <>
-                <Button variant="success" className="w-full py-3" onClick={startReceive} disabled={!canPost}>
+                <Button
+                  variant="success"
+                  className="w-full py-3"
+                  onClick={() => startReceive(false)}
+                  disabled={!canPost}
+                >
                   Receive this order
                 </Button>
                 <button

@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
         receivedLines: body.receivedLines,
         linkedInvoice: body.linkedInvoice,
         actorId: actor.id,
+        actorIsManager: true,
         closeWithoutInvoice: body.closeWithoutInvoice,
       });
       return NextResponse.json({ success: true, ...result });
@@ -70,12 +71,14 @@ export async function POST(req: NextRequest) {
         purchaseOrderId: body.purchaseOrderId,
         linkedInvoice: body.linkedInvoice,
         actorId: actor.id,
+        actorIsManager: true,
       });
       return NextResponse.json({ success: true, ...result });
     }
     const result = await requestOrderCredits({
       purchaseOrderId: body.purchaseOrderId,
       actorId: actor.id,
+      actorIsManager: true,
     });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {

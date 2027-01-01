@@ -938,7 +938,7 @@ model PurchaseOrderEmail {
   linkedVendorInvoice   VendorInvoice? @relation("PurchaseOrderVendorInvoice", fields: [linkedVendorInvoiceId], references: [id], onDelete: SetNull)
   linkedInvoiceNumber   String?        @map("linked_invoice_number")
   linkedInvoiceDate     String?        @map("linked_invoice_date")
-  linkedOcrDraftId      String?        @map("linked_ocr_draft_id")
+  linkedOcrDraftId      String?        @unique @map("linked_ocr_draft_id")
   receivingDeliveries   ReceivingDelivery[]
 
   @@index([storeId])
