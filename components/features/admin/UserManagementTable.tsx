@@ -188,7 +188,7 @@ function StaffRoster({
         setError(readApiError(json, 'Could not save that employee.'));
         return;
       }
-      const newSetupUrl = typeof json.setupUrl === 'string' ? json.setupUrl : null;
+      const newSetupUrl = isAdmin && typeof json.setupUrl === 'string' ? json.setupUrl : null;
       const newSetupEmailSent =
         typeof json.setupEmailSent === 'boolean' ? json.setupEmailSent : null;
       if (json.user && typeof json.user === 'object' && typeof json.user.id === 'string') {
@@ -203,11 +203,13 @@ function StaffRoster({
       }
       closeModal();
       setSaveSuccess(
-        newSetupUrl
-          ? `Employee added. Send this one-time setup link: ${newSetupUrl}`
-          : editingId
-            ? 'Employee updated.'
-            : 'Employee added.'
+        editingId
+          ? 'Employee updated.'
+          : newSetupEmailSent === true
+            ? 'Employee added. Setup link emailed to the employee.'
+            : newSetupEmailSent === false
+              ? 'Employee added. Setup email could not be sent — ask an owner to send a setup link.'
+              : 'Employee added.'
       );
       await reload();
     } catch {
@@ -414,7 +416,7 @@ function StaffRoster({
         }
         onDeactivate={() => editing && setPendingDeactivate(editing)}
         onReactivate={() => void reactivate()}
-        setupUrl={setupUrl}
+        setupUrl={modalMode === 'add' && !isAdmin ? null : setupUrl}
         setupEmailSent={setupEmailSent}
         onGenerateSetupLink={modalMode === 'edit' && editingId ? () => void generateSetupLink() : undefined}
         generatingSetupLink={generatingSetupLink}
