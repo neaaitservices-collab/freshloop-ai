@@ -3,6 +3,10 @@
  * Pure comparison of the displayed case cost against the previous receipt cost.
  */
 import { formatCurrency } from '@/lib/domains/receiving/yieldPricing';
+import {
+  isWeighedInvoiceLine,
+  productHasNonWeightPack,
+} from '@/lib/domains/receiving/weighedInvoiceLine';
 
 export type CaseCostChangeNone = { kind: 'none' };
 
@@ -23,12 +27,30 @@ function positiveFinite(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
-/** Case cost of one receipt: unit cost × sellable qty ÷ cases, rounded to cents. */
+/**
+ * Case cost of one receipt: unit cost × sellable qty ÷ cases, rounded to cents.
+ * Weighed LB/LBS/KG lines that preserved a bag or case pack are skipped: their
+ * unit cost is per pound, not a case cost.
+ */
 export function receiptCaseCost(row: {
   unitCostAtTime: number | null | undefined;
   qtyChange: number | null | undefined;
   qtyCases: number | null | undefined;
+  snapshotPackUnit?: string | null;
+  packMeasureUnit?: string | null;
+  unitType?: string | null;
+  receivePackSize?: number | null;
 }): number | null {
+  if (
+    isWeighedInvoiceLine(row.snapshotPackUnit) &&
+    productHasNonWeightPack({
+      packMeasureUnit: row.packMeasureUnit,
+      unitType: row.unitType,
+      receivePackSize: row.receivePackSize,
+    })
+  ) {
+    return null;
+  }
   const unitCostAtTime = row.unitCostAtTime;
   const qtyChange = row.qtyChange;
   const qtyCases = row.qtyCases;

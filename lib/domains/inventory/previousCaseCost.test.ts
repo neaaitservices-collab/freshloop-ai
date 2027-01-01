@@ -62,8 +62,12 @@ test('groups receipts newest first and picks the previous case cost per product'
 
 test('previousCaseCost loader reads every product in one query', () => {
   const source = readFileSync('lib/domains/inventory/previousCaseCost.ts', 'utf8');
-  const findManyCount = source.split('prisma.inventoryTransaction.findMany').length - 1;
-  assert.equal(findManyCount, 1);
+  const queryCount = source.split('prisma.$queryRaw').length - 1;
+  assert.equal(queryCount, 1);
+  assert.equal(source.includes('prisma.inventoryTransaction.findMany'), false);
   assert.equal(source.includes('for (const productId of productIds) {\n    const rows = await'), false);
-  assert.match(source, /productId: \{ in: productIds \}/);
+  assert.match(source, /ROW_NUMBER\(\) OVER/);
+  assert.match(source, /PARTITION BY t\."Product_ID"/);
+  assert.match(source, /ranked\.rn <= /);
+  assert.match(source, /Prisma\.join\(productIds\)/);
 });

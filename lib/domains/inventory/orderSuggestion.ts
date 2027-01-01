@@ -255,9 +255,21 @@ export function computeOrderSuggestion(
   const suggestedCases = rawCases;
   const orderCost = round2(suggestedCases * casePackSize * unitCost);
   const low = suggestedCases > 0 || usableTotalStock < parUnits;
-  const shortReason = perishableCapped
-    ? 'Perishable cap'
-    : `${lookbackUsed}d ${demandSource === 'production_consume' ? 'prep use' : 'sales'}`;
+  const minRaisedOrder =
+    minOnHandActive &&
+    row.minOnHandUnits != null &&
+    usableTotalStock + incomingUnits < row.minOnHandUnits &&
+    suggestedCases >=
+      Math.max(
+        1,
+        Math.ceil((row.minOnHandUnits - usableTotalStock - incomingUnits) / casePackSize)
+      );
+  const shortReason =
+    perishableCapped && !minRaisedOrder
+      ? 'Perishable cap'
+      : minRaisedOrder
+        ? 'Minimum on hand'
+        : `${lookbackUsed}d ${demandSource === 'production_consume' ? 'prep use' : 'sales'}`;
 
   const breakdown: OrderBreakdown = {
     basis: 'forecast',

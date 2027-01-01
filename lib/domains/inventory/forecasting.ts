@@ -190,6 +190,7 @@ export function computeBuyForecastLine(
     casePackSize,
     unitCost,
     parCases: row.parCases,
+    minOnHandUnits: row.minOnHandUnits,
   });
 
   const profile = config.hooks.dayOfWeekMultipliers ?? DEFAULT_DOW_MULTIPLIERS;
@@ -231,7 +232,16 @@ export function computeBuyForecastLine(
   const forecastOrderCases =
     shortfallUnits > 0.01 ? Math.max(1, Math.ceil(shortfallUnits / casePackSize)) : 0;
 
-  const orderCases = Math.max(parBase.orderCases, forecastOrderCases);
+  const minOnHandActive =
+    row.minOnHandUnits != null &&
+    Number.isFinite(row.minOnHandUnits) &&
+    row.minOnHandUnits >= 0 &&
+    row.casePackSize > 0;
+  const minOrderCases =
+    minOnHandActive && row.minOnHandUnits != null && usableOnHand < row.minOnHandUnits
+      ? Math.max(1, Math.ceil((row.minOnHandUnits - usableOnHand) / casePackSize))
+      : 0;
+  const orderCases = Math.max(parBase.orderCases, forecastOrderCases, minOrderCases);
   const low = orderCases > 0 || parBase.low;
   const orderCost = Number((orderCases * casePackSize * unitCost).toFixed(2));
 
