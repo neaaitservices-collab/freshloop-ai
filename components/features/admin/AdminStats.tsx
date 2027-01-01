@@ -736,7 +736,7 @@ function AdminStatsLive({
               </p>
             ) : null}
           </div>
-          {statsOpen ? <StatsUnitToggle unit={unit} onChange={setUnit} /> : null}
+          <StatsUnitToggle unit={unit} onChange={setUnit} />
         </header>
         {statsOpen ? (
           <div id={statsBodyId}>

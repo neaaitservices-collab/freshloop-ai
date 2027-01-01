@@ -53,7 +53,6 @@ export function AdminStatsByDepartment({
   storeSales,
   pending,
   unit,
-  onUnitChange,
   departmentSalesAvailable = true,
   periodLabel,
   defaultOpen = false,
@@ -95,7 +94,6 @@ export function AdminStatsByDepartment({
           )}
           <span className="text-base font-black text-slate-50">Stats by department</span>
         </button>
-        {open ? <StatsUnitToggle unit={unit} onChange={onUnitChange} /> : null}
       </div>
       {open ? (
         <div className="border-t border-slate-800 px-4 pb-4 pt-3">
@@ -169,10 +167,10 @@ export function AdminStatsByDepartment({
             </ul>
             </>
           )}
-          <p className="pt-3 text-xs font-semibold text-slate-400">{STATS_REPORT_DEPARTMENT_NOTE}</p>
-          <p className="pt-3 text-xs font-semibold text-slate-500">
-            Discard and scrap at cost. Scrap buckets have no department of their own and are counted in Kitchen. In %
-            mode Sales is the share of store sales; other percentages are of that department&apos;s sales.
+          <p className="pt-3 text-xs font-semibold text-slate-400">
+            {STATS_REPORT_DEPARTMENT_NOTE} Discard and scrap at cost. Scrap buckets have no department of their own
+            and are counted in Kitchen. In % mode Sales is the share of store sales; other percentages are of that
+            department&apos;s sales.
           </p>
         </div>
       ) : null}
