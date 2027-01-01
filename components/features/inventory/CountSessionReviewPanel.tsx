@@ -2,11 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CountReportActions } from '@/components/features/inventory/CountReportActions';
+import { CountReportDepartmentSummary } from '@/components/features/inventory/CountReportDepartmentSummary';
 import { CountReportKpiStrip } from '@/components/features/inventory/CountReportKpiStrip';
 import { CountReportLines } from '@/components/features/inventory/CountReportLines';
 import { locationLabel } from '@/lib/domains/inventory/locationLabel';
 import type { CountSessionSummary } from '@/lib/domains/inventory/countSessions/countSessionTypes';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
+import { groupCountReviewByDepartment } from '@/lib/domains/inventory/countSessions/countReportByDepartment';
 import { summarizeCountReview } from '@/lib/domains/inventory/countSessions/countReportSummary';
 import { countApprovalBlockReason } from '@/lib/domains/inventory/countSessions/countSessionApprovePolicy';
 import { useDepartmentNames } from '@/hooks/use-department-options';
@@ -119,6 +121,7 @@ export function CountSessionReviewPanel({
   };
 
   const summary = useMemo(() => summarizeCountReview(lines), [lines]);
+  const departmentReport = useMemo(() => groupCountReviewByDepartment(lines), [lines]);
 
   const departmentNames = useDepartmentNames();
   const departmentLabel = sessionMeta?.scopeDepartment
@@ -163,6 +166,7 @@ export function CountSessionReviewPanel({
         Physical count report
       </h2>
       <CountReportActions
+        sessionId={sessionId}
         status={panelStatus}
         departmentLabel={departmentLabel}
         scopeLabel={scopeLabel}
@@ -181,7 +185,14 @@ export function CountSessionReviewPanel({
         onReopen={() => void reopen()}
       >
         <CountReportKpiStrip summary={summary} />
-        <CountReportLines lines={lines} summary={summary} scopeLocation={scopeLocation} />
+        {departmentReport.groups.length >= 2 ? (
+          <CountReportDepartmentSummary report={departmentReport} />
+        ) : null}
+        <CountReportLines
+          lines={lines}
+          scopeLocation={scopeLocation}
+          departmentReport={departmentReport}
+        />
       </CountReportActions>
     </section>
   );

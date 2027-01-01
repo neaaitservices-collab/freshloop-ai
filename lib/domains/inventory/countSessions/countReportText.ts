@@ -1,3 +1,4 @@
+import type { CountReportSummary } from '@/lib/domains/inventory/countSessions/countReportSummary';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
 import { formatCurrency, formatUnits } from '@/lib/domains/receiving/yieldPricing';
 
@@ -81,10 +82,27 @@ function signedMoney(value: number | null): string {
   return formatCurrency(value);
 }
 
+export function countReportSummaryLine(summary: CountReportSummary): string {
+  const loss =
+    summary.lossDollars === 0
+      ? formatCurrency(0)
+      : formatCurrency(-Math.abs(summary.lossDollars));
+  const gain =
+    summary.gainDollars > 0
+      ? `+${formatCurrency(summary.gainDollars)}`
+      : formatCurrency(summary.gainDollars);
+  const net =
+    summary.netDollars > 0
+      ? `+${formatCurrency(summary.netDollars)}`
+      : formatCurrency(summary.netDollars);
+  return `Loss: ${loss} | Gain: ${gain} | Net: ${net}`;
+}
+
 export function countReportLineEntry(line: CountReviewLine): string {
-  const onHand =
-    line.pendingVendorCredit || line.expectedQtyAtCount == null
-      ? 'pending credit'
+  const onHand = line.pendingVendorCredit
+    ? 'pending credit'
+    : line.expectedQtyAtCount == null
+      ? 'no expected qty'
       : formatUnits(line.expectedQtyAtCount);
   const counted = `${formatUnits(line.countedQty)} ${line.unit}`;
   const deltaUnits = line.pendingVendorCredit ? '-' : signedUnits(line.varianceUnits);

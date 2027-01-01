@@ -4,8 +4,10 @@ import {
   countReportDateLabel,
   countReportLineEntry,
   countReportSubject,
+  countReportSummaryLine,
   formatCountDepartmentLabel,
 } from '@/lib/domains/inventory/countSessions/countReportText';
+import type { CountReportSummary } from '@/lib/domains/inventory/countSessions/countReportSummary';
 import type { CountReviewLine } from '@/lib/domains/inventory/countSessions/countVariance';
 
 test('formatCountDepartmentLabel', () => {
@@ -54,4 +56,35 @@ test('countReportLineEntry formatting', () => {
     countReportLineEntry({ ...base, pendingVendorCredit: true, varianceUnits: null, varianceDollars: null }),
     /pending credit/
   );
+  const missingExpected = countReportLineEntry({
+    ...base,
+    pendingVendorCredit: false,
+    expectedQtyAtCount: null,
+    varianceUnits: null,
+    varianceDollars: null,
+  });
+  assert.match(missingExpected, /no expected qty/);
+  assert.doesNotMatch(missingExpected, /pending credit/);
+});
+
+test('countReportSummaryLine includes Loss, Gain, and Net', () => {
+  const summary: CountReportSummary = {
+    lineCount: 3,
+    comparableCount: 2,
+    uncomparableCount: 1,
+    lossDollars: -12.5,
+    gainDollars: 4,
+    netDollars: -8.5,
+    countedValue: 20,
+    onHandValue: 28.5,
+    recountCount: 0,
+    pendingCreditCount: 1,
+  };
+  const line = countReportSummaryLine(summary);
+  assert.match(line, /Loss:/);
+  assert.match(line, /Gain:/);
+  assert.match(line, /Net:/);
+  assert.match(line, /12\.50/);
+  assert.match(line, /4\.00/);
+  assert.match(line, /8\.50/);
 });

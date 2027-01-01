@@ -44,6 +44,7 @@ import {
   type CountReviewLine,
 } from '@/lib/domains/inventory/countSessions/countVariance';
 import { approveCountSession } from '@/lib/domains/inventory/countSessions/countSessionApprove';
+import { formatCountDepartmentLabel } from '@/lib/domains/inventory/countSessions/countReportText';
 import {
   findLinkableCountRequest,
   findLinkedDraftSessionForRequest,
@@ -58,7 +59,15 @@ import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { canManageInventory, type RoleName } from '@/lib/utils/roles';
 
 const lineInclude = {
-  product: { select: { id: true, name: true, barcode: true } },
+  product: {
+    select: {
+      id: true,
+      name: true,
+      barcode: true,
+      department: true,
+      departmentRef: { select: { code: true, name: true, sortOrder: true } },
+    },
+  },
 } satisfies Prisma.CountLineInclude;
 
 type LineRow = Prisma.CountLineGetPayload<{ include: typeof lineInclude }>;
@@ -113,6 +122,12 @@ function toLineView(row: LineRow, hideExpected: boolean): CountLineView | CountL
     reasonNote: row.reasonNote,
     recountRequested: row.recountRequested,
     pendingVendorCredit: row.pendingVendorCredit,
+    departmentCode: row.product.departmentRef?.code ?? row.product.department ?? 'UNCATEGORIZED',
+    departmentName:
+      row.product.departmentRef?.name ??
+      formatCountDepartmentLabel(row.product.department) ??
+      'Uncategorized',
+    departmentSortOrder: row.product.departmentRef?.sortOrder ?? 9999,
   };
   if (hideExpected) return base;
   return { ...base, expectedQtyAtCount: row.expectedQtyAtCount };
