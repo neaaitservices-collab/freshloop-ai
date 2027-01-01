@@ -161,6 +161,7 @@ function overlayScopedQuantities(
         casePackSize: base.casePackSize,
         unitCost: base.unitCost,
         parCases: base.parCases,
+        minOnHandUnits: base.minOnHandUnits,
       });
   const row: StockLevel = {
     ...base,

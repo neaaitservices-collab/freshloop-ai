@@ -27,6 +27,7 @@ import {
   formatProfitPerUnit,
   itemMarginAccessibleLabel,
 } from '@/lib/domains/inventory/itemMargin';
+import { PreviousCaseCost } from '@/components/features/inventory/PreviousCaseCost';
 
 const CATALOG_COLUMN_COUNT = 8;
 
@@ -41,14 +42,19 @@ function splitForPricing(row: StockLevel): number {
   return row.splitFactor > 0 ? row.splitFactor : 1;
 }
 
-function displayCaseCost(row: StockLevel): string {
+function currentCaseCost(row: StockLevel): number | null {
   const cost = catalogDisplayCaseCost({
     receiveCaseCost: row.receiveCaseCost,
     standardCost: row.unitCost,
     packSize: packForPricing(row) * (row.yieldMultiplier ?? 1),
     splitFactor: splitForPricing(row),
   });
-  return cost != null && cost > 0 ? formatCurrency(cost) : '—';
+  return cost != null && cost > 0 ? cost : null;
+}
+
+function displayCaseCost(row: StockLevel): string {
+  const cost = currentCaseCost(row);
+  return cost != null ? formatCurrency(cost) : '—';
 }
 
 function shelfTone(row: StockLevel): { cell: string; sub?: React.ReactNode } {
@@ -177,7 +183,12 @@ function CatalogItemCard({ row, onSelect }: { row: StockLevel; onSelect: () => v
         </div>
         <div>
           <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Case cost</dt>
-          <dd className="font-mono tabular-nums text-slate-300">{displayCaseCost(row)}</dd>
+          <dd className="flex flex-wrap items-baseline gap-x-1 font-mono tabular-nums text-slate-300">
+            <span>{displayCaseCost(row)}</span>
+            {currentCaseCost(row) != null ? (
+              <PreviousCaseCost current={currentCaseCost(row)} previous={row.previousCaseCost} />
+            ) : null}
+          </dd>
         </div>
         <div>
           <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Shelf price</dt>

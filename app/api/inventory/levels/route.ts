@@ -26,6 +26,8 @@ import {
   moveRetailStock,
   PAR_CASES,
   setParCases,
+  setMinOnHandUnits,
+  MinOnHandMigrationRequiredError,
   setStockCases,
   setSupplier,
   setProductBarcode,
@@ -47,6 +49,7 @@ import {
   getOperationalStockLevels,
   getOperationalStockLevelsWithPosSales,
 } from '@/lib/domains/stores/operationalStockLevels';
+import { attachPreviousCaseCost } from '@/lib/domains/inventory/previousCaseCost';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,7 +67,8 @@ export async function GET(req: NextRequest) {
       const level = opScope.multiStore
         ? await getOperationalStockLevel(opScope, singleProductId)
         : await getStockLevel(singleProductId);
-      return NextResponse.json({ success: true, level });
+      const [levelWithPrevious] = await attachPreviousCaseCost([level], opScope);
+      return NextResponse.json({ success: true, level: levelWithPrevious ?? level });
     }
     const inStockOnly = req.nextUrl.searchParams.get('inStockOnly') === '1';
     const includePosSales = req.nextUrl.searchParams.get('includePosSales') === '1';
@@ -89,6 +93,7 @@ export async function GET(req: NextRequest) {
       limit,
       offset
     );
+    const pageWithPrevious = await attachPreviousCaseCost(page, opScope);
     return NextResponse.json(
       {
         success: true,
@@ -96,7 +101,7 @@ export async function GET(req: NextRequest) {
         count: total,
         lowCount: low.length,
         orderCost: Number(low.reduce((sum, row) => sum + row.orderCost, 0).toFixed(2)),
-        levels: page,
+        levels: pageWithPrevious,
         total,
         limit: appliedLimit,
         offset: appliedOffset,
@@ -171,6 +176,7 @@ export async function PATCH(req: NextRequest) {
     const isPricingOrCatalogPatch =
       body.packSize !== undefined ||
       body.parCases !== undefined ||
+      body.minOnHandUnits !== undefined ||
       body.name !== undefined ||
       body.barcode !== undefined ||
       body.department !== undefined ||
@@ -265,7 +271,8 @@ export async function PATCH(req: NextRequest) {
       body.clearShelfLifeOverride !== undefined ||
       body.shelfLifeDays !== undefined ||
       body.pluCode !== undefined ||
-      body.parCases !== undefined
+      body.parCases !== undefined ||
+      body.minOnHandUnits !== undefined
     ) {
       let level =
         body.name !== undefined ||
@@ -304,6 +311,18 @@ export async function PATCH(req: NextRequest) {
           return NextResponse.json({ success: false, error: 'parCases must be a number.' }, { status: 400 });
         }
         level = await setParCases(productId, parCases);
+      }
+      if (body.minOnHandUnits !== undefined) {
+        if (
+          body.minOnHandUnits !== null &&
+          (!Number.isFinite(body.minOnHandUnits) || body.minOnHandUnits < 0)
+        ) {
+          return NextResponse.json(
+            { success: false, error: 'minOnHandUnits must be a finite number greater than or equal to 0.' },
+            { status: 400 }
+          );
+        }
+        level = await setMinOnHandUnits(productId, body.minOnHandUnits);
       }
       return NextResponse.json({ success: true, level });
     }
@@ -377,6 +396,19 @@ export async function PATCH(req: NextRequest) {
       const level = await setParCases(productId, parCases);
       return NextResponse.json({ success: true, level });
     }
+    if (body.minOnHandUnits !== undefined) {
+      if (
+        body.minOnHandUnits !== null &&
+        (!Number.isFinite(body.minOnHandUnits) || body.minOnHandUnits < 0)
+      ) {
+        return NextResponse.json(
+          { success: false, error: 'minOnHandUnits must be a finite number greater than or equal to 0.' },
+          { status: 400 }
+        );
+      }
+      const level = await setMinOnHandUnits(productId, body.minOnHandUnits);
+      return NextResponse.json({ success: true, level });
+    }
 
     return NextResponse.json(
       { success: false, error: 'Provide parCases, supplier, case fields, casesOnHand, or action (rescue|waste|markdown).' },
@@ -385,6 +417,9 @@ export async function PATCH(req: NextRequest) {
   } catch (error) {
     if (error instanceof ProductBarcodeConflictError) {
       return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode });
+    }
+    if (error instanceof MinOnHandMigrationRequiredError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 503 });
     }
     if (error instanceof YieldPricingError) {
       return NextResponse.json(

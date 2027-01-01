@@ -210,6 +210,8 @@ model Product {
   yieldUnitId        String?                @map("yield_unit_id")
   yieldUnit          CatalogUnit?           @relation("ProductYieldUnit", fields: [yieldUnitId], references: [id], onDelete: Restrict)
   parCases           Int                    @default(2)
+  /// Optional per-SKU minimum on-hand threshold in sellable units (e.g. 8 each). Null falls back to parCases.
+  minOnHandUnits     Float?                 @map("min_on_hand_units")
   yieldPct           Float?                 @default(100)
   shelfLifeDays      Int                    @default(7)
   /// When the clerk last saved a freshness window (FIFO). Null = store default not confirmed.

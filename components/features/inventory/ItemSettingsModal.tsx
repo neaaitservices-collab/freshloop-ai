@@ -61,6 +61,11 @@ import { ParCasesToggle } from '@/components/ui/ParCasesToggle';
 import { useStoreDefaultParCases } from '@/hooks/use-store-default-par-cases';
 import { useStorePullSensitivityDays } from '@/hooks/use-store-pull-sensitivity-days';
 import { normalizeParCases } from '@/lib/domains/inventory/parLevel';
+import { orderMinimumUnitHint } from '@/lib/domains/inventory/orderMinimumHint';
+import {
+  minOnHandOrderHint,
+  parseMinOnHandUnitsInput,
+} from '@/lib/domains/orders/minOnHand';
 import {
   parseProductPullOverride,
   type PullSensitivityDays,
@@ -175,6 +180,7 @@ export function ItemSettingsModal({
     clearShelfLifeOverride?: boolean;
     rotationMode?: RotationMode;
     parCases: number;
+    minOnHandUnits?: number | null;
   }) => Promise<void>;
   onSaveCase: (payload: {
     packSize: number;
@@ -230,6 +236,7 @@ export function ItemSettingsModal({
   const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
   const [followStorePar, setFollowStorePar] = useState(true);
   const [customParCases, setCustomParCases] = useState('2');
+  const [minOnHandInput, setMinOnHandInput] = useState('');
   const [packSize, setPackSize] = useState('1');
   const [splitFactor, setSplitFactor] = useState('1');
   const [multiplier, setMultiplier] = useState('1');
@@ -358,6 +365,7 @@ export function ItemSettingsModal({
     const atStorePar = row.parCases === storeDefaultParCases;
     setFollowStorePar(atStorePar);
     setCustomParCases(String(row.parCases > 0 ? row.parCases : storeDefaultParCases));
+    setMinOnHandInput(row.minOnHandUnits != null ? String(row.minOnHandUnits) : '');
     const packVal = row.receivePackSize > 0 ? row.receivePackSize : row.casePackSize > 0 ? row.casePackSize : 1;
     const divVal = row.splitFactor > 0 ? row.splitFactor : 1;
     setPackSize(String(packVal));
@@ -1154,6 +1162,75 @@ export function ItemSettingsModal({
                     containerSingular={purchaseNoun.singular}
                     containerPlural={purchaseNoun.plural}
                   />
+                  {(() => {
+                    const unitsPerCase = row.casePackSize > 0 ? row.casePackSize : null;
+                    const unitLabel = sellUnit.toLowerCase();
+                    const storeHint = orderMinimumUnitHint({
+                      cases: storeDefaultParCases,
+                      unitsPerCase,
+                      containerSingular: purchaseNoun.singular,
+                      containerPlural: purchaseNoun.plural,
+                      unitLabel,
+                    });
+                    const customHint =
+                      !followStorePar || customParParsed.success
+                        ? orderMinimumUnitHint({
+                            cases: customParParsed.success ? customParParsed.data : customParCases,
+                            unitsPerCase,
+                            containerSingular: purchaseNoun.singular,
+                            containerPlural: purchaseNoun.plural,
+                            unitLabel,
+                          })
+                        : null;
+                    const parts = [
+                      storeHint ? `Store default: ${storeHint}` : null,
+                      customHint ? `Custom: ${customHint}` : null,
+                    ].filter((part): part is string => part != null);
+                    return parts.length > 0 ? (
+                      <p className="mt-2 text-[11px] text-slate-500">{parts.join(' · ')}</p>
+                    ) : null;
+                  })()}
+                  <div className="mt-4">
+                    <p className={LABEL}>
+                      Minimum on hand (units){' '}
+                      <span className="font-semibold normal-case tracking-normal text-slate-500">Optional</span>
+                    </p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        inputMode="decimal"
+                        placeholder="Leave blank to use cases"
+                        value={minOnHandInput}
+                        disabled={!canEditSharedCatalog}
+                        onChange={(event) => setMinOnHandInput(event.target.value)}
+                        className={INPUT}
+                      />
+                      <span className="shrink-0 text-xs font-semibold text-slate-400">
+                        {sellUnit.toLowerCase()}
+                      </span>
+                    </div>
+                    {(() => {
+                      const parsed = parseMinOnHandUnitsInput(minOnHandInput);
+                      if (!parsed.ok || parsed.value == null || parsed.value <= 0 || !(row.casePackSize > 0)) {
+                        return null;
+                      }
+                      const hint = minOnHandOrderHint({
+                        minOnHandUnits: parsed.value,
+                        casePackSize: row.casePackSize,
+                        containerSingular: purchaseNoun.singular,
+                        containerPlural: purchaseNoun.plural,
+                        unitLabel: sellUnit.toLowerCase(),
+                      });
+                      if (!hint) return null;
+                      return (
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          {hint}. Overrides the case minimum above. Leave blank to use cases.
+                        </p>
+                      );
+                    })()}
+                  </div>
                 </div>
                 {!canEditSharedCatalog ? (
                   <p className="mt-4 text-xs leading-relaxed text-slate-500">
@@ -1175,6 +1252,12 @@ export function ItemSettingsModal({
                         : null;
                     if (parCases === null) {
                       setError('Enter an order minimum, or use the store default.');
+                      setBusy(null);
+                      return;
+                    }
+                    const parsedMinOnHand = parseMinOnHandUnitsInput(minOnHandInput);
+                    if (!parsedMinOnHand.ok) {
+                      setError(parsedMinOnHand.error);
                       setBusy(null);
                       return;
                     }
@@ -1204,6 +1287,7 @@ export function ItemSettingsModal({
                         clearShelfLifeOverride:
                           shelfFollowsDepartment && rotationMode === 'FRESHNESS_WINDOW',
                         parCases,
+                        minOnHandUnits: parsedMinOnHand.value,
                       }),
                       fetch('/api/inventory/levels', {
                         method: 'PATCH',
@@ -1527,6 +1611,7 @@ export function ItemSettingsModal({
               }}
               caseCostOverridden={caseCostOverridden}
               caseCost={caseCost}
+              previousCaseCost={row.previousCaseCost ?? null}
               packSize={packSize}
               splitFactor={splitFactor}
               multiplier={
