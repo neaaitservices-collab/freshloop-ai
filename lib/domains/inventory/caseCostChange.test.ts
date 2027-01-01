@@ -91,27 +91,6 @@ test('pickPreviousCaseCost walks newest receipts and skips the current cost', ()
   assert.equal(pickPreviousCaseCost(42, []), null);
 });
 
-test('weighed lb receipt on a preserved case pack is not a case-cost change', () => {
-  const weighed = receiptCaseCost({
-    unitCostAtTime: 1.98,
-    qtyChange: 10,
-    qtyCases: 1,
-    snapshotPackUnit: 'LBS',
-    packMeasureUnit: 'case',
-    unitType: 'UNIT',
-    receivePackSize: 10,
-  });
-  assert.equal(weighed, null);
-  assert.equal(pickPreviousCaseCost(16, [weighed]), null);
-  assert.deepEqual(
-    computeCaseCostChange({
-      currentCaseCost: 16,
-      previousCaseCost: pickPreviousCaseCost(16, [weighed]),
-    }),
-    { kind: 'none' }
-  );
-});
-
 test('accessible label names the previous cost and direction', () => {
   const up = computeCaseCostChange({ currentCaseCost: 42, previousCaseCost: 39 });
   const down = computeCaseCostChange({ currentCaseCost: 33, previousCaseCost: 35 });

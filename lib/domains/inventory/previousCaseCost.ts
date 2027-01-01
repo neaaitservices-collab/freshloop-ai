@@ -23,6 +23,7 @@ export type PreviousCaseCostReceiptRow = {
   qtyChange: number | null;
   qtyCases: number | string | { toString(): string } | null;
   snapshotPackUnit?: string | null;
+  originalUnitAbbrev?: string | null;
   packMeasureUnit?: string | null;
   unitType?: string | null;
   receivePackSize?: number | null;
@@ -87,6 +88,7 @@ export function previousCaseCostsFromReceiptRows(
           qtyChange: row.qtyChange,
           qtyCases: qtyCasesNumber(row.qtyCases),
           snapshotPackUnit: row.snapshotPackUnit,
+          originalUnitAbbrev: row.originalUnitAbbrev,
           packMeasureUnit: row.packMeasureUnit,
           unitType: row.unitType,
           receivePackSize: row.receivePackSize,
@@ -118,6 +120,7 @@ export async function loadPreviousCaseCosts(
       ranked."qtyChange",
       ranked."qtyCases",
       ranked."snapshotPackUnit",
+      ranked."originalUnitAbbrev",
       ranked."packMeasureUnit",
       ranked."unitType",
       ranked."receivePackSize"
@@ -130,6 +133,7 @@ export async function loadPreviousCaseCosts(
         t."Qty_Change"::float8 AS "qtyChange",
         t.qty_cases::float8 AS "qtyCases",
         t.snapshot_pack_unit AS "snapshotPackUnit",
+        d.original_unit_abbrev AS "originalUnitAbbrev",
         p.pack_measure_unit AS "packMeasureUnit",
         p."unitType"::text AS "unitType",
         p."receivePackSize"::float8 AS "receivePackSize",
@@ -139,6 +143,7 @@ export async function loadPreviousCaseCosts(
         ) AS rn
       FROM "Inventory_Transactions" t
       INNER JOIN products p ON p.id = t."Product_ID"
+      LEFT JOIN receiving_deliveries d ON d.transaction_id = t.id
       WHERE t."Product_ID" IN (${Prisma.join(productIds)})
         AND t."Transaction_Type" = 'Receive'::"TransactionType"
         AND t."From_Location" = 'External_Vendor'::"InventoryLocation"

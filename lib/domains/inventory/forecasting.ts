@@ -206,42 +206,48 @@ export function computeBuyForecastLine(
     };
   }
 
-  const suggestedPar = suggestDynamicParCases({
-    dailyVelocity: daily,
-    casePackSize,
-    parCoverageDays: config.parCoverageDays,
-    seasonalFactor: seasonal,
-    currentParCases: row.parCases,
-  });
-
-  const dynamicParUnits =
-    normalizeParCases(suggestedPar ?? row.parCases) * casePackSize;
-  const shelfTargetUnits = Math.max(parBase.parUnits, dynamicParUnits);
-
-  const leadDemand = projectedDemandUnits({
-    dailyVelocity: daily,
-    leadTimeDays: config.leadTimeDays,
-    safetyStockDays: config.safetyStockDays,
-    startDate: now,
-    seasonalFactor: seasonal,
-    dayOfWeekMultipliers: profile,
-  });
-
-  const targetUnits = shelfTargetUnits + leadDemand;
-  const shortfallUnits = targetUnits - usableOnHand;
-  const forecastOrderCases =
-    shortfallUnits > 0.01 ? Math.max(1, Math.ceil(shortfallUnits / casePackSize)) : 0;
-
   const minOnHandActive =
     row.minOnHandUnits != null &&
     Number.isFinite(row.minOnHandUnits) &&
-    row.minOnHandUnits >= 0 &&
+    row.minOnHandUnits > 0 &&
     row.casePackSize > 0;
-  const minOrderCases =
-    minOnHandActive && row.minOnHandUnits != null && usableOnHand < row.minOnHandUnits
-      ? Math.max(1, Math.ceil((row.minOnHandUnits - usableOnHand) / casePackSize))
-      : 0;
-  const orderCases = Math.max(parBase.orderCases, forecastOrderCases, minOrderCases);
+
+  let orderCases: number;
+  let suggestedPar: number | null = null;
+  if (minOnHandActive && row.minOnHandUnits != null) {
+    const coverageDays = config.leadTimeDays + config.safetyStockDays;
+    const neededUnits = Math.max(daily * coverageDays * seasonal, row.minOnHandUnits);
+    const shortfallUnits = neededUnits - usableOnHand;
+    orderCases =
+      shortfallUnits > 0.01 ? Math.max(1, Math.ceil(shortfallUnits / casePackSize)) : 0;
+  } else {
+    suggestedPar = suggestDynamicParCases({
+      dailyVelocity: daily,
+      casePackSize,
+      parCoverageDays: config.parCoverageDays,
+      seasonalFactor: seasonal,
+      currentParCases: row.parCases,
+    });
+
+    const dynamicParUnits =
+      normalizeParCases(suggestedPar ?? row.parCases) * casePackSize;
+    const shelfTargetUnits = Math.max(parBase.parUnits, dynamicParUnits);
+
+    const leadDemand = projectedDemandUnits({
+      dailyVelocity: daily,
+      leadTimeDays: config.leadTimeDays,
+      safetyStockDays: config.safetyStockDays,
+      startDate: now,
+      seasonalFactor: seasonal,
+      dayOfWeekMultipliers: profile,
+    });
+
+    const targetUnits = shelfTargetUnits + leadDemand;
+    const shortfallUnits = targetUnits - usableOnHand;
+    const forecastOrderCases =
+      shortfallUnits > 0.01 ? Math.max(1, Math.ceil(shortfallUnits / casePackSize)) : 0;
+    orderCases = Math.max(parBase.orderCases, forecastOrderCases);
+  }
   const low = orderCases > 0 || parBase.low;
   const orderCost = Number((orderCases * casePackSize * unitCost).toFixed(2));
 

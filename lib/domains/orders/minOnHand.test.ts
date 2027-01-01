@@ -248,3 +248,48 @@ test('pack 32, on hand 10, par 1 case, minimum 80 orders 3 cases on suggestion a
   assert.equal(buyList.orderCases, 3);
 });
 
+test('with sales, pack 32 on hand 10 par 2 minimum 8 agrees at 0 cases', () => {
+  const row = suggestionRow({
+    onHand: 10,
+    usableOnHand: 10,
+    parCases: 2,
+    parUnits: 8,
+    minOnHandUnits: 8,
+    onHandCases: 10 / 32,
+    shelfLifeDays: 14,
+    posSoldInWindow: 7,
+    posSalesDays: 7,
+  });
+  const suggestion = computeOrderSuggestion(
+    row,
+    {
+      lookbackDays: 7,
+      slowLookbackDays: 14,
+      slowThreshold: 1,
+      deliveryDays: 2,
+      nextOrderDays: 1,
+      safetyDays: 1,
+      capPerishables: false,
+    },
+    {
+      primaryWindowUnits: 7,
+      slowWindowUnits: 14,
+      usesProductionConsume: false,
+      expiredStorageQty: 0,
+      storageQty: 0,
+      incomingPoCases: 0,
+      hasUnparsedOpenPo: false,
+    }
+  );
+  const buyList = applyBuyForecastToLevel(row, {
+    velocityLookbackDays: 7,
+    leadTimeDays: 2,
+    safetyStockDays: 1,
+    parCoverageDays: 7,
+    hooks: {},
+  });
+  assert.equal(suggestion.orderCases, 0);
+  assert.equal(buyList.orderCases, 0);
+});
+
+

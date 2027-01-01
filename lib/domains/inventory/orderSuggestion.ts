@@ -241,6 +241,7 @@ export function computeOrderSuggestion(
     }
   }
 
+  const casesBeforeMin = rawCases;
   if (minOnHandActive && row.minOnHandUnits != null) {
     const minCases =
       usableTotalStock + incomingUnits >= row.minOnHandUnits
@@ -255,15 +256,7 @@ export function computeOrderSuggestion(
   const suggestedCases = rawCases;
   const orderCost = round2(suggestedCases * casePackSize * unitCost);
   const low = suggestedCases > 0 || usableTotalStock < parUnits;
-  const minRaisedOrder =
-    minOnHandActive &&
-    row.minOnHandUnits != null &&
-    usableTotalStock + incomingUnits < row.minOnHandUnits &&
-    suggestedCases >=
-      Math.max(
-        1,
-        Math.ceil((row.minOnHandUnits - usableTotalStock - incomingUnits) / casePackSize)
-      );
+  const minRaisedOrder = suggestedCases > casesBeforeMin;
   const shortReason =
     perishableCapped && !minRaisedOrder
       ? 'Perishable cap'

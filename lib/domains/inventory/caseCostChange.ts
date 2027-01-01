@@ -37,12 +37,14 @@ export function receiptCaseCost(row: {
   qtyChange: number | null | undefined;
   qtyCases: number | null | undefined;
   snapshotPackUnit?: string | null;
+  originalUnitAbbrev?: string | null;
   packMeasureUnit?: string | null;
   unitType?: string | null;
   receivePackSize?: number | null;
 }): number | null {
+  const invoiceUnit = row.originalUnitAbbrev?.trim() || row.snapshotPackUnit;
   if (
-    isWeighedInvoiceLine(row.snapshotPackUnit) &&
+    isWeighedInvoiceLine(invoiceUnit) &&
     productHasNonWeightPack({
       packMeasureUnit: row.packMeasureUnit,
       unitType: row.unitType,
