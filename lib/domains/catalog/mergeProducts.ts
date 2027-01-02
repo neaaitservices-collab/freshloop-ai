@@ -337,6 +337,7 @@ export async function executeCatalogProductPairMerge(
       await tx.posItemMatch.update({
         where: { id: match.id },
         data: { productId: target.id },
+        select: { id: true },
       });
       posMoved += 1;
     }

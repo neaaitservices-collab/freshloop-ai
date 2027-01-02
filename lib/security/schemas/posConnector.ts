@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { departmentCodeSchema } from '@/lib/security/schemas/departmentCode';
 
-export const posItemMatchBodySchema = z.object({
-  matchId: z.string().min(1),
-  productId: z.string().min(1),
-  posBarcode: z.string().max(64).nullable().optional(),
-});
+export const posItemMatchBodySchema = z
+  .object({
+    matchId: z.string().min(1),
+    productId: z.string().min(1).optional(),
+    bundleId: z.string().min(1).optional(),
+    posBarcode: z.string().max(64).nullable().optional(),
+  })
+  .refine((body) => Boolean(body.productId) !== Boolean(body.bundleId), {
+    message: 'Send exactly one of productId or bundleId.',
+  });
 
 export const posCreateCatalogBodySchema = z.object({
   matchId: z.string().min(1),

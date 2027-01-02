@@ -6,6 +6,8 @@ import { lockProductInventory } from '@/lib/domains/inventory/lots';
 import { createPosRefundLot, readPosRefundPriorOnHand } from '@/lib/domains/pos/posRefundLot';
 import { isLedgerIdempotencyConflict } from '@/lib/domains/inventory/idempotencyConflict';
 import { priceImportedLine } from '@/lib/domains/inventory/saleRevenue';
+import { executeBundleSale } from '@/lib/domains/inventory/ledger';
+import { allocateBundleRealizedRevenue } from '@/lib/domains/inventory/saleRevenue';
 import { recordProductSale, resolveSaleLocation } from '@/lib/domains/inventory/recordSale';
 import { movingAverageCostForStore } from '@/lib/domains/inventory/storeMovingAverageCost';
 import { resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
@@ -48,6 +50,7 @@ async function recordPosRefund(input: {
   idempotencyKey: string;
   db: Prisma.TransactionClient;
   storeId?: string | null;
+  skipIdempotencyClaim?: boolean;
 }): Promise<'posted' | 'duplicate'> {
   const qty = Math.abs(input.quantity);
   const product = await input.db.product.findUnique({ where: { id: input.productId } });
@@ -55,11 +58,13 @@ async function recordPosRefund(input: {
   const location = resolveSaleLocation(product, 'floor');
   const priced = priceImportedLine(qty, -Math.abs(input.lineRevenue));
 
-  try {
-    await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
-  } catch (error) {
-    if (isLedgerIdempotencyConflict(error)) return 'duplicate';
-    throw error;
+  if (!input.skipIdempotencyClaim) {
+    try {
+      await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
+    } catch (error) {
+      if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+      throw error;
+    }
   }
 
   await lockProductInventory(input.db, product.id);
@@ -103,6 +108,77 @@ async function recordPosRefund(input: {
     priorOnHand,
     unitCostAtTime,
   });
+  return 'posted';
+}
+
+/**
+ * Restore every bundle component (component qty × refunded bundle qty) to the
+ * refund store. The caller claims the same per-line refund key product refunds use.
+ */
+async function recordPosBundleRefund(input: {
+  bundleId: string;
+  quantity: number;
+  lineRevenue: number;
+  staffId: string;
+  soldAt: Date;
+  referenceId: string;
+  idempotencyKey: string;
+  db: Prisma.TransactionClient;
+  storeId?: string | null;
+}): Promise<'posted' | 'duplicate'> {
+  try {
+    await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
+  } catch (error) {
+    if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+    throw error;
+  }
+
+  const bundle = await input.db.bundle.findFirst({
+    where: { id: input.bundleId },
+    select: {
+      id: true,
+      items: {
+        select: {
+          productId: true,
+          quantity: true,
+          product: { select: { retailPrice: true, standardCost: true } },
+        },
+      },
+    },
+  });
+  if (!bundle || bundle.items.length === 0) {
+    throw new Error('Bundle not found.');
+  }
+
+  const qtySold = Math.abs(input.quantity);
+  const components = bundle.items.map((item) => ({
+    productId: item.productId,
+    qty: Number((item.quantity * qtySold).toFixed(4)),
+    retailPrice: item.product.retailPrice,
+    standardCost: item.product.standardCost,
+  }));
+  const shares = allocateBundleRealizedRevenue({
+    bundlePrice: Math.abs(input.lineRevenue),
+    quantitySold: 1,
+    components,
+  });
+
+  for (const [index, component] of components.entries()) {
+    const share = shares[index];
+    if (!share) throw new Error('Bundle refund revenue allocation did not match component lines.');
+    await recordPosRefund({
+      productId: component.productId,
+      quantity: component.qty,
+      lineRevenue: share.realizedLineRevenue,
+      staffId: input.staffId,
+      soldAt: input.soldAt,
+      referenceId: input.referenceId,
+      idempotencyKey: `${input.idempotencyKey}:component:${component.productId}`,
+      db: input.db,
+      storeId: input.storeId,
+      skipIdempotencyClaim: true,
+    });
+  }
   return 'posted';
 }
 
@@ -208,7 +284,7 @@ async function postOnePosLine(
     });
   }
 
-  if (!sale.productId) {
+  if (!sale.productId && !sale.bundleId) {
     await db.$transaction(async (tx) => {
       await upsertUnmatchedItem(tx, {
         connectionId: input.connectionId,
@@ -234,17 +310,29 @@ async function postOnePosLine(
     if (existingImport) return 'duplicate';
 
     if (sale.isRefund) {
-      const result = await recordPosRefund({
-        productId: sale.productId!,
-        quantity: sale.quantity,
-        lineRevenue: sale.lineRevenueCad,
-        staffId: input.staffId,
-        soldAt: sale.soldAt,
-        referenceId: ledgerKey,
-        idempotencyKey: ledgerKey,
-        db: tx,
-        storeId: input.storeId,
-      });
+      const result = sale.bundleId
+        ? await recordPosBundleRefund({
+            bundleId: sale.bundleId,
+            quantity: sale.quantity,
+            lineRevenue: sale.lineRevenueCad,
+            staffId: input.staffId,
+            soldAt: sale.soldAt,
+            referenceId: ledgerKey,
+            idempotencyKey: ledgerKey,
+            db: tx,
+            storeId: input.storeId,
+          })
+        : await recordPosRefund({
+            productId: sale.productId!,
+            quantity: sale.quantity,
+            lineRevenue: sale.lineRevenueCad,
+            staffId: input.staffId,
+            soldAt: sale.soldAt,
+            referenceId: ledgerKey,
+            idempotencyKey: ledgerKey,
+            db: tx,
+            storeId: input.storeId,
+          });
       if (result === 'duplicate') return 'duplicate';
       try {
         await tx.posSaleImport.create({
@@ -260,6 +348,42 @@ async function postOnePosLine(
         throw error;
       }
       return 'refund';
+    }
+
+    if (sale.bundleId) {
+      // Square product lines allow negative stock; bundle lines use the same flag
+      // so a short component is posted instead of dropping the Square line.
+      try {
+        const recorded = await executeBundleSale(sale.bundleId, ledgerKey, {
+          quantitySold: sale.quantity,
+          staffId: input.staffId,
+          soldAt: sale.soldAt,
+          chargedRevenue: sale.lineRevenueCad,
+          externalLogId: ledgerKey,
+          idempotencyKey: ledgerKey,
+          allowNegativeStock: input.allowNegativeStock,
+          storeId: input.storeId,
+          db: tx,
+        });
+        if (recorded.idempotent) return 'duplicate';
+      } catch (error) {
+        if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+        throw error;
+      }
+      try {
+        await tx.posSaleImport.create({
+          data: {
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+            postedAt: sale.soldAt,
+          },
+        });
+      } catch (error) {
+        if (isPosSaleImportUniqueConflict(error)) return 'duplicate';
+        throw error;
+      }
+      return 'posted';
     }
 
     const recorded = await recordProductSale({

@@ -24,6 +24,18 @@ type SuggestedRow = {
   externalSku: string | null;
   barcode: string | null;
   suggestions: { productId: string; name: string; score: number }[];
+  bundleSuggestion?: { bundleId: string; name: string; componentCount: number } | null;
+};
+
+type BundleHit = { id: string; name: string; bundleSku: string; componentCount: number };
+
+type MatchedBundleRow = {
+  id: string;
+  externalItemId: string;
+  externalName: string | null;
+  externalSku: string | null;
+  bundleId: string;
+  bundleName: string;
 };
 
 type PosStatus = {
@@ -46,6 +58,7 @@ type PosStatus = {
   comingSoon: readonly string[];
   unmatched: UnmatchedRow[];
   suggestedMatches: SuggestedRow[];
+  matchedBundles?: MatchedBundleRow[];
 };
 
 type CatalogHit = { id: string; name: string; barcode: string | null };
@@ -53,6 +66,34 @@ type CatalogHit = { id: string; name: string; barcode: string | null };
 export interface PosConnectionModalProps {
   isOpen: boolean;
   onClose: () => void;
+}
+
+function BundleSuggestionApprove({
+  matchId,
+  suggestion,
+  onApprove,
+}: {
+  matchId: string;
+  suggestion: { bundleId: string; name: string; componentCount: number };
+  onApprove: (matchId: string, bundleId: string) => Promise<void>;
+}) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/60 px-2 py-1.5">
+      <span className="text-sm text-slate-200">
+        Bundle: {suggestion.name}{' '}
+        <span className="font-mono text-xs text-slate-500">
+          {suggestion.componentCount} components
+        </span>
+      </span>
+      <button
+        type="button"
+        className="min-h-11 rounded-lg px-2 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+        onClick={() => void onApprove(matchId, suggestion.bundleId)}
+      >
+        Approve
+      </button>
+    </div>
+  );
 }
 
 export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps) {
@@ -70,6 +111,8 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [salesSyncSummary, setSalesSyncSummary] = useState<string | null>(null);
   const [salesSyncFromInput, setSalesSyncFromInput] = useState('');
   const [picker, setPicker] = useState<Record<string, { query: string; hits: CatalogHit[] }>>({});
+  const [matchMode, setMatchMode] = useState<Record<string, 'product' | 'bundle'>>({});
+  const [bundles, setBundles] = useState<BundleHit[]>([]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
@@ -82,6 +125,11 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
       const json = (await res.json()) as PosStatus & { success?: boolean; error?: string };
       if (!res.ok) throw new Error(json.error ?? 'Could not load POS status.');
       setStatus(json);
+      const bundleRes = await fetch('/api/admin/pos/matches?bundles=1', { cache: 'no-store' });
+      if (bundleRes.ok) {
+        const bundleJson = (await bundleRes.json()) as { bundles?: BundleHit[] };
+        setBundles(bundleJson.bundles ?? []);
+      }
       const from = json.square?.salesSyncFrom;
       if (from) {
         const { salesSyncFromToDatetimeLocal } = await import('@/lib/domains/pos/salesSyncFromLocal');
@@ -205,6 +253,17 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
     if (json.barcodeConflict) {
       setError('Barcode already assigned to another catalog item.');
     }
+    await refresh();
+  }
+
+  async function saveBundleMatch(matchId: string, bundleId: string) {
+    const res = await fetch('/api/admin/pos/matches', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matchId, bundleId }),
+    });
+    const json = (await res.json()) as { error?: string };
+    if (!res.ok) throw new Error(json.error ?? 'Could not save match.');
     await refresh();
   }
 
@@ -483,6 +542,13 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     <p className="font-mono text-xs text-slate-500">
                       Barcode {row.barcode ?? row.externalSku ?? '—'}
                     </p>
+                    {row.bundleSuggestion ? (
+                      <BundleSuggestionApprove
+                        matchId={row.matchId}
+                        suggestion={row.bundleSuggestion}
+                        onApprove={saveBundleMatch}
+                      />
+                    ) : null}
                     <ul className="mt-2 space-y-1">
                       {row.suggestions.map((hit) => (
                         <li
@@ -538,6 +604,49 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                   <p className="font-mono text-xs text-slate-500">
                     SKU {row.externalSku ?? '—'} · {row.externalItemId}
                   </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`min-h-11 rounded-lg px-2 text-xs font-bold ${
+                        (matchMode[row.id] ?? 'product') === 'product'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-400 hover:bg-slate-800'
+                      }`}
+                      onClick={() => setMatchMode((prev) => ({ ...prev, [row.id]: 'product' }))}
+                    >
+                      Product
+                    </button>
+                    <button
+                      type="button"
+                      className={`min-h-11 rounded-lg px-2 text-xs font-bold ${
+                        matchMode[row.id] === 'bundle'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-400 hover:bg-slate-800'
+                      }`}
+                      onClick={() => setMatchMode((prev) => ({ ...prev, [row.id]: 'bundle' }))}
+                    >
+                      Bundle
+                    </button>
+                  </div>
+                  {matchMode[row.id] === 'bundle' ? (
+                    <ul className="mt-2 space-y-1">
+                      {bundles.slice(0, 8).map((hit) => (
+                        <li key={hit.id}>
+                          <button
+                            type="button"
+                            className="min-h-11 w-full rounded-lg px-2 text-left text-sm text-emerald-300 hover:bg-slate-800"
+                            onClick={() => void saveBundleMatch(row.id, hit.id)}
+                          >
+                            {hit.name}
+                            <span className="ml-2 font-mono text-xs text-slate-500">
+                              {hit.componentCount} components
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <>
                   <input
                     type="search"
                     className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
@@ -562,12 +671,26 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                       </li>
                     ))}
                   </ul>
+                    </>
+                  )}
                 </li>
               ))}
               {!loading && (status?.unmatched?.length ?? 0) === 0 ? (
                 <li className="text-sm text-slate-500">No unmatched items.</li>
               ) : null}
             </ul>
+            {(status?.matchedBundles ?? []).length > 0 ? (
+              <ul className="mt-3 space-y-2">
+                {(status?.matchedBundles ?? []).map((row) => (
+                  <li key={row.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {row.externalName ?? row.externalItemId}
+                    </p>
+                    <p className="text-sm text-emerald-300">Bundle: {row.bundleName}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </section>
         </div>
           </>

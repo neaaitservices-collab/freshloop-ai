@@ -2,6 +2,7 @@ import { PosProvider } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import type { PosAdapter } from '@/lib/domains/pos/adapter';
 import { resolveProductForExternalItem, upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
+import { readPosItemMatchLink } from '@/lib/domains/pos/posItemMatchBundle';
 import {
   clearSquareSyncError,
   getStoreSquareConnection,
@@ -118,14 +119,20 @@ export async function syncSquareConnectionForStore(input: {
     const hydrated = await Promise.all(
       salesInWindow.map(async (sale) => {
         const meta = skuByExternal.get(sale.externalItemId);
-        const productId =
-          sale.productId ??
-          (await resolveProductForExternalItem(prisma, {
-            connectionId: connection.id,
-            externalItemId: sale.externalItemId,
-            sku: meta?.sku ?? null,
-            barcode: meta?.barcode ?? null,
-          }));
+        const matchLink = await readPosItemMatchLink(prisma, {
+          connectionId: connection.id,
+          externalItemId: sale.externalItemId,
+        });
+        const bundleId = matchLink?.bundleId ?? sale.bundleId ?? null;
+        const productId = bundleId
+          ? null
+          : (sale.productId ??
+            (await resolveProductForExternalItem(prisma, {
+              connectionId: connection.id,
+              externalItemId: sale.externalItemId,
+              sku: meta?.sku ?? null,
+              barcode: meta?.barcode ?? null,
+            })));
         let externalItemName = sale.externalItemName;
         if (!isReadableExternalName(externalItemName, sale.externalItemId)) {
           const catalogName = meta?.name;
@@ -136,6 +143,7 @@ export async function syncSquareConnectionForStore(input: {
         return {
           ...sale,
           productId,
+          bundleId,
           ...(isReadableExternalName(externalItemName, sale.externalItemId)
             ? { externalItemName: externalItemName!.trim() }
             : {}),
