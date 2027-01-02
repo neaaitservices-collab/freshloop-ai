@@ -139,8 +139,8 @@ test('readStatsItemBreakdown handles undefined, null, and malformed input', () =
 test('source guard: AdminStatsReportView wires item breakdown rows', () => {
   const src = readFileSync('components/features/admin/AdminStatsReportView.tsx', 'utf8');
   assert.match(src, /row\.key === 'cogs' && cogsByItem/);
-  assert.match(src, /row\.key === 'knownWaste' && knownWasteByItem/);
-  assert.match(src, /row\.key === 'netCountVariance' && countVarianceByItem/);
+  assert.match(src, /row\.key === 'shrink'/);
+  assert.match(src, /buildAdminStatsShrinkBreakdown\(model, knownWasteByItem\)/);
   assert.match(src, /item\.key === 'inventory' && inventoryByItem/);
   assert.match(src, /AdminStatsItemBreakdownPnlRow/);
 });

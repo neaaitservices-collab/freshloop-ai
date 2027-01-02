@@ -119,18 +119,19 @@ function partialModel(): StatsReportModel {
   });
 }
 
-test('stats report audit: 7 print rows + denominators', () => {
+test('stats report audit: 8 print rows + denominators', () => {
   const rows = statsReportPrintPnlRows(demoModel());
-  assert.equal(rows.length, 7);
+  assert.equal(rows.length, 8);
   assert.deepEqual(
     rows.map((r) => r.label),
     [
       'Net sales',
       'Cost of goods sold (COGS)',
       'Gross profit (before shrink)',
-      'Known waste',
-      'Net count variance',
-      'Total shrink',
+      'Shrink',
+      'Product discard',
+      'Scrap buckets',
+      'Net count loss',
       'Gross profit after shrink',
     ]
   );
@@ -143,21 +144,27 @@ test('stats report audit: 7 print rows + denominators', () => {
       assert.ok(Math.abs(row.pct - expected) < 0.01, row.label);
     }
   }
-  const shrink = rows.find((r) => r.key === 'totalShrink');
+  const shrink = rows.find((r) => r.key === 'shrink');
   assert.equal(formatStatsPct(shrink?.pct ?? null), '>999%');
+  const previousTotalShrink = demoModel().storeRows.find((r) => r.label === 'Total shrink');
+  assert.equal(shrink?.usd, previousTotalShrink?.usd);
+  assert.equal(shrink?.usd, 3027.65);
 });
 
 test('stats report audit: inline sub-lines exact', () => {
   const rows = statsReportPrintPnlRows(demoModel());
-  const known = rows.find((r) => r.key === 'knownWaste');
-  const variance = rows.find((r) => r.key === 'netCountVariance');
-  const shrink = rows.find((r) => r.key === 'totalShrink');
+  const shrink = rows.find((r) => r.key === 'shrink');
+  const discard = rows.find((r) => r.key === 'productDiscard');
+  const scrap = rows.find((r) => r.key === 'scrapBuckets');
+  const netCountLoss = rows.find((r) => r.key === 'netCountLoss');
   const cogs = rows.find((r) => r.key === 'cogs');
-  assert.equal(known?.subLine, 'Product discard $9.52 (4.8%) · Scrap buckets $1.30 (0.7%)');
-  assert.equal(variance?.subLine, 'Count loss $3,016.83 · Count gain $0.00');
+  assert.equal(discard?.usd, 9.52);
+  assert.equal(scrap?.usd, 1.3);
+  assert.equal(netCountLoss?.usd, 3016.83);
+  assert.equal(netCountLoss?.subLine, 'Count loss $3,016.83 · Count gain $0.00');
   assert.equal(
     shrink?.subLine,
-    'Known waste + net count loss · 117.9% of stock handled (pilot mode, sales < $1,000)'
+    'Discarded items + scraps + count loss · 117.9% of stock handled (pilot mode, sales < $1,000)'
   );
   assert.equal(cogs?.usd, 70);
   assert.equal(cogs?.pct, 35);
@@ -182,8 +189,8 @@ test('stats report audit: live mode shrink sub-line', () => {
   const shrinkRow = model.storeRows.find((r) => r.label === 'Total shrink');
   assert.equal(shrinkRow?.stockHandledPct, null);
   assert.equal(shrinkRow?.pilot, false);
-  const printShrink = statsReportPrintPnlRows(model).find((r) => r.key === 'totalShrink');
-  assert.equal(printShrink?.subLine, 'Known waste + net count loss');
+  const printShrink = statsReportPrintPnlRows(model).find((r) => r.key === 'shrink');
+  assert.equal(printShrink?.subLine, 'Discarded items + scraps + count loss');
   assert.ok(printShrink?.pct != null && p.shrinkPct != null);
   assert.ok(Math.abs((printShrink?.pct ?? 0) - (p.shrinkPct ?? 0)) < 0.01);
 });
@@ -215,8 +222,12 @@ test('stats report audit: flat storeRows compat', () => {
   assert.ok(!statsReportPrintPnlRows(model).some((r) => r.label === 'Rescued'));
   assert.ok(!statsReportRowsBySection(model, 'pnl').some((r) => r.label === 'Rescued'));
   const mail = buildStatsReportMail(model);
-  const rescuedLine = mail.headerLines.find((l) => l.startsWith('Rescued $8.00 (memo)'));
-  assert.ok(rescuedLine?.includes('Recovery 42.5%'));
+  assert.equal(mail.headerLines.some((l) => l.includes('Rescued')), false);
+  assert.equal(mail.headerLines.some((l) => l.includes('Recovery')), false);
+  assert.ok(mail.headerLines.some((l) => l.startsWith('Shrink $3,027.65')));
+  assert.ok(mail.headerLines.some((l) => l.startsWith('Product discard $9.52')));
+  assert.ok(mail.headerLines.some((l) => l.includes('Scrap buckets $1.30')));
+  assert.ok(mail.headerLines.some((l) => l.startsWith('Net count loss $3,016.83')));
   const withStock = model.storeRows.filter((r) => r.stockHandledPct != null);
   assert.equal(withStock.length, 1);
   assert.equal(withStock[0]?.label, 'Total shrink');
@@ -257,21 +268,20 @@ test('stats report audit: profitability cogs', () => {
 
 test('stats report audit: Balance & Memo items', () => {
   const items = statsReportBalanceMemoItems(demoModel());
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 2);
   assert.deepEqual(
     items.map((i) => i.key),
-    ['inventory', 'unexplained', 'rescued']
+    ['inventory', 'unexplained']
   );
   assert.deepEqual(
     items.map((i) => i.label),
-    ['Inventory on hand', 'Unexplained loss (last count)', 'Rescued (memo)']
+    ['Inventory on hand', 'Unexplained loss (last count)']
   );
   assert.equal(items[0].usd, 2564.49);
   assert.equal(items[1].usd, 45.5);
-  assert.equal(items[2].usd, 8);
   assert.equal(items[0].caption, 'Current stock value · outside P&L');
   assert.equal(items[1].caption, '22.8% of sales · audit note');
-  assert.equal(items[2].caption, '42.5% recovery of waste + rescued');
+  assert.equal(items.some((i) => i.label.includes('Rescued')), false);
 });
 
 test('stats report audit: department total', () => {
@@ -306,21 +316,24 @@ test('stats report audit: CSV structure pilot', () => {
   const balance = idx('Balance & Audit Notes (outside P&L)');
   const memo = idx('Memo (outside P&L)');
   const dept = idx('Stats by department');
-  assert.ok(storeSummary < shrinkBasis && shrinkBasis < balance && balance < memo && memo < dept);
-  const shrinkLine = lines.find((l) => l.startsWith('Total shrink,'));
+  assert.equal(memo, -1);
+  assert.ok(storeSummary < shrinkBasis && shrinkBasis < balance && balance < dept);
+  const shrinkLine = lines.find((l) => l.startsWith('Shrink,'));
   assert.ok(shrinkLine);
   const shrinkCells = shrinkLine!.split(',');
   assert.equal(shrinkCells[2], '1513.8');
+  assert.ok(lines.some((l) => l.startsWith('Product discard,')));
+  assert.ok(lines.some((l) => l.startsWith('Scrap buckets,')));
+  assert.ok(lines.some((l) => l.startsWith('Net count loss,')));
   const beforeShrink = lines.slice(0, shrinkBasis);
   assert.ok(!beforeShrink.some((l) => {
     const cells = l.split(',');
     return cells[2] === '117.9';
   }));
   assert.ok(lines.some((l) => l.startsWith('Total shrink % of stock handled,117.9,% of stock handled')));
-  const memoHeaderIdx = memo;
-  const rescuedIdx = lines.findIndex((l) => l.startsWith('Rescued,'));
-  const recoveryIdx = lines.findIndex((l) => l.startsWith('Recovery rate,'));
-  assert.ok(rescuedIdx > memoHeaderIdx && recoveryIdx > memoHeaderIdx);
+  assert.equal(lines.some((l) => l.startsWith('Rescued,')), false);
+  assert.equal(lines.some((l) => l.startsWith('Recovery rate,')), false);
+  assert.equal(csv.includes('Rescued is a memo'), false);
   assert.ok(lines.some((l) => l.startsWith('Store total,') && l.includes(',100,')));
   assert.equal(lines[lines.length - 1], `Note,${STATS_REPORT_DEPARTMENT_NOTE}`);
   assert.ok(shrinkLine!.includes('PILOT'));
@@ -330,10 +343,10 @@ test('stats report audit: CSV live', () => {
   const csv = buildStatsReportCsv(liveModel());
   assert.ok(!csv.includes('Shrink basis'));
   assert.ok(!csv.includes('PILOT'));
-  const shrinkLine = csv.split('\r\n').find((l) => l.startsWith('Total shrink,'));
+  const shrinkLine = csv.split('\r\n').find((l) => l.startsWith('Shrink,'));
   const usd = 100;
   const expected = Number(((usd / 5000) * 100).toFixed(1));
-  assert.ok(shrinkLine?.startsWith(`Total shrink,${usd},${expected}`));
+  assert.ok(shrinkLine?.startsWith(`Shrink,${usd},${expected}`));
   const model = liveModel();
   model.storeRows.push({ label: '=SUM(1)', usd: 1, pct: null });
   assert.match(buildStatsReportCsv(model), /'=SUM\(1\)/);
@@ -351,26 +364,30 @@ test('stats report audit: rendered PDF markup v2', () => {
     'Net sales',
     'Cost of goods sold (COGS)',
     'Gross profit (before shrink)',
-    'Known waste',
-    'Net count variance',
-    'Total shrink',
+    'Shrink',
+    'Product discard',
+    'Scrap buckets',
+    'Net count loss',
     'Gross profit after shrink',
   ]) {
     assert.ok(html.includes(label), label);
   }
-  assert.ok(html.includes('Product discard $9.52 (4.8%) · Scrap buckets $1.30 (0.7%)'));
   assert.ok(html.includes('Count loss $3,016.83 · Count gain $0.00'));
   assert.ok(html.includes('117.9% of stock handled (pilot mode, sales &lt; $1,000)'));
   assert.ok(html.includes('Inventory on hand'));
   assert.ok(html.includes('Unexplained loss (last count)'));
-  assert.ok(html.includes('Rescued (memo)'));
-  assert.ok(html.includes('42.5% recovery of waste + rescued'));
+  assert.equal(html.includes('Rescued (memo)'), false);
+  assert.equal(html.includes('42.5% recovery of waste + rescued'), false);
+  assert.equal(html.includes('Rescued is a memo'), false);
+  assert.equal(html.includes('>Known waste<'), false);
+  assert.equal(html.includes('>Net count variance<'), false);
+  assert.equal(html.includes('>Total shrink<'), false);
   assert.ok(html.includes('Gross profit / Margin'));
   assert.ok(html.includes('Store total'));
   assert.ok(html.includes('Excludes count variance'));
   assert.equal((html.match(/Net sales/g) ?? []).length, 1);
   assert.equal((html.match(/Gross profit \(before shrink\)/g) ?? []).length, 1);
-  assert.equal((html.match(/>Total shrink</g) ?? []).length, 1);
+  assert.equal((html.match(/>Shrink</g) ?? []).length, 1);
   assert.equal((html.match(/117\.9% of stock handled/g) ?? []).length, 1);
   assert.equal(html.includes('117.9% of sales'), false);
   assert.equal(html.includes('Recovery rate'), false);
@@ -405,26 +422,26 @@ test('stats report audit: screen view usd mode', () => {
     '$200.00',
     '$70.00',
     '$130.00',
-    '$10.82',
-    '−$3,016.83',
     '$3,027.65',
     '−$2,897.65',
     'PILOT',
-    'Excl. Rescued · excl. rent/labour',
+    'Excl. rent/labour',
+    'Discarded items + scraps + count loss',
     '$2,564.49',
     '$45.50',
-    '$8.00',
-    '42.5% recovery of waste + rescued',
   ]) {
     assert.ok(html.includes(token), token);
   }
   assert.equal(html.includes('Recovery rate'), false);
+  assert.equal(html.includes('Rescued (memo)'), false);
+  assert.equal(html.includes('Excl. Rescued'), false);
+  assert.equal(html.includes('Known waste'), false);
+  assert.equal(html.includes('Net count variance'), false);
   assert.equal(html.includes('Breakdown'), false);
-  assert.equal(html.includes('aria-expanded'), false);
-  assert.equal((html.match(/117\.9% of stock handled/g) ?? []).length, 1);
+  assert.equal(html.includes('aria-expanded="false"'), true);
   assert.equal((html.match(/Inventory on hand/g) ?? []).length, 1);
   assert.equal((html.match(/Unexplained loss \(last count\)/g) ?? []).length, 1);
-  assert.equal((html.match(/Rescued \(memo\)/g) ?? []).length, 1);
+  assert.equal((html.match(/>Shrink</g) ?? []).length, 1);
 });
 
 test('stats report audit: screen view pct mode', () => {
@@ -432,10 +449,9 @@ test('stats report audit: screen view pct mode', () => {
   assert.ok(html.includes('$200.00'));
   assert.ok(html.includes('35.0%'));
   assert.ok(html.includes('65.0%'));
-  assert.ok(html.includes('5.4%'));
   assert.ok(html.includes('&gt;999%'));
   assert.ok(html.includes('&lt;−999%'));
-  assert.ok(html.includes('117.9% of stock handled'));
+  assert.equal(html.includes('117.9% of stock handled'), false);
   assert.equal(html.includes('&gt;117.9%&lt;'), false);
   assert.ok(html.includes('$2,564.49'));
 });
@@ -445,7 +461,8 @@ test('stats report audit: screen wiring collapsible and department note', () => 
   assert.match(statsSrc, /AdminStatsReportView/);
   assert.ok(statsSrc.includes('StatsScorecardRows'));
   assert.ok(statsSrc.includes('Breakdown'));
-  assert.ok(statsSrc.includes('Excl. Rescued · excl. rent/labour'));
+  assert.ok(statsSrc.includes('Excl. rent/labour'));
+  assert.equal(statsSrc.includes('Excl. Rescued'), false);
   assert.ok(statsSrc.includes('periodLabel={periodLabel}'));
   assert.match(statsSrc, /const \[statsOpen, setStatsOpen\] = useState\(true\)/);
   assert.match(statsSrc, /aria-expanded=\{statsOpen\}/);

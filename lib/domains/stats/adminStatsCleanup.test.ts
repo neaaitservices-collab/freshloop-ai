@@ -106,14 +106,16 @@ test('admin stats cleanup: CSV omits duplicate count rows and notes variance', (
     lines.some((l) => l.startsWith('Net count loss (used in shrink),')),
     false
   );
-  const varianceLine = lines.find((l) => l.startsWith('Count variance (net),'));
-  assert.ok(varianceLine);
-  const varianceCells = parseCsvLine(varianceLine);
-  assert.equal(varianceCells[0], 'Count variance (net)');
-  assert.equal(varianceCells[3], 'Count loss $3,016.83 · Count gain $0.00');
-  assert.ok(lines.some((l) => l.startsWith('Product discard (at cost),')));
-  assert.ok(lines.some((l) => l.startsWith('Scrap buckets (at cost),')));
-  assert.ok(lines.some((l) => l.startsWith('Known waste (total),')));
+  const netCountLossLine = lines.find((l) => l.startsWith('Net count loss,'));
+  assert.ok(netCountLossLine);
+  const netCountLossCells = parseCsvLine(netCountLossLine);
+  assert.equal(netCountLossCells[0], 'Net count loss');
+  assert.equal(netCountLossCells[3], 'Count loss $3,016.83 · Count gain $0.00');
+  assert.ok(lines.some((l) => l.startsWith('Product discard,')));
+  assert.ok(lines.some((l) => l.startsWith('Scrap buckets,')));
+  assert.ok(lines.some((l) => l.startsWith('Shrink,')));
+  assert.equal(lines.some((l) => l.startsWith('Known waste (total),')), false);
+  assert.equal(lines.some((l) => l.startsWith('Count variance (net),')), false);
 });
 
 test('admin stats cleanup: storeRows and print P&L keep count variance detail', () => {
@@ -123,9 +125,9 @@ test('admin stats cleanup: storeRows and print P&L keep count variance detail', 
   assert.ok(labels.includes('Gross count gain'));
   assert.ok(labels.includes('Net count loss (used in shrink)'));
   const rows = statsReportPrintPnlRows(model);
-  assert.equal(rows.length, 7);
+  assert.equal(rows.length, 8);
   assert.equal(
-    rows.find((r) => r.key === 'netCountVariance')?.subLine,
+    rows.find((r) => r.key === 'netCountLoss')?.subLine,
     'Count loss $3,016.83 · Count gain $0.00'
   );
 });
@@ -154,23 +156,30 @@ test('admin stats cleanup: department CSV percents use 1 decimal', () => {
   }
 });
 
-test('admin stats cleanup: email header includes net count variance', () => {
+test('admin stats cleanup: email header includes shrink parts', () => {
   const mail = buildStatsReportMail(demoModel());
+  const shrinkIdx = mail.headerLines.findIndex((l) => l.startsWith('Shrink '));
   const discardIdx = mail.headerLines.findIndex((l) => l.startsWith('Product discard '));
-  const varianceIdx = mail.headerLines.findIndex((l) => l.startsWith('Net count variance '));
-  const shrinkIdx = mail.headerLines.findIndex((l) => l.startsWith('Total shrink '));
-  assert.ok(discardIdx >= 0);
-  assert.equal(varianceIdx, discardIdx + 1);
-  assert.ok(varianceIdx < shrinkIdx);
-  assert.equal(mail.headerLines[varianceIdx], `Net count variance ${formatStatsMoney(-3016.83)}`);
+  const netCountLossIdx = mail.headerLines.findIndex((l) => l.startsWith('Net count loss '));
+  assert.ok(shrinkIdx >= 0);
+  assert.equal(discardIdx, shrinkIdx + 1);
+  assert.equal(netCountLossIdx, discardIdx + 1);
+  assert.equal(
+    mail.headerLines[netCountLossIdx],
+    `Net count loss ${formatStatsMoney(3016.83)} · Count loss ${formatStatsMoney(3016.83)} · Count gain ${formatStatsMoney(0)}`
+  );
   assert.ok(mail.headerLines.length <= 14);
+  assert.equal(mail.headerLines.some((l) => l.includes('Rescued')), false);
+  assert.equal(mail.headerLines.some((l) => l.includes('Recovery')), false);
 
   const missing = demoModel();
-  const countRow = missing.storeRows.find((r) => r.label === 'Count variance (net)');
+  const countRow = missing.storeRows.find((r) => r.label === 'Net count loss (used in shrink)');
   assert.ok(countRow);
   countRow.usd = null;
   const missingMail = buildStatsReportMail(missing);
-  assert.ok(missingMail.headerLines.includes(`Net count variance ${formatStatsMoney(null)}`));
+  assert.ok(
+    missingMail.headerLines.some((l) => l.startsWith(`Net count loss ${formatStatsMoney(null)}`))
+  );
   assert.ok(missingMail.headerLines.length <= 14);
 });
 

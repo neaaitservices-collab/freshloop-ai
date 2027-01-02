@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useId, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   statsReportBalanceMemoItems,
   statsReportPrintPnlRows,
@@ -12,14 +13,18 @@ import {
   AdminStatsItemBreakdownPanel,
   AdminStatsItemBreakdownPnlRow,
 } from '@/components/features/admin/AdminStatsItemBreakdown';
+import { AdminStatsShrinkBreakdown } from '@/components/features/admin/AdminStatsShrinkBreakdown';
 import type { StatsUnit } from '@/components/features/admin/AdminStatsByDepartment';
 import { formatStatsMoney, formatStatsPct } from '@/lib/domains/stats/adminStatsProfitability';
+import { buildAdminStatsShrinkBreakdown } from '@/lib/domains/stats/adminStatsShrinkBreakdown';
 import type { NetSalesBreakdown } from '@/lib/domains/stats/netSalesBreakdown';
 import type { StatsItemBreakdown } from '@/lib/domains/stats/statsItemBreakdowns';
 
+const SHRINK_EXPORT_SUBLINE_KEYS = new Set(['productDiscard', 'scrapBuckets', 'netCountLoss']);
+
 function valueClass(row: ReturnType<typeof statsReportPrintPnlRows>[number]): string {
   if (row.key === 'grossProfit') return 'text-emerald-300';
-  if (row.key === 'knownWaste' || row.key === 'totalShrink') return 'text-amber-300';
+  if (row.key === 'shrink') return 'text-amber-300';
   if ((row.usd != null && row.usd < 0) || (row.pct != null && row.pct < 0)) return 'text-rose-300';
   return 'text-slate-50';
 }
@@ -39,7 +44,7 @@ export function AdminStatsReportView({
   netSalesBreakdown,
   cogsByItem,
   knownWasteByItem,
-  countVarianceByItem,
+  countVarianceByItem: _countVarianceByItem,
   inventoryByItem,
 }: {
   model: StatsReportModel;
@@ -53,8 +58,11 @@ export function AdminStatsReportView({
   const pnlRows = statsReportPrintPnlRows(model);
   const balanceItems = statsReportBalanceMemoItems(model);
   const netSalesUsd = pnlRows.find((row) => row.key === 'netSales')?.usd ?? null;
+  const shrinkBreakdown = buildAdminStatsShrinkBreakdown(model, knownWasteByItem);
   const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [shrinkOpen, setShrinkOpen] = useState(false);
   const inventoryPanelId = useId();
+  const shrinkPanelId = useId();
 
   return (
     <div>
@@ -62,6 +70,8 @@ export function AdminStatsReportView({
         1. General Store Metrics (P&amp;L)
       </p>
       {pnlRows.map((row) => {
+        if (SHRINK_EXPORT_SUBLINE_KEYS.has(row.key)) return null;
+
         if (row.key === 'grossProfitAfterShrink') {
           const negative = row.usd != null && row.usd < 0;
           return (
@@ -71,7 +81,7 @@ export function AdminStatsReportView({
             >
               <div className="min-w-0">
                 <p className="text-[13px] font-bold text-emerald-100">{row.label}</p>
-                <p className="text-xs font-semibold text-emerald-200/70">Excl. Rescued · excl. rent/labour</p>
+                <p className="text-xs font-semibold text-emerald-200/70">Excl. rent/labour</p>
               </div>
               <p
                 className={`shrink-0 text-right text-xl font-black tabular-nums ${negative ? 'text-rose-300' : 'text-emerald-200'}`}
@@ -114,37 +124,47 @@ export function AdminStatsReportView({
           );
         }
 
-        if (row.key === 'knownWaste' && knownWasteByItem) {
+        if (row.key === 'shrink') {
           return (
-            <AdminStatsItemBreakdownPnlRow
+            <div
               key={row.key}
-              label={row.label}
-              subLine={row.subLine}
-              valueLabel={formatRowValue(row, unit)}
-              valueClassName={valueClass(row)}
-              breakdown={knownWasteByItem}
-              unit={unit}
-              netSalesUsd={netSalesUsd}
-              detailMode="waste"
-              emptyMessage="No item costs recorded in this period."
-            />
-          );
-        }
-
-        if (row.key === 'netCountVariance' && countVarianceByItem) {
-          return (
-            <AdminStatsItemBreakdownPnlRow
-              key={row.key}
-              label={row.label}
-              subLine={row.subLine}
-              valueLabel={formatRowValue(row, unit)}
-              valueClassName={valueClass(row)}
-              breakdown={countVarianceByItem}
-              unit={unit}
-              netSalesUsd={netSalesUsd}
-              detailMode="variance"
-              emptyMessage="No count variance in this period."
-            />
+              className="flex flex-col border-t border-slate-800 py-3.5 first:border-t-0"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  className="flex min-h-11 min-w-0 flex-1 items-start gap-2 text-left"
+                  aria-expanded={shrinkOpen}
+                  aria-controls={shrinkPanelId}
+                  onClick={() => setShrinkOpen((v) => !v)}
+                >
+                  {shrinkOpen ? (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold text-slate-300">Shrink</p>
+                    <p className="pt-0.5 text-xs font-semibold text-slate-500">
+                      Discarded items + scraps + count loss
+                    </p>
+                  </div>
+                </button>
+                <div className="shrink-0 text-right">
+                  <p className={`text-xl font-black tracking-tight tabular-nums ${valueClass(row)}`}>
+                    {formatRowValue(row, unit)}
+                  </p>
+                  {row.pilot ? (
+                    <span className="mt-1 inline-block rounded bg-amber-950 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
+                      PILOT
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              {shrinkOpen ? (
+                <AdminStatsShrinkBreakdown breakdown={shrinkBreakdown} panelId={shrinkPanelId} />
+              ) : null}
+            </div>
           );
         }
 
@@ -166,11 +186,6 @@ export function AdminStatsReportView({
               <p className={`text-xl font-black tracking-tight tabular-nums ${valueClass(row)}`}>
                 {formatRowValue(row, unit)}
               </p>
-              {row.key === 'totalShrink' && row.pilot ? (
-                <span className="mt-1 inline-block rounded bg-amber-950 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
-                  PILOT
-                </span>
-              ) : null}
             </div>
           </div>
         );
@@ -215,11 +230,7 @@ export function AdminStatsReportView({
                 <p className="text-[13px] font-bold text-slate-300">{item.label}</p>
                 <p className="pt-0.5 text-xs font-semibold text-slate-500">{item.caption}</p>
               </div>
-              <p
-                className={`shrink-0 text-right text-lg font-black tabular-nums sm:text-left ${
-                  item.key === 'rescued' ? 'text-emerald-400' : 'text-slate-50'
-                }`}
-              >
+              <p className="shrink-0 text-right text-lg font-black tabular-nums text-slate-50 sm:text-left">
                 {formatStatsMoney(item.usd)}
               </p>
             </div>
