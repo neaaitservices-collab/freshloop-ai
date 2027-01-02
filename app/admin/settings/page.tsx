@@ -7,6 +7,7 @@ import { LabelSettingsEntryCard } from '@/components/features/admin/LabelSetting
 import { PosConnectionEntryCard } from '@/components/features/admin/PosConnectionEntryCard';
 import { UnitsCatalogPanel } from '@/components/features/admin/UnitsCatalogPanel';
 import { OrderingSettingsPanel } from '@/components/features/admin/OrderingSettingsPanel';
+import { SettingsGroupHeading } from '@/components/features/admin/SettingsGroupHeading';
 import { ProfileForm } from '@/components/features/profile/PersonalProfile';
 import { FreshSessionSync } from '@/components/auth/FreshSessionSync';
 import { guardFreshPage } from '@/lib/auth/pageGuard';
@@ -18,6 +19,10 @@ import { isLabelPrintingEnabled } from '@/lib/config/featureFlags';
 import { getCallerSquareConnection } from '@/lib/domains/pos/connections';
 import { isSquarePosConnected } from '@/lib/domains/pos/posEntryCardStatus';
 import { isAdmin } from '@/lib/utils/roles';
+import {
+  settingsGroupIsVisible,
+  visibleSettingsGroups,
+} from '@/lib/domains/admin/settingsGroups';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +41,7 @@ async function PosConnectionSection() {
   return (
     <CollapsibleSection
       title={sectionTitle}
-      description="Square sync for daily sales (Toronto, CAD)."
+      description="Square sync for daily sales (Toronto, CAD) and bundles."
       keepMounted
       sectionId="pos"
       className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
@@ -48,6 +53,10 @@ async function PosConnectionSection() {
 
 export default async function AdminStoreSettingsPage() {
   const user = await guardFreshPage('/admin/settings');
+  const settingsGroups = visibleSettingsGroups({
+    role: user.role,
+    labelPrintingEnabled: isLabelPrintingEnabled(),
+  });
   return (
     <PageMain>
       <FreshSessionSync user={user} />
@@ -64,6 +73,9 @@ export default async function AdminStoreSettingsPage() {
         title="Store"
         description="Waste goal, pull window, production scrap and labor, receiving alerts, and the staff roster."
       />
+      {settingsGroupIsVisible(settingsGroups, 'STORE') ? (
+        <SettingsGroupHeading label="STORE" />
+      ) : null}
       <Suspense fallback={<SettingsForm settings={null} layout="page" />}>
         <LiveSettings />
       </Suspense>
@@ -80,16 +92,8 @@ export default async function AdminStoreSettingsPage() {
         </CollapsibleSection>
       ) : null}
 
-      {isAdmin(user.role) && isLabelPrintingEnabled() ? (
-        <CollapsibleSection
-          title="Labels"
-          description="Tag size, fields, store logo — deli production printing (Toronto, CAD)."
-          keepMounted
-          sectionId="labels"
-          className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
-        >
-          <LabelSettingsEntryCard />
-        </CollapsibleSection>
+      {settingsGroupIsVisible(settingsGroups, 'CONNECTIONS') ? (
+        <SettingsGroupHeading label="CONNECTIONS" />
       ) : null}
 
       {isAdmin(user.role) ? (
@@ -97,7 +101,7 @@ export default async function AdminStoreSettingsPage() {
           fallback={
             <CollapsibleSection
               title="Connect your POS"
-              description="Square sync for daily sales (Toronto, CAD)."
+              description="Square sync for daily sales (Toronto, CAD) and bundles."
               keepMounted
               sectionId="pos"
               className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
@@ -110,6 +114,10 @@ export default async function AdminStoreSettingsPage() {
         </Suspense>
       ) : null}
 
+      {settingsGroupIsVisible(settingsGroups, 'PRODUCTS') ? (
+        <SettingsGroupHeading label="PRODUCTS" />
+      ) : null}
+
       <CollapsibleSection
         title="Unit catalog"
         description="Receiving, pricing, and invoice pickers share this list."
@@ -118,6 +126,22 @@ export default async function AdminStoreSettingsPage() {
       >
         <UnitsCatalogPanel />
       </CollapsibleSection>
+
+      {isAdmin(user.role) && isLabelPrintingEnabled() ? (
+        <CollapsibleSection
+          title="Labels"
+          description="Tag size, fields, store logo — deli production printing (Toronto, CAD)."
+          keepMounted
+          sectionId="labels"
+          className="mt-4 [&_section]:mt-0 [&_section]:scroll-mt-0 [&_section]:rounded-none [&_section]:border-0 [&_section]:bg-transparent [&_section]:p-0"
+        >
+          <LabelSettingsEntryCard />
+        </CollapsibleSection>
+      ) : null}
+
+      {settingsGroupIsVisible(settingsGroups, 'PEOPLE') ? (
+        <SettingsGroupHeading label="PEOPLE" />
+      ) : null}
 
       <div id="staff" className="mt-4 scroll-mt-24">
         <CollapsibleSection
