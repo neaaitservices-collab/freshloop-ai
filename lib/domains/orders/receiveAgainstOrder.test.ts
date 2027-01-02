@@ -640,6 +640,209 @@ test(
   }
 );
 
+test(
+  'the same supplier invoice cannot be received on two orders',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+    const stamp = `rao-dup-inv-${Date.now()}`;
+    const { supplier, product, order } = await seedReceiveFixture(stamp);
+    const second = await prisma.purchaseOrderEmail.create({
+      data: {
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        toEmail: 'buyer@farm.test',
+        fromEmail: '',
+        subject: 'Purchase order',
+        body: `2 cases - ${product.name}\t${product.id}`,
+        lineKey: `lines-2-${stamp}`,
+        cycleKey: randomUUID(),
+        productIds: [product.id],
+        lineQuantities: { [product.id]: 2 },
+        status: 'SENT',
+      },
+    });
+    const invoiceNumber = `INV-${stamp}`;
+    const draftA = await prisma.invoiceOcrDraft.create({
+      data: {
+        staffId: 'staff-rao',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        payload: draftPayload(supplier.name, product, invoiceNumber),
+      },
+    });
+    const draftB = await prisma.invoiceOcrDraft.create({
+      data: {
+        staffId: 'staff-rao',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        payload: draftPayload(supplier.name, product, invoiceNumber),
+      },
+    });
+    t.after(async () => {
+      await prisma.invoiceOcrDraft.deleteMany({ where: { id: { in: [draftA.id, draftB.id] } } });
+      await prisma.purchaseOrderEmail.deleteMany({ where: { supplierId: supplier.id } });
+      await cleanupProduct(product.id);
+      await prisma.supplier.delete({ where: { id: supplier.id } });
+    });
+
+    await confirmOrderDelivery({
+      purchaseOrderId: order.id,
+      receivedLines: [{ productId: product.id, receivedCases: 2 }],
+      actorId: 'staff-rao',
+      actorIsManager: true,
+      linkedInvoice: { ocrDraftId: draftA.id, invoiceNumber: 'CLIENT-OVERRIDE' },
+    });
+    const stored = await prisma.purchaseOrderEmail.findUnique({
+      where: { id: order.id },
+      select: { linkedInvoiceNumber: true },
+    });
+    assert.equal(stored?.linkedInvoiceNumber, invoiceNumber);
+
+    await assert.rejects(
+      () =>
+        confirmOrderDelivery({
+          purchaseOrderId: second.id,
+          receivedLines: [{ productId: product.id, receivedCases: 2 }],
+          actorId: 'staff-rao',
+          actorIsManager: true,
+          linkedInvoice: { ocrDraftId: draftB.id },
+        }),
+      (error: unknown) => error instanceof InventoryLedgerError && error.statusCode === 409
+    );
+  }
+);
+
+test(
+  'a vendorName-only draft for another supplier is rejected',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+    const stamp = `rao-vendor-${Date.now()}`;
+    const { supplier, product, order } = await seedReceiveFixture(stamp);
+    const other = await prisma.supplier.create({ data: { name: `Other Vendor ${stamp}` } });
+    const draft = await prisma.invoiceOcrDraft.create({
+      data: {
+        staffId: 'staff-rao',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        payload: draftPayload(other.name, product, `INV-${stamp}`),
+      },
+    });
+    t.after(async () => {
+      await prisma.invoiceOcrDraft.deleteMany({ where: { id: draft.id } });
+      await prisma.purchaseOrderEmail.deleteMany({ where: { id: order.id } });
+      await cleanupProduct(product.id);
+      await prisma.supplier.deleteMany({ where: { id: { in: [supplier.id, other.id] } } });
+    });
+
+    await assert.rejects(
+      () =>
+        linkInvoiceToOrder({
+          purchaseOrderId: order.id,
+          actorId: 'staff-rao',
+          actorIsManager: true,
+          linkedInvoice: { ocrDraftId: draft.id },
+        }),
+      (error: unknown) => error instanceof InventoryLedgerError && error.code === 'SUPPLIER_MISMATCH'
+    );
+  }
+);
+
+test(
+  'OCR page blockers stop a non-manager and a manager without override',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+    const stamp = `rao-gate-${Date.now()}`;
+    const { supplier, product, order } = await seedReceiveFixture(stamp);
+    const draft = await prisma.invoiceOcrDraft.create({
+      data: {
+        staffId: 'staff-rao',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        payload: {
+          ...draftPayload(supplier.name, product, `INV-${stamp}`),
+          pageScanBlockers: ['A page was not read. Retake that page before confirming.'],
+        },
+      },
+    });
+    t.after(async () => {
+      await prisma.invoiceOcrDraft.deleteMany({ where: { id: draft.id } });
+      await prisma.purchaseOrderEmail.deleteMany({ where: { id: order.id } });
+      await cleanupProduct(product.id);
+      await prisma.supplier.delete({ where: { id: supplier.id } });
+    });
+
+    await assert.rejects(
+      () =>
+        confirmOrderDelivery({
+          purchaseOrderId: order.id,
+          receivedLines: [{ productId: product.id, receivedCases: 2 }],
+          actorId: 'staff-clerk',
+          actorIsManager: false,
+          linkedInvoice: { ocrDraftId: draft.id },
+        }),
+      (error: unknown) => error instanceof InventoryLedgerError && error.code === 'DRAFT_BLOCKED'
+    );
+    await assert.rejects(
+      () =>
+        confirmOrderDelivery({
+          purchaseOrderId: order.id,
+          receivedLines: [{ productId: product.id, receivedCases: 2 }],
+          actorId: 'staff-rao',
+          actorIsManager: true,
+          manualReviewOverride: false,
+          linkedInvoice: { ocrDraftId: draft.id },
+        }),
+      (error: unknown) => error instanceof InventoryLedgerError && error.code === 'DRAFT_BLOCKED'
+    );
+  }
+);
+
+test(
+  'receive against order keeps a BUNCH unit type',
+  { skip: !hasDb },
+  async (t) => {
+    try {
+      await prisma.$connect();
+    } catch {
+      t.skip('Database unreachable.');
+      return;
+    }
+    const stamp = `rao-bunch-${Date.now()}`;
+    const { supplier, product, order } = await seedReceiveFixture(stamp);
+    await prisma.product.update({ where: { id: product.id }, data: { unitType: 'BUNCH' } });
+    t.after(async () => {
+      await prisma.purchaseOrderEmail.deleteMany({ where: { id: order.id } });
+      await cleanupProduct(product.id);
+      await prisma.supplier.delete({ where: { id: supplier.id } });
+    });
+    await confirmOrderDelivery({
+      purchaseOrderId: order.id,
+      receivedLines: [{ productId: product.id, receivedCases: 2 }],
+      actorId: 'staff-rao',
+      closeWithoutInvoice: true,
+    });
+    const stored = await prisma.product.findUnique({
+      where: { id: product.id },
+      select: { unitType: true },
+    });
+    assert.equal(stored?.unitType, 'BUNCH');
+  }
+);
+
 test('POST confirm requires receiving post staff', async () => {
   setReceivingStaffTestAuth(async () => ({ ...manager(), role: 'RECEIVING_CLERK' }));
   const response = await POST(

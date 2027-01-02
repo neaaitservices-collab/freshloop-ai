@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authErrorResponse } from '@/lib/auth/http';
 import { requireReceivingPostStaff, requireReceivingStaff } from '@/lib/auth/guardRoute';
+import { hasAnyRole } from '@/lib/auth/effectiveRoles';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { InventoryLedgerError } from '@/lib/domains/inventory/ledger';
 import {
@@ -55,13 +56,15 @@ export async function POST(req: NextRequest) {
     const limited = assertMutationRateLimit(actor.id, 'receive-against-order', 60);
     if (limited) return limited;
     const body = await parseJsonBody(req, receiveAgainstOrderBodySchema);
+    const actorIsManager = hasAnyRole(actor, ['ADMIN', 'STORE_MANAGER', 'INVENTORY_MANAGER']);
     if (body.action === 'confirm') {
       const result = await confirmOrderDelivery({
         purchaseOrderId: body.purchaseOrderId,
         receivedLines: body.receivedLines,
         linkedInvoice: body.linkedInvoice,
         actorId: actor.id,
-        actorIsManager: true,
+        actorIsManager,
+        manualReviewOverride: body.manualReviewOverride === true,
         closeWithoutInvoice: body.closeWithoutInvoice,
       });
       return NextResponse.json({ success: true, ...result });
@@ -71,14 +74,16 @@ export async function POST(req: NextRequest) {
         purchaseOrderId: body.purchaseOrderId,
         linkedInvoice: body.linkedInvoice,
         actorId: actor.id,
-        actorIsManager: true,
+        actorIsManager,
+        manualReviewOverride: body.manualReviewOverride === true,
       });
       return NextResponse.json({ success: true, ...result });
     }
     const result = await requestOrderCredits({
       purchaseOrderId: body.purchaseOrderId,
       actorId: actor.id,
-      actorIsManager: true,
+      actorIsManager,
+      manualReviewOverride: body.manualReviewOverride === true,
     });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
