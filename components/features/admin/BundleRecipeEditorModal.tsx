@@ -58,6 +58,8 @@ export interface BundleRecipeEditorModalProps {
   onClose: () => void;
   onReload: () => Promise<void>;
   onSaved: (bundle: BundleEditorRecord, created: boolean) => Promise<void>;
+  /** Open directly on this FreshLoop bundle's edit sheet. Absent keeps the list/create start. */
+  editBundleId?: string | null;
 }
 
 const UNIT_LABELS: Record<string, string> = {
@@ -143,6 +145,7 @@ export function BundleRecipeEditorModal({
   onClose,
   onReload,
   onSaved,
+  editBundleId = null,
 }: BundleRecipeEditorModalProps) {
   const [view, setView] = useState<'list' | 'sheet'>(start === 'create' ? 'sheet' : 'list');
   const [sheet, setSheet] = useState<SheetState>(emptySheet);
@@ -155,11 +158,26 @@ export function BundleRecipeEditorModal({
 
   if (open && !seenOpen) {
     setSeenOpen(true);
-    setView(start === 'create' ? 'sheet' : 'list');
-    setSheet(emptySheet());
+    const editing = editBundleId
+      ? bundles.find((bundle) => bundle.id === editBundleId)
+      : undefined;
+    if (editing) {
+      setView('sheet');
+      setSheet(sheetFromBundle(editing));
+    } else {
+      setView(start === 'create' || Boolean(editBundleId) ? 'sheet' : 'list');
+      setSheet(emptySheet());
+    }
     setQuery('');
     setHits([]);
     setError(null);
+  }
+  if (open && editBundleId && sheet.id !== editBundleId) {
+    const editing = bundles.find((bundle) => bundle.id === editBundleId);
+    if (editing) {
+      setView('sheet');
+      setSheet(sheetFromBundle(editing));
+    }
   }
   if (!open && seenOpen) {
     setSeenOpen(false);
