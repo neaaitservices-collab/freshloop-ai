@@ -628,9 +628,36 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                       Bundle
                     </button>
                   </div>
+                  <input
+                    type="search"
+                    className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+                    aria-label="Search catalog"
+                    placeholder="Search catalog"
+                    value={picker[row.id]?.query ?? ''}
+                    onChange={(e) => {
+                      const query = e.target.value;
+                      if (matchMode[row.id] === 'bundle') {
+                        setPicker((prev) => ({
+                          ...prev,
+                          [row.id]: { query, hits: prev[row.id]?.hits ?? [] },
+                        }));
+                        return;
+                      }
+                      void searchProducts(row.id, query);
+                    }}
+                  />
                   {matchMode[row.id] === 'bundle' ? (
-                    <ul className="mt-2 space-y-1">
-                      {bundles.slice(0, 8).map((hit) => (
+                    <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                      {bundles
+                        .filter((hit) => {
+                          const query = (picker[row.id]?.query ?? '').trim().toLowerCase();
+                          if (!query) return true;
+                          return (
+                            hit.name.toLowerCase().includes(query) ||
+                            hit.bundleSku.toLowerCase().includes(query)
+                          );
+                        })
+                        .map((hit) => (
                         <li key={hit.id}>
                           <button
                             type="button"
@@ -647,14 +674,6 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     </ul>
                   ) : (
                     <>
-                  <input
-                    type="search"
-                    className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white"
-                    aria-label="Search catalog"
-                    placeholder="Search catalog"
-                    value={picker[row.id]?.query ?? ''}
-                    onChange={(e) => void searchProducts(row.id, e.target.value)}
-                  />
                   <ul className="mt-2 space-y-1">
                     {(picker[row.id]?.hits ?? []).slice(0, 5).map((hit) => (
                       <li key={hit.id}>

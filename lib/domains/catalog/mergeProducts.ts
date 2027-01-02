@@ -331,7 +331,7 @@ export async function executeCatalogProductPairMerge(
       select: { id: true },
     });
     if (clash) {
-      await tx.posItemMatch.delete({ where: { id: match.id } });
+      await tx.posItemMatch.delete({ where: { id: match.id }, select: { id: true } });
       droppedLinks += 1;
     } else {
       await tx.posItemMatch.update({

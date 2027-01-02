@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { pickExternalName } from '@/lib/domains/pos/externalName';
 import {
-  isMissingPosItemMatchBundleColumn,
+  probePosItemMatchBundleColumn,
   readPosItemMatchLink,
 } from '@/lib/domains/pos/posItemMatchBundle';
 
@@ -12,11 +12,13 @@ export async function resolveProductForExternalItem(
     externalItemId: string;
     sku: string | null;
     barcode: string | null;
+    bundleColumnAvailable?: boolean;
   }
 ): Promise<string | null> {
   const existing = await readPosItemMatchLink(db, {
     connectionId: input.connectionId,
     externalItemId: input.externalItemId,
+    bundleColumnAvailable: input.bundleColumnAvailable,
   });
   if (existing?.bundleId) return null;
   if (existing?.productId) return existing.productId;
@@ -68,11 +70,15 @@ export async function upsertUnmatchedItem(
     name: string;
     sku: string | null;
     productId: string | null;
+    bundleColumnAvailable?: boolean;
   }
 ): Promise<void> {
+  const bundleColumnAvailable =
+    input.bundleColumnAvailable ?? (await probePosItemMatchBundleColumn());
   const existingLink = await readPosItemMatchLink(db, {
     connectionId: input.connectionId,
     externalItemId: input.externalItemId,
+    bundleColumnAvailable,
   });
   const existing = await db.posItemMatch.findUnique({
     where: {
@@ -94,50 +100,25 @@ export async function upsertUnmatchedItem(
   const keepBundle = Boolean(existingLink?.bundleId);
   const productId = keepBundle ? null : input.productId;
 
-  try {
-    await db.posItemMatch.upsert({
-      where: {
-        connectionId_externalItemId: {
-          connectionId: input.connectionId,
-          externalItemId: input.externalItemId,
-        },
-      },
-      create: {
+  await db.posItemMatch.upsert({
+    where: {
+      connectionId_externalItemId: {
         connectionId: input.connectionId,
         externalItemId: input.externalItemId,
-        externalName,
-        externalSku: input.sku,
-        productId,
       },
-      update: {
-        externalName,
-        externalSku: input.sku,
-        ...(productId && !keepBundle ? { productId } : {}),
-      },
-      select: { id: true },
-    });
-  } catch (error) {
-    if (!isMissingPosItemMatchBundleColumn(error)) throw error;
-    await db.posItemMatch.upsert({
-      where: {
-        connectionId_externalItemId: {
-          connectionId: input.connectionId,
-          externalItemId: input.externalItemId,
-        },
-      },
-      create: {
-        connectionId: input.connectionId,
-        externalItemId: input.externalItemId,
-        externalName,
-        externalSku: input.sku,
-        productId: input.productId,
-      },
-      update: {
-        externalName,
-        externalSku: input.sku,
-        ...(input.productId ? { productId: input.productId } : {}),
-      },
-      select: { id: true },
-    });
-  }
+    },
+    create: {
+      connectionId: input.connectionId,
+      externalItemId: input.externalItemId,
+      externalName,
+      externalSku: input.sku,
+      productId,
+    },
+    update: {
+      externalName,
+      externalSku: input.sku,
+      ...(productId && !keepBundle ? { productId } : {}),
+    },
+    select: { id: true },
+  });
 }

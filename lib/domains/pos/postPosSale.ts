@@ -14,6 +14,7 @@ import { resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operat
 import { posConnectorLedgerKey } from '@/lib/domains/pos/idempotency';
 import type { PosSale } from '@/lib/domains/pos/types';
 import { upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
+import { probePosItemMatchBundleColumn } from '@/lib/domains/pos/posItemMatchBundle';
 
 export interface PosLinePostFailure {
   externalOrderId: string;
@@ -28,6 +29,15 @@ export interface PostPosSalesResult {
   refunds: number;
   amountOnlyRefunds: number;
   failed: PosLinePostFailure[];
+}
+
+function isPosLedgerKeyConflict(error: unknown): boolean {
+  if (isLedgerIdempotencyConflict(error)) return true;
+  const message = error instanceof Error ? error.message : '';
+  return (
+    message.includes('ledgerIdempotencyKey.create') &&
+    message.includes('Unique constraint failed')
+  );
 }
 
 function isPosSaleImportUniqueConflict(error: unknown): boolean {
@@ -233,6 +243,7 @@ async function postOnePosLine(
     staffId: string;
     sale: PosSale;
     allowNegativeStock?: boolean;
+    bundleColumnAvailable: boolean;
   }
 ): Promise<LineOutcome> {
   const { sale } = input;
@@ -292,6 +303,7 @@ async function postOnePosLine(
         name: sale.externalItemName ?? sale.externalItemId,
         sku: null,
         productId: null,
+        bundleColumnAvailable: input.bundleColumnAvailable,
       });
     });
     return 'unmatched';
@@ -367,7 +379,7 @@ async function postOnePosLine(
         });
         if (recorded.idempotent) return 'duplicate';
       } catch (error) {
-        if (isLedgerIdempotencyConflict(error)) return 'duplicate';
+        if (isPosLedgerKeyConflict(error)) return 'duplicate';
         throw error;
       }
       try {
@@ -427,6 +439,7 @@ export async function postPosSales(input: {
   db?: PrismaClient;
 }): Promise<PostPosSalesResult> {
   const client = input.db ?? prisma;
+  const bundleColumnAvailable = await probePosItemMatchBundleColumn();
   let posted = 0;
   let alreadyPosted = 0;
   let skippedUnmatched = 0;
@@ -443,6 +456,7 @@ export async function postPosSales(input: {
         staffId: input.staffId,
         sale,
         allowNegativeStock: input.allowNegativeStock,
+        bundleColumnAvailable,
       });
       if (outcome === 'duplicate') alreadyPosted += 1;
       else if (outcome === 'refund') refunds += 1;

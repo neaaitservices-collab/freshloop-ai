@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db/prisma';
 import { prismaErrorCode } from '@/lib/db/prismaErrorCode';
 
 type MatchDb = Prisma.TransactionClient | PrismaClient;
@@ -8,18 +9,53 @@ export type PosItemMatchLink = {
   bundleId: string | null;
 };
 
+export type BundleColumnRun = {
+  bundleColumnAvailable: boolean;
+};
+
 /** Prisma P2022 means the additive bundle_id column is not migrated yet. */
 export function isMissingPosItemMatchBundleColumn(error: unknown): boolean {
   return prismaErrorCode(error) === 'P2022';
 }
 
 /**
- * Read a POS item match with bundleId. If the column is absent, retry without it
- * and treat the row as a product match so Square sync stays up before migration.
+ * Probe on the global client, outside any caller transaction.
+ * A P2022 inside Postgres aborts the transaction, so in-transaction reads
+ * must use this result and never select bundle_id when it is absent.
+ */
+export async function probePosItemMatchBundleColumn(
+  db: PrismaClient = prisma
+): Promise<boolean> {
+  const rows = await db.$queryRaw<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = 'pos_item_matches'
+        AND column_name = 'bundle_id'
+    ) AS present
+  `;
+  return rows[0]?.present === true;
+}
+
+export async function bundleColumnRun(
+  explicit?: boolean
+): Promise<BundleColumnRun> {
+  if (typeof explicit === 'boolean') return { bundleColumnAvailable: explicit };
+  return { bundleColumnAvailable: await probePosItemMatchBundleColumn() };
+}
+
+/**
+ * Read a POS item match. When bundleColumnAvailable is false, select productId
+ * only and treat the row as a product match.
  */
 export async function readPosItemMatchLink(
   db: MatchDb,
-  input: { connectionId: string; externalItemId: string }
+  input: {
+    connectionId: string;
+    externalItemId: string;
+    bundleColumnAvailable?: boolean;
+  }
 ): Promise<PosItemMatchLink | null> {
   const where = {
     connectionId_externalItemId: {
@@ -27,15 +63,9 @@ export async function readPosItemMatchLink(
       externalItemId: input.externalItemId,
     },
   };
-  try {
-    const row = await db.posItemMatch.findUnique({
-      where,
-      select: { productId: true, bundleId: true },
-    });
-    if (!row) return null;
-    return { productId: row.productId, bundleId: row.bundleId };
-  } catch (error) {
-    if (!isMissingPosItemMatchBundleColumn(error)) throw error;
+  const bundleColumnAvailable =
+    input.bundleColumnAvailable ?? (await probePosItemMatchBundleColumn());
+  if (!bundleColumnAvailable) {
     const row = await db.posItemMatch.findUnique({
       where,
       select: { productId: true },
@@ -43,6 +73,12 @@ export async function readPosItemMatchLink(
     if (!row) return null;
     return { productId: row.productId, bundleId: null };
   }
+  const row = await db.posItemMatch.findUnique({
+    where,
+    select: { productId: true, bundleId: true },
+  });
+  if (!row) return null;
+  return { productId: row.productId, bundleId: row.bundleId };
 }
 
 /** Unmatched means neither a product nor a bundle is linked. */

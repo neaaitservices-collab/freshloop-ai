@@ -2,7 +2,10 @@ import { PosProvider } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import type { PosAdapter } from '@/lib/domains/pos/adapter';
 import { resolveProductForExternalItem, upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
-import { readPosItemMatchLink } from '@/lib/domains/pos/posItemMatchBundle';
+import {
+  probePosItemMatchBundleColumn,
+  readPosItemMatchLink,
+} from '@/lib/domains/pos/posItemMatchBundle';
 import {
   clearSquareSyncError,
   getStoreSquareConnection,
@@ -40,6 +43,7 @@ export async function syncSquareConnectionForStore(input: {
   }
 
   const tokens = readConnectionTokens(connection);
+  const bundleColumnAvailable = await probePosItemMatchBundleColumn();
   const skuByExternal = new Map<string, { sku: string | null; barcode: string | null; name: string }>();
 
   const adapter =
@@ -55,6 +59,7 @@ export async function syncSquareConnectionForStore(input: {
           externalItemId,
           sku: meta?.sku ?? null,
           barcode: meta?.barcode ?? null,
+          bundleColumnAvailable,
         });
       },
     });
@@ -91,6 +96,7 @@ export async function syncSquareConnectionForStore(input: {
         externalItemId: item.externalItemId,
         sku: item.sku,
         barcode: item.barcode,
+        bundleColumnAvailable,
       });
       await prisma.$transaction(async (db) => {
         await upsertUnmatchedItem(db, {
@@ -99,6 +105,7 @@ export async function syncSquareConnectionForStore(input: {
           name: item.name,
           sku: item.sku,
           productId,
+          bundleColumnAvailable,
         });
       });
     }
@@ -122,6 +129,7 @@ export async function syncSquareConnectionForStore(input: {
         const matchLink = await readPosItemMatchLink(prisma, {
           connectionId: connection.id,
           externalItemId: sale.externalItemId,
+          bundleColumnAvailable,
         });
         const bundleId = matchLink?.bundleId ?? sale.bundleId ?? null;
         const productId = bundleId
@@ -132,6 +140,7 @@ export async function syncSquareConnectionForStore(input: {
               externalItemId: sale.externalItemId,
               sku: meta?.sku ?? null,
               barcode: meta?.barcode ?? null,
+              bundleColumnAvailable,
             })));
         let externalItemName = sale.externalItemName;
         if (!isReadableExternalName(externalItemName, sale.externalItemId)) {

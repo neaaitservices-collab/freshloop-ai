@@ -13,8 +13,12 @@ import { approvePosItemMatch } from '@/lib/domains/pos/approvePosMatch';
 import { postPosSales } from '@/lib/domains/pos/postPosSale';
 import {
   isMissingPosItemMatchBundleColumn,
+  probePosItemMatchBundleColumn,
   readPosItemMatchLink,
 } from '@/lib/domains/pos/posItemMatchBundle';
+import { saveSquareTokens } from '@/lib/domains/pos/connections';
+import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
+import type { PosAdapter } from '@/lib/domains/pos/adapter';
 import { posItemMatchBodySchema } from '@/lib/security/schemas/posConnector';
 import type { PosSale } from '@/lib/domains/pos/types';
 
@@ -407,13 +411,13 @@ test('product-matched Square lines still post through recordProductSale', { skip
 
 test('executeBundleSale without options keeps list price revenue', { skip: !hasDb }, async (t) => {
   const stamp = `bundle-default-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'Default bundle store' } });
   const product = await prisma.product.create({
     data: { name: `Default ${stamp}`, department: 'PRODUCE', retailPrice: 6, standardCost: 2 },
   });
-  const store = await prisma.store.findFirst({ select: { id: true } });
   await seedLot({
     productId: product.id,
-    storeId: store?.id ?? 'missing',
+    storeId: store.id,
     qty: 5,
     cost: 2,
     referenceId: `RCV-${stamp}`,
@@ -434,6 +438,7 @@ test('executeBundleSale without options keeps list price revenue', { skip: !hasD
     await prisma.bundleItem.deleteMany({ where: { bundleId: bundle.id } });
     await prisma.bundle.delete({ where: { id: bundle.id } });
     await prisma.product.delete({ where: { id: product.id } });
+    await prisma.store.delete({ where: { id: store.id } });
   });
 
   const result = await executeBundleSale(bundle.bundleSku, `DEF-REF-${stamp}`, {
@@ -445,51 +450,349 @@ test('executeBundleSale without options keeps list price revenue', { skip: !hasD
   assert.equal(result.quantitySold, 1);
 });
 
-test('readPosItemMatchLink falls back when bundle_id is missing', { skip: !hasDb }, async (t) => {
-  const stamp = `bundle-p2022-${Date.now()}`;
-  const store = await prisma.store.create({ data: { slug: stamp, name: 'P2022 store' } });
-  const connection = await prisma.posConnection.create({
-    data: { storeId: store.id, provider: PosProvider.SQUARE, status: PosConnectionStatus.CONNECTED },
+async function dropPosItemMatchBundleColumn() {
+  await prisma.$executeRawUnsafe(
+    'ALTER TABLE "pos_item_matches" DROP CONSTRAINT IF EXISTS "pos_item_matches_bundle_id_fkey"'
+  );
+  await prisma.$executeRawUnsafe('DROP INDEX IF EXISTS "pos_item_matches_bundle_id_idx"');
+  await prisma.$executeRawUnsafe('ALTER TABLE "pos_item_matches" DROP COLUMN IF EXISTS "bundle_id"');
+}
+
+async function restorePosItemMatchBundleColumn() {
+  await prisma.$executeRawUnsafe(
+    'ALTER TABLE "pos_item_matches" ADD COLUMN IF NOT EXISTS "bundle_id" TEXT'
+  );
+  await prisma.$executeRawUnsafe(
+    'CREATE INDEX IF NOT EXISTS "pos_item_matches_bundle_id_idx" ON "pos_item_matches"("bundle_id")'
+  );
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'pos_item_matches_bundle_id_fkey'
+      ) THEN
+        ALTER TABLE "pos_item_matches"
+          ADD CONSTRAINT "pos_item_matches_bundle_id_fkey"
+          FOREIGN KEY ("bundle_id") REFERENCES "bundles"("id")
+          ON DELETE SET NULL ON UPDATE CASCADE;
+      END IF;
+    END
+    $$;
+  `);
+}
+
+test('sync and postPosSales finish in a transaction when bundle_id is absent', { skip: !hasDb }, async (t) => {
+  const prevKey = process.env.POS_TOKEN_ENCRYPTION_KEY;
+  if (!prevKey?.trim()) {
+    process.env.POS_TOKEN_ENCRYPTION_KEY = 'test-pos-key-for-round-trip-32b!!';
+  }
+  const stamp = `bundle-pre-migrate-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'Pre-migrate store' } });
+  await prisma.posConnection.create({
+    data: {
+      storeId: store.id,
+      provider: PosProvider.SQUARE,
+      status: PosConnectionStatus.DISCONNECTED,
+    },
+  });
+  await saveSquareTokens({
+    storeId: store.id,
+    accessToken: 'fake-access',
+    refreshToken: null,
+    expiresAt: null,
+    merchantId: `m-${stamp}`,
+  });
+  const connection = await prisma.posConnection.findFirstOrThrow({
+    where: { storeId: store.id, provider: PosProvider.SQUARE },
   });
   const product = await prisma.product.create({
-    data: { name: `P2022 ${stamp}`, department: 'GROCERY', retailPrice: 2 },
+    data: { name: `Pre ${stamp}`, department: 'GROCERY', retailPrice: 3 },
   });
+  await seedLot({
+    productId: product.id,
+    storeId: store.id,
+    qty: 5,
+    cost: 1,
+    referenceId: `RCV-${stamp}`,
+  });
+  const externalItemId = `ext-${stamp}`;
   await prisma.posItemMatch.create({
     data: {
       connectionId: connection.id,
-      externalItemId: `ext-${stamp}`,
+      externalItemId,
+      externalName: 'Loose item',
       productId: product.id,
     },
   });
+
   t.after(async () => {
+    await restorePosItemMatchBundleColumn();
+    if (prevKey === undefined) delete process.env.POS_TOKEN_ENCRYPTION_KEY;
+    else process.env.POS_TOKEN_ENCRYPTION_KEY = prevKey;
+    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'sale:pos:square:' } } });
+    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: product.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
+    await prisma.posSaleImport.deleteMany({ where: { connectionId: connection.id } });
     await prisma.posItemMatch.deleteMany({ where: { connectionId: connection.id } });
     await prisma.posConnection.delete({ where: { id: connection.id } });
     await prisma.product.delete({ where: { id: product.id } });
     await prisma.store.delete({ where: { id: store.id } });
   });
 
+  await dropPosItemMatchBundleColumn();
+  assert.equal(await probePosItemMatchBundleColumn(), false);
+
+  const unmatched = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      {
+        storeId: store.id,
+        productId: null,
+        externalItemId: `unmatched-${stamp}`,
+        externalItemName: 'Unmatched square item',
+        externalOrderId: `ord-u-${stamp}`,
+        externalLineId: `line-u-${stamp}`,
+        quantity: 1,
+        unitLabel: 'each',
+        lineRevenueCad: 3,
+        soldAt: new Date('2026-12-20T12:00:00.000Z'),
+        isRefund: false,
+      },
+    ],
+  });
+  assert.equal(unmatched.skippedUnmatched, 1);
+  assert.equal(unmatched.failed.length, 0);
+
+  const posted = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      {
+        storeId: store.id,
+        productId: product.id,
+        externalItemId,
+        externalOrderId: `ord-p-${stamp}`,
+        externalLineId: `line-p-${stamp}`,
+        quantity: 1,
+        unitLabel: 'each',
+        lineRevenueCad: 3,
+        soldAt: new Date('2026-12-20T12:05:00.000Z'),
+        isRefund: false,
+      },
+    ],
+    allowNegativeStock: true,
+  });
+  assert.equal(posted.posted, 1);
+  assert.equal(posted.failed.length, 0);
+
+  const fakeAdapter: PosAdapter = {
+    provider: 'SQUARE',
+    async listCatalogItems() {
+      return [
+        {
+          externalItemId: `catalog-${stamp}`,
+          name: 'Catalog item',
+          sku: null,
+          barcode: null,
+          retailPrice: 3,
+        },
+      ];
+    },
+    async fetchSales() {
+      return [];
+    },
+    async refreshAccessToken() {
+      return { accessToken: 'fake-access', refreshToken: null, expiresAt: null };
+    },
+    async revokeConnection() {},
+  };
+  const sync = await syncSquareConnectionForStore({
+    storeId: store.id,
+    staffId: 'test-sync',
+    adapterOverride: fakeAdapter,
+    advanceCursor: false,
+  });
+  assert.equal(sync.failed.length, 0);
+  const catalogRow = await prisma.posItemMatch.findUnique({
+    where: {
+      connectionId_externalItemId: {
+        connectionId: connection.id,
+        externalItemId: `catalog-${stamp}`,
+      },
+    },
+    select: { productId: true, externalName: true },
+  });
+  assert.equal(catalogRow?.externalName, 'Catalog item');
+
   const link = await readPosItemMatchLink(prisma, {
     connectionId: connection.id,
-    externalItemId: `ext-${stamp}`,
+    externalItemId,
+    bundleColumnAvailable: false,
   });
   assert.equal(link?.productId, product.id);
   assert.equal(link?.bundleId, null);
+});
 
-  const db = {
-    posItemMatch: {
-      findUnique: async (args: { select: { productId?: boolean; bundleId?: boolean } }) => {
-        if (args.select.bundleId) {
-          const error = Object.assign(new Error('column bundle_id does not exist'), { code: 'P2022' });
-          throw error;
-        }
-        return { productId: product.id };
-      },
-    },
-  };
-  const fallback = await readPosItemMatchLink(db as unknown as typeof prisma, {
-    connectionId: connection.id,
-    externalItemId: `ext-${stamp}`,
+test('partial bundle refund restores component qty times refunded bundle qty', { skip: !hasDb }, async (t) => {
+  const stamp = `bundle-partial-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'Partial refund store' } });
+  const connection = await prisma.posConnection.create({
+    data: { storeId: store.id, provider: PosProvider.SQUARE, status: PosConnectionStatus.CONNECTED },
   });
-  assert.equal(fallback?.productId, product.id);
-  assert.equal(fallback?.bundleId, null);
+  const berry = await prisma.product.create({
+    data: { name: `Berry partial ${stamp}`, department: 'PRODUCE', retailPrice: 3, standardCost: 1 },
+  });
+  await seedLot({
+    productId: berry.id,
+    storeId: store.id,
+    qty: 10,
+    cost: 1.25,
+    referenceId: `RCV-${stamp}`,
+  });
+  const bundle = await prisma.bundle.create({
+    data: {
+      name: `Partial ${stamp}`,
+      bundleSku: `PART-${stamp}`,
+      bundlePrice: 9,
+      isActive: true,
+      items: { create: [{ productId: berry.id, quantity: 2 }] },
+    },
+  });
+  t.after(async () => {
+    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'sale:pos:square:' } } });
+    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: berry.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: berry.id } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: berry.id } });
+    await prisma.posSaleImport.deleteMany({ where: { connectionId: connection.id } });
+    await prisma.posConnection.delete({ where: { id: connection.id } });
+    await prisma.bundleItem.deleteMany({ where: { bundleId: bundle.id } });
+    await prisma.bundle.delete({ where: { id: bundle.id } });
+    await prisma.product.delete({ where: { id: berry.id } });
+    await prisma.store.delete({ where: { id: store.id } });
+  });
+
+  const soldAt = new Date('2026-12-21T15:00:00.000Z');
+  const sale = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `line-${stamp}`,
+        quantity: 2,
+        revenue: 10,
+        soldAt,
+      }),
+    ],
+    allowNegativeStock: true,
+  });
+  assert.equal(sale.posted, 1);
+  assert.equal(await getCurrentStock(berry.id, InventoryLocation.Retail_Floor), 6);
+
+  const refund = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `refund-${stamp}`,
+        quantity: 1,
+        revenue: 5,
+        soldAt,
+        isRefund: true,
+      }),
+    ],
+  });
+  assert.equal(refund.refunds, 1);
+  assert.equal(await getCurrentStock(berry.id, InventoryLocation.Retail_Floor), 8);
+});
+
+test('webhook and cron posting the same bundle line deduct once', { skip: !hasDb }, async (t) => {
+  const stamp = `bundle-race-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'Race store' } });
+  const connection = await prisma.posConnection.create({
+    data: { storeId: store.id, provider: PosProvider.SQUARE, status: PosConnectionStatus.CONNECTED },
+  });
+  const berry = await prisma.product.create({
+    data: { name: `Berry race ${stamp}`, department: 'PRODUCE', retailPrice: 3, standardCost: 1 },
+  });
+  await seedLot({
+    productId: berry.id,
+    storeId: store.id,
+    qty: 10,
+    cost: 1.1,
+    referenceId: `RCV-${stamp}`,
+  });
+  const bundle = await prisma.bundle.create({
+    data: {
+      name: `Race ${stamp}`,
+      bundleSku: `RACE-${stamp}`,
+      bundlePrice: 9,
+      isActive: true,
+      items: { create: [{ productId: berry.id, quantity: 2 }] },
+    },
+  });
+  t.after(async () => {
+    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'sale:pos:square:' } } });
+    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: berry.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: berry.id } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: berry.id } });
+    await prisma.posSaleImport.deleteMany({ where: { connectionId: connection.id } });
+    await prisma.posConnection.delete({ where: { id: connection.id } });
+    await prisma.bundleItem.deleteMany({ where: { bundleId: bundle.id } });
+    await prisma.bundle.delete({ where: { id: bundle.id } });
+    await prisma.product.delete({ where: { id: berry.id } });
+    await prisma.store.delete({ where: { id: store.id } });
+  });
+
+  const sale = bundleSale({
+    storeId: store.id,
+    bundleId: bundle.id,
+    orderId: `ord-${stamp}`,
+    lineId: `line-${stamp}`,
+    quantity: 1,
+    revenue: 7,
+    soldAt: new Date('2026-12-22T15:00:00.000Z'),
+  });
+  const [webhook, cron] = await Promise.all([
+    postPosSales({
+      connectionId: connection.id,
+      provider: PosProvider.SQUARE,
+      storeId: store.id,
+      staffId: 'webhook',
+      sales: [sale],
+      allowNegativeStock: true,
+    }),
+    postPosSales({
+      connectionId: connection.id,
+      provider: PosProvider.SQUARE,
+      storeId: store.id,
+      staffId: 'cron',
+      sales: [sale],
+      allowNegativeStock: true,
+    }),
+  ]);
+  assert.equal(webhook.posted + cron.posted, 1);
+  assert.equal(await getCurrentStock(berry.id, InventoryLocation.Retail_Floor), 8);
+  assert.equal(await prisma.posSaleImport.count({ where: { connectionId: connection.id } }), 1);
+  assert.equal(
+    await prisma.inventoryTransaction.count({
+      where: { productId: berry.id, transactionType: TransactionType.POS_Sale },
+    }),
+    1
+  );
 });
