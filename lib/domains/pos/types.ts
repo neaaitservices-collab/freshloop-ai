@@ -18,6 +18,10 @@ export interface PosSale {
   isRefund: boolean;
   /** Square amount-only return: idempotent import only, no inventory reversal. */
   amountOnlyRefund?: boolean;
+  /** Original sale order id from a Square return (`returns[].source_order_id`). Lookup only. */
+  sourceOrderId?: string;
+  /** Original sale line uid from a Square return (`return_line_items[].source_line_item_uid`). Lookup only. */
+  sourceLineUid?: string;
 }
 
 export type PosProviderId = 'SQUARE' | 'CLOVER' | 'LIGHTSPEED' | 'SHOPIFY';

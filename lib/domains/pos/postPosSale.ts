@@ -15,6 +15,13 @@ import { posConnectorLedgerKey } from '@/lib/domains/pos/idempotency';
 import type { PosSale } from '@/lib/domains/pos/types';
 import { upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
 import { probePosItemMatchBundleColumn } from '@/lib/domains/pos/posItemMatchBundle';
+import {
+  BUNDLE_REFUND_FALLBACK_REASON,
+  findOriginalBundleSaleComponents,
+  logBundleRefundCap,
+  logBundleRefundFallback,
+  restoreOriginalBundleSaleRefund,
+} from '@/lib/domains/pos/bundleRefundFromSale';
 
 export interface PosLinePostFailure {
   externalOrderId: string;
@@ -135,6 +142,11 @@ async function recordPosBundleRefund(input: {
   idempotencyKey: string;
   db: Prisma.TransactionClient;
   storeId?: string | null;
+  connectionId: string;
+  externalOrderId: string;
+  externalLineId: string;
+  sourceOrderId?: string | null;
+  sourceLineUid?: string | null;
 }): Promise<'posted' | 'duplicate'> {
   try {
     await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
@@ -142,6 +154,44 @@ async function recordPosBundleRefund(input: {
     if (isLedgerIdempotencyConflict(error)) return 'duplicate';
     throw error;
   }
+
+  const qtySold = Math.abs(input.quantity);
+  const original = await findOriginalBundleSaleComponents({
+    db: input.db,
+    bundleId: input.bundleId,
+    connectionId: input.connectionId,
+    externalOrderId: input.externalOrderId,
+    sourceOrderId: input.sourceOrderId,
+    sourceLineUid: input.sourceLineUid,
+    storeId: input.storeId,
+  });
+  if (original) {
+    const restored = await restoreOriginalBundleSaleRefund({
+      db: input.db,
+      original,
+      refundQty: qtySold,
+      lineRevenue: input.lineRevenue,
+      staffId: input.staffId,
+      soldAt: input.soldAt,
+      referenceId: input.referenceId,
+      idempotencyKey: input.idempotencyKey,
+      storeId: input.storeId,
+    });
+    if (restored.capped) {
+      logBundleRefundCap({
+        bundleId: input.bundleId,
+        referenceId: input.referenceId,
+        storeId: input.storeId,
+      });
+    }
+    return 'posted';
+  }
+
+  logBundleRefundFallback({
+    bundleId: input.bundleId,
+    referenceId: input.referenceId,
+    storeId: input.storeId,
+  });
 
   const bundle = await input.db.bundle.findFirst({
     where: { id: input.bundleId },
@@ -160,7 +210,6 @@ async function recordPosBundleRefund(input: {
     throw new Error('Bundle not found.');
   }
 
-  const qtySold = Math.abs(input.quantity);
   const components = bundle.items.map((item) => ({
     productId: item.productId,
     qty: Number((item.quantity * qtySold).toFixed(4)),
@@ -187,6 +236,16 @@ async function recordPosBundleRefund(input: {
       db: input.db,
       storeId: input.storeId,
       skipIdempotencyClaim: true,
+    });
+    await input.db.inventoryTransaction.updateMany({
+      where: {
+        productId: component.productId,
+        referenceId: input.referenceId,
+        notes: { startsWith: 'POS refund' },
+      },
+      data: {
+        notes: `POS refund (${component.qty} × fallback). ${BUNDLE_REFUND_FALLBACK_REASON}`,
+      },
     });
   }
   return 'posted';
@@ -333,6 +392,11 @@ async function postOnePosLine(
             idempotencyKey: ledgerKey,
             db: tx,
             storeId: input.storeId,
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
+            sourceOrderId: sale.sourceOrderId,
+            sourceLineUid: sale.sourceLineUid,
           })
         : await recordPosRefund({
             productId: sale.productId!,

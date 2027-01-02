@@ -20,6 +20,7 @@ export interface SquareOrderLineItem {
 
 export interface SquareReturnLineItem {
   uid?: string;
+  source_line_item_uid?: string;
   catalog_object_id?: string;
   quantity?: string;
   total_money?: { amount?: number; currency?: string };
@@ -28,10 +29,16 @@ export interface SquareReturnLineItem {
 
 export interface SquareOrderReturn {
   uid?: string;
+  source_order_id?: string;
   created_at?: string;
   return_line_items?: SquareReturnLineItem[];
   return_amount?: { amount?: number; currency?: string };
   return_amounts?: { total_money?: { amount?: number; currency?: string } }[];
+}
+
+function squareSourceRef(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 export interface SquareOrderForPos {
@@ -101,11 +108,14 @@ export function mapSquareReturnLineItem(input: {
   productId: string | null;
   externalItemId: string;
   soldAt?: Date;
+  sourceOrderId?: string;
 }): PosSale | null {
   const qty = Number.parseFloat(input.returnLine.quantity ?? '0');
   if (!Number.isFinite(qty) || qty <= 0) return null;
   if (!input.order.id || !input.returnLine.uid) return null;
 
+  const sourceOrderId = squareSourceRef(input.sourceOrderId);
+  const sourceLineUid = squareSourceRef(input.returnLine.source_line_item_uid);
   return {
     storeId: input.storeId,
     productId: input.productId,
@@ -118,6 +128,8 @@ export function mapSquareReturnLineItem(input: {
     soldAt: input.soldAt ?? orderRefundFallbackSoldAt(input.order),
     isRefund: true,
     amountOnlyRefund: false,
+    ...(sourceOrderId ? { sourceOrderId } : {}),
+    ...(sourceLineUid ? { sourceLineUid } : {}),
   };
 }
 
@@ -132,6 +144,7 @@ export function mapSquareAmountOnlyReturn(input: {
   const amountCad = resolveAmountOnlyReturnCad(input.orderReturn);
   if (amountCad <= 0) return null;
 
+  const sourceOrderId = squareSourceRef(input.orderReturn.source_order_id);
   return {
     storeId: input.storeId,
     productId: null,
@@ -144,6 +157,7 @@ export function mapSquareAmountOnlyReturn(input: {
     soldAt: input.soldAt ?? orderRefundFallbackSoldAt(input.order),
     isRefund: true,
     amountOnlyRefund: true,
+    ...(sourceOrderId ? { sourceOrderId } : {}),
   };
 }
 
@@ -206,6 +220,7 @@ export async function collectSquareOrderPosSales(input: {
         productId,
         externalItemId: catalogId,
         soldAt,
+        sourceOrderId: orderReturn.source_order_id,
       });
       if (mapped) sales.push(mapped);
     }

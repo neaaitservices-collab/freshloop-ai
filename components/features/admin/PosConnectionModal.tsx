@@ -9,6 +9,11 @@ import { ModalBody, ModalHeader, ModalShell } from '@/components/ui/layout';
 import { canViewPosConnection } from '@/lib/domains/auth/roleVisibility';
 import { formatPosSyncFailedSummary } from '@/lib/domains/pos/posSyncFailedSummary';
 import { PosCatalogBulkImportActions } from '@/components/features/admin/PosCatalogBulkImportActions';
+import {
+  BundleRecipeEditorModal,
+  loadBundleEditorRecords,
+  type BundleEditorRecord,
+} from '@/components/features/admin/BundleRecipeEditorModal';
 
 type UnmatchedRow = {
   id: string;
@@ -115,6 +120,12 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
   const [bundles, setBundles] = useState<BundleHit[]>([]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [bundleEditorOpen, setBundleEditorOpen] = useState(false);
+  const [bundleEditorStart, setBundleEditorStart] = useState<'list' | 'create'>('list');
+  const [bundleEditorOriginMatchId, setBundleEditorOriginMatchId] = useState<string | null>(null);
+  const [bundleEditorRows, setBundleEditorRows] = useState<BundleEditorRecord[]>([]);
+  const [bundleEditorLoading, setBundleEditorLoading] = useState(false);
+  const [preselectedBundle, setPreselectedBundle] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
     if (!allowed) return;
@@ -289,6 +300,40 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
     const json = (await res.json()) as { error?: string };
     if (!res.ok) throw new Error(json.error ?? 'Could not save sync start date.');
     await refresh();
+  }
+
+  async function reloadPickerBundles() {
+    const bundleRes = await fetch('/api/admin/pos/matches?bundles=1', { cache: 'no-store' });
+    if (bundleRes.ok) {
+      const bundleJson = (await bundleRes.json()) as { bundles?: BundleHit[] };
+      setBundles(bundleJson.bundles ?? []);
+    }
+  }
+
+  async function reloadBundleEditorRows() {
+    setBundleEditorLoading(true);
+    try {
+      setBundleEditorRows(await loadBundleEditorRecords());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load FreshLoop bundles.');
+    } finally {
+      setBundleEditorLoading(false);
+    }
+  }
+
+  async function openBundleEditor(start: 'list' | 'create', originMatchId: string | null) {
+    setBundleEditorStart(start);
+    setBundleEditorOriginMatchId(originMatchId);
+    setBundleEditorOpen(true);
+    await reloadBundleEditorRows();
+  }
+
+  async function handleBundleEditorSaved(bundle: BundleEditorRecord, created: boolean) {
+    await reloadPickerBundles();
+    if (created && bundleEditorOriginMatchId) {
+      setMatchMode((prev) => ({ ...prev, [bundleEditorOriginMatchId]: 'bundle' }));
+      setPreselectedBundle((prev) => ({ ...prev, [bundleEditorOriginMatchId]: bundle.id }));
+    }
   }
 
   const square = status?.square;
@@ -468,6 +513,13 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     >
                       Preview catalog
                     </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void openBundleEditor('list', null)}
+                    >
+                      Bundles
+                    </Button>
                     {confirmDisconnect ? (
                       <span className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-300">
                         <span>Disconnect Square?</span>
@@ -495,15 +547,24 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     )}
                   </>
                 ) : (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    onClick={() => {
-                      router.push('/api/admin/pos/square/connect');
-                    }}
-                  >
-                    Connect Square
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void openBundleEditor('list', null)}
+                    >
+                      Bundles
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => {
+                        router.push('/api/admin/pos/square/connect');
+                      }}
+                    >
+                      Connect Square
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -647,6 +708,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     }}
                   />
                   {matchMode[row.id] === 'bundle' ? (
+                    <>
                     <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
                       {bundles
                         .filter((hit) => {
@@ -657,8 +719,27 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                             hit.bundleSku.toLowerCase().includes(query)
                           );
                         })
-                        .map((hit) => (
+                        .map((hit) => {
+                          const preselected = preselectedBundle[row.id] === hit.id;
+                          return (
                         <li key={hit.id}>
+                          {preselected ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/60 px-2 py-1.5">
+                              <span className="text-sm text-emerald-300">
+                                {hit.name}
+                                <span className="ml-2 font-mono text-xs text-slate-500">
+                                  {hit.componentCount} components
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                className="min-h-11 rounded-lg px-2 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+                                onClick={() => void saveBundleMatch(row.id, hit.id)}
+                              >
+                                Approve
+                              </button>
+                            </div>
+                          ) : (
                           <button
                             type="button"
                             className="min-h-11 w-full rounded-lg px-2 text-left text-sm text-emerald-300 hover:bg-slate-800"
@@ -669,9 +750,28 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                               {hit.componentCount} components
                             </span>
                           </button>
+                          )}
                         </li>
-                      ))}
+                          );
+                        })}
                     </ul>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="min-h-11 rounded-lg px-2 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+                        onClick={() => void openBundleEditor('create', row.id)}
+                      >
+                        + New bundle
+                      </button>
+                      <button
+                        type="button"
+                        className="min-h-11 rounded-lg px-2 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                        onClick={() => void openBundleEditor('list', row.id)}
+                      >
+                        Edit bundles
+                      </button>
+                    </div>
+                    </>
                   ) : (
                     <>
                   <ul className="mt-2 space-y-1">
@@ -715,6 +815,15 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
           </>
         ) : null}
       </ModalBody>
+      <BundleRecipeEditorModal
+        open={bundleEditorOpen}
+        start={bundleEditorStart}
+        bundles={bundleEditorRows}
+        loading={bundleEditorLoading}
+        onClose={() => setBundleEditorOpen(false)}
+        onReload={reloadBundleEditorRows}
+        onSaved={handleBundleEditorSaved}
+      />
     </ModalShell>
   );
 }
