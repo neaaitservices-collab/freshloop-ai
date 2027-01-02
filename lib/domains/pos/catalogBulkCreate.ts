@@ -21,6 +21,7 @@ import { syncSquareConnectionForStore } from '@/lib/domains/pos/syncSquare';
 import { POS_INITIAL_SYNC_WINDOW_MS } from '@/lib/domains/pos/syncWindow';
 import { logServerError } from '@/lib/domains/ai/apiError';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import { isMissingPosItemMatchBundleColumn } from '@/lib/domains/pos/posItemMatchBundle';
 
 export const POS_CATALOG_BULK_CREATE_LIMIT = 500;
 
@@ -63,6 +64,7 @@ type CatalogProductRow = {
 type PosMatchRow = {
   externalItemId: string;
   productId: string | null;
+  bundleId?: string | null;
   externalName: string | null;
 };
 
@@ -185,7 +187,7 @@ export function evaluatePosCatalogBulkCreateItem(input: {
   }
 
   const existingMatch = input.matchByExternal.get(input.item.externalItemId);
-  if (existingMatch?.productId) {
+  if (existingMatch?.productId || existingMatch?.bundleId) {
     return { kind: 'skippedLinked' };
   }
 
@@ -279,10 +281,7 @@ export async function bulkCreatePosCatalogForStore(input: {
       where: { catalogActive: false, barcode: { not: null } },
       select: { id: true, barcode: true },
     }),
-    prisma.posItemMatch.findMany({
-      where: { connectionId },
-      select: { externalItemId: true, productId: true, externalName: true },
-    }),
+    loadBulkCreatePosMatches(connectionId),
   ]);
 
   const matchByExternal = new Map(matches.map((row) => [row.externalItemId, row]));
@@ -434,6 +433,7 @@ export async function bulkCreatePosCatalogForStore(input: {
             externalSku: row.item.sku,
             productId: product.id,
           },
+          select: { id: true },
         });
 
         matchByExternal.set(row.item.externalItemId, {
@@ -511,6 +511,7 @@ export async function bulkCreatePosCatalogForStore(input: {
                 externalSku: row.item.sku,
                 productId: product.id,
               },
+              select: { id: true },
             });
           });
           if (!barcodeConflicts.some((c) => c.externalItemId === row.item.externalItemId)) {
@@ -586,4 +587,19 @@ export async function bulkCreatePosCatalogForStore(input: {
     backfill,
     ...(itemErrors.length > 0 ? { itemErrors } : {}),
   };
+}
+
+async function loadBulkCreatePosMatches(connectionId: string): Promise<PosMatchRow[]> {
+  try {
+    return await prisma.posItemMatch.findMany({
+      where: { connectionId },
+      select: { externalItemId: true, productId: true, bundleId: true, externalName: true },
+    });
+  } catch (error) {
+    if (!isMissingPosItemMatchBundleColumn(error)) throw error;
+    return prisma.posItemMatch.findMany({
+      where: { connectionId },
+      select: { externalItemId: true, productId: true, externalName: true },
+    });
+  }
 }

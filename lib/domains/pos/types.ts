@@ -3,6 +3,8 @@ export interface PosSale {
   storeId: string;
   /** Catalog product id when the item is matched. */
   productId: string | null;
+  /** FreshLoop bundle id when the Square item is linked to a bundle. */
+  bundleId?: string | null;
   externalItemId: string;
   externalItemName?: string | null;
   externalOrderId: string;

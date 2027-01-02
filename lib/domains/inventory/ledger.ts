@@ -91,6 +91,12 @@ export interface ExecuteBundleSaleOptions {
   idempotencyKey?: string;
   /** When set, scopes lot consumption to this store in multi-store mode. */
   storeId?: string | null;
+  /** Ledger timestamp. Omitted sales keep the database default. */
+  soldAt?: Date;
+  /** Actual line total charged. When set, replaces bundle.bundlePrice × quantity. */
+  chargedRevenue?: number;
+  /** External POS line id used as the ledger reference when set. */
+  externalLogId?: string;
 }
 
 export interface ExplodedComponentDeduction {
@@ -652,9 +658,17 @@ export async function executeBundleSale(
     }
 
     const referenceCode =
-      externalRef?.trim() || options?.idempotencyKey || `POS-KIT-${bundle.bundleSku}-${Date.now()}`;
+      options?.externalLogId?.trim() ||
+      externalRef?.trim() ||
+      options?.idempotencyKey ||
+      `POS-KIT-${bundle.bundleSku}-${Date.now()}`;
     const allowNegative = options?.allowNegativeStock === true;
-    const bundleGrossRevenue = Number((bundle.bundlePrice * quantitySold).toFixed(2));
+    const chargedRevenue =
+      options?.chargedRevenue != null && Number.isFinite(options.chargedRevenue)
+        ? Number(options.chargedRevenue.toFixed(2))
+        : null;
+    const bundleGrossRevenue =
+      chargedRevenue ?? Number((bundle.bundlePrice * quantitySold).toFixed(2));
 
     const bundleWriteCtx = await resolveOperationalWriteStoreContext(options?.storeId);
 
@@ -693,8 +707,8 @@ export async function executeBundleSale(
     }
 
     const realizedRevenue = allocateBundleRealizedRevenue({
-      bundlePrice: bundle.bundlePrice,
-      quantitySold,
+      bundlePrice: chargedRevenue ?? bundle.bundlePrice,
+      quantitySold: chargedRevenue != null ? 1 : quantitySold,
       components: componentPlans.map((plan) => ({
         qty: plan.qtyToDeduct,
         retailPrice: plan.retailPrice,
@@ -782,6 +796,7 @@ export async function executeBundleSale(
               realizedLineRevenue: plan.recorded.realizedLineRevenue,
               referenceId: referenceCode,
               extendedRevenue: index === 0 ? bundleGrossRevenue : null,
+              ...(options?.soldAt ? { timestamp: options.soldAt } : {}),
               notes: `Virtual Kitting Explode [${bundle.bundleSku}]: ${bundle.name} (x${quantitySold})`,
             },
           });
@@ -844,7 +859,7 @@ export async function executeBundleSale(
       realizedGrossMarginPct,
       deductions,
       transactions: createdTransactions,
-      executedAt: new Date().toISOString(),
+      executedAt: (options?.soldAt ?? new Date()).toISOString(),
       idempotent: false,
     };
   } catch (error) {

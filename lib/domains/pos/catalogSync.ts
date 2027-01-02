@@ -12,6 +12,7 @@ import { departmentIdColumns } from '@/lib/domains/catalog/departmentRef';
 import { loadDepartmentCodeMap } from '@/lib/domains/catalog/departmentRefStore';
 import { invalidateInventoryCaches } from '@/lib/domains/inventory/inventoryCache';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import { isMissingPosItemMatchBundleColumn } from '@/lib/domains/pos/posItemMatchBundle';
 
 export type CatalogSyncConflict = {
   externalItemId: string;
@@ -42,6 +43,7 @@ type CatalogProductRow = {
 type PosMatchRow = {
   externalItemId: string;
   productId: string | null;
+  bundleId?: string | null;
   externalName: string | null;
 };
 
@@ -100,6 +102,9 @@ export function planPosCatalogItemSync(input: {
     input.item.retailPrice != null && input.item.retailPrice > 0 ? input.item.retailPrice : null;
 
   const existingMatch = input.matchByExternal.get(input.item.externalItemId);
+  if (existingMatch?.bundleId) {
+    return { kind: 'skip', reason: 'Already linked to a FreshLoop bundle.' };
+  }
   if (existingMatch?.productId) {
     const product = input.productsById.get(existingMatch.productId);
     if (product) {
@@ -299,10 +304,7 @@ export async function syncPosCatalogForStore(input: {
       where: { catalogActive: false, barcode: { not: null } },
       select: { id: true, barcode: true },
     }),
-    prisma.posItemMatch.findMany({
-      where: { connectionId },
-      select: { externalItemId: true, productId: true, externalName: true },
-    }),
+    loadCatalogPosMatches(connectionId),
   ]);
 
   const matchByExternal = new Map(matches.map((row) => [row.externalItemId, row]));
@@ -489,6 +491,7 @@ async function upsertUnmatchedCatalogRow(input: {
       externalSku: input.item.sku,
       productId: null,
     },
+    select: { id: true },
   });
 
   input.matchByExternal.set(input.item.externalItemId, {
@@ -503,15 +506,9 @@ export async function createCatalogProductFromPosItem(input: {
   externalItemId: string;
   storeDefaultPar: number;
 }): Promise<string> {
-  const match = await prisma.posItemMatch.findUnique({
-    where: {
-      connectionId_externalItemId: {
-        connectionId: input.connectionId,
-        externalItemId: input.externalItemId,
-      },
-    },
-  });
+  const match = await readCatalogPosMatch(input.connectionId, input.externalItemId);
   if (!match) throw new Error('POS item not found.');
+  if (match.bundleId) throw new Error('This Square item is linked to a FreshLoop bundle.');
   const name = sanitizePlainText(match.externalName ?? match.externalItemId, 160);
   if (!name) throw new Error('POS item is missing a name.');
 
@@ -534,6 +531,7 @@ export async function createCatalogProductFromPosItem(input: {
   await prisma.posItemMatch.update({
     where: { id: match.id },
     data: { productId: product.id },
+    select: { id: true },
   });
   invalidateInventoryCaches();
   return product.id;
@@ -573,6 +571,7 @@ async function upsertPosMatch(input: {
       externalSku: input.item.sku,
       productId: input.productId,
     },
+    select: { id: true },
   });
 
   input.matchByExternal.set(input.item.externalItemId, {
@@ -580,4 +579,46 @@ async function upsertPosMatch(input: {
     productId: input.productId,
     externalName,
   });
+}
+
+async function loadCatalogPosMatches(connectionId: string): Promise<PosMatchRow[]> {
+  try {
+    return await prisma.posItemMatch.findMany({
+      where: { connectionId },
+      select: { externalItemId: true, productId: true, bundleId: true, externalName: true },
+    });
+  } catch (error) {
+    if (!isMissingPosItemMatchBundleColumn(error)) throw error;
+    return prisma.posItemMatch.findMany({
+      where: { connectionId },
+      select: { externalItemId: true, productId: true, externalName: true },
+    });
+  }
+}
+
+async function readCatalogPosMatch(
+  connectionId: string,
+  externalItemId: string
+): Promise<{
+  id: string;
+  externalName: string | null;
+  externalItemId: string;
+  bundleId: string | null;
+} | null> {
+  const where = {
+    connectionId_externalItemId: { connectionId, externalItemId },
+  };
+  try {
+    return await prisma.posItemMatch.findUnique({
+      where,
+      select: { id: true, externalName: true, externalItemId: true, bundleId: true },
+    });
+  } catch (error) {
+    if (!isMissingPosItemMatchBundleColumn(error)) throw error;
+    const row = await prisma.posItemMatch.findUnique({
+      where,
+      select: { id: true, externalName: true, externalItemId: true },
+    });
+    return row ? { ...row, bundleId: null } : null;
+  }
 }

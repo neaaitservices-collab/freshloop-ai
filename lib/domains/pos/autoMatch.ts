@@ -1,5 +1,9 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { pickExternalName } from '@/lib/domains/pos/externalName';
+import {
+  probePosItemMatchBundleColumn,
+  readPosItemMatchLink,
+} from '@/lib/domains/pos/posItemMatchBundle';
 
 export async function resolveProductForExternalItem(
   db: Prisma.TransactionClient | PrismaClient,
@@ -8,17 +12,15 @@ export async function resolveProductForExternalItem(
     externalItemId: string;
     sku: string | null;
     barcode: string | null;
+    bundleColumnAvailable?: boolean;
   }
 ): Promise<string | null> {
-  const existing = await db.posItemMatch.findUnique({
-    where: {
-      connectionId_externalItemId: {
-        connectionId: input.connectionId,
-        externalItemId: input.externalItemId,
-      },
-    },
-    select: { productId: true },
+  const existing = await readPosItemMatchLink(db, {
+    connectionId: input.connectionId,
+    externalItemId: input.externalItemId,
+    bundleColumnAvailable: input.bundleColumnAvailable,
   });
+  if (existing?.bundleId) return null;
   if (existing?.productId) return existing.productId;
 
   const sku = input.sku?.trim();
@@ -45,6 +47,21 @@ export async function resolveProductForExternalItem(
   return null;
 }
 
+/** Exact SKU match only. Never auto-approves; callers surface this as a suggestion. */
+export async function suggestBundleForExternalSku(
+  db: Prisma.TransactionClient | PrismaClient,
+  sku: string | null
+): Promise<{ bundleId: string; name: string; componentCount: number } | null> {
+  const trimmed = sku?.trim();
+  if (!trimmed) return null;
+  const bundle = await db.bundle.findFirst({
+    where: { bundleSku: trimmed, isActive: true },
+    select: { id: true, name: true, _count: { select: { items: true } } },
+  });
+  if (!bundle) return null;
+  return { bundleId: bundle.id, name: bundle.name, componentCount: bundle._count.items };
+}
+
 export async function upsertUnmatchedItem(
   db: Prisma.TransactionClient,
   input: {
@@ -53,8 +70,16 @@ export async function upsertUnmatchedItem(
     name: string;
     sku: string | null;
     productId: string | null;
+    bundleColumnAvailable?: boolean;
   }
 ): Promise<void> {
+  const bundleColumnAvailable =
+    input.bundleColumnAvailable ?? (await probePosItemMatchBundleColumn());
+  const existingLink = await readPosItemMatchLink(db, {
+    connectionId: input.connectionId,
+    externalItemId: input.externalItemId,
+    bundleColumnAvailable,
+  });
   const existing = await db.posItemMatch.findUnique({
     where: {
       connectionId_externalItemId: {
@@ -72,6 +97,9 @@ export async function upsertUnmatchedItem(
       })
     : input.name;
 
+  const keepBundle = Boolean(existingLink?.bundleId);
+  const productId = keepBundle ? null : input.productId;
+
   await db.posItemMatch.upsert({
     where: {
       connectionId_externalItemId: {
@@ -84,12 +112,13 @@ export async function upsertUnmatchedItem(
       externalItemId: input.externalItemId,
       externalName,
       externalSku: input.sku,
-      productId: input.productId,
+      productId,
     },
     update: {
       externalName,
       externalSku: input.sku,
-      ...(input.productId ? { productId: input.productId } : {}),
+      ...(productId && !keepBundle ? { productId } : {}),
     },
+    select: { id: true },
   });
 }

@@ -3,6 +3,10 @@ import { prisma } from '@/lib/db/prisma';
 import type { PosAdapter } from '@/lib/domains/pos/adapter';
 import { resolveProductForExternalItem, upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
 import {
+  probePosItemMatchBundleColumn,
+  readPosItemMatchLink,
+} from '@/lib/domains/pos/posItemMatchBundle';
+import {
   clearSquareSyncError,
   getStoreSquareConnection,
   readConnectionTokens,
@@ -39,6 +43,7 @@ export async function syncSquareConnectionForStore(input: {
   }
 
   const tokens = readConnectionTokens(connection);
+  const bundleColumnAvailable = await probePosItemMatchBundleColumn();
   const skuByExternal = new Map<string, { sku: string | null; barcode: string | null; name: string }>();
 
   const adapter =
@@ -54,6 +59,7 @@ export async function syncSquareConnectionForStore(input: {
           externalItemId,
           sku: meta?.sku ?? null,
           barcode: meta?.barcode ?? null,
+          bundleColumnAvailable,
         });
       },
     });
@@ -90,6 +96,7 @@ export async function syncSquareConnectionForStore(input: {
         externalItemId: item.externalItemId,
         sku: item.sku,
         barcode: item.barcode,
+        bundleColumnAvailable,
       });
       await prisma.$transaction(async (db) => {
         await upsertUnmatchedItem(db, {
@@ -98,6 +105,7 @@ export async function syncSquareConnectionForStore(input: {
           name: item.name,
           sku: item.sku,
           productId,
+          bundleColumnAvailable,
         });
       });
     }
@@ -118,14 +126,22 @@ export async function syncSquareConnectionForStore(input: {
     const hydrated = await Promise.all(
       salesInWindow.map(async (sale) => {
         const meta = skuByExternal.get(sale.externalItemId);
-        const productId =
-          sale.productId ??
-          (await resolveProductForExternalItem(prisma, {
-            connectionId: connection.id,
-            externalItemId: sale.externalItemId,
-            sku: meta?.sku ?? null,
-            barcode: meta?.barcode ?? null,
-          }));
+        const matchLink = await readPosItemMatchLink(prisma, {
+          connectionId: connection.id,
+          externalItemId: sale.externalItemId,
+          bundleColumnAvailable,
+        });
+        const bundleId = matchLink?.bundleId ?? sale.bundleId ?? null;
+        const productId = bundleId
+          ? null
+          : (sale.productId ??
+            (await resolveProductForExternalItem(prisma, {
+              connectionId: connection.id,
+              externalItemId: sale.externalItemId,
+              sku: meta?.sku ?? null,
+              barcode: meta?.barcode ?? null,
+              bundleColumnAvailable,
+            })));
         let externalItemName = sale.externalItemName;
         if (!isReadableExternalName(externalItemName, sale.externalItemId)) {
           const catalogName = meta?.name;
@@ -136,6 +152,7 @@ export async function syncSquareConnectionForStore(input: {
         return {
           ...sale,
           productId,
+          bundleId,
           ...(isReadableExternalName(externalItemName, sale.externalItemId)
             ? { externalItemName: externalItemName!.trim() }
             : {}),

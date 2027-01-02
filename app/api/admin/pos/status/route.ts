@@ -6,6 +6,10 @@ import { prisma } from '@/lib/db/prisma';
 import { posStoreIdForAdminRequest } from '@/lib/domains/pos/operationalPosStore';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { loadPosMatchSuggestions } from '@/lib/domains/pos/posMatchSuggestions';
+import {
+  findMatchedPosBundleRows,
+  findUnmatchedPosItemMatches,
+} from '@/lib/domains/pos/posItemMatchBundle';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,22 +21,13 @@ export async function GET() {
     const activeProducts = await prisma.product.count({
       where: { catalogActive: true, mergedIntoId: null },
     });
-    const [unmatched, suggestedMatches] = connection
+    const [unmatched, suggestedMatches, matchedBundles] = connection
       ? await Promise.all([
-          prisma.posItemMatch.findMany({
-            where: { connectionId: connection.id, productId: null },
-            orderBy: { updatedAt: 'desc' },
-            take: 200,
-            select: {
-              id: true,
-              externalItemId: true,
-              externalName: true,
-              externalSku: true,
-            },
-          }),
+          findUnmatchedPosItemMatches(prisma, connection.id),
           loadPosMatchSuggestions(connection.id),
+          findMatchedPosBundleRows(prisma, connection.id),
         ])
-      : [[], []];
+      : [[], [], []];
     return NextResponse.json({
       success: true,
       storeId,
@@ -40,6 +35,7 @@ export async function GET() {
       ...serializePosStatus(connection),
       unmatched,
       suggestedMatches,
+      matchedBundles,
     });
   } catch (error) {
     return handleApiRouteError('GET /api/admin/pos/status', error, 'Could not load POS status.');

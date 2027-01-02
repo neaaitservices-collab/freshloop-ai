@@ -717,8 +717,9 @@ model Bundle {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  items       BundleItem[]
-  posMappings POSMapping[]
+  items          BundleItem[]
+  posMappings    POSMapping[]
+  posItemMatches PosItemMatch[]
 
   @@map("bundles")
 }
@@ -789,6 +790,8 @@ model PosItemMatch {
   externalItemId String        @map("external_item_id")
   productId      String?       @map("product_id")
   product        Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  bundleId       String?       @map("bundle_id")
+  bundle         Bundle?       @relation(fields: [bundleId], references: [id], onDelete: SetNull)
   externalName   String?       @map("external_name")
   externalSku    String?       @map("external_sku")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -796,6 +799,7 @@ model PosItemMatch {
 
   @@unique([connectionId, externalItemId])
   @@index([connectionId, productId])
+  @@index([bundleId])
   @@map("pos_item_matches")
 }
 
