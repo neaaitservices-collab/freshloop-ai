@@ -179,7 +179,7 @@ function BreakdownToggle({
         <span className="min-w-0">
           <span className="block text-sm font-black text-slate-50">Breakdown</span>
           <span className="block text-xs font-semibold text-slate-500">
-            Inventory · Discard/Scrap · Count · Rescued
+            Inventory · Discard/Scrap · Count
           </span>
         </span>
       </button>
@@ -188,7 +188,7 @@ function BreakdownToggle({
 }
 
 export function StatsScorecardRows({
-  rescued,
+  rescued: _rescued,
   inventoryValue,
   sales,
   periodPending,
@@ -282,12 +282,6 @@ export function StatsScorecardRows({
         }
         value={periodPending ? <Pulse /> : officialWastePctLabel(wastePctStockHandled)}
       />
-      <div className="border-t border-slate-800 pb-2 pt-3">
-        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued</p>
-        <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
-          {periodPending || rescued == null ? <Pulse /> : formatScoreMoney(rescued, 0)}
-        </p>
-      </div>
     </>
   );
 
@@ -364,7 +358,7 @@ export function StatsScorecardRows({
       />
       <HighlightRow
         label="Gross profit after shrink"
-        detail="Excl. Rescued · excl. rent/labour"
+        detail="Excl. rent/labour"
         value={valueFor(p.grossProfitAfterShrink, p.adjustedGrossMarginPct)}
       />
       <BreakdownToggle
@@ -427,25 +421,6 @@ export function StatsScorecardRows({
             }
             value={periodPending ? <Pulse /> : officialWastePctLabel(wastePctStockHandled)}
           />
-          <div className="border-t border-slate-800 pb-2 pt-3">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Rescued (memo · outside P&amp;L)</p>
-            <p className="pt-1 text-lg font-black tracking-tight text-emerald-400">
-              {periodPending || rescued == null ? (
-                <Pulse />
-              ) : unit === 'usd' ? (
-                formatScoreMoney(rescued, 0)
-              ) : (
-                formatStatsPct(p.recoveryRatePct)
-              )}
-            </p>
-            {periodPending || rescued == null ? null : unit === 'usd' ? (
-              <p className="pt-1 text-xs font-semibold text-slate-500">
-                Recovery rate {formatStatsPct(p.recoveryRatePct)}
-              </p>
-            ) : (
-              <p className="pt-1 text-xs font-semibold text-slate-500">Recovery rate · of waste + rescued</p>
-            )}
-          </div>
         </div>
       ) : null}
     </div>
