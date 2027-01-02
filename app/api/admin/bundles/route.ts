@@ -7,6 +7,7 @@ import {
   listBundles,
 } from '@/lib/domains/bundles/bundleRecipes';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import { bundleRecipeBodySchema } from '@/lib/security/schemas/bundleRecipe';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAdminStaff();
+    const actor = await requireAdminStaff();
+    const limited = assertMutationRateLimit(actor.id, 'admin-bundles-create', 40);
+    if (limited) return limited;
     const body = await parseJsonBody(req, bundleRecipeBodySchema);
     const bundle = await createBundle(body);
     return NextResponse.json({ success: true, bundle }, { status: 201 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -151,6 +151,7 @@ export function BundleRecipeEditorModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seenOpen, setSeenOpen] = useState(false);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   if (open && !seenOpen) {
     setSeenOpen(true);
@@ -390,7 +391,14 @@ export function BundleRecipeEditorModal({
                 aria-label="Search product to add"
                 placeholder="Search product to add…"
                 value={query}
-                onChange={(e) => void searchProducts(e.target.value)}
+                onChange={(e) => {
+                  const nextQuery = e.target.value;
+                  setQuery(nextQuery);
+                  if (searchTimer.current) clearTimeout(searchTimer.current);
+                  searchTimer.current = setTimeout(() => {
+                    void searchProducts(nextQuery);
+                  }, 250);
+                }}
               />
               {hits.length > 0 ? (
                 <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">

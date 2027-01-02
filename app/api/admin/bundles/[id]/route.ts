@@ -3,6 +3,7 @@ import { requireAdminStaff } from '@/lib/auth/guardRoute';
 import { handleApiRouteError } from '@/lib/domains/ai/apiError';
 import { BundleRecipeError, updateBundle } from '@/lib/domains/bundles/bundleRecipes';
 import { parseJsonBody } from '@/lib/security/parseJsonBody';
+import { assertMutationRateLimit } from '@/lib/security/rateLimit';
 import {
   bundleRecipeIdSchema,
   bundleRecipeUpdateBodySchema,
@@ -18,7 +19,9 @@ function bundleRecipeErrorResponse(error: BundleRecipeError) {
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
-    await requireAdminStaff();
+    const actor = await requireAdminStaff();
+    const limited = assertMutationRateLimit(actor.id, 'admin-bundles-update', 40);
+    if (limited) return limited;
     const { id: rawId } = await context.params;
     const id = bundleRecipeIdSchema.parse(rawId);
     const body = await parseJsonBody(req, bundleRecipeUpdateBodySchema);

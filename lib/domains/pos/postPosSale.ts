@@ -15,6 +15,12 @@ import { posConnectorLedgerKey } from '@/lib/domains/pos/idempotency';
 import type { PosSale } from '@/lib/domains/pos/types';
 import { upsertUnmatchedItem } from '@/lib/domains/pos/autoMatch';
 import { probePosItemMatchBundleColumn } from '@/lib/domains/pos/posItemMatchBundle';
+import {
+  BUNDLE_REFUND_FALLBACK_REASON,
+  findOriginalBundleSaleComponents,
+  logBundleRefundFallback,
+  restoreOriginalBundleSaleRefund,
+} from '@/lib/domains/pos/bundleRefundFromSale';
 
 export interface PosLinePostFailure {
   externalOrderId: string;
@@ -143,6 +149,34 @@ async function recordPosBundleRefund(input: {
     throw error;
   }
 
+  const qtySold = Math.abs(input.quantity);
+  const original = await findOriginalBundleSaleComponents({
+    db: input.db,
+    bundleId: input.bundleId,
+    referenceId: input.referenceId,
+    storeId: input.storeId,
+  });
+  if (original) {
+    await restoreOriginalBundleSaleRefund({
+      db: input.db,
+      original,
+      refundQty: qtySold,
+      lineRevenue: input.lineRevenue,
+      staffId: input.staffId,
+      soldAt: input.soldAt,
+      referenceId: input.referenceId,
+      idempotencyKey: input.idempotencyKey,
+      storeId: input.storeId,
+    });
+    return 'posted';
+  }
+
+  logBundleRefundFallback({
+    bundleId: input.bundleId,
+    referenceId: input.referenceId,
+    storeId: input.storeId,
+  });
+
   const bundle = await input.db.bundle.findFirst({
     where: { id: input.bundleId },
     select: {
@@ -160,7 +194,6 @@ async function recordPosBundleRefund(input: {
     throw new Error('Bundle not found.');
   }
 
-  const qtySold = Math.abs(input.quantity);
   const components = bundle.items.map((item) => ({
     productId: item.productId,
     qty: Number((item.quantity * qtySold).toFixed(4)),
@@ -187,6 +220,16 @@ async function recordPosBundleRefund(input: {
       db: input.db,
       storeId: input.storeId,
       skipIdempotencyClaim: true,
+    });
+    await input.db.inventoryTransaction.updateMany({
+      where: {
+        productId: component.productId,
+        referenceId: input.referenceId,
+        notes: { startsWith: 'POS refund' },
+      },
+      data: {
+        notes: `POS refund (${component.qty} × fallback). ${BUNDLE_REFUND_FALLBACK_REASON}`,
+      },
     });
   }
   return 'posted';

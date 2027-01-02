@@ -43,7 +43,7 @@ export const bundleRecipeBodySchema = z
     bundleSku: bundleSkuSchema,
     bundlePrice: numericInput(z.number().finite().min(0)),
     isActive: z.boolean().optional(),
-    components: z.array(bundleComponentSchema).min(1),
+    components: z.array(bundleComponentSchema).min(1).max(50),
   })
   .strict()
   .superRefine((body, ctx) => {
@@ -56,7 +56,7 @@ export const bundleRecipeUpdateBodySchema = z
     bundleSku: bundleSkuSchema,
     bundlePrice: numericInput(z.number().finite().min(0)),
     isActive: z.boolean(),
-    components: z.array(bundleComponentSchema).min(1),
+    components: z.array(bundleComponentSchema).min(1).max(50),
   })
   .strict()
   .superRefine((body, ctx) => {

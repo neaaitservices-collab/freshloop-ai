@@ -114,6 +114,16 @@ test('bundle recipe schema rejects empty components, bad qty, duplicates, negati
   );
   assert.equal(bundleRecipeBodySchema.safeParse({ ...base, bundlePrice: -0.01 }).success, false);
   assert.equal(bundleRecipeBodySchema.safeParse({ ...base, extra: true }).success, false);
+  assert.equal(
+    bundleRecipeBodySchema.safeParse({
+      ...base,
+      components: Array.from({ length: 51 }, (_, index) => ({
+        productId: `p${index}`,
+        quantity: 1,
+      })),
+    }).success,
+    false
+  );
   assert.equal(bundleRecipeBodySchema.safeParse({ ...base, name: '   ' }).success, false);
   assert.equal(bundleRecipeUpdateBodySchema.safeParse({ ...base, isActive: true }).success, true);
 });

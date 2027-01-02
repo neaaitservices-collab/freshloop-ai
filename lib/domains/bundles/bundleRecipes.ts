@@ -265,11 +265,10 @@ export async function updateBundle(
   const productIds = input.components.map((component) => component.productId);
   try {
     await prisma.$transaction(async (tx) => {
-      const current = await tx.bundle.findFirst({
-        where: { id },
-        select: { id: true },
-      });
-      if (!current) {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM bundles WHERE id = ${id} FOR UPDATE
+      `;
+      if (locked.length === 0) {
         throw new BundleRecipeError('Bundle not found.', 404);
       }
       await assertActiveUnmergedProducts(tx, productIds);
