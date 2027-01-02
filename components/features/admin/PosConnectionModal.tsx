@@ -14,6 +14,10 @@ import {
   loadBundleEditorRecords,
   type BundleEditorRecord,
 } from '@/components/features/admin/BundleRecipeEditorModal';
+import {
+  shouldRenderBundleSuggestion,
+  shouldShowSuggestedMatchRow,
+} from '@/lib/domains/bundles/bundleSuggestionVisibility';
 
 type UnmatchedRow = {
   id: string;
@@ -594,7 +598,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
             />
             <ul className="mt-3 max-h-72 space-y-3 overflow-y-auto">
               {(status?.suggestedMatches ?? [])
-                .filter((row) => row.suggestions.length > 0)
+                .filter((row) => shouldShowSuggestedMatchRow(row))
                 .map((row) => (
                   <li key={row.matchId} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
                     <p className="truncate text-sm font-semibold text-white">
@@ -603,7 +607,7 @@ export function PosConnectionModal({ isOpen, onClose }: PosConnectionModalProps)
                     <p className="font-mono text-xs text-slate-500">
                       Barcode {row.barcode ?? row.externalSku ?? '—'}
                     </p>
-                    {row.bundleSuggestion ? (
+                    {shouldRenderBundleSuggestion(row.bundleSuggestion) && row.bundleSuggestion ? (
                       <BundleSuggestionApprove
                         matchId={row.matchId}
                         suggestion={row.bundleSuggestion}

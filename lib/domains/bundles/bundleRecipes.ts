@@ -75,6 +75,13 @@ export type BundleComponentSearchHit = {
   unitCost: number | null;
 };
 
+/**
+ * FreshLoop parts-cost roll-up. Same formula as `toRecord`: a missing part cost
+ * marks the total incomplete. Lives in the client-safe catalog mapper so Inventory
+ * can import it without pulling Prisma.
+ */
+export { rollUpBundlePartsCost } from '@/lib/domains/bundles/bundleCatalogView';
+
 type BundleRow = Prisma.BundleGetPayload<{ select: typeof BUNDLE_SELECT }>;
 
 function slugifyBundleName(name: string): string {
