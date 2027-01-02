@@ -8,6 +8,14 @@ import { InventoryFilterBar } from '@/components/features/inventory/InventoryFil
 import { InventoryDataGrid } from '@/components/features/inventory/InventoryDataGrid';
 import { ItemSettingsModal } from '@/components/features/inventory/ItemSettingsModal';
 import { CountsLinkButton } from '@/components/features/inventory/CountsLinkButton';
+import { AddCatalogItemMenu } from '@/components/features/inventory/AddCatalogItemMenu';
+import { BundleCatalogGroup } from '@/components/features/inventory/BundleCatalogGroup';
+import {
+  BundleRecipeEditorModal,
+  loadBundleEditorRecords,
+  type BundleEditorRecord,
+} from '@/components/features/admin/BundleRecipeEditorModal';
+import { bundleCatalogCards } from '@/lib/domains/bundles/bundleCatalogView';
 import {
   applyInventoryFilters,
   EMPTY_INVENTORY_FILTERS,
@@ -79,6 +87,11 @@ export function AdminInventoryWorkspace({
   const [fullCatalog, setFullCatalog] = useState<StockLevel[] | null>(() => initialLevels ?? null);
   const fullCatalogLoadingRef = useRef(false);
   const [groupState, setGroupState] = useState(() => initialGroupState([], false));
+  const [bundleRows, setBundleRows] = useState<BundleEditorRecord[]>([]);
+  const [bundleEditorOpen, setBundleEditorOpen] = useState(false);
+  const [bundleEditorStart, setBundleEditorStart] = useState<'list' | 'create'>('create');
+  const [bundleEditId, setBundleEditId] = useState<string | null>(null);
+  const [bundleEditorLoading, setBundleEditorLoading] = useState(false);
 
   const router = useRouter();
   const { pullDays } = useStorePullSensitivityDays(storePullDays);
@@ -203,7 +216,26 @@ export function AdminInventoryWorkspace({
     };
   }, [filters, filtersActive, ensureFullCatalog, loadCatalogPage, pageSize, groupBy]);
 
+  const reloadBundles = useCallback(async () => {
+    if (!isAdmin) {
+      setBundleRows([]);
+      return;
+    }
+    setBundleEditorLoading(true);
+    try {
+      const rows = await loadBundleEditorRecords();
+      setBundleRows(rows);
+    } catch (err: unknown) {
+      setLevelsRefreshError(
+        err instanceof Error ? err.message : 'Could not load FreshLoop bundles.'
+      );
+    } finally {
+      setBundleEditorLoading(false);
+    }
+  }, [isAdmin]);
+
   useEffect(() => {
+    if (isAdmin) void reloadBundles();
     if (groupBy === 'none') return;
     let cancelled = false;
     void fetchInventoryLevelsAll()
@@ -225,7 +257,7 @@ export function AdminInventoryWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [groupBy, pageSize]);
+  }, [groupBy, pageSize, isAdmin, reloadBundles]);
 
   const handleCatalogPageChange = useCallback(
     (nextOffset: number) => {
@@ -326,6 +358,10 @@ export function AdminInventoryWorkspace({
     ).length;
   }, [filters, filtersActive, fullCatalog, catalog, catalogTotal]);
   const groups = useMemo(() => groupInventoryRows(filtered, groupBy), [filtered, groupBy]);
+  const bundleCards = useMemo(
+    () => (isAdmin ? bundleCatalogCards(bundleRows, filters) : []),
+    [isAdmin, bundleRows, filters]
+  );
   const groupingOn = groupBy !== 'none';
   const groupKeys = useMemo(
     () => groups.filter((group) => group.key !== 'all').map((group) => group.key),
@@ -410,7 +446,19 @@ export function AdminInventoryWorkspace({
           onReset={() => setGroupBy('department')}
         />
         </div>
-        <CountsLinkButton visible={canOpenCounts || canSetStorePull} />
+        <div className="flex shrink-0 flex-col items-stretch gap-2 sm:flex-row sm:items-end">
+          {isAdmin ? (
+            <AddCatalogItemMenu
+              onAddBundle={() => {
+                setBundleEditorStart('create');
+                setBundleEditId(null);
+                setBundleEditorOpen(true);
+                void reloadBundles();
+              }}
+            />
+          ) : null}
+          <CountsLinkButton visible={canOpenCounts || canSetStorePull} />
+        </div>
       </div>
 
       {groupBy === 'none' ? (
@@ -448,6 +496,35 @@ export function AdminInventoryWorkspace({
             : 'No items match these filters. Try reset or receive product on Receive.'
         }
       />
+
+      {isAdmin ? (
+        <BundleCatalogGroup
+          bundles={bundleCards}
+          onSelect={(bundleId) => {
+            setBundleEditorStart('list');
+            setBundleEditId(bundleId);
+            setBundleEditorOpen(true);
+          }}
+        />
+      ) : null}
+
+      {isAdmin ? (
+        <BundleRecipeEditorModal
+          open={bundleEditorOpen}
+          start={bundleEditorStart}
+          bundles={bundleRows}
+          loading={bundleEditorLoading}
+          editBundleId={bundleEditId}
+          onClose={() => {
+            setBundleEditorOpen(false);
+            setBundleEditId(null);
+          }}
+          onReload={reloadBundles}
+          onSaved={async () => {
+            await reloadBundles();
+          }}
+        />
+      ) : null}
 
       <ItemSettingsModal
         row={modalRow}
