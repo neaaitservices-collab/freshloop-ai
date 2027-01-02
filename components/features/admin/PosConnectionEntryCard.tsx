@@ -24,7 +24,7 @@ export function PosConnectionEntryCard({ squareConnected = false }: { squareConn
             <div className="min-w-0">
               <h2 className="text-lg font-black text-white">{heading}</h2>
               <p className="mt-1 text-sm text-slate-400">
-                Square sync for daily sales (Toronto, CAD).
+                Square sync for daily sales (Toronto, CAD) and bundles.
               </p>
             </div>
           </div>
