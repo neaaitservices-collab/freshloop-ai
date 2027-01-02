@@ -118,6 +118,40 @@ test('multiple returns on one order stay separate', async () => {
   assert.equal(refunds.reduce((sum, row) => sum + row.quantity, 0), 3);
 });
 
+test('separate Square return order keeps its id and records source sale refs', async () => {
+  const lines = await collectSquareOrderPosSales({
+    storeId: 'store-1',
+    order: {
+      id: 'return-order-9',
+      updated_at: '2026-06-02T18:30:00Z',
+      returns: [
+        {
+          uid: 'ret-9',
+          source_order_id: 'sale-order-9',
+          created_at: '2026-06-02T18:30:00Z',
+          return_line_items: [
+            {
+              uid: 'ret-line-9',
+              source_line_item_uid: 'sale-line-9',
+              catalog_object_id: 'cat-1',
+              quantity: '1',
+              total_money: { amount: 699 },
+            },
+          ],
+        },
+      ],
+    },
+    resolveProduct: async () => 'prod-1',
+  });
+  assert.equal(lines.length, 1);
+  const refund = lines[0];
+  assert.equal(refund?.isRefund, true);
+  assert.equal(refund?.externalOrderId, 'return-order-9');
+  assert.equal(refund?.externalLineId, 'refund:ret-9:ret-line-9');
+  assert.equal(refund?.sourceOrderId, 'sale-order-9');
+  assert.equal(refund?.sourceLineUid, 'sale-line-9');
+});
+
 test('amount-only return is flagged and has no inventory quantity', () => {
   const mapped = mapSquareAmountOnlyReturn({
     storeId: 'store-1',

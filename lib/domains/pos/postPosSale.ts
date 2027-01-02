@@ -18,6 +18,7 @@ import { probePosItemMatchBundleColumn } from '@/lib/domains/pos/posItemMatchBun
 import {
   BUNDLE_REFUND_FALLBACK_REASON,
   findOriginalBundleSaleComponents,
+  logBundleRefundCap,
   logBundleRefundFallback,
   restoreOriginalBundleSaleRefund,
 } from '@/lib/domains/pos/bundleRefundFromSale';
@@ -144,6 +145,8 @@ async function recordPosBundleRefund(input: {
   connectionId: string;
   externalOrderId: string;
   externalLineId: string;
+  sourceOrderId?: string | null;
+  sourceLineUid?: string | null;
 }): Promise<'posted' | 'duplicate'> {
   try {
     await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
@@ -158,11 +161,12 @@ async function recordPosBundleRefund(input: {
     bundleId: input.bundleId,
     connectionId: input.connectionId,
     externalOrderId: input.externalOrderId,
-    refundExternalLineId: input.externalLineId,
+    sourceOrderId: input.sourceOrderId,
+    sourceLineUid: input.sourceLineUid,
     storeId: input.storeId,
   });
   if (original) {
-    await restoreOriginalBundleSaleRefund({
+    const restored = await restoreOriginalBundleSaleRefund({
       db: input.db,
       original,
       refundQty: qtySold,
@@ -173,6 +177,13 @@ async function recordPosBundleRefund(input: {
       idempotencyKey: input.idempotencyKey,
       storeId: input.storeId,
     });
+    if (restored.capped) {
+      logBundleRefundCap({
+        bundleId: input.bundleId,
+        referenceId: input.referenceId,
+        storeId: input.storeId,
+      });
+    }
     return 'posted';
   }
 
@@ -384,6 +395,8 @@ async function postOnePosLine(
             connectionId: input.connectionId,
             externalOrderId: sale.externalOrderId,
             externalLineId: sale.externalLineId,
+            sourceOrderId: sale.sourceOrderId,
+            sourceLineUid: sale.sourceLineUid,
           })
         : await recordPosRefund({
             productId: sale.productId!,
