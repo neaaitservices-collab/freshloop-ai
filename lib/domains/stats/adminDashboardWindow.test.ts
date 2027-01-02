@@ -259,8 +259,8 @@ test('the scorecard renders waste goal, inventory, sales, rescued, and stock han
   assert.equal(html.includes('Control'), false);
   assert.equal(html.includes('Lost'), false);
   assert.equal(html.includes('Scraps'), false);
-  assert.match(html, /Rescued/);
-  assert.match(html, /\$1,032/);
+  assert.equal(html.includes('Rescued'), false);
+  assert.equal(html.includes('$1,032'), false);
 
   const pending = renderToStaticMarkup(
     createElement(WasteSalesGoalCard, { wastePct: null, targetWastePct: 2.5, pending: true })

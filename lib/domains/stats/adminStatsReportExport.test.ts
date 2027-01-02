@@ -60,6 +60,10 @@ test('buildStatsReportCsv format and pilot row', () => {
   assert.match(csv, /'=SUM\(1\)/);
   assert.match(csv, /Product discard/);
   assert.match(csv, /Scrap buckets/);
+  assert.match(csv, /(?:^|\r\n)Shrink,/);
+  assert.match(csv, /(?:^|\r\n)Net count loss,/);
+  assert.doesNotMatch(csv, /(?:^|\r\n)Rescued,/);
+  assert.doesNotMatch(csv, /(?:^|\r\n)Recovery rate,/);
   assert.match(csv, /PILOT/);
   assert.match(csv, /-2881/);
   const liveDepartments = mergeDepartmentStatsRows(
@@ -95,6 +99,12 @@ test('buildStatsReportMail and statsReportFileName', () => {
   model.departments[0].label = 'Produce, Fresh';
   const mail = buildStatsReportMail(model);
   assert.ok(mail.headerLines.length <= 14);
+  assert.ok(mail.headerLines.some((line) => line.startsWith('Shrink ')));
+  assert.ok(mail.headerLines.some((line) => line.startsWith('Product discard ')));
+  assert.ok(mail.headerLines.some((line) => line.includes('Scrap buckets ')));
+  assert.ok(mail.headerLines.some((line) => line.startsWith('Net count loss ')));
+  assert.equal(mail.headerLines.some((line) => line.includes('Rescued')), false);
+  assert.equal(mail.headerLines.some((line) => line.includes('Recovery')), false);
   assert.match(mail.lineEntries[0], /Discard/);
   assert.match(mail.lineEntries[0], /Scrap/);
   const compose = buildCountReportCompose({
