@@ -288,6 +288,70 @@ test('create, update, replace components, SKU generation, and duplicate SKU 409'
   assert.equal(listed.some((bundle) => bundle.id === created.id), true);
 });
 
+test('sold bundle keeps SKU when an edit clears it and rejects a SKU change', { skip: !hasDb }, async (t) => {
+  const stamp = `bundle-sku-lock-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'SKU lock store' } });
+  const product = await prisma.product.create({
+    data: { name: `SKU lock ${stamp}`, department: 'PRODUCE', catalogActive: true, standardCost: 1 },
+  });
+  await prisma.inventoryTransaction.create({
+    data: {
+      productId: product.id,
+      staffId: 'seed',
+      qtyChange: 5,
+      transactionType: 'Receive',
+      fromLocation: 'External_Vendor',
+      toLocation: 'Retail_Floor',
+      unitCostAtTime: 1,
+      referenceId: `RCV-${stamp}`,
+      storeId: store.id,
+    },
+  });
+  const created = await createBundle({
+    name: `SKU lock ${stamp}`,
+    bundleSku: `LOCK-${stamp}`,
+    bundlePrice: 4,
+    components: [{ productId: product.id, quantity: 1 }],
+  });
+  t.after(async () => {
+    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: product.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: product.id } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: product.id } });
+    await prisma.bundleItem.deleteMany({ where: { bundleId: created.id } });
+    await prisma.bundle.delete({ where: { id: created.id } });
+    await prisma.product.delete({ where: { id: product.id } });
+    await prisma.store.delete({ where: { id: store.id } });
+  });
+
+  const { executeBundleSale } = await import('@/lib/domains/inventory/ledger');
+  await executeBundleSale(created.id, `SALE-${stamp}`, {
+    quantitySold: 1,
+    staffId: 'test-staff',
+    allowNegativeStock: true,
+    storeId: store.id,
+  });
+
+  const kept = await updateBundle(created.id, {
+    name: created.name,
+    bundlePrice: created.bundlePrice,
+    isActive: true,
+    components: [{ productId: product.id, quantity: 1 }],
+  });
+  assert.equal(kept.bundleSku, created.bundleSku);
+
+  await assert.rejects(
+    () =>
+      updateBundle(created.id, {
+        name: created.name,
+        bundleSku: `NEW-${stamp}`,
+        bundlePrice: created.bundlePrice,
+        isActive: true,
+        components: [{ productId: product.id, quantity: 1 }],
+      }),
+    /SKU cannot change/
+  );
+});
+
 test('create rejects inactive or merged products', { skip: !hasDb }, async (t) => {
   const stamp = `bundle-recipe-bad-${Date.now()}`;
   const inactive = await prisma.product.create({

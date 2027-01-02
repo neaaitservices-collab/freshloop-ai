@@ -344,6 +344,13 @@ test('repeat bundle refund after an edit is idempotent', { skip: !hasDb }, async
     ],
     allowNegativeStock: true,
   });
+  await updateBundle(bundle.id, {
+    name: bundle.name,
+    bundleSku: bundle.bundleSku,
+    bundlePrice: bundle.bundlePrice,
+    isActive: true,
+    components: [{ productId: berry.id, quantity: 1 }],
+  });
   const refundSale = bundleSale({
     storeId: store.id,
     bundleId: bundle.id,
@@ -431,4 +438,193 @@ test('refund fallback uses current components and records the reason', { skip: !
     select: { notes: true },
   });
   assert.match(row?.notes ?? '', new RegExp(BUNDLE_REFUND_FALLBACK_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('real Square refund line ids restore the original sale parts', { skip: !hasDb }, async (t) => {
+  const stamp = `refund-square-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'Square refund store' } });
+  const connection = await prisma.posConnection.create({
+    data: { storeId: store.id, provider: PosProvider.SQUARE, status: PosConnectionStatus.CONNECTED },
+  });
+  const lettuce = await prisma.product.create({
+    data: { name: `Lettuce sq ${stamp}`, department: 'PRODUCE', retailPrice: 2, standardCost: 1.1 },
+  });
+  const tomato = await prisma.product.create({
+    data: { name: `Tomato sq ${stamp}`, department: 'PRODUCE', retailPrice: 1, standardCost: 0.45 },
+  });
+  const cucumber = await prisma.product.create({
+    data: { name: `Cucumber sq ${stamp}`, department: 'PRODUCE', retailPrice: 1, standardCost: 0.85 },
+  });
+  await seedLot({ productId: lettuce.id, storeId: store.id, qty: 10, cost: 1.1, referenceId: `RCV-L-${stamp}` });
+  await seedLot({ productId: tomato.id, storeId: store.id, qty: 10, cost: 0.45, referenceId: `RCV-T-${stamp}` });
+  await seedLot({ productId: cucumber.id, storeId: store.id, qty: 10, cost: 0.85, referenceId: `RCV-C-${stamp}` });
+  const bundle = await prisma.bundle.create({
+    data: {
+      name: `Square salad ${stamp}`,
+      bundleSku: `SQSALAD-${stamp}`,
+      bundlePrice: 6.99,
+      isActive: true,
+      items: {
+        create: [
+          { productId: lettuce.id, quantity: 1 },
+          { productId: tomato.id, quantity: 2 },
+        ],
+      },
+    },
+  });
+  t.after(async () => {
+    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'sale:pos:square:' } } });
+    await prisma.inventoryLotConsumption.deleteMany({
+      where: { productId: { in: [lettuce.id, tomato.id, cucumber.id] } },
+    });
+    await prisma.inventoryLot.deleteMany({
+      where: { productId: { in: [lettuce.id, tomato.id, cucumber.id] } },
+    });
+    await prisma.inventoryTransaction.deleteMany({
+      where: { productId: { in: [lettuce.id, tomato.id, cucumber.id] } },
+    });
+    await prisma.posSaleImport.deleteMany({ where: { connectionId: connection.id } });
+    await prisma.posConnection.delete({ where: { id: connection.id } });
+    await prisma.bundleItem.deleteMany({ where: { bundleId: bundle.id } });
+    await prisma.bundle.delete({ where: { id: bundle.id } });
+    await prisma.product.deleteMany({ where: { id: { in: [lettuce.id, tomato.id, cucumber.id] } } });
+    await prisma.store.delete({ where: { id: store.id } });
+  });
+
+  const soldAt = new Date('2026-12-23T12:00:00.000Z');
+  const sale = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `sale-line-${stamp}`,
+        quantity: 1,
+        revenue: 6.99,
+        soldAt,
+      }),
+    ],
+    allowNegativeStock: true,
+  });
+  assert.equal(sale.posted, 1);
+  await updateBundle(bundle.id, {
+    name: bundle.name,
+    bundleSku: bundle.bundleSku,
+    bundlePrice: bundle.bundlePrice,
+    isActive: true,
+    components: [{ productId: cucumber.id, quantity: 1 }],
+  });
+
+  const refund = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `refund:return-${stamp}:return-line-${stamp}`,
+        quantity: 1,
+        revenue: 6.99,
+        soldAt,
+        isRefund: true,
+      }),
+    ],
+  });
+  assert.equal(refund.refunds, 1);
+  assert.equal(refund.failed.length, 0);
+  assert.equal(await getCurrentStock(lettuce.id, InventoryLocation.Retail_Floor), 10);
+  assert.equal(await getCurrentStock(tomato.id, InventoryLocation.Retail_Floor), 10);
+  assert.equal(await getCurrentStock(cucumber.id, InventoryLocation.Retail_Floor), 10);
+});
+
+test('two sale lines of the same bundle restore only the matching order line', { skip: !hasDb }, async (t) => {
+  const stamp = `refund-lines-${Date.now()}`;
+  const store = await prisma.store.create({ data: { slug: stamp, name: 'Two line store' } });
+  const connection = await prisma.posConnection.create({
+    data: { storeId: store.id, provider: PosProvider.SQUARE, status: PosConnectionStatus.CONNECTED },
+  });
+  const berry = await prisma.product.create({
+    data: { name: `Berry lines ${stamp}`, department: 'PRODUCE', retailPrice: 3, standardCost: 1 },
+  });
+  await seedLot({ productId: berry.id, storeId: store.id, qty: 20, cost: 1.25, referenceId: `RCV-${stamp}` });
+  const bundle = await prisma.bundle.create({
+    data: {
+      name: `Lines ${stamp}`,
+      bundleSku: `LINES-${stamp}`,
+      bundlePrice: 9,
+      isActive: true,
+      items: { create: [{ productId: berry.id, quantity: 2 }] },
+    },
+  });
+  t.after(async () => {
+    await prisma.ledgerIdempotencyKey.deleteMany({ where: { key: { startsWith: 'sale:pos:square:' } } });
+    await prisma.inventoryLotConsumption.deleteMany({ where: { productId: berry.id } });
+    await prisma.inventoryLot.deleteMany({ where: { productId: berry.id } });
+    await prisma.inventoryTransaction.deleteMany({ where: { productId: berry.id } });
+    await prisma.posSaleImport.deleteMany({ where: { connectionId: connection.id } });
+    await prisma.posConnection.delete({ where: { id: connection.id } });
+    await prisma.bundleItem.deleteMany({ where: { bundleId: bundle.id } });
+    await prisma.bundle.delete({ where: { id: bundle.id } });
+    await prisma.product.delete({ where: { id: berry.id } });
+    await prisma.store.delete({ where: { id: store.id } });
+  });
+
+  const soldAt = new Date('2026-12-23T13:00:00.000Z');
+  const posted = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `line-a-${stamp}`,
+        quantity: 1,
+        revenue: 9,
+        soldAt,
+      }),
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `line-b-${stamp}`,
+        quantity: 1,
+        revenue: 9,
+        soldAt,
+      }),
+    ],
+    allowNegativeStock: true,
+  });
+  assert.equal(posted.posted, 2);
+  assert.equal(await getCurrentStock(berry.id, InventoryLocation.Retail_Floor), 16);
+
+  const refund = await postPosSales({
+    connectionId: connection.id,
+    provider: PosProvider.SQUARE,
+    storeId: store.id,
+    staffId: 'test-staff',
+    sales: [
+      bundleSale({
+        storeId: store.id,
+        bundleId: bundle.id,
+        orderId: `ord-${stamp}`,
+        lineId: `refund:ret-${stamp}:line-${stamp}`,
+        quantity: 1,
+        revenue: 9,
+        soldAt,
+        isRefund: true,
+      }),
+    ],
+  });
+  assert.equal(refund.refunds, 1);
+  assert.equal(await getCurrentStock(berry.id, InventoryLocation.Retail_Floor), 18);
 });

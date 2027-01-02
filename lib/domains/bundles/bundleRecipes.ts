@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, TransactionType } from '@prisma/client';
 import { prisma, prismaErrorCode } from '@/lib/db/prisma';
 import { getMovingAverageCost } from '@/lib/domains/inventory/ledger';
 import { resolveOperationalWriteStoreContext } from '@/lib/domains/stores/operationalWriteStoreScope';
@@ -265,14 +265,32 @@ export async function updateBundle(
   const productIds = input.components.map((component) => component.productId);
   try {
     await prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM bundles WHERE id = ${id} FOR UPDATE
+      const locked = await tx.$queryRaw<Array<{ id: string; bundleSku: string }>>`
+        SELECT id, "bundleSku" FROM bundles WHERE id = ${id} FOR UPDATE
       `;
-      if (locked.length === 0) {
+      const current = locked[0];
+      if (!current) {
         throw new BundleRecipeError('Bundle not found.', 404);
       }
       await assertActiveUnmergedProducts(tx, productIds);
-      const bundleSku = await allocateBundleSku(tx, input.name, input.bundleSku, id);
+      const requestedSku = input.bundleSku?.trim();
+      const nextSku = requestedSku && requestedSku.length > 0 ? requestedSku : current.bundleSku;
+      if (nextSku !== current.bundleSku) {
+        const sold = await tx.inventoryTransaction.findFirst({
+          where: {
+            transactionType: TransactionType.POS_Sale,
+            notes: { startsWith: `Virtual Kitting Explode [${current.bundleSku}]` },
+          },
+          select: { id: true },
+        });
+        if (sold) {
+          throw new BundleRecipeError(
+            'This FreshLoop bundle already has sales, so its Square SKU cannot change.',
+            409
+          );
+        }
+      }
+      const bundleSku = await allocateBundleSku(tx, input.name, nextSku, id);
       await tx.bundleItem.deleteMany({ where: { bundleId: id } });
       await tx.bundle.update({
         where: { id },

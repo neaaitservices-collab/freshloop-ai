@@ -12,9 +12,13 @@ import { createPosRefundLot, readPosRefundPriorOnHand } from '@/lib/domains/pos/
 export const BUNDLE_REFUND_FALLBACK_REASON =
   'Original Square bundle sale rows were not found; refund used the bundle current components.';
 
+const EXPLODE_NOTE_PREFIX = 'Virtual Kitting Explode [';
+const RESTORED_NOTE_PREFIX = 'POS bundle refund restored original sale parts';
+
 export type OriginalBundleSaleComponent = {
   productId: string;
   soldQty: number;
+  remainingQty: number;
   unitCostAtTime: number;
   retailPrice: number | null;
   standardCost: number | null;
@@ -26,22 +30,6 @@ export type OriginalBundleSale = {
   components: OriginalBundleSaleComponent[];
 };
 
-function parseRefundLedgerKey(referenceId: string): {
-  provider: string;
-  connectionId: string;
-  externalOrderId: string;
-} | null {
-  const parts = referenceId.split(':');
-  if (parts.length < 7) return null;
-  if (parts[0] !== 'sale' || parts[1] !== 'pos') return null;
-  if (parts[parts.length - 1] !== 'refund') return null;
-  const provider = parts[2];
-  const connectionId = parts[3];
-  const externalOrderId = parts.slice(4, parts.length - 2).join(':');
-  if (!provider || !connectionId || !externalOrderId) return null;
-  return { provider, connectionId, externalOrderId };
-}
-
 function saleQtyFromNotes(notes: string | null): number | null {
   if (!notes) return null;
   const match = notes.match(/\(x([0-9]+(?:\.[0-9]+)?)\)\s*$/);
@@ -50,16 +38,43 @@ function saleQtyFromNotes(notes: string | null): number | null {
   return Number.isFinite(qty) && qty > 0 ? qty : null;
 }
 
-/** Original POS_Sale explode rows for the Square order that this refund belongs to. */
+function saleLineIdFromKey(referenceId: string): string | null {
+  const parts = referenceId.split(':');
+  if (parts.length < 7) return null;
+  if (parts[parts.length - 1] !== 'sale') return null;
+  return parts.slice(5, parts.length - 1).join(':') || null;
+}
+
+async function alreadyRestoredQty(input: {
+  db: Prisma.TransactionClient;
+  productId: string;
+  storeId?: string | null;
+  soldAt: Date;
+}): Promise<number> {
+  const rows = await input.db.inventoryTransaction.findMany({
+    where: {
+      productId: input.productId,
+      transactionType: TransactionType.Sale,
+      qtyChange: { gt: 0 },
+      timestamp: { gte: input.soldAt },
+      notes: { startsWith: RESTORED_NOTE_PREFIX },
+      ...(input.storeId ? { storeId: input.storeId } : {}),
+    },
+    select: { qtyChange: true },
+  });
+  return rows.reduce((sum, row) => sum + row.qtyChange, 0);
+}
+
+/** Original POS_Sale explode rows for the refunded Square order, keyed by the sale POS line. */
 export async function findOriginalBundleSaleComponents(input: {
   db: Prisma.TransactionClient;
   bundleId: string;
-  referenceId: string;
+  connectionId: string;
+  externalOrderId: string;
+  refundExternalLineId: string;
+  provider?: string;
   storeId?: string | null;
 }): Promise<OriginalBundleSale | null> {
-  const parsed = parseRefundLedgerKey(input.referenceId);
-  if (!parsed) return null;
-
   const bundle = await input.db.bundle.findFirst({
     where: { id: input.bundleId },
     select: { bundleSku: true },
@@ -68,19 +83,23 @@ export async function findOriginalBundleSaleComponents(input: {
 
   const imports = await input.db.posSaleImport.findMany({
     where: {
-      connectionId: parsed.connectionId,
-      externalOrderId: parsed.externalOrderId,
+      connectionId: input.connectionId,
+      externalOrderId: input.externalOrderId,
     },
     select: { externalLineId: true },
   });
-  if (imports.length === 0) return null;
+  const saleLineIds = imports
+    .map((row) => row.externalLineId)
+    .filter((lineId) => !lineId.startsWith('refund:'));
+  if (saleLineIds.length === 0) return null;
 
-  const saleKeys = imports.map((row) =>
+  const provider = input.provider ?? 'SQUARE';
+  const saleKeys = saleLineIds.map((externalLineId) =>
     posConnectorLedgerKey({
-      provider: parsed.provider,
-      connectionId: parsed.connectionId,
-      externalOrderId: parsed.externalOrderId,
-      externalLineId: row.externalLineId,
+      provider,
+      connectionId: input.connectionId,
+      externalOrderId: input.externalOrderId,
+      externalLineId,
       isRefund: false,
     })
   );
@@ -101,36 +120,81 @@ export async function findOriginalBundleSaleComponents(input: {
       timestamp: true,
       product: { select: { retailPrice: true, standardCost: true } },
     },
-    orderBy: { timestamp: 'desc' },
+    orderBy: { timestamp: 'asc' },
   });
 
-  const matching = rows.filter(
-    (row) =>
-      Boolean(row.referenceId) &&
-      (row.notes ?? '').includes(`Virtual Kitting Explode [${bundle.bundleSku}]`)
-  );
+  const matching = rows.filter((row) => {
+    const notes = row.notes ?? '';
+    return Boolean(row.referenceId) && notes.startsWith(`${EXPLODE_NOTE_PREFIX}${bundle.bundleSku}]`);
+  });
   if (matching.length === 0) return null;
 
-  const saleReferenceId = matching[0]?.referenceId;
-  if (!saleReferenceId) return null;
-  const saleRows = matching.filter((row) => row.referenceId === saleReferenceId);
-  const saleQty = saleQtyFromNotes(saleRows[0]?.notes ?? null);
-  if (!saleQty) return null;
+  const groups = new Map<string, typeof matching>();
+  for (const row of matching) {
+    const key = row.referenceId;
+    if (!key) continue;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
 
-  return {
-    saleQty,
-    saleReferenceId,
-    components: saleRows.map((row) => ({
+  const orderedKeys = [...groups.keys()];
+  const lineMatch = orderedKeys.find(
+    (key) => saleLineIdFromKey(key) === input.refundExternalLineId
+  );
+  let saleReferenceId = lineMatch ?? null;
+  if (!saleReferenceId) {
+    for (const key of orderedKeys) {
+      const group = groups.get(key) ?? [];
+      const soldAt = group[0]?.timestamp;
+      if (!soldAt) continue;
+      let remaining = 0;
+      for (const row of group) {
+        const restored = await alreadyRestoredQty({
+          db: input.db,
+          productId: row.productId,
+          storeId: input.storeId,
+          soldAt,
+        });
+        remaining += Math.max(0, Math.abs(row.qtyChange) - restored);
+      }
+      if (remaining > 0) {
+        saleReferenceId = key;
+        break;
+      }
+    }
+  }
+  if (!saleReferenceId) saleReferenceId = orderedKeys[0] ?? null;
+  if (!saleReferenceId) return null;
+
+  const saleRows = groups.get(saleReferenceId) ?? [];
+  const saleQty = saleQtyFromNotes(saleRows[0]?.notes ?? null);
+  if (!saleQty || saleRows.length === 0) return null;
+
+  const soldAt = saleRows[0]?.timestamp ?? new Date(0);
+  const components: OriginalBundleSaleComponent[] = [];
+  for (const row of saleRows) {
+    const restored = await alreadyRestoredQty({
+      db: input.db,
+      productId: row.productId,
+      storeId: input.storeId,
+      soldAt,
+    });
+    const remaining = Math.max(0, Number((Math.abs(row.qtyChange) - restored).toFixed(4)));
+    components.push({
       productId: row.productId,
       soldQty: Math.abs(row.qtyChange),
+      remainingQty: remaining,
       unitCostAtTime: row.unitCostAtTime,
       retailPrice: row.product.retailPrice,
       standardCost: row.product.standardCost,
-    })),
-  };
+    });
+  }
+
+  return { saleQty, saleReferenceId, components };
 }
 
-/** Restore the original sale parts, prorated, at the original unit cost. */
+/** Restore the original sale parts, prorated and capped, at the original unit cost. */
 export async function restoreOriginalBundleSaleRefund(input: {
   db: Prisma.TransactionClient;
   original: OriginalBundleSale;
@@ -143,10 +207,17 @@ export async function restoreOriginalBundleSaleRefund(input: {
   storeId?: string | null;
 }): Promise<void> {
   const fraction = input.refundQty / input.original.saleQty;
-  const components = input.original.components.map((component) => ({
-    ...component,
-    qty: Number((component.soldQty * fraction).toFixed(4)),
-  }));
+  const components = input.original.components
+    .map((component) => ({
+      ...component,
+      qty: Math.min(
+        component.remainingQty,
+        Number((component.soldQty * fraction).toFixed(4))
+      ),
+    }))
+    .filter((component) => component.qty > 0);
+  if (components.length === 0) return;
+
   const shares = allocateBundleRealizedRevenue({
     bundlePrice: Math.abs(input.lineRevenue),
     quantitySold: 1,
@@ -188,7 +259,7 @@ export async function restoreOriginalBundleSaleRefund(input: {
         realizedLineRevenue: priced.realizedLineRevenue,
         referenceId: input.referenceId,
         timestamp: input.soldAt,
-        notes: `POS bundle refund restored original sale parts (${component.qty} × original cost)`,
+        notes: `${RESTORED_NOTE_PREFIX} (${component.qty} × original cost)`,
       },
     });
     await createPosRefundLot({

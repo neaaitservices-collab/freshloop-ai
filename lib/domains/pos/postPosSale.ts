@@ -141,6 +141,9 @@ async function recordPosBundleRefund(input: {
   idempotencyKey: string;
   db: Prisma.TransactionClient;
   storeId?: string | null;
+  connectionId: string;
+  externalOrderId: string;
+  externalLineId: string;
 }): Promise<'posted' | 'duplicate'> {
   try {
     await input.db.ledgerIdempotencyKey.create({ data: { key: input.idempotencyKey } });
@@ -153,7 +156,9 @@ async function recordPosBundleRefund(input: {
   const original = await findOriginalBundleSaleComponents({
     db: input.db,
     bundleId: input.bundleId,
-    referenceId: input.referenceId,
+    connectionId: input.connectionId,
+    externalOrderId: input.externalOrderId,
+    refundExternalLineId: input.externalLineId,
     storeId: input.storeId,
   });
   if (original) {
@@ -376,6 +381,9 @@ async function postOnePosLine(
             idempotencyKey: ledgerKey,
             db: tx,
             storeId: input.storeId,
+            connectionId: input.connectionId,
+            externalOrderId: sale.externalOrderId,
+            externalLineId: sale.externalLineId,
           })
         : await recordPosRefund({
             productId: sale.productId!,
