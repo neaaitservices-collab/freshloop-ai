@@ -111,6 +111,8 @@ test('shrink breakdown keeps discard rows and excludes scrap buckets', () => {
   );
   assert.equal(breakdown.discards.find((row) => row.name === 'Bananas')?.qty, 2);
   assert.equal(breakdown.discards.find((row) => row.name === 'Bananas')?.unit, 'KG');
+  assert.equal(breakdown.discards.find((row) => row.name === 'Bananas')?.id, 'discard-bananas');
+  assert.equal(new Set(breakdown.discards.map((row) => row.id)).size, breakdown.discards.length);
   assert.equal(breakdown.scrapsTotal, 1.3);
 });
 
@@ -128,9 +130,25 @@ test('shrink breakdown empty discards render the empty state', () => {
   const html = renderToStaticMarkup(
     createElement(AdminStatsShrinkBreakdown, { breakdown, panelId: 'shrink-panel' })
   );
+  assert.equal(breakdown.itemDetailsAvailable, true);
   assert.ok(html.includes('No discards in this period.'));
+  assert.equal(html.includes('Item details unavailable'), false);
   assert.ok(html.includes('Scraps total'));
   assert.ok(html.includes('Scrap buckets'));
+  assert.ok(html.includes('Net count loss'));
+});
+
+test('shrink breakdown shows item details unavailable when waste items failed to load and Shrink is positive', () => {
+  const breakdown = buildAdminStatsShrinkBreakdown(demoModel(), null);
+  assert.equal(breakdown.itemDetailsAvailable, false);
+  assert.equal(breakdown.discards.length, 0);
+  assert.ok((breakdown.total ?? 0) > 0);
+  const html = renderToStaticMarkup(
+    createElement(AdminStatsShrinkBreakdown, { breakdown, panelId: 'shrink-unavailable' })
+  );
+  assert.ok(html.includes('Item details unavailable'));
+  assert.equal(html.includes('No discards in this period.'), false);
+  assert.ok(html.includes('Scraps total'));
   assert.ok(html.includes('Net count loss'));
 });
 

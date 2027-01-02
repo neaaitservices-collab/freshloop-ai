@@ -111,7 +111,7 @@ test('the admin scorecard follows the shared date range and keeps on-hand live',
   assert.equal(stats.includes('Scraps'), false);
   assert.match(stats, /Sales/);
   assert.match(stats, /Subtracted from main inventory/);
-  assert.match(stats, /Rescued/);
+  assert.equal(stats.includes('Rescued'), false);
   assert.equal(stats.includes('>Lost<'), false);
   assert.equal(stats.includes('Of rescued \\+ discarded'), false);
   assert.match(stats, /useSearchParams/);

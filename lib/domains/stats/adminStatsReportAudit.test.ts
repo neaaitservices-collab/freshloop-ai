@@ -461,7 +461,8 @@ test('stats report audit: screen wiring collapsible and department note', () => 
   assert.match(statsSrc, /AdminStatsReportView/);
   assert.ok(statsSrc.includes('StatsScorecardRows'));
   assert.ok(statsSrc.includes('Breakdown'));
-  assert.ok(statsSrc.includes('Excl. Rescued · excl. rent/labour'));
+  assert.ok(statsSrc.includes('Excl. rent/labour'));
+  assert.equal(statsSrc.includes('Excl. Rescued'), false);
   assert.ok(statsSrc.includes('periodLabel={periodLabel}'));
   assert.match(statsSrc, /const \[statsOpen, setStatsOpen\] = useState\(true\)/);
   assert.match(statsSrc, /aria-expanded=\{statsOpen\}/);

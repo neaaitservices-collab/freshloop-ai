@@ -3,6 +3,7 @@ import type { StatsItemBreakdown } from '@/lib/domains/stats/statsItemBreakdowns
 import { fromCents, toCents } from '@/lib/utils/money';
 
 export type AdminStatsShrinkDiscard = {
+  id: string;
   name: string;
   qty: number;
   unit: string | null;
@@ -16,6 +17,7 @@ export type AdminStatsShrinkBreakdown = {
   netCountLoss: number | null;
   countLoss: number | null;
   countGain: number | null;
+  itemDetailsAvailable: boolean;
 };
 
 function findUsd(model: StatsReportModel, label: string): number | null {
@@ -35,6 +37,7 @@ export function discardItemsFromKnownWaste(
   for (const item of knownWasteByItem?.items ?? []) {
     if (item.kind !== 'discard') continue;
     discards.push({
+      id: item.id,
       name: item.name,
       qty: item.qty,
       unit: item.unitType,
@@ -67,6 +70,7 @@ export function buildAdminStatsShrinkBreakdown(
     netCountLoss: findUsd(model, 'Net count loss (used in shrink)'),
     countLoss: findUsd(model, 'Gross count loss'),
     countGain: findUsd(model, 'Gross count gain'),
+    itemDetailsAvailable: knownWasteByItem != null,
   };
 }
 

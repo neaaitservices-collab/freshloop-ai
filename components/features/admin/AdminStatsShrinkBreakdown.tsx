@@ -25,12 +25,16 @@ export function AdminStatsShrinkBreakdown({
         Discarded items
       </p>
       {breakdown.discards.length === 0 ? (
-        <p className="py-2 text-sm text-slate-400">No discards in this period.</p>
+        <p className="py-2 text-sm text-slate-400">
+          {!breakdown.itemDetailsAvailable && (breakdown.total ?? 0) > 0
+            ? 'Item details unavailable'
+            : 'No discards in this period.'}
+        </p>
       ) : (
         <ul role="list" className="divide-y divide-slate-800">
-          {breakdown.discards.map((item) => (
+          {breakdown.discards.map((item, index) => (
             <li
-              key={`${item.name}-${item.qty}-${item.cost}`}
+              key={`${item.id}-${index}`}
               className="flex min-h-11 items-start justify-between gap-3 py-2"
             >
               <div className="min-w-0">

@@ -69,9 +69,11 @@ test('StatsScorecardRows collapsed usd headline order', () => {
   assert.match(html, /PILOT/);
   assert.match(html, /Waste \$11\.00 \+ Count loss \$3\.00/);
   assert.match(html, /\$116\.00/);
-  assert.match(html, /Excl\. Rescued · excl\. rent\/labour/);
+  assert.match(html, /Excl\. rent\/labour/);
+  assert.equal(html.includes('Excl. Rescued'), false);
   assert.match(html, /Breakdown/);
-  assert.match(html, /Inventory · Discard\/Scrap · Count · Rescued/);
+  assert.match(html, /Inventory · Discard\/Scrap · Count/);
+  assert.equal(html.includes('Count · Rescued'), false);
   assert.match(html, /aria-expanded="false"/);
   assert.equal(html.includes('>Inventory value<'), false);
   assert.equal(html.includes('>Known waste<'), false);
@@ -236,7 +238,9 @@ test('AdminStats source guard strings', () => {
   assert.match(source, /Breakdown/);
   assert.match(source, /aria-expanded/);
   assert.match(source, /periodLabel=\{periodLabel\}/);
-  assert.match(source, /Excl\. Rescued · excl\. rent\/labour/);
+  assert.match(source, /Excl\. rent\/labour/);
+  assert.equal(source.includes('Excl. Rescued'), false);
+  assert.equal(source.includes('Count · Rescued'), false);
   assert.equal(source.includes('Recovery rate · of waste + rescued'), false);
   assert.equal(source.includes('Rescued (memo'), false);
   assert.match(source, /Waste by department/);

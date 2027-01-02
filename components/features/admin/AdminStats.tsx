@@ -179,7 +179,7 @@ function BreakdownToggle({
         <span className="min-w-0">
           <span className="block text-sm font-black text-slate-50">Breakdown</span>
           <span className="block text-xs font-semibold text-slate-500">
-            Inventory · Discard/Scrap · Count · Rescued
+            Inventory · Discard/Scrap · Count
           </span>
         </span>
       </button>
@@ -358,7 +358,7 @@ export function StatsScorecardRows({
       />
       <HighlightRow
         label="Gross profit after shrink"
-        detail="Excl. Rescued · excl. rent/labour"
+        detail="Excl. rent/labour"
         value={valueFor(p.grossProfitAfterShrink, p.adjustedGrossMarginPct)}
       />
       <BreakdownToggle
